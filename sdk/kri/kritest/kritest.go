@@ -163,6 +163,41 @@ func Run(t *testing.T, newRuntime func(t *testing.T) kri.Runtime, o Options) {
 		}
 	})
 
+	t.Run("Usage", func(t *testing.T) {
+		r, ctx, s := newRuntime(t), ctxT(t), spec("usage")
+		u, ok := r.(kri.Usager)
+		if !ok {
+			t.Fatal("not a Usager: every runtime reports what its silos use (kvo top)")
+		}
+		cleanup(t, r, s.ID)
+		if _, err := u.Usage(ctx, s.ID); !errors.Is(err, kri.ErrNotFound) {
+			t.Fatalf("usage of an absent silo: want ErrNotFound, got %v", err)
+		}
+		if err := r.Create(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Start(ctx, s.ID); err != nil {
+			t.Fatal(err)
+		}
+		first, err := u.Usage(ctx, s.ID)
+		if err != nil {
+			t.Fatalf("usage of a running silo: %v", err)
+		}
+		if first.CPUSeconds < 0 || first.Memory <= 0 || first.MemoryLimit < 0 || first.OOMKills < 0 {
+			t.Fatalf("usage of a running silo: %+v", first)
+		}
+		second, err := u.Usage(ctx, s.ID)
+		if err != nil || second.CPUSeconds < first.CPUSeconds {
+			t.Fatalf("CPU time is cumulative: %+v, then %+v (%v)", first, second, err)
+		}
+		if err := r.Stop(ctx, s.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := u.Usage(ctx, s.ID); !errors.Is(err, kri.ErrNotRunning) {
+			t.Fatalf("usage of a stopped silo: want ErrNotRunning, got %v", err)
+		}
+	})
+
 	t.Run("OperationsOnAbsentSilos", func(t *testing.T) {
 		r, ctx := newRuntime(t), ctxT(t)
 		id := spec("absent").ID

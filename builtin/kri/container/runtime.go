@@ -37,6 +37,7 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/builtin/kri/cloudhypervisor"
 	"kevaso.com/core/builtin/kri/hostexec"
+	"kevaso.com/core/builtin/kri/hostusage"
 	"kevaso.com/core/sdk/kri"
 )
 
@@ -62,6 +63,7 @@ type Runtime struct {
 	// How env secrets reach this host's containers, decided by Install (secrets.go, envPath).
 	envPlanned, envShim bool
 	envWhy              string
+	cgroups             hostusage.Dirs // each silo's cgroup, once found (usage.go)
 }
 
 type state struct {

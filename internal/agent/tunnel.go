@@ -86,6 +86,11 @@ func (a *Agent) serveExec(ctx context.Context, st net.Conn) {
 		return
 	}
 	var h client.ExecHeader
+	if err := json.Unmarshal(line, &h); err == nil && h.Op == client.OpUsage && h.Usage != nil {
+		b, _ := json.Marshal(a.answerUsage(ctx, *h.Usage))
+		_, _ = st.Write(append(b, '\n'))
+		return
+	}
 	if err := json.Unmarshal(line, &h); err != nil || len(h.Command) == 0 {
 		fail("bad exec header")
 		return

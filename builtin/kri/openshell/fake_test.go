@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -52,6 +53,7 @@ type fake struct {
 	// at the next `gateway add` of its gateway, restoring its sandboxes as a start does.
 	comesUp map[string]bool
 	unread  map[string]bool // ReadFile fails for these paths even when the file is there
+	pids    map[string]int  // Docker container name → its process id (docker inspect; usage_test.go)
 }
 
 // fsb is one sandbox as the gateway records it.
@@ -218,6 +220,22 @@ func (f *fake) Run(ctx context.Context, c Cmd) (int, error) {
 			if st != "active" {
 				return 3, nil
 			}
+		}
+	case c.Name == "docker" && len(a) > 2 && a[0] == "ps" && a[1] == "--filter": // usage.go: "name=X", ID and name
+		want := strings.TrimPrefix(a[2], "name=")
+		var names []string
+		for n, on := range f.containers {
+			if on && strings.Contains(n, want) {
+				names = append(names, n)
+			}
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			out("cid-" + n + " openshell-" + n + "\n")
+		}
+	case c.Name == "docker" && len(a) > 3 && a[0] == "inspect" && a[2] == "{{.State.Pid}}": // usage.go
+		for _, id := range a[3:] {
+			out(strconv.Itoa(f.pids[strings.TrimPrefix(id, "cid-")]) + "\n")
 		}
 	case c.Name == "docker" && len(a) > 0 && a[0] == "ps":
 		all := len(a) > 1 && a[1] == "-a"

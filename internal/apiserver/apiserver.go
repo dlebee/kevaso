@@ -187,6 +187,7 @@ type target struct {
 	bundle        bool   // a pane's /bundle
 	stream        string // a silo's /ssh or /files (silostreams.go)
 	lease         string // a silo's /open or /close (leases.go)
+	usage         bool   // a silo's or host's /usage; name "-": every one (usage.go)
 
 	def   *definedKind // a kind defined by a KindDefinition (kinds.go); nil for built-ins
 	scale bool         // a defined kind's /scale (scale.go)
@@ -223,6 +224,8 @@ func parsePath(path string) (target, error) {
 		t.move = true
 	case len(parts) == 3 && parts[2] == "restore-settle" && k.Kind == "Silo":
 		t.restoreSettle = true
+	case len(parts) == 3 && parts[2] == "usage" && (k.Kind == "Silo" || k.Kind == "Host"):
+		t.usage = true
 	case len(parts) == 3 && (parts[2] == "open" || parts[2] == "close") && k.Kind == "Silo":
 		t.lease = parts[2]
 	case len(parts) == 3 && parts[2] == "token" && k.Kind == "ServiceAccount":
@@ -253,6 +256,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case t.exec:
 		s.siloExec(w, r, t.namespace, t.name)
+	case t.usage:
+		s.usage(w, r, t)
 	case t.stream == "ssh":
 		s.siloSSH(w, r, t.namespace, t.name)
 	case t.stream == "files":

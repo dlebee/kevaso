@@ -334,3 +334,38 @@ type Credential struct {
 	Value   []byte
 	Version int64
 }
+
+// Usager is a runtime that can say what a silo uses now (`kvo top`). Every built-in runtime has it,
+// and the conformance suite (kritest) checks it; it is a separate interface only so a runtime
+// plugin built against an older SDK still loads (its silos' usage shows "-").
+//
+// Usage reads counters on the host, never inside the silo: it is called for every running silo
+// every sample window (15 s), so it must be cheap (a few file reads; a command only when what it
+// remembers no longer holds). ErrNotFound when the silo isn't on this host; ErrNotRunning when it
+// is, but nothing of it runs; ErrNoUsage (wrapped, with why) when the host can't tell.
+type Usager interface {
+	Usage(ctx context.Context, id ID) (Usage, error)
+}
+
+// Usage is what a running silo uses, as the host counts it.
+type Usage struct {
+	// CPUSeconds is the CPU time it has used, cumulative: the agent turns two readings into cores.
+	CPUSeconds float64
+	// Memory is what it holds of the host's memory, in bytes: a cgroup's working set (its memory
+	// less inactive file cache), or a VM process's own memory where it has no cgroup of its own.
+	Memory int64
+	// MemoryLimit is what Memory is held to, in bytes (a container's limit, a VM's size); 0: none.
+	MemoryLimit int64
+	// OOMKills counts the out-of-memory kills inside it since it started (containers; 0 for VMs,
+	// whose guest kernel does its own).
+	OOMKills int64
+	// MemoryNote, if set, says what Memory means where it isn't the silo's own use (tart: a macOS
+	// guest holds all its memory, so the host sees the VM's whole size).
+	MemoryNote string
+}
+
+// ErrNotRunning: the silo is on this host, but nothing of it runs, so it uses nothing.
+var ErrNotRunning = errors.New("silo isn't running")
+
+// ErrNoUsage: the host can't tell what the silo uses (a host on cgroup v1, say).
+var ErrNoUsage = errors.New("usage isn't available")

@@ -16,6 +16,7 @@ import (
 
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/builtin/kri/hostexec"
+	"kevaso.com/core/builtin/kri/hostusage"
 	"kevaso.com/core/sdk/kri"
 )
 
@@ -51,6 +52,9 @@ type Runtime struct {
 	// gwGen counts, per gateway key, how many times this process has seen that gateway come up.
 	gwGen  map[string]uint64
 	gateMu sync.Mutex
+	// found is where each silo's usage is read (usage.go): its containers' cgroups, or its VM
+	// process's id.
+	found hostusage.Dirs
 }
 
 // policyPush is one successful policy set this process has made.

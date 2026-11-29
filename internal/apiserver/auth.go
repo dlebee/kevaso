@@ -143,6 +143,10 @@ func attributes(id pki.Identity, groups []string, r *http.Request, t target) rba
 	switch {
 	case t.exec:
 		a.Verb, a.Resource = "create", t.kind.Plural+"/exec"
+	case t.usage && t.name == v1.UsageAll: // every silo of a namespace (or every host): list
+		a.Verb, a.Resource, a.Name = "list", t.kind.Plural+"/usage", ""
+	case t.usage:
+		a.Verb, a.Resource = "get", t.kind.Plural+"/usage"
 	case t.stream == "files" && r.Method == http.MethodGet:
 		a.Verb, a.Resource = "get", t.kind.Plural+"/files" // read, list, stat
 	case t.stream != "":
@@ -397,7 +401,7 @@ func hostAuthorize(id pki.Identity, r *http.Request, t target) bool {
 	case id.Role == "control-plane" && id.Type == "host":
 		return true
 	case id.Role == "worker" && id.Type == "host":
-		if t.exec || t.token || t.move || t.restoreSettle || t.stream != "" {
+		if t.exec || t.token || t.move || t.restoreSettle || t.stream != "" || t.usage {
 			return false
 		}
 		if r.Method == http.MethodGet {
