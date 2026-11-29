@@ -30,6 +30,9 @@ func (r *Runtime) Install(ctx context.Context, progress func(string)) error {
 		}
 	}
 	if r.Driver == DriverDocker {
+		if err := r.checkLandlock(); err != nil {
+			return err
+		}
 		if err := r.ensureDocker(ctx, progress); err != nil {
 			return err
 		}
@@ -120,6 +123,31 @@ func (r *Runtime) installDockerIO(ctx context.Context, progress func(string)) er
 	}
 	progress("installing Docker (docker.io)")
 	return r.run(ctx, "sh", "-c", hostpkg.Recording("DEBIAN_FRONTEND=noninteractive apt-get -o "+hostpkg.LockTimeout+" install -y -q docker.io"))
+}
+
+// MinLandlockABI is the Landlock ABI OpenShell's sandbox requires of the kernel it runs on (v3,
+// Linux 6.2; OpenShell v0.1.8's mandatory baseline, ABI::V3). The container driver's sandboxes run
+// on the host's kernel; the VM driver's run on their own. On Debian 12's 6.1 (ABI v2) every
+// sandbox container exited at once ("Landlock ABI v3 or newer (Linux 6.2+) is required").
+const MinLandlockABI = 3
+
+// checkLandlock refuses the container driver on a kernel whose Landlock is older than
+// MinLandlockABI, or off: no sandbox could start there.
+func (r *Runtime) checkLandlock() error {
+	probe := r.Landlock
+	if probe == nil {
+		probe = HostLandlock
+	}
+	abi, kernel, err := probe()
+	if err == nil && abi >= MinLandlockABI {
+		return nil
+	}
+	has := fmt.Sprintf("Landlock ABI v%d", abi)
+	if err != nil {
+		has = "no Landlock (" + err.Error() + ")"
+	}
+	return fmt.Errorf("openshell-container needs Linux 6.2 or later with Landlock (ABI v%d, which OpenShell's sandbox requires), and this kernel (%s) has %s. Boot a newer kernel (Debian 12: linux-image-cloud-amd64 or linux-image-amd64 from bookworm-backports), or use the openshell runtime, whose microVMs don't run on the host's kernel; Kevaso tries again every minute",
+		MinLandlockABI, kernel, has)
 }
 
 // AptCandidate is the version apt-cache policy says it would install ("" for none). Pure.
