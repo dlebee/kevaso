@@ -302,7 +302,7 @@ func TestModelRefusals(t *testing.T) {
 	if err := r.admin.Create(r.ctx, mk("public", "", "external", "lan")); err != nil {
 		t.Fatal(err)
 	}
-	unschedulable("public", "lan-1: no external IP, which port 443/TCP asks for (hostPort: [external])")
+	unschedulable("public", "lan-1: no external IP, which port 443/TCP asks for (worker: external)")
 
 	// One name, one owner.
 	if err := r.admin.Create(r.ctx, mk("api-blue", "api", "external", "cloud")); err != nil {

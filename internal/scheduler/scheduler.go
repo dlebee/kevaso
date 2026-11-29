@@ -289,10 +289,10 @@ func noWorkerWith(silo *v1.Silo, missing []HostPort, excluded int) string {
 	if silo.Spec.Runtime == v1.RuntimeTart {
 		what = "Mac"
 		if w.Network == v1.NetworkExternal {
-			return fmt.Sprintf("no Mac with a public IP, which port %d/%s asks for (hostPort: worker external): it goes ahead once one has one", w.Port, w.Proto)
+			return fmt.Sprintf("no Mac with a public IP, which port %d/%s asks for (worker: external): it goes ahead once one has one", w.Port, w.Proto)
 		}
 	}
-	return fmt.Sprintf("no %s with an %s IP, which port %d/%s asks for (hostPort: worker %s): it goes ahead once one has one", what, w.Network, w.Port, w.Proto, w.Network)
+	return fmt.Sprintf("no %s with an %s IP, which port %d/%s asks for (worker: %s): it goes ahead once one has one", what, w.Network, w.Port, w.Proto, w.Network)
 }
 
 // classFilter: a plugin's class needs one of the plugin's machines, and volumes that already exist

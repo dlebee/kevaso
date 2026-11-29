@@ -78,7 +78,7 @@ func missingAddress(s *v1.Silo, h *v1.Host) (HostPort, bool) {
 func netFilter(s *v1.Silo, h *v1.Host, placed []*v1.Silo, env Env) string {
 	want := HostPorts(s)
 	if w, ok := missingAddress(s, h); ok {
-		return fmt.Sprintf("no %s IP, which port %d/%s asks for (hostPort: [%s])", w.Network, w.Port, w.Proto, w.Network)
+		return fmt.Sprintf("no %s IP, which port %d/%s asks for (worker: %s)", w.Network, w.Port, w.Proto, w.Network)
 	}
 	for _, w := range want {
 		if env.Claimed[h.Name].HostPorts[w] {

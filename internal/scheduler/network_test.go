@@ -78,7 +78,7 @@ func TestHostPortPlacement(t *testing.T) {
 		excluded map[string]string // host → a substring of its reason
 	}{
 		{"external: only hosts with an external IP", https("a", "", []string{"external"}, 443), []*v1.Host{lan, bare}, nil,
-			"bare", map[string]string{"lan": "no external IP, which port 443/TCP asks for (hostPort: [external])"}},
+			"bare", map[string]string{"lan": "no external IP, which port 443/TCP asks for (worker: external)"}},
 		{"internal: a host with only an external IP can't", https("a", "", []string{"internal"}, 0), []*v1.Host{bare}, nil,
 			"", map[string]string{"bare": "no internal IP, which port 8443/TCP asks for"}},
 		{"both: needs both", https("a", "", []string{"internal", "external"}, 0), []*v1.Host{lan, bare, both("hv1")}, nil,
