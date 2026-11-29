@@ -108,6 +108,7 @@ func Watched() []string {
 		}
 	}
 	add(cloudhypervisor.Packages...)
+	add(cloudhypervisor.VirtiofsdPackage)
 	for _, ps := range container.Packages {
 		add(ps...)
 	}

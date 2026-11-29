@@ -1,6 +1,7 @@
 package cloudhypervisor
 
 import (
+	"archive/zip"
 	"bufio"
 	"context"
 	"crypto/sha256"
@@ -32,6 +33,10 @@ type Asset struct {
 	SumsURL string
 	// MaxBytes caps the body (a VM disk's size). Zero does not: a release asset has no disk size.
 	MaxBytes int64
+	// Member is the one file kept from a zip download (upstream virtiofsd ships its build in a
+	// zip). SHA256 is then the zip's digest, and MemberSHA256 the kept file's.
+	Member       string
+	MemberSHA256 string
 }
 
 // Version pins what the runtime installs (research E008, E036: v54.1 and edk2 ch-97eeb7b09).
@@ -67,8 +72,25 @@ var Images = map[string]map[string]Asset{
 	},
 }
 
-// Packages the host needs (Ubuntu/Debian names).
-var Packages = []string{"qemu-utils", "cloud-image-utils", "lvm2", "thin-provisioning-tools", "nftables", "iproute2", "iputils-arping", "virtiofsd"}
+// Packages the host needs (Ubuntu/Debian names). virtiofsd is apart (VirtiofsdPackage): not
+// every supported distribution has it.
+var Packages = []string{"qemu-utils", "cloud-image-utils", "lvm2", "thin-provisioning-tools", "nftables", "iproute2", "iputils-arping"}
+
+// VirtiofsdPackage is the distribution's Rust virtiofsd (Ubuntu 24.04 and later), installed as
+// VirtiofsdBin wherever apt has it. Debian 12 has none, in main or backports, and its QEMU 7.2
+// ships only the old C daemon (/usr/lib/qemu/virtiofsd), whose flags are not VirtiofsdArgs:
+// there the pinned upstream build (VirtiofsdBuilds) is fetched instead. The C one is never used.
+const VirtiofsdPackage = "virtiofsd"
+
+// VirtiofsdVersion is the upstream build fetched where there's no package.
+const VirtiofsdVersion = "v1.13.3"
+
+// VirtiofsdBuilds are upstream's static builds (its release's zip; upstream builds x86_64 only).
+var VirtiofsdBuilds = map[string]Asset{
+	"x86_64": {URL: "https://gitlab.com/-/project/21523468/uploads/2da76a374dc47de1cf0186724845d5e1/virtiofsd-v1.13.3.zip",
+		SHA256: "c79055af8189dcd3d942a16e5c165aa336aabbc47ea8e015c3a6cf9980ff73ab", File: "virtiofsd",
+		Member: "target/x86_64-unknown-linux-musl/release/virtiofsd", MemberSHA256: "b3f7d24d7a530515b1a44b035f426c700553cb4f0cd14189051d54c0e6b6ef78"},
+}
 
 // StorageOptions say where silo disks live.
 type StorageOptions struct {
@@ -148,6 +170,7 @@ func (r *Runtime) Install(ctx context.Context, store StorageOptions, progress fu
 			}
 			return nil
 		}},
+		{"virtiofsd (the distribution's, or upstream " + VirtiofsdVersion + ")", func() error { return r.installVirtiofsd(ctx) }},
 		{"image (Ubuntu 24.04, ~600 MB, first time only)", func() error {
 			a := Images["ubuntu-24.04"][r.Arch]
 			return Fetch(ctx, r.Host, a, filepath.Join(ImagesDir, a.File), 0o600)
@@ -169,19 +192,92 @@ func (r *Runtime) Install(ctx context.Context, store StorageOptions, progress fu
 func (r *Runtime) installPackages(ctx context.Context) error {
 	var missing []string
 	for _, p := range Packages {
-		if out, err := r.Host.Run(ctx, "dpkg-query", "-W", "-f=${Status}", p); err != nil || !strings.Contains(string(out), "install ok installed") {
+		if !r.dpkgInstalled(ctx, p) {
 			missing = append(missing, p)
 		}
 	}
-	if len(missing) == 0 {
+	// virtiofsd: the package when there's one. A host that has the fetched build already (no
+	// package last time) doesn't ask apt again at each start.
+	vfsd := !r.dpkgInstalled(ctx, VirtiofsdPackage) && !r.hasFetchedVirtiofsd()
+	if len(missing) == 0 && !vfsd {
 		return nil
 	}
 	defer hostpkg.Lock()()
 	if err := r.run(ctx, "sh", "-c", hostpkg.Update); err != nil {
 		return err
 	}
+	if vfsd {
+		// Asked after the update: a fresh host's lists are empty and would say "none" anywhere.
+		if out, err := r.Host.Run(ctx, "apt-cache", "policy", VirtiofsdPackage); err == nil && AptCandidate(string(out)) {
+			missing = append(missing, VirtiofsdPackage)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
 	// What it installs is recorded as Kevaso's (K-113): only that is purged by a reset.
 	return r.run(ctx, "sh", append([]string{"-c", hostpkg.Recording("DEBIAN_FRONTEND=noninteractive apt-get -o " + hostpkg.LockTimeout + " install -y -qq \"$@\""), "sh"}, missing...)...)
+}
+
+func (r *Runtime) dpkgInstalled(ctx context.Context, p string) bool {
+	out, err := r.Host.Run(ctx, "dpkg-query", "-W", "-f=${Status}", p)
+	return err == nil && strings.Contains(string(out), "install ok installed")
+}
+
+// AptCandidate reads apt-cache policy PKG: whether apt can install it (a "Candidate:" that isn't
+// "(none)"; a package apt has never heard of prints nothing). Pure.
+func AptCandidate(policy string) bool {
+	for _, l := range strings.Split(policy, "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(l), "Candidate:"); ok {
+			v = strings.TrimSpace(v)
+			return v != "" && v != "(none)"
+		}
+	}
+	return false
+}
+
+// installVirtiofsd makes sure the virtiofsd the units run (VirtiofsdPath) is the Rust one,
+// 1.10 or later: the package's, or else the pinned upstream build. Anything else is refused here,
+// at install, not by a silo that can't start.
+func (r *Runtime) installVirtiofsd(ctx context.Context) error {
+	bin := VirtiofsdBin
+	if r.dpkgInstalled(ctx, VirtiofsdPackage) {
+		_ = r.Host.RemoveAll(VirtiofsdFetched) // the package's wins; never two to choose from
+	} else {
+		a, ok := VirtiofsdBuilds[r.Arch]
+		if !ok {
+			return fmt.Errorf("this distribution has no %s package and upstream publishes no %s build: install virtiofsd %s or later as %s and run this again", VirtiofsdPackage, r.Arch, VirtiofsdMin, VirtiofsdBin)
+		}
+		if err := Fetch(ctx, r.Host, a, VirtiofsdFetched, 0o755); err != nil {
+			return err
+		}
+		bin = VirtiofsdFetched
+	}
+	out, err := r.Host.Run(ctx, bin, "--version")
+	if err != nil {
+		return fmt.Errorf("%s --version: %w: %s", bin, err, strings.TrimSpace(string(out)))
+	}
+	return VirtiofsdUsable(bin, string(out))
+}
+
+// VirtiofsdMin is the oldest virtiofsd whose flags VirtiofsdArgs are (E029 used 1.10).
+const VirtiofsdMin = "1.10"
+
+// VirtiofsdUsable reads virtiofsd --version: the Rust daemon prints "virtiofsd 1.13.3". The old C
+// one (QEMU's, "virtiofsd version 7.2…" or a usage error) takes other flags and is refused. Pure.
+func VirtiofsdUsable(bin, version string) error {
+	f := strings.Fields(strings.SplitN(strings.TrimSpace(version), "\n", 2)[0])
+	if len(f) == 2 && f[0] == "virtiofsd" {
+		v := strings.Split(strings.TrimPrefix(f[1], "v"), ".")
+		if len(v) >= 2 {
+			major, e1 := strconv.Atoi(v[0])
+			minor, e2 := strconv.Atoi(v[1])
+			if e1 == nil && e2 == nil && (major > 1 || major == 1 && minor >= 10) {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("%s is not virtiofsd %s or later (it says %q): Kevaso needs the Rust virtiofsd, not QEMU's old C one", bin, VirtiofsdMin, strings.TrimSpace(version))
 }
 
 // NFT is the host's silo firewall with no silos yet (the worker rewrites it as silos come and
@@ -410,6 +506,9 @@ func (r *Runtime) loopDevice(ctx context.Context, file string) (string, error) {
 // Fetch downloads an asset to dst, verifying its digest; an existing file with the right digest
 // is kept. The download goes to a temp file and is renamed only once verified.
 func Fetch(ctx context.Context, h Host, a Asset, dst string, mode os.FileMode) error {
+	if a.Member != "" {
+		return fetchMember(ctx, h, a, dst, mode)
+	}
 	want := a.SHA256
 	if want == "" && a.SumsURL != "" {
 		sums, err := httpGet(ctx, a.SumsURL)
@@ -437,6 +536,77 @@ func Fetch(ctx context.Context, h Host, a Asset, dst string, mode os.FileMode) e
 	if got != want {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("%s: digest %s, want %s", a.URL, got, want)
+	}
+	if err := os.Chmod(tmp, mode); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+// maxMember caps the file kept from a zip (virtiofsd is ~3.5 MB).
+const maxMember = 64 << 20
+
+// fetchMember is Fetch for a file inside a zip: the zip is checked against SHA256, the file
+// against MemberSHA256, and only the file is kept. An existing file with the right digest is kept.
+func fetchMember(ctx context.Context, h Host, a Asset, dst string, mode os.FileMode) error {
+	if a.SHA256 == "" || a.MemberSHA256 == "" {
+		return fmt.Errorf("%s: no digest to verify against", a.URL)
+	}
+	if got, err := fileSHA256(h, dst); err == nil && got == a.MemberSHA256 {
+		return nil
+	}
+	zipTmp := dst + ".zip.download"
+	defer func() { _ = os.Remove(zipTmp) }()
+	if err := download(ctx, a.URL, zipTmp, a.MaxBytes); err != nil {
+		return err
+	}
+	if got, err := fileSHA256(h, zipTmp); err != nil {
+		return err
+	} else if got != a.SHA256 {
+		return fmt.Errorf("%s: digest %s, want %s", a.URL, got, a.SHA256)
+	}
+	zr, err := zip.OpenReader(zipTmp)
+	if err != nil {
+		return fmt.Errorf("%s: %w", a.URL, err)
+	}
+	defer func() { _ = zr.Close() }()
+	var m *zip.File
+	for _, f := range zr.File {
+		if f.Name == a.Member {
+			m = f
+		}
+	}
+	if m == nil {
+		return fmt.Errorf("%s has no %s", a.URL, a.Member)
+	}
+	rc, err := m.Open()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rc.Close() }()
+	tmp := dst + ".download"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	n, copyErr := io.Copy(out, io.LimitReader(rc, maxMember+1))
+	closeErr := out.Close()
+	if copyErr == nil && n > maxMember {
+		copyErr = fmt.Errorf("%s in %s is larger than %d bytes", a.Member, a.URL, maxMember)
+	}
+	if copyErr == nil {
+		copyErr = closeErr
+	}
+	if copyErr != nil {
+		_ = os.Remove(tmp)
+		return copyErr
+	}
+	if got, err := fileSHA256(h, tmp); err != nil || got != a.MemberSHA256 {
+		_ = os.Remove(tmp)
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("%s in %s: digest %s, want %s", a.Member, a.URL, got, a.MemberSHA256)
 	}
 	if err := os.Chmod(tmp, mode); err != nil {
 		return err

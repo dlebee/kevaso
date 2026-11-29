@@ -28,8 +28,28 @@ import (
 // the virtiofsd daemons (they hold the folder open), and only then may kevasod or the node side
 // unmount the folders, which is what lets a move's handoff say "unmounted" truthfully.
 
-// VirtiofsdBin is virtiofsd (Ubuntu's package; E029 used 1.10).
+// VirtiofsdBin is virtiofsd as the distribution's package installs it (Ubuntu's; E029 used 1.10).
 const VirtiofsdBin = "/usr/libexec/virtiofsd"
+
+// VirtiofsdFetched is the pinned upstream build, where the distribution has no package (Debian 12):
+// see VirtiofsdPackage.
+const VirtiofsdFetched = BinDir + "/virtiofsd"
+
+// hasFetchedVirtiofsd says whether the install fetched upstream's build (it does only where
+// there's no package, and removes it once there is one).
+func (r *Runtime) hasFetchedVirtiofsd() bool {
+	m, err := r.Host.Glob(VirtiofsdFetched)
+	return err == nil && len(m) > 0
+}
+
+// VirtiofsdPath is the virtiofsd the units run: the fetched build where the install fetched one,
+// the package's otherwise.
+func (r *Runtime) VirtiofsdPath() string {
+	if r.hasFetchedVirtiofsd() {
+		return VirtiofsdFetched
+	}
+	return VirtiofsdBin
+}
 
 // virtiofsd runs as root, bounded (VirtiofsdCaps), and chroots itself into its share before it
 // serves anything (--sandbox=chroot, which virtiofsd 1.10 refuses to do for any other user, real
@@ -191,7 +211,8 @@ RemoveOnStop=yes
 // connection (a reboot inside the guest) starts another.
 //
 // No ProcSubset=pid: virtiofsd reads /proc/sys/fs/nr_open at start, even with --rlimit-nofile=0.
-func VirtiofsdUnit(n Names, s Share) string {
+// bin is the daemon (VirtiofsdPath).
+func VirtiofsdUnit(n Names, s Share, bin string) string {
 	caps := strings.Join(VirtiofsdCaps, " ")
 	return `[Unit]
 Description=Kevaso silo ` + n.Short + `: virtiofsd for volume ` + s.Name + `
@@ -204,7 +225,7 @@ After=` + s.SocketUnit + `
 # unit's.
 User=root
 Group=root
-ExecStart=` + VirtiofsdBin + ` ` + strings.Join(VirtiofsdArgs(s), " ") + `
+ExecStart=` + bin + ` ` + strings.Join(VirtiofsdArgs(s), " ") + `
 Restart=no
 LimitNOFILE=1048576
 CapabilityBoundingSet=` + caps + `
@@ -445,12 +466,13 @@ func (r *Runtime) applyLayout(ctx context.Context, st State, old, l Layout) erro
 			return err
 		}
 	}
+	vfsd := r.VirtiofsdPath()
 	for _, s := range l.Shares {
 		keep[s.Unit] = true
 		if err := r.Host.WriteFile("/etc/systemd/system/"+s.SocketUnit, []byte(VirtiofsdSocketUnit(n, s)), 0o644); err != nil {
 			return err
 		}
-		if err := r.Host.WriteFile("/etc/systemd/system/"+s.Unit, []byte(VirtiofsdUnit(n, s)), 0o644); err != nil {
+		if err := r.Host.WriteFile("/etc/systemd/system/"+s.Unit, []byte(VirtiofsdUnit(n, s, vfsd)), 0o644); err != nil {
 			return err
 		}
 	}
