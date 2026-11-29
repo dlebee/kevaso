@@ -92,11 +92,11 @@ func TestVMMUnitWithVolumes(t *testing.T) {
 func TestVirtiofsdUnit(t *testing.T) {
 	n := NamesFor(id("web"))
 	s := LayoutFor(n, vmVolumes(), "").Shares[0]
-	want := "--fd=3 --shared-dir=" + s.HostPath + " --cache=auto --sandbox=chroot --rlimit-nofile=0 --modcaps=-fsetid:-mknod:-setfcap"
+	want := "--fd=3 --shared-dir=" + s.HostPath + " --cache=auto --sandbox=chroot --rlimit-nofile=0 --inode-file-handles=never --modcaps=-fsetid:-mknod:-setfcap"
 	if got := strings.Join(VirtiofsdArgs(s), " "); got != want {
 		t.Fatalf("virtiofsd args:\n got %s\nwant %s", got, want)
 	}
-	u := VirtiofsdUnit(n, s)
+	u := VirtiofsdUnit(n, s, VirtiofsdBin)
 	caps := "CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_SETGID CAP_SETPCAP CAP_SETUID CAP_SYS_CHROOT"
 	for _, want := range []string{
 		"User=root\n", "Group=root\n",
@@ -168,7 +168,7 @@ func TestVirtiofsdOutlivesAGuestReboot(t *testing.T) {
 func TestVirtiofsdStartsOnARealHost(t *testing.T) {
 	n := NamesFor(id("web"))
 	s := LayoutFor(n, vmVolumes(), "").Shares[0]
-	u := VirtiofsdUnit(n, s)
+	u := VirtiofsdUnit(n, s, VirtiofsdBin)
 	args := strings.Join(VirtiofsdArgs(s), " ")
 	if strings.Contains(args, "--sandbox=chroot") && !strings.Contains(u, "User=root\n") {
 		t.Error("--sandbox=chroot without root")
