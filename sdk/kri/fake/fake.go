@@ -34,6 +34,10 @@ type Runtime struct {
 	Calls []string
 	// FailCreate makes Create fail for these silo names (to test error handling).
 	FailCreate map[string]error
+	// UsageOf, if set, answers Usage for a running silo; the default is 64 MiB of its memory and
+	// one CPU second per Usage call. Usage is never recorded in Calls (the agent samples it).
+	UsageOf func(id kri.ID) kri.Usage
+	cpu     map[kri.ID]float64
 }
 
 type silo struct {
@@ -87,6 +91,27 @@ func (r *Runtime) get(id kri.ID) (*silo, error) {
 		return nil, fmt.Errorf("%s: %w", id, kri.ErrNotFound)
 	}
 	return s, nil
+}
+
+// Usage implements kri.Usager.
+func (r *Runtime) Usage(_ context.Context, id kri.ID) (kri.Usage, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, err := r.get(id)
+	if err != nil {
+		return kri.Usage{}, err
+	}
+	if s.state != kri.Running {
+		return kri.Usage{}, fmt.Errorf("%s: %w", id, kri.ErrNotRunning)
+	}
+	if r.UsageOf != nil {
+		return r.UsageOf(id), nil
+	}
+	if r.cpu == nil {
+		r.cpu = map[kri.ID]float64{}
+	}
+	r.cpu[id]++
+	return kri.Usage{CPUSeconds: r.cpu[id], Memory: 64 << 20, MemoryLimit: s.spec.Memory}, nil
 }
 
 // Start implements kri.Runtime.

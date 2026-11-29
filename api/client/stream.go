@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"sync"
+
+	v1 "kevaso.com/core/api/v1"
 )
 
 // Frame types on an exec stream. Every leg (kvo ↔ API server ↔ agent) speaks the same frames, so
@@ -96,6 +98,34 @@ type ExecHeader struct {
 	TTY       bool     `json:"tty,omitempty"`
 	Rows      uint16   `json:"rows,omitempty"`
 	Cols      uint16   `json:"cols,omitempty"`
+	// Op, if set, is a stream that runs no command: "usage" asks the agent what silos use
+	// (Usage), and the agent answers one JSON line (a UsageAnswer) and closes it.
+	Op    string      `json:"op,omitempty"`
+	Usage *UsageQuery `json:"usage,omitempty"`
+}
+
+// OpUsage is ExecHeader.Op for a usage question.
+const OpUsage = "usage"
+
+// UsageQuery asks a host's agent what some of its silos use, and the host itself.
+type UsageQuery struct {
+	Silos []UsageSilo `json:"silos,omitempty"`
+	Host  bool        `json:"host,omitempty"`
+}
+
+// UsageSilo is one silo asked about.
+type UsageSilo struct {
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+	UID       string `json:"uid"`
+	Runtime   string `json:"runtime"`
+}
+
+// UsageAnswer is the agent's answer: one entry per silo asked, in order (only the numbers, the
+// time and why there are none are set), and the host's own when asked.
+type UsageAnswer struct {
+	Silos []v1.SiloUsage `json:"silos"`
+	Host  *v1.HostUsage  `json:"host,omitempty"`
 }
 
 // upgradeClient returns an HTTP client that can do HTTP/1.1 upgrades (HTTP/2 can't hijack).

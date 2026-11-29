@@ -64,6 +64,11 @@ type Agent struct {
 	Bound func(netip.Addr) (port string, ok bool)
 	Clock clock.Clock
 	Log   func(format string, args ...any)
+	// UsageEvery is how often silos' and the host's usage is read (usage.go; 0: v1.UsageWindow,
+	// below 0: never). HostUsage, if set, reads the host's own numbers instead of this OS's.
+	UsageEvery time.Duration
+	HostUsage  func(context.Context) (HostCounters, error)
+	usage      usages
 	// LastContact, if set, says when this host last reached the control plane. Without contact the
 	// agent changes nothing (§0.7), except for the silos that asked for it: each silo with
 	// onControlPlaneLoss: Stop is stopped once the contact is older than its after, and not
@@ -421,6 +426,7 @@ func (a *Agent) Run(ctx context.Context) {
 		go inf.Run(ctx)
 	}
 	go a.RunTunnels(ctx)
+	go a.RunUsage(ctx)
 	go a.runIngress(ctx)
 	if a.FenceDir != "" {
 		// What an earlier run of this agent recorded stands until this run knows better: a restart

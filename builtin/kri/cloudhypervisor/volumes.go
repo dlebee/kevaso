@@ -160,13 +160,18 @@ func LayoutFor(n Names, vols []kri.Volume, diskHostPath string) Layout {
 }
 
 // VMMArgs are the VMM's disk, share and memory arguments for a layout (E029: virtiofs needs the
-// guest's memory shared with virtiofsd, memory shared=on).
+// guest's memory shared with virtiofsd, memory shared=on), with a free-page-reporting balloon.
 func VMMArgs(n Names, l Layout, memMiB int64) []string {
 	mem := "size=" + strconv.FormatInt(memMiB, 10) + "M"
 	if len(l.Shares) > 0 {
 		mem += ",shared=on"
 	}
-	args := []string{"--memory", mem, "--disk", "path=" + l.RootDisk(n) + ",image_type=raw", "path=" + n.Dir + "/seed.img,readonly=on,image_type=raw"}
+	// The balloon never takes memory (size=0): it only lets the guest report the pages it freed
+	// (free page reporting), which the host then takes back. Without it the VM holds every page
+	// the guest ever touched, and its usage only grows (E057: a guest that freed 1.2 GiB still
+	// cost the host all of it); with it the host's count follows the guest within a minute.
+	args := []string{"--memory", mem, "--balloon", "size=0,deflate_on_oom=on,free_page_reporting=on",
+		"--disk", "path=" + l.RootDisk(n) + ",image_type=raw", "path=" + n.Dir + "/seed.img,readonly=on,image_type=raw"}
 	for _, d := range l.Disks {
 		args = append(args, "path="+d.Device()+",image_type=raw,serial="+d.Serial)
 	}

@@ -103,6 +103,7 @@ type opts struct {
 	ctxServer                                string   // the server this command talks to (kvo invite prints it)
 	groups                                   []string // kvo invite --group
 	role, clusterRole, ttl                   string   // kvo invite --role, --cluster-role, --ttl
+	topWatch                                 bool     // kvo top --watch
 }
 
 func parse(args []string, env func(string) string) (opts, error) {
@@ -165,6 +166,8 @@ func parse(args []string, env func(string) string) (opts, error) {
 			o.lease.ports = append(o.lease.ports, p)
 		case "--for":
 			o.lease.forDur, err = val()
+		case "--watch", "-w":
+			o.topWatch = true
 		case "--no-wait":
 			o.lease.noWait = true
 		case "--recreate":
@@ -262,7 +265,7 @@ func parse(args []string, env func(string) string) (opts, error) {
 // Run runs one kvo command and returns its exit code.
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(stderr, "usage: kvo apply|get|describe|delete|watch|exec|ssh|cp|ui|scale|reset|protect|move|restore|pane|create|secret|set|ip|approve|deny|open|close|invite|login|logout|ctx|ns|auth …")
+		_, _ = fmt.Fprintln(stderr, "usage: kvo apply|get|describe|top|delete|watch|exec|ssh|cp|ui|scale|reset|protect|move|restore|pane|create|secret|set|ip|approve|deny|open|close|invite|login|logout|ctx|ns|auth …")
 		return 2
 	}
 	if code, ok := pluginDispatch(ctx, args, stdin, stdout, stderr); ok { // kvo plugin …, kvo NAME (plugins.go)
@@ -301,6 +304,8 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		err = get(ctx, c, o, stdout)
 	case "describe":
 		err = describe(ctx, c, o, stdout)
+	case "top":
+		err = top(ctx, c, o, stdout)
 	case "create":
 		what := ""
 		if len(o.args) > 0 {

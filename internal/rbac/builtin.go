@@ -62,6 +62,9 @@ var (
 var (
 	siloShell = v1.PolicyRule{Verbs: []string{"create"}, Resources: []string{"silos/ssh"}}
 	siloFiles = v1.PolicyRule{Verbs: []string{"get", "create"}, Resources: []string{"silos/files"}}
+	// siloUsage is what a silo uses now (kvo top): everyone who may read silos may read it.
+	// A host's usage (hosts/usage) is a cluster-admin's, like hosts.
+	siloUsage = v1.PolicyRule{Verbs: []string{"get", "list"}, Resources: []string{"silos/usage"}}
 )
 
 // BuiltinRoles are the roles of design §9.3: cluster-admin (everything, including create on
@@ -79,14 +82,14 @@ func BuiltinRoles() []*v1.ClusterRole {
 		mk("admin",
 			v1.PolicyRule{Verbs: write, Resources: slices.Concat(workloads, []string{"roles", "rolebindings"})},
 			v1.PolicyRule{Verbs: []string{"create"}, Resources: []string{"silos/exec", "silos/move", "serviceaccounts/token", "services/expose-public", "ingresses/publish-public"}},
-			siloShell, siloFiles, secretsAdmin, approvalsAdmin, exposureAdmin, ipsAdmin),
+			siloShell, siloFiles, siloUsage, secretsAdmin, approvalsAdmin, exposureAdmin, ipsAdmin),
 		// No serviceaccounts/token for editors (K-077): a token holds whatever its account holds,
 		// and an admin may have bound that account wider than the editor's own role.
 		mk("editor",
 			v1.PolicyRule{Verbs: write, Resources: workloads},
 			v1.PolicyRule{Verbs: []string{"create"}, Resources: []string{"silos/exec", "silos/move"}},
-			siloShell, siloFiles, secretsEditor, approvalsRead, exposureEditor, ipsEditor),
-		mk("viewer", v1.PolicyRule{Verbs: read, Resources: workloads}, secretsViewer, approvalsRead, ipsViewer),
+			siloShell, siloFiles, siloUsage, secretsEditor, approvalsRead, exposureEditor, ipsEditor),
+		mk("viewer", v1.PolicyRule{Verbs: read, Resources: workloads}, siloUsage, secretsViewer, approvalsRead, ipsViewer),
 		mk("runner", v1.PolicyRule{Verbs: []string{"get", "list", "watch", "create"}, Resources: []string{"runs"}}),
 	}
 }

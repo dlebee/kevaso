@@ -26,6 +26,9 @@ type fakeMac struct {
 	noTart   bool
 	execCode int
 	failOn   string
+	// host answers the Mac's own commands (ps, lsof, footprint: usage_test.go): its output, and
+	// whether it is one.
+	host func(name string, args []string) (string, int, bool)
 }
 
 type fvm struct {
@@ -52,6 +55,14 @@ func (m *fakeMac) runningCount() int {
 
 func (m *fakeMac) Run(_ context.Context, c Cmd) (int, error) {
 	m.cmds = append(m.cmds, c.Name+" "+strings.Join(c.Args, " "))
+	if m.host != nil {
+		if o, code, ok := m.host(c.Name, c.Args); ok {
+			if c.Stdout != nil {
+				_, _ = io.WriteString(c.Stdout, o)
+			}
+			return code, nil
+		}
+	}
 	if c.Name == "sh" {
 		return 0, nil
 	}

@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"kevaso.com/core/builtin/kri/hostexec"
+	"kevaso.com/core/builtin/kri/hostusage"
 	"kevaso.com/core/sdk/kri"
 )
 
@@ -76,6 +77,8 @@ type Runtime struct {
 	// Sleep pauses between polls (tests: no-op).
 	Sleep func(time.Duration)
 
+	// found is each running silo's VM process id, once found (usage.go).
+	found    hostusage.Dirs
 	mu       sync.Mutex
 	versions string
 }

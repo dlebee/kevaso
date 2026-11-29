@@ -35,8 +35,16 @@ func describe(ctx context.Context, c *client.Client, o opts, stdout io.Writer) e
 	if err := describeWith(stdout, obj, loadNetEnv(ctx, c, obj)); err != nil {
 		return err
 	}
-	if s, ok := obj.(*v1.Silo); ok {
-		return describeLeases(ctx, c, s, stdout)
+	switch o := obj.(type) {
+	case *v1.Silo:
+		if err := describeLeases(ctx, c, o, stdout); err != nil {
+			return err
+		}
+		u, err := c.SiloUsage(ctx, o.Namespace, o.Name)
+		writeSiloUsage(stdout, u, err)
+	case *v1.Host:
+		u, err := c.HostUsage(ctx, o.Name)
+		writeHostUsage(stdout, u, err)
 	}
 	return nil
 }
