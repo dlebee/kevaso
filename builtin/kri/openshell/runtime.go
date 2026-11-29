@@ -38,6 +38,9 @@ type Runtime struct {
 	Wait time.Duration
 	// Sleep pauses between polls (tests: no-op).
 	Sleep func(time.Duration)
+	// Landlock says the host kernel's Landlock ABI and release (the container driver's sandboxes
+	// run on it). Nil: this host's (HostLandlock).
+	Landlock func() (abi int, kernel string, err error)
 
 	mu sync.Mutex
 
