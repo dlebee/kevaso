@@ -379,7 +379,7 @@ func TestTunnelAndExecAuthorization(t *testing.T) {
 // With auth on, the built-in roles exist, and the cluster-admins group has cluster-admin.
 func TestBuiltinRolesAreSeeded(t *testing.T) {
 	e := setupAuth(t)
-	for _, name := range []string{"cluster-admin", "admin", "editor", "viewer", "runner"} {
+	for _, name := range []string{"cluster-admin", "admin", "editor", "viewer"} {
 		var r v1.ClusterRole
 		if err := e.admin.Get(e.ctx, "ClusterRole", "", name, &r); err != nil || len(r.Rules) == 0 {
 			t.Errorf("ClusterRole %s: %v", name, err)

@@ -12,8 +12,8 @@ Created:            YYYY-MM-DD hh:mm:ss (<age> ago)
 Internal IP:        10.0.0.6
 External IP:        203.0.113.20
 External IPv6:      none: IPv4 only (no global IPv6 address; set spec.externalIPv6 if it has one)
-Mesh IP:            -
-Silo subnets:       - (not on the mesh yet)
+Mesh IP:            10.63.0.3
+Silo subnets:       10.64.3.0/24 (no IPv6)
 Names answered on:  its silos and the mesh
 Region:             ca-central
 Zone:               -

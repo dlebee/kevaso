@@ -445,7 +445,11 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 			if left < 0 {
 				note = "EXPIRED " + since(*e) + " ago"
 			} else if left < 7*24*time.Hour {
-				note += ": renew it soon (kvo secret set " + o.Name + " --from-file -)"
+				key := "KEY" // stdin gives one key: the one there is, else the one to renew
+				if len(o.Status.Keys) == 1 {
+					key = o.Status.Keys[0]
+				}
+				note += ": renew it soon (kvo secret set " + o.Name + " --from-file " + key + "=-)"
 			}
 			kv(0, "Expires", note)
 		}

@@ -66,7 +66,6 @@ func expected() map[string]grants {
 			add([]string{"get", "list"}, "silos/usage").
 			add(secretsMeta, "secrets").
 			add(ro, "approvals", "panes", "leases", "ips", "ipsets"),
-		"runner": grants{}.add([]string{"get", "list", "watch", "create"}, "runs"),
 	}
 }
 

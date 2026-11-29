@@ -70,22 +70,31 @@ func siloIPv6Line(s *v1.Silo, env *netEnv) string {
 	if s.Status.Host == "" {
 		return "-"
 	}
-	if h := env.host(s.Status.Host); h != nil && h.Status.Network.SiloSubnetIPv6 == "" {
-		return "none: host " + h.Name + " has no IPv6 subnet (IPv4 only)"
+	if h := env.host(s.Status.Host); h != nil && siloSubnet6(h) == "" {
+		return "none: host " + h.Name + " has no external IPv6 (IPv4 only)"
 	}
 	return "-"
 }
 
-// hostSubnets is a host's silo subnets, both families.
+// siloSubnet6 is the IPv6 subnet h's silos use: every host is given one (from the cluster's ULA),
+// but only a host with an external IPv6 puts its silos on it (worker.SiloNetwork6). "": IPv4 only.
+func siloSubnet6(h *v1.Host) string {
+	if h.ExternalIPv6() == "" {
+		return ""
+	}
+	return h.Status.Network.SiloSubnetIPv6
+}
+
+// hostSubnets is a host's silo subnets, both families: the IPv6 one only when its silos use it.
 func hostSubnets(h *v1.Host) string {
-	n := h.Status.Network
+	n, v6 := h.Status.Network, siloSubnet6(h)
 	switch {
-	case n.SiloSubnet == "" && n.SiloSubnetIPv6 == "":
+	case n.SiloSubnet == "" && v6 == "":
 		return "- (not on the mesh yet)"
-	case n.SiloSubnetIPv6 == "":
+	case v6 == "":
 		return n.SiloSubnet + " (no IPv6)"
 	}
-	return dash(n.SiloSubnet) + ", " + n.SiloSubnetIPv6
+	return dash(n.SiloSubnet) + ", " + v6
 }
 
 // addressHost is the host with the extra address named name ("" if none known).

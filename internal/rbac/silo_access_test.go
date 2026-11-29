@@ -28,7 +28,7 @@ func TestSiloShellAndFiles(t *testing.T) {
 		}
 	}
 	for _, r := range BuiltinRoles() {
-		if r.Name != "viewer" && r.Name != "runner" {
+		if r.Name != "viewer" {
 			continue
 		}
 		for _, rule := range r.Rules {

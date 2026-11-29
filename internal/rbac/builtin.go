@@ -71,7 +71,7 @@ var (
 // hosts/confirm-off), admin (a namespace, its roles included, service-account tokens, and
 // exposing silos publicly; plain moves, not confirm-fenced), editor (workloads, exec, plain
 // moves; not public exposure, not service-account tokens, not hosts/confirm-off),
-// viewer (read workloads), runner (runs).
+// viewer (read workloads).
 func BuiltinRoles() []*v1.ClusterRole {
 	mk := func(name string, rules ...v1.PolicyRule) *v1.ClusterRole {
 		return &v1.ClusterRole{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "ClusterRole"},
@@ -90,7 +90,6 @@ func BuiltinRoles() []*v1.ClusterRole {
 			v1.PolicyRule{Verbs: []string{"create"}, Resources: []string{"silos/exec", "silos/move"}},
 			siloShell, siloFiles, siloUsage, secretsEditor, approvalsRead, exposureEditor, ipsEditor),
 		mk("viewer", v1.PolicyRule{Verbs: read, Resources: workloads}, siloUsage, secretsViewer, approvalsRead, ipsViewer),
-		mk("runner", v1.PolicyRule{Verbs: []string{"get", "list", "watch", "create"}, Resources: []string{"runs"}}),
 	}
 }
 

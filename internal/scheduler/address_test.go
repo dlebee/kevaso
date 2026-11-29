@@ -227,10 +227,10 @@ func TestUnschedulableUntilItCanWork(t *testing.T) {
 		{"no worker with an external IP", web("a", workerExternal()),
 			hosts(host("home1", func(h *v1.Host) { h.Spec.InternalIP = "192.168.1.5" }), host("home2")),
 			func(*v1.Silo) []*v1.IP { return nil },
-			"no worker with an external IP, which port 443/TCP asks for (hostPort: worker external): it goes ahead once one has one"},
+			"no worker with an external IP, which port 443/TCP asks for (worker: external): it goes ahead once one has one"},
 		{"a Mac without a public IP", web("a", workerExternal(), withRuntime(v1.RuntimeTart)),
 			hosts(mac("mini"), mac("studio")), func(*v1.Silo) []*v1.IP { return nil },
-			"no Mac with a public IP, which port 443/TCP asks for (hostPort: worker external): it goes ahead once one has one"},
+			"no Mac with a public IP, which port 443/TCP asks for (worker: external): it goes ahead once one has one"},
 		{"two Host IPs on two hosts", web("a", hostPortIP("mail"), egressFrom("mail2")), cluster(), func(s *v1.Silo) []*v1.IP {
 			return []*v1.IP{hostIP("mail", "mail", s), hostIP("mail2", "mail2", s)}
 		}, "its ways in can't meet: IP mail is host bm1's address, and IP mail2 is host bm2's address: no host has both"},

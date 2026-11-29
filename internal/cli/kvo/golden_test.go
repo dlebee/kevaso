@@ -120,6 +120,9 @@ func netObjects(created time.Time) map[string][]meta.Object {
 			Addresses: []v1.HostAddress{{Name: "mail", Kind: v1.NetworkExternal, Address: "203.0.113.21"}, {Name: "spare", Kind: v1.NetworkInternal, Address: "10.0.0.66"},
 				{Name: "mail6", Kind: v1.NetworkExternal, Address: "2001:db8:20::21"}},
 			Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "cloud-hypervisor"}}}}}}
+	// IPv4 only (no external IPv6), yet given a ULA /64 like every host: describe shows no IPv6.
+	h.Status.Network.MeshIP = "10.63.0.3"
+	h.Status.Network.SiloSubnet, h.Status.Network.SiloSubnetIPv6 = "10.64.3.0/24", "fd12:3456:789a:3::/64"
 	mail := &v1.IP{ObjectMeta: om("mail", "mail", nil), Spec: v1.IPSpec{Type: v1.IPTypeHost, HostAddress: "mail"},
 		Status: v1.IPStatus{Address: "203.0.113.21", Where: "host baremetal-1", Host: "baremetal-1",
 			Holder: &v1.IPHolder{Holder: "silo/smtp", UID: "u-smtp", Ports: []string{"25/TCP"}}}}

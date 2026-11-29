@@ -421,7 +421,7 @@ func (a *Agent) controlPlaneCondition(kept client.Watermark, seen client.Control
 		return meta.Condition{Type: ConditionControlPlaneBehind, Status: meta.ConditionTrue, Reason: "Held",
 			Message: fmt.Sprintf("the control plane is older than what this worker saw: kept history %s revision %d (epoch %d), seen history %s revision %d (epoch %d). "+
 				"Every silo keeps running as it is and nothing is applied until a deliberate restore (kvoadm init --restore) starts a new history, "+
-				"or a person who checked the control plane runs kvoadm host trust-control-plane [USER@]ADDRESS for this host (K-107: it doesn't end by itself)",
+				"or a person who checked the control plane runs kvoadm host trust-control-plane [USER@]ADDRESS for this host (it doesn't end by itself)",
 				kept.History, kept.Revision, kept.Epoch, seen.History, seen.Revision, seen.Epoch)}
 	}
 	return meta.Condition{Type: ConditionControlPlaneBehind, Status: meta.ConditionFalse, Reason: "Trusted",
