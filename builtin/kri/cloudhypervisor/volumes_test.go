@@ -92,7 +92,7 @@ func TestVMMUnitWithVolumes(t *testing.T) {
 func TestVirtiofsdUnit(t *testing.T) {
 	n := NamesFor(id("web"))
 	s := LayoutFor(n, vmVolumes(), "").Shares[0]
-	want := "--fd=3 --shared-dir=" + s.HostPath + " --cache=auto --sandbox=chroot --rlimit-nofile=0 --modcaps=-fsetid:-mknod:-setfcap"
+	want := "--fd=3 --shared-dir=" + s.HostPath + " --cache=auto --sandbox=chroot --rlimit-nofile=0 --inode-file-handles=never --modcaps=-fsetid:-mknod:-setfcap"
 	if got := strings.Join(VirtiofsdArgs(s), " "); got != want {
 		t.Fatalf("virtiofsd args:\n got %s\nwant %s", got, want)
 	}

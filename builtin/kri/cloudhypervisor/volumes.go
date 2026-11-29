@@ -179,9 +179,11 @@ func VMMArgs(n Names, l Layout, memMiB int64) []string {
 // VirtiofsdArgs are one share's virtiofsd arguments (E029: --cache=auto, --sandbox=chroot). Its
 // socket comes from its socket unit (--fd=3, systemd's first passed descriptor); the unit sets the
 // open-files limit, so virtiofsd doesn't try to raise it (--rlimit-nofile=0); it drops
-// VirtiofsdDrops.
+// VirtiofsdDrops. --inode-file-handles=never is said, not left to the default: 1.10's default,
+// but 1.13 made it "prefer", which needs CAP_DAC_READ_SEARCH (not in VirtiofsdCaps), and its
+// child then fails at start ("can't apply the child capabilities").
 func VirtiofsdArgs(s Share) []string {
-	return []string{"--fd=3", "--shared-dir=" + s.HostPath, "--cache=auto", "--sandbox=chroot", "--rlimit-nofile=0", "--modcaps=" + modcaps()}
+	return []string{"--fd=3", "--shared-dir=" + s.HostPath, "--cache=auto", "--sandbox=chroot", "--rlimit-nofile=0", "--inode-file-handles=never", "--modcaps=" + modcaps()}
 }
 
 // VirtiofsdSocketUnit holds a share's socket for the VMM: made by systemd 0660 root:kevaso-vmm

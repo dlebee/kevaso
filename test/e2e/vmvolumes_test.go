@@ -121,7 +121,7 @@ findmnt -n -o SOURCE,FSTYPE,TARGET %s`, n.Short, n.Dir, hostData))
 		t.Errorf("want one virtiofsd, its unit and its socket unit: %q", host)
 	}
 	expect(t, "virtiofsd's user and group", flat, "root root /usr/libexec/virtiofsd")
-	expect(t, "virtiofsd's flags", host, "--fd=3 --shared-dir="+hostData+" --cache=auto --sandbox=chroot --rlimit-nofile=0 --modcaps=-fsetid:-mknod:-setfcap")
+	expect(t, "virtiofsd's flags", host, "--fd=3 --shared-dir="+hostData+" --cache=auto --sandbox=chroot --rlimit-nofile=0 --inode-file-handles=never --modcaps=-fsetid:-mknod:-setfcap")
 	expect(t, "its socket", host, "srw-rw---- 1 root kevaso-vmm")
 	expect(t, "the node side's bind mount", host, hostData)
 	caps, _ := r.sh("metal", `pid=$(pgrep -x virtiofsd | head -1); for k in CapEff CapPrm CapBnd CapAmb; do printf '%s ' $k; capsh --decode=$(awk "/^$k:/{print \$2}" /proc/$pid/status) | cut -d= -f2; done; echo root=$(readlink /proc/$pid/root)`)
