@@ -100,10 +100,21 @@ func trim(b []byte) []byte {
 	return b
 }
 
+// DockerCE is Docker's own engine package (download.docker.com). docker.io conflicts with it.
+const DockerCE = "docker-ce"
+
 // installPackages installs the engine's packages, one runtime at a time on the host (hostpkg).
+// A host with Docker's own engine (DockerCE) keeps it: asking apt for docker.io there removed
+// it for the distribution's, older one (Debian 12: 20.10), which openshell-container refuses.
 func (r *Runtime) installPackages(ctx context.Context) error {
 	defer hostpkg.Lock()()
-	args := append([]string{"-c", hostpkg.Recording("DEBIAN_FRONTEND=noninteractive apt-get -o " + hostpkg.LockTimeout + " install -y -q \"$@\""), "sh"}, Packages[r.engine()]...)
+	pkgs := Packages[r.engine()]
+	if r.engine() == "docker" {
+		if out, err := r.cmd(ctx, nil, "dpkg-query", "-W", "-f=${Status}", DockerCE); err == nil && strings.Contains(string(out), "install ok installed") {
+			pkgs = slices.DeleteFunc(slices.Clone(pkgs), func(p string) bool { return p == "docker.io" })
+		}
+	}
+	args := append([]string{"-c", hostpkg.Recording("DEBIAN_FRONTEND=noninteractive apt-get -o " + hostpkg.LockTimeout + " install -y -q \"$@\""), "sh"}, pkgs...)
 	if _, err := r.cmd(ctx, nil, "sh", args...); err != nil {
 		if _, uerr := r.cmd(ctx, nil, "sh", "-c", hostpkg.Update); uerr != nil {
 			return err
