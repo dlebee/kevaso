@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -115,6 +116,10 @@ func MoveTo(silo *v1.Silo, to *v1.Host, hosts []*v1.Host, placed []*v1.Silo, env
 		return "", err
 	}
 	if why := d.Excluded[to.Name]; why != "" {
+		if w := to.Spec.Components.Worker; w != nil && strings.HasPrefix(why, selectorPrefix) {
+			_, fix := selectorMiss(silo.Spec.Placement.HostSelector, w.Labels)
+			why += fmt.Sprintf(": label it (kvoadm host label %s %s) or change the silo's spec.placement.hostSelector", to.Name, strings.Join(fix, " "))
+		}
 		return why, nil
 	}
 	return d.Message(), nil
@@ -127,7 +132,9 @@ func MoveTo(silo *v1.Silo, to *v1.Host, hosts []*v1.Host, placed []*v1.Silo, env
 // kvo describe silo prints it as is:
 //
 //	yes: any worker
+//	yes: workers labelled gpu=true
 //	yes: within linode/us-ord (IP api-edge)
+//	yes: within linode/us-ord (IP api-edge), workers labelled gpu=true
 //	no: pinned to baremetal-1 (IP mail is that host's address)
 //	no: pinned to hv1 (its disks stay there)
 //	not now: IP mail is held by silo/old: …
@@ -166,8 +173,18 @@ func Movable(s *v1.Silo, env Env, data string) string {
 	if a.Host != "" {
 		return "no: pinned to " + a.Host + " (" + a.PinnedBy + ")"
 	}
+	labelled := ""
+	if sel := SelectorLabels(s.Spec.Placement.HostSelector); sel != "" {
+		labelled = "workers labelled " + sel
+	}
 	if a.Provider == "" && a.Regions == nil {
+		if labelled != "" {
+			return "yes: " + labelled + fresh
+		}
 		return "yes: any worker" + fresh
+	}
+	if labelled != "" {
+		labelled = ", " + labelled
 	}
 	var where string
 	switch {
@@ -182,5 +199,5 @@ func Movable(s *v1.Silo, env Env, data string) string {
 	default:
 		where = "region " + strings.Join(a.Regions, " or ")
 	}
-	return "yes: within " + where + " (" + strings.Join(a.Subjects, ", ") + ")" + fresh
+	return "yes: within " + where + " (" + strings.Join(a.Subjects, ", ") + ")" + labelled + fresh
 }

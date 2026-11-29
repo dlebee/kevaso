@@ -31,12 +31,14 @@ func semantic(obj meta.Object) []string {
 			}
 		}
 		errs = append(errs, probes.Validate(o.Spec)...)
+		errs = append(errs, v1.HostLabelProblems("placement.hostSelector", o.Spec.Placement.HostSelector)...)
 		errs = append(errs, o.Spec.Availability.ControlPlaneLossProblems()...)
 		if len(o.Spec.OpenShellPolicies) > 0 && !policy.SelfEnforced(o.Spec.Runtime) { // openshellPolicies only on an openshell runtime
 			errs = append(errs, fmt.Sprintf("openshellPolicies is only for runtime openshell or openshell-container; %s can't use one", o.Spec.Runtime))
 		}
 	case *v1.SiloSet:
 		errs = append(errs, checkTemplate(o)...)
+		errs = append(errs, v1.HostLabelProblems("template.placement.hostSelector", o.Spec.Template.Placement.HostSelector)...)
 	case *v1.Service:
 		for _, p := range o.Spec.Ports {
 			if t := p.TargetPort; t != "" && !label.MatchString(t) {
@@ -130,6 +132,9 @@ func semantic(obj meta.Object) []string {
 	case *v1.OpenShellPolicy:
 		errs = append(errs, openShellPolicyProblems(o)...)
 	case *v1.Host:
+		if w := o.Spec.Components.Worker; w != nil {
+			errs = append(errs, v1.HostLabelProblems("spec.components.worker.labels", w.Labels)...)
+		}
 		for _, f := range []struct{ field, v string }{{"spec.internalIP", o.Spec.InternalIP}, {"spec.externalIP", o.Spec.ExternalIP}} {
 			a, err := netip.ParseAddr(f.v)
 			switch {

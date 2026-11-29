@@ -5,7 +5,7 @@
 // In order, a host must:
 //  1. have the worker component, and be Ready;
 //  2. have the silo's runtime installed and Ready;
-//  3. carry every label in the silo's hostSelector;
+//  3. carry every label in the silo's hostSelector (exact match);
 //  4. have no NoSchedule taint the silo doesn't tolerate;
 //  5. have room: allocatable CPU and memory minus what silos already placed there ask for;
 //  6. for its worker host ports: the address (internal or external) with the numbers free;
@@ -207,6 +207,9 @@ func ScheduleIn(silo *v1.Silo, hosts []*v1.Host, placed []*v1.Silo, env Env) (De
 	}
 	if len(fits) == 0 {
 		d.Reason = noWorkerWith(silo, noAddress, len(d.Excluded))
+		if d.Reason == "" {
+			d.Reason = noWorkerLabelled(silo, d.Excluded)
+		}
 		return d, nil
 	}
 	sort.Slice(fits, func(i, j int) bool {
@@ -252,10 +255,8 @@ func filter(silo *v1.Silo, h *v1.Host, w *v1.WorkerSpec, u usage, needMem int64,
 	if z := silo.Spec.Placement.Zone; z != "" && h.Spec.Zone != z {
 		return fmt.Sprintf("in zone %s, not %s", dashed(h.Spec.Zone), z)
 	}
-	for k, want := range silo.Spec.Placement.HostSelector {
-		if got, ok := w.Labels[k]; !ok || got != want {
-			return fmt.Sprintf("label %s=%s missing", k, want)
-		}
+	if miss, _ := selectorMiss(silo.Spec.Placement.HostSelector, w.Labels); miss != "" {
+		return selectorPrefix + miss
 	}
 	if untoleratedTaint(silo, w.Taints, v1.NoSchedule) {
 		return "taint not tolerated"
@@ -271,6 +272,66 @@ func filter(silo *v1.Silo, h *v1.Host, w *v1.WorkerSpec, u usage, needMem int64,
 		return fmt.Sprintf("not enough memory (needs %s)", silo.Spec.Resources.Memory)
 	}
 	return ""
+}
+
+// selectorPrefix starts a host's reason when its labels don't match the silo's hostSelector.
+const selectorPrefix = "hostSelector: "
+
+// selectorMiss is what of a hostSelector a worker's labels don't have ("" when they match), and
+// the labels that would make it match (sorted, K=V):
+//
+//	lacks gpu=true and has disk=hdd, not ssd
+func selectorMiss(selector, labels map[string]string) (miss string, fix []string) {
+	keys := make([]string, 0, len(selector))
+	for k := range selector {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var parts []string
+	for _, k := range keys {
+		want := selector[k]
+		got, ok := labels[k]
+		switch {
+		case !ok:
+			parts = append(parts, "lacks "+k+"="+want)
+		case got != want:
+			parts = append(parts, "has "+k+"="+got+", not "+want)
+		default:
+			continue
+		}
+		fix = append(fix, k+"="+want)
+	}
+	return strings.Join(parts, " and "), fix
+}
+
+// SelectorLabels is a hostSelector as people read it: its labels, sorted (gpu=true, site=lan).
+func SelectorLabels(selector map[string]string) string {
+	_, all := selectorMiss(selector, nil)
+	return strings.Join(all, ", ")
+}
+
+// noWorkerLabelled is the reason when the hostSelector alone ruled out every worker ("" otherwise):
+// the silo waits for a worker with the labels, and the message says how to give one them.
+func noWorkerLabelled(silo *v1.Silo, excluded map[string]string) string {
+	if len(excluded) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(excluded))
+	for h, why := range excluded {
+		if !strings.HasPrefix(why, selectorPrefix) {
+			return ""
+		}
+		names = append(names, h)
+	}
+	sort.Strings(names)
+	each := make([]string, 0, len(names))
+	for _, h := range names {
+		each = append(each, h+" "+strings.TrimPrefix(excluded[h], selectorPrefix))
+	}
+	sel := silo.Spec.Placement.HostSelector
+	_, all := selectorMiss(sel, nil)
+	return fmt.Sprintf("no worker has the labels its hostSelector asks for (%s): %s. Label a worker (kvoadm host label HOST %s) or change spec.placement.hostSelector: it goes ahead once one matches",
+		SelectorLabels(sel), strings.Join(each, "; "), strings.Join(all, " "))
 }
 
 // noWorkerWith is the reason when every one of the excluded hosts lacked the address a host port

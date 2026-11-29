@@ -4,6 +4,8 @@ package v1
 
 import (
 	"fmt"
+	"regexp"
+	"sort"
 	"time"
 
 	"kevaso.com/core/api/meta"
@@ -479,12 +481,38 @@ type Resources struct {
 
 // Placement narrows where a silo may run.
 type Placement struct {
+	// HostSelector: only workers that carry every one of these labels, with these values
+	// (kvoadm host add --label, kvoadm host label). A worker's labels changing later never moves
+	// a silo that is placed: they count the next time it is placed (a move, a failover, a drain).
 	HostSelector map[string]string `json:"hostSelector,omitempty"`
 	Region       string            `json:"region,omitempty"` // only hosts in this region
 	Zone         string            `json:"zone,omitempty"`   // only hosts in this zone
 	// Spread prefers hosts (or zones, regions) with fewer of the silos it selects: a SiloSet's
 	// instances, kept apart where possible. A preference, never a reason to stay Pending.
 	Spread *Spread `json:"spread,omitempty"`
+}
+
+var hostLabelPart = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$`)
+
+// HostLabelProblems is what's wrong with a worker's labels or a hostSelector (field says which),
+// sorted by key: each key and each value is 1 to 63 letters, digits, and - _ . / between them.
+func HostLabelProblems(field string, labels map[string]string) []string {
+	keys := make([]string, 0, len(labels))
+	for k := range labels {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	const want = "1 to 63 letters and digits, with - _ . / between them (e.g. gpu=true, site=lan-1)"
+	var errs []string
+	for _, k := range keys {
+		switch {
+		case !hostLabelPart.MatchString(k):
+			errs = append(errs, fmt.Sprintf("%s: key %q: want %s", field, k, want))
+		case !hostLabelPart.MatchString(labels[k]):
+			errs = append(errs, fmt.Sprintf("%s: %s has the value %q: want %s", field, k, labels[k], want))
+		}
+	}
+	return errs
 }
 
 // Spread keeps silos apart.
@@ -529,8 +557,9 @@ type SiloStatus struct {
 	// says it has stopped it and let go of its volumes, the new host starts nothing, so two copies
 	// never run. Empty when no move is under way, or when the old host was lost and fenced.
 	MovingFrom string `json:"movingFrom,omitempty"`
-	// Movable says whether and where the silo can move, from its storage and its ways in
-	// (scheduler.Movable): "yes: any worker", "yes: within PROVIDER/REGION (IP NAME)",
+	// Movable says whether and where the silo can move, from its storage, its ways in and its
+	// hostSelector (scheduler.Movable): "yes: any worker", "yes: workers labelled K=V",
+	// "yes: within PROVIDER/REGION (IP NAME)",
 	// "no: pinned to HOST (why)", "not now: REASON". kvo describe silo prints it as Can move.
 	Movable string `json:"movable,omitempty"`
 	// Probes are its probes' states (design §0.6); Restarts what liveness onFailure: restart did.

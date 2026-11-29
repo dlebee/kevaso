@@ -70,6 +70,9 @@ func parseHostAdd(args []string) (HostAddOptions, error) {
 					err = fmt.Errorf("--label %q: want key=value", v)
 				}
 				o.Labels[k] = lv
+				if errs := v1.HostLabelProblems("--label", map[string]string{k: lv}); ok && len(errs) > 0 {
+					err = errors.New(errs[0])
+				}
 			}
 		case "--region":
 			o.Region, err = val()
@@ -337,7 +340,7 @@ func hostList(ctx context.Context, kctx string, out io.Writer) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "NAME\tINTERNAL IP\tEXTERNAL IP\tREGION\tZONE\tCOMPONENTS\tSTATUS")
+	_, _ = fmt.Fprintln(tw, "NAME\tINTERNAL IP\tEXTERNAL IP\tREGION\tZONE\tLABELS\tCOMPONENTS\tSTATUS")
 	for _, raw := range l.Items {
 		obj, _, err := v1.Decode(raw)
 		if err != nil {
@@ -345,11 +348,13 @@ func hostList(ctx context.Context, kctx string, out io.Writer) error {
 		}
 		h := obj.(*v1.Host)
 		var comps []string
+		labels := ""
 		if h.Spec.Components.ControlPlane != nil {
 			comps = append(comps, "control-plane")
 		}
 		if h.Spec.Components.Worker != nil {
 			comps = append(comps, "worker")
+			labels = labelList(h.Spec.Components.Worker.Labels)
 		}
 		st := "NotReady"
 		if c := meta.FindCondition(h.Status.Conditions, "Ready"); c != nil {
@@ -361,7 +366,7 @@ func hostList(ctx context.Context, kctx string, out io.Writer) error {
 		if h.Spec.Unschedulable {
 			st += " · cordoned"
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", h.Name, dashOr(h.Internal()), dashOr(h.External()), dashOr(h.Spec.Region), dashOr(h.Spec.Zone), strings.Join(comps, ", "), st)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", h.Name, dashOr(h.Internal()), dashOr(h.External()), dashOr(h.Spec.Region), dashOr(h.Spec.Zone), dashOr(labels), strings.Join(comps, ", "), st)
 	}
 	return tw.Flush()
 }
@@ -369,7 +374,7 @@ func hostList(ctx context.Context, kctx string, out io.Writer) error {
 // hostCmd dispatches kvoadm host add|list|… .
 func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("host needs add, install, uninstall, remove, confirm-off, enable-worker, reconnect, list, drain, uncordon, addresses, ssh, trust-control-plane or kept")
+		return errors.New("host needs add, install, uninstall, remove, confirm-off, enable-worker, reconnect, list, label, drain, uncordon, addresses, ssh, trust-control-plane or kept")
 	}
 	switch args[0] {
 	case "add":
@@ -444,6 +449,8 @@ func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer)
 		return hostAddresses(ctx, args[1:], out)
 	case "ssh":
 		return hostSSH(ctx, args[1:], out)
+	case "label":
+		return hostLabel(ctx, args[1:], out)
 	case "list":
 		kctx := ""
 		if len(args) == 3 && args[1] == "--cluster" {

@@ -110,7 +110,7 @@ func TestSchedule(t *testing.T) {
 			excluded: map[string]string{"fra": "in zone fra, not tor", "nowhere": "in zone (none), not tor"}},
 		{name: "cordoned host", silo: silo("a"), hosts: hosts(host("hv1", func(h *v1.Host) { h.Spec.Unschedulable = true }), host("hv2")), want: "hv2"},
 		{name: "hostSelector matches nothing", silo: silo("a", selector("gpu", "true")), hosts: hosts(host("hv1")),
-			excluded: map[string]string{"hv1": "label gpu=true missing"}},
+			excluded: map[string]string{"hv1": "hostSelector: lacks gpu=true"}},
 		{name: "NoSchedule taint repels", silo: silo("a"),
 			hosts: hosts(host("q", taint("pool", "quarantine", v1.NoSchedule))), excluded: map[string]string{"q": "taint"}},
 		{name: "toleration lets it in", silo: silo("a", tolerate("pool", "quarantine", v1.NoSchedule)),
@@ -151,7 +151,7 @@ func TestSchedule(t *testing.T) {
 func TestMessageExplainsEveryHost(t *testing.T) {
 	d, _ := Schedule(silo("a", selector("gpu", "true")), hosts(host("hv1"), host("hv2", notReady())), nil)
 	msg := d.Message()
-	if !strings.Contains(msg, "hv1: label gpu=true missing") || !strings.Contains(msg, "hv2: host not Ready") {
+	if !strings.Contains(msg, "hv1: hostSelector: lacks gpu=true") || !strings.Contains(msg, "hv2: host not Ready") {
 		t.Fatalf("message %q", msg)
 	}
 	if (Decision{}).Message() != "no hosts with a worker component" {
