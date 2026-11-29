@@ -16,6 +16,7 @@
 //	kvoadm host add [USER@]ADDRESS --ssh-key PATH --kevasod PATH --install worker …   another machine
 //	             [--internal-ip IP] [--external-ip IP]
 //	kvoadm host list | drain NAME | uncordon NAME                     list: both IPs of every host
+//	kvoadm host label HOST [KEY=VALUE …] [KEY- …]                     a worker's labels, for placement.hostSelector
 //	kvoadm users invite NAME [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] | list | disable NAME | resign [USER@]ADDRESS --name USER
 //	kvoadm kms rotate [USER@]ADDRESS [--new-recovery-key]
 //	kvoadm reset [USER@]ADDRESS --ssh-key PATH [--yes] [--force] [--wipe-storage]
@@ -185,6 +186,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
   kvoadm host add [USER@]ADDRESS --ssh-key PATH --kevasod PATH --install control-plane [--state-only] [--internal-ip IP] [--external-ip IP]
   kvoadm host install HOST control-plane [--state-only] | uninstall HOST control-plane | remove HOST | confirm-off NAME
   kvoadm host list | drain NAME | uncordon NAME
+  kvoadm host label HOST [KEY=VALUE …] [KEY- …]                    a worker's labels (KEY- removes one; none: list them); silos choose workers by them (placement.hostSelector)
   kvoadm host ssh NAME [list | add [USER@]ADDRESS[:PORT]… [--local] | remove ADDRESS…]
   kvoadm host addresses HOST add NAME ADDRESS --external|--internal | remove NAME | list   a host's extra addresses (an IP of type Host reserves one)
   kvoadm admins [list] | add NAME KEY.pub… | remove NAME | sync [--dry-run]
