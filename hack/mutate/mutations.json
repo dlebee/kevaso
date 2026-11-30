@@ -6169,5 +6169,17 @@
    "./internal/agent"
   ],
   "protects": "a tunnel stream reaches nothing but a controller side's socket"
+ },
+ {
+  "id": "G-954",
+  "guard": "a Provider whose balancers, addresses or DNS are in use is not deleted",
+  "file": "internal/apiserver/providers.go",
+  "find": "if users := s.providerUsers(ctx, o); len(users) > 0 {",
+  "replace": "if users := s.providerUsers(ctx, o); false {",
+  "mutation": "a Provider in use is deleted, leaving its balancers, addresses and records at the provider",
+  "packages": [
+   "./internal/apiserver"
+  ],
+  "protects": "what a provider made is deleted through it before it goes"
  }
 ]

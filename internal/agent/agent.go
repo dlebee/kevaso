@@ -48,7 +48,10 @@ const (
 
 // Agent runs this host's silos.
 type Agent struct {
-	Client   *client.Client
+	Client *client.Client
+	// SiloAPI carries the silos' own requests to the cluster API (Endpoint.API). Nil:
+	// Client.Anonymous(), which is right only where Client's identity is its TLS certificate.
+	SiloAPI  *client.Client
 	HostName string
 	Runtimes map[string]kri.Runtime // by name, e.g. "cloud-hypervisor"
 	// ProvidersDir is where the providers' sides put their sockets (default driver.Dir): the
@@ -353,6 +356,15 @@ func (a *Agent) Name() string { return "silo-agent" }
 // Kind implements engine.Controller.
 func (a *Agent) Kind() string { return "Silo" }
 
+// siloAPI is the client the endpoint passes a silo's own requests through: SiloAPI, else Client
+// without its certificate.
+func (a *Agent) siloAPI() *client.Client {
+	if a.SiloAPI != nil {
+		return a.SiloAPI
+	}
+	return a.Client.Anonymous()
+}
+
 func idOf(s *v1.Silo) kri.ID { return kri.ID{Namespace: s.Namespace, Name: s.Name, UID: s.UID} }
 
 // Run runs the agent until ctx ends.
@@ -366,7 +378,7 @@ func (a *Agent) Run(ctx context.Context) {
 	a.runCtx = ctx
 	a.started, a.startedBoot = a.Clock.Now(), boottime.Now()
 	a.endpoint = &Endpoint{Client: a.Client, HostName: a.HostName, Log: a.Log, Bound: a.Bound, Held: a.ControlPlaneHeld,
-		API: a.Client.Anonymous(), APIFor: a.runsAsAccount}
+		API: a.siloAPI(), APIFor: a.runsAsAccount}
 	if a.EndpointListen != "" {
 		go a.endpoint.ServeEndpoint(ctx, a.EndpointListen)
 	}

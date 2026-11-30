@@ -33,6 +33,7 @@ systemctl is-active --quiet kevasod 2>/dev/null && echo kevasod=running || echo 
 (ss -ltnH 2>/dev/null | awk '{print $4}' | grep -q ':6443$') && echo port_6443=taken || echo port_6443=free
 echo "docker_version=$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
 (vgs --noheadings -o vg_name 2>/dev/null | grep -qw kevaso) && echo vg=yes || echo vg=no
+[ -f /var/lib/kevaso-storage.img ] && echo "loop_file=$(( ($(stat -c %s /var/lib/kevaso-storage.img) + 1073741823) / 1073741824 ))G"
 echo "empty_disks=$(lsblk -dnpo NAME,TYPE,RO,SIZE 2>/dev/null | awk '$2=="disk" && $3=="0" {print $1 ":" $4}' | while IFS=: read -r d size; do
   [ "$(lsblk -n "$d" 2>/dev/null | wc -l)" = 1 ] && [ -z "$(lsblk -dno FSTYPE,MOUNTPOINT "$d" 2>/dev/null | tr -d ' \n')" ] && [ -z "$(wipefs -n "$d" 2>/dev/null)" ] && printf '%s:%s,' "$d" "$size"
 done)"
@@ -130,7 +131,7 @@ func AssessWith(facts map[string]string, sup Supported) []CheckResult {
 		add("warn", "SSH password login", "unknown", "couldn't read sshd's settings")
 	}
 	if facts["kevasod"] == "running" {
-		add("warn", "kevasod", "already running", "init again restarts it and keeps the unit's worker, runtimes, storage and store (pass --replace-unit to write the unit from this run only)")
+		add("warn", "kevasod", "already running", "installing again restarts it and keeps the unit's worker, runtimes, storage and store (pass --replace-unit to write the unit from this run only)")
 	}
 	if facts["port_6443"] == "taken" && facts["kevasod"] != "running" {
 		add("fail", "port 6443", "taken", "the API listens on 6443: something else already does")

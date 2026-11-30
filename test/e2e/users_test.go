@@ -101,7 +101,11 @@ func TestASecondUserOnlySeesTheirNamespace(t *testing.T) {
 	must(kvoadm.Run, "", systemInstall(info.User+"@"+info.Host, "--ssh-port", strconv.Itoa(info.Port), "--ssh-key", info.KeyFile,
 		"--host-key", pin, "--kevasod", bin, "--name", "cp-1", "--cluster", "e2e", "--api-server", "https://127.0.0.1:6443")...)
 
-	// The admin (kvoadm's certificate context) sets up two namespaces and invites bob into one.
+	// The admin (kvoadm's certificate context) sets up two namespaces and invites bob into one. kvo's
+	// own context is a plain user, so the admin's steps go through the folder's kvo-admin.yaml and
+	// bob's sign-in lands in kvo's own config.
+	userConfig := os.Getenv("KVO_CONFIG")
+	adminConfig := useAdminKvo(t, "e2e")
 	must(kvo.Run, `
 apiVersion: kevaso/v1
 kind: Namespace
@@ -117,6 +121,7 @@ metadata: { name: ledger, namespace: secret-project }
 spec: { runtime: cloud-hypervisor, vm: { image: ubuntu-24.04 }, resources: { cpu: 1, memory: 1Gi } }
 `, "apply", "-f", "-")
 	inv := must(kvoadm.Run, "", "users", "invite", "bob", "--namespace", "payments", "--role", "clusterrole/editor")
+	t.Setenv("KVO_CONFIG", userConfig)
 	t.Logf("kvoadm users invite:\n%s", regexp.MustCompile(`kvi_\S+`).ReplaceAllString(inv, "kvi_…"))
 	login := regexp.MustCompile(`kvo login (\S+) --ca (sha256:[0-9a-f]{64})`).FindStringSubmatch(inv)
 	code := regexp.MustCompile(`invite code: (kvi_\S+)`).FindStringSubmatch(inv)
@@ -145,14 +150,18 @@ spec: { runtime: cloud-hypervisor, vm: { image: ubuntu-24.04 }, resources: { cpu
 			t.Errorf("bob %v: exit %d %s", args, code, e)
 		}
 	}
-	if _, e, code := runCmd(kvoadm.Run, "", "users", "invite", "eve"); code == 0 || !strings.Contains(e, "Forbidden") {
-		t.Errorf("bob inviting: %d %s", code, e)
+	// An admin's work is refused to bob's kvo. (kvoadm acts with the cluster folder's admin
+	// credential, never kvo's context, so it isn't bob's to try here.)
+	if _, e, code := runCmd(kvo.Run, "apiVersion: kevaso/v1\nkind: Namespace\nmetadata: { name: bobs }\n", "apply", "-f", "-"); code == 0 || !strings.Contains(e, "Forbidden") {
+		t.Errorf("bob making a namespace: %d %s", code, e)
 	}
 
 	// The admin still sees everything; then disables bob, which ends his session at once.
-	if o := must(kvo.Run, "", "get", "silos", "-A", "--context", "e2e"); !strings.Contains(o, "ledger") || !strings.Contains(o, "api") {
+	t.Setenv("KVO_CONFIG", adminConfig)
+	if o := must(kvo.Run, "", "get", "silos", "-A"); !strings.Contains(o, "ledger") || !strings.Contains(o, "api") {
 		t.Fatalf("admin's view:\n%s", o)
 	}
+	t.Setenv("KVO_CONFIG", userConfig)
 	must(kvoadm.Run, "", "users", "disable", "bob", "--cluster", "e2e")
 	if _, e, code := runCmd(kvo.Run, "", "get", "silos"); code == 0 || !strings.Contains(e, "Unauthorized") {
 		t.Errorf("bob after disable: %d %s", code, e)

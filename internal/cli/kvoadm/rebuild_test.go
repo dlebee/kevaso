@@ -219,6 +219,11 @@ func (m *fakeMachine) answer(cmd string, in []byte) (string, int) {
 		return m.api, 0
 	case cmd == "uname -s":
 		return "Linux\n", 0
+	case cmd == kevasodInstalledScript: // a machine with a unit has Kevaso installed
+		if m.unit != "" {
+			return "yes\n", 0
+		}
+		return "no\n", 0
 	case strings.Contains(cmd, "kevasod.service"):
 		return m.unit, 0
 	case cmd == caScript:
@@ -382,7 +387,7 @@ func TestInitFromRebuildsTheFolderWithTheControlPlaneUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	cp := startMachine(t, pub, Unit(InitOptions{Name: "cp1", InternalIP: "10.0.0.1", Cluster: "home", Address: "10.0.0.1"}), string(ca.PEM), "")
-	w := startMachine(t, pub, "", "", "")
+	w := startMachine(t, pub, "[Service]\nExecStart=/usr/local/bin/kevasod worker\n", "", "") // a worker: Kevaso is installed
 	hosts := []v1.Host{
 		hostObj("cp1", true, false, "root@10.0.0.1:22", "SHA256:old", "https://cp1.example:6443"),
 		hostObj("w1", false, true, "root@"+w.addr, w.fp, ""),

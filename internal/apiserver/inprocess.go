@@ -32,6 +32,14 @@ func (s *Server) InProcessAs(id pki.Identity, wrap ...func(http.Handler) http.Ha
 	return s.inProcess(func(ctx context.Context) context.Context { return context.WithValue(ctx, inProcessIDKey, id) }, wrap...)
 }
 
+// InProcessAnonymous is an in-process connection with no identity of its own: each request is
+// authenticated by what it carries (a bearer token), as one over TLS with no client certificate
+// is. A system node's worker passes its silos' own requests through it (the endpoint's API route):
+// through its InProcessAs client they went as the host, whatever token they carried.
+func (s *Server) InProcessAnonymous(wrap ...func(http.Handler) http.Handler) (*client.Client, func()) {
+	return s.inProcess(func(ctx context.Context) context.Context { return ctx }, wrap...)
+}
+
 func (s *Server) inProcess(conn func(context.Context) context.Context, wrap ...func(http.Handler) http.Handler) (*client.Client, func()) {
 	l := &pipeListener{conns: make(chan net.Conn), done: make(chan struct{})}
 	var h http.Handler = s

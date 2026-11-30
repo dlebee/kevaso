@@ -41,7 +41,7 @@ spec:
         run: |
           import platform; print("kernel", platform.release())
       - name: gateway
-        run: ping -c1 -W2 10.64.0.1
+        run: ping -c1 -W2 "$(ip -4 route show default | awk '{print $3; exit}')"
 `
 
 // TestExample01RunsASiloOnCloudHypervisor is M3's "done when": one host with the control plane
@@ -106,6 +106,7 @@ func TestExample01RunsASiloOnCloudHypervisor(t *testing.T) {
 		t.Fatalf("kvoadm system install: %s\n%s", stdout.String(), stderr.String())
 	}
 	t.Logf("kvoadm system install:\n%s", stdout.String())
+	useAdminKvo(t, "e2e") // kvo's own context is a plain user; the example makes a namespace, an admin's
 
 	kvoRun := func(stdin string, args ...string) (string, string, int) {
 		var o, e bytes.Buffer
@@ -126,7 +127,7 @@ func TestExample01RunsASiloOnCloudHypervisor(t *testing.T) {
 			last = y
 		}
 		if strings.Contains(y, "reason: Running") && strings.Contains(y, "phase: Running") {
-			for _, want := range []string{"name: proof", "name: python", "name: gateway", "state: Done", "siloIP: 10.64.0."} {
+			for _, want := range []string{"name: proof", "name: python", "name: gateway", "state: Done", "siloIP: 10.64."} {
 				if !strings.Contains(y, want) {
 					t.Fatalf("Ready, but missing %q:\n%s", want, y)
 				}

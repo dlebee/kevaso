@@ -382,9 +382,16 @@ func Start(ctx context.Context, cfg Config) (*Running, error) {
 			wc.Watermark = wm // opened above, for the heartbeat too
 		}
 		wcl, closeWorker := workerClient(srv, st, wc.Watermark, cfg.HostName)
+		// Its silos' own requests (the endpoint's API route) go with their token alone: never
+		// through wcl, whose in-process connection is this host's identity.
+		siloAPI, closeSiloAPI := srv.InProcessAnonymous(func(h http.Handler) http.Handler { return withControlPlane(h, st, true) })
+		if wc.SiloAPI == nil {
+			wc.SiloAPI = siloAPI
+		}
 		go func() {
 			<-hbCtx.Done()
 			closeWorker()
+			closeSiloAPI()
 		}()
 		go worker.Run(hbCtx, wcl, wc, rts)
 	}
@@ -615,7 +622,17 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 		e.Register(&provider.ActiveSides{Client: c, Providers: providers, Plugins: reg, Host: cfg.HostName}, engine.Options{Workers: 1})
 		providers.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "Provider", Name: k.Name}) })
 		// A plugin came or went: everything that may use it looks again.
+		dnsKick := make(chan struct{}, 1)
+		kickDNS := func() {
+			select {
+			case dnsKick <- struct{}{}:
+			default:
+			}
+		}
+		providers.AddHandler(func(informer.Key) { kickDNS() })
+		go (&provider.ProviderDNS{Client: c, Providers: providers, Plugins: reg, Log: cfg.Log}).Run(ctx, dnsKick)
 		reg.OnChange = func() {
+			kickDNS()
 			for _, o := range providers.List() {
 				e.Changed(engine.Key{Kind: "Provider", Name: o.(*v1.Provider).Name})
 			}

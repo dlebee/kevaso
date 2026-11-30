@@ -322,8 +322,10 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			err = createSecret(ctx, c, o, stdin, stdout)
 		case "ip":
 			err = createIP(ctx, c, o, stdout)
-		default:
+		case "token":
 			err = createToken(ctx, c, o, stdout)
+		default:
+			err = fmt.Errorf("kvo create makes a token (kvo create token NAME), a secret or an ip; anything else (a namespace too) is written in YAML and applied: kvo apply -f FILE")
 		}
 	case "secret":
 		err = secretCommand(ctx, c, o, stdin, stdout)
@@ -1006,7 +1008,7 @@ func del(ctx context.Context, c *client.Client, o opts, stdin io.Reader, stdout 
 // execIn runs o.command in a silo, wiring this process's streams to it.
 func execIn(ctx context.Context, c *client.Client, o opts, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	if len(o.args) != 2 || len(o.command) == 0 {
-		return 0, errors.New("exec needs silo NAME -- COMMAND")
+		return 0, errors.New("exec needs a silo and a command: kvo exec silo NAME [-n NS] -- COMMAND")
 	}
 	if k, err := kindOf(o.args[0]); err != nil || k.Kind != "Silo" {
 		return 0, errors.New("exec works on silos: kvo exec silo NAME -- COMMAND")

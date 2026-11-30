@@ -165,8 +165,12 @@ func Account(g *v1.RestoreGate, hosts []*v1.Host, silos []*v1.Silo) string {
 	sort.Strings(unsettled)
 	sort.Slice(frozenSilos, func(i, j int) bool { return frozenSilos[i].line < frozenSilos[j].line })
 	var b strings.Builder
+	unreported := Unreported(g, hosts)
 	fmt.Fprintf(&b, "restore: history %s\nhosts that have not reported: %s\nunsettled silos: %s\n",
-		g.Spec.History, orList(Unreported(g, hosts)), orList(unsettled))
+		g.Spec.History, orList(unreported), orList(unsettled))
+	if len(unreported) > 0 {
+		b.WriteString("  (a host reports once its kevasod reaches this control plane; one that is off or wiped: kvoadm host confirm-off NAME)\n")
+	}
 	if len(frozenSilos) == 0 {
 		b.WriteString("frozen silos: none\n")
 		return b.String()

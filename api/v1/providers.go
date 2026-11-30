@@ -92,6 +92,10 @@ type ProviderNeeds struct {
 // ProviderStatus is how each host's sides are doing.
 type ProviderStatus struct {
 	Hosts []ProviderHostStatus `json:"hosts,omitempty"`
+	// DNS are the DNS provider names its registered controller side serves (KDI), as an
+	// IngressClass's spec.dns.provider names them. The control plane writes it; a Provider an
+	// IngressClass publishes through can't be deleted.
+	DNS []string `json:"dns,omitempty"`
 }
 
 // ProviderHostStatus is one host's side of a Provider.

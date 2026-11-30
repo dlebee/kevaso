@@ -89,10 +89,20 @@ func Config(server, loopbackBase string) *oauth2.Config {
 	}
 }
 
+// signInPrompt is what Login says before the sign-in page: with no browser to open, only where it is.
+func signInPrompt(authURL string, noBrowser bool) string {
+	if noBrowser {
+		return "Open this page in a browser to sign in:\n  " + authURL
+	}
+	return "Opening your browser to sign in. If it doesn't open, visit:\n  " + authURL
+}
+
 // Options for Login.
 type Options struct {
 	// Open shows the sign-in page (the system browser by default). Tests play the browser here.
 	Open func(url string) error
+	// NoBrowser: nothing is opened; the page's address is printed for the person to open.
+	NoBrowser bool
 	// Say tells the person what's happening.
 	Say func(format string, args ...any)
 	// Timeout for the whole sign-in; default 5 minutes.
@@ -171,9 +181,11 @@ func Login(ctx context.Context, server string, caPEM []byte, o Options) (*oauth2
 	if open == nil {
 		open = OpenBrowser
 	}
-	o.Say("Opening your browser to sign in. If it doesn't open, visit:\n  %s", authURL)
-	if err := open(authURL); err != nil {
-		o.Say("(couldn't open a browser: %v)", err)
+	o.Say("%s", signInPrompt(authURL, o.NoBrowser))
+	if !o.NoBrowser {
+		if err := open(authURL); err != nil {
+			o.Say("(couldn't open a browser: %v)", err)
+		}
 	}
 	var res result
 	select {

@@ -207,6 +207,11 @@ func planWorker(o *HostAddOptions, facts map[string]string, askName bool, stdin 
 			o.LoopStorage = loop
 		}
 	}
+	if !storageGiven && !mac && p.Storage.Needed && p.Storage.VolumeGroup && p.Storage.LoopFile != "" {
+		// The volume group is in Kevaso's own file (a worker installed before, run again): the unit
+		// keeps naming the file, or after a reboot nothing attaches it and the pool is gone.
+		o.LoopStorage = p.Storage.LoopFile
+	}
 	if askName && interactive && !o.nameGiven {
 		name := o.Name
 		q := huh.NewInput().Title("What is this host called in the cluster?").
