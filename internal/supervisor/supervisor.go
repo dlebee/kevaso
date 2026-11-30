@@ -71,7 +71,6 @@ type Supervisor struct {
 
 	mu        sync.Mutex
 	installed map[string]string // unit name → the state it was started with
-	reported  map[string]v1.ProviderHostStatus
 	kick      chan struct{}
 }
 
@@ -511,15 +510,8 @@ func (s *Supervisor) systemctl(ctx context.Context, args ...string) error {
 // report writes this host's entries of p's status when they changed: its sides' entries, and none
 // for a side it no longer runs.
 func (s *Supervisor) report(ctx context.Context, p *v1.Provider, mine []v1.ProviderHostStatus) {
-	var cur []v1.ProviderHostStatus
-	for _, h := range p.Status.Hosts {
-		if h.Host == s.Host {
-			h.Active = false // the control plane's, not ours to compare
-			cur = append(cur, h)
-		}
-	}
-	if (len(cur) == 0 && len(mine) == 0) || reflect.DeepEqual(cur, mine) {
-		return
+	if s.unchanged(p, mine) {
+		return // writing it again would wake every host's supervisor, which would look again
 	}
 	if s.Client == nil {
 		return
@@ -601,4 +593,35 @@ func writeFolder(p string) error {
 		return nil
 	}
 	return os.MkdirAll(p, 0o700)
+}
+
+// Same reports whether two lists of a host's entries say the same (nil and empty alike).
+func Same(a, b []v1.ProviderHostStatus) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		x, y := a[i], b[i]
+		if len(x.Drivers) == 0 && len(y.Drivers) == 0 {
+			x.Drivers, y.Drivers = nil, nil
+		}
+		if !reflect.DeepEqual(x, y) {
+			return false
+		}
+	}
+	return true
+}
+
+// unchanged reports whether p's status already has mine as this host's entries.
+func (s *Supervisor) unchanged(p *v1.Provider, mine []v1.ProviderHostStatus) bool {
+	mine = append([]v1.ProviderHostStatus(nil), mine...)
+	sort.Slice(mine, func(i, j int) bool { return mine[i].Side < mine[j].Side }) // as the status keeps them
+	var cur []v1.ProviderHostStatus
+	for _, h := range p.Status.Hosts {
+		if h.Host == s.Host {
+			h.Active = false // the control plane's, not ours to compare
+			cur = append(cur, h)
+		}
+	}
+	return Same(cur, mine)
 }

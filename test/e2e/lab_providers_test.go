@@ -122,7 +122,12 @@ spec:
 	t.Log("a Provider whose sha256 isn't its binary's: Refused, and its status says why")
 
 	// The right one: both workers run the node side, one of them the controller side.
-	labKvo(t, ctx, provider(sha), "apply", "--context", admin, "-f", "-")
+	// The workers write the Provider's status as they go: an apply between kvo's read and its
+	// write is a conflict, applied again.
+	labEventually(t, "the right sha256 applied", 2*time.Minute, func() (bool, string) {
+		out, code := labKvoCode(ctx, provider(sha), "apply", "--context", admin, "-f", "-")
+		return code == 0, out
+	})
 	labEventually(t, "the provider's sides registered", 10*time.Minute, func() (bool, string) {
 		p, raw := labGetProvider(ctx, admin)
 		node, ctl := map[string]bool{}, 0

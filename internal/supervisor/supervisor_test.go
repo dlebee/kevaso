@@ -267,3 +267,25 @@ func TestControllerHostsArePickedTheSameEverywhere(t *testing.T) {
 		t.Fatalf("systemNodes placement picked workers %v", got)
 	}
 }
+
+// A host's entries, as the status keeps them (by side) and as it works them out (node first),
+// are the same: it must not write them again, or every host would look again, and write again.
+func TestTheSameEntriesAreNotWrittenAgain(t *testing.T) {
+	mine := []v1.ProviderHostStatus{{Host: "w1", Side: v1.SideNode, Phase: v1.ProviderRefused, Message: "x"},
+		{Host: "w1", Side: v1.SideController, Phase: v1.ProviderRefused, Message: "x"}}
+	p := juicefs()
+	p.Status.Hosts = []v1.ProviderHostStatus{
+		{Host: "w1", Side: v1.SideController, Phase: v1.ProviderRefused, Message: "x", Drivers: map[string]string{}},
+		{Host: "w1", Side: v1.SideNode, Phase: v1.ProviderRefused, Message: "x"},
+		{Host: "w2", Side: v1.SideNode, Phase: v1.ProviderStarting}}
+	s := &Supervisor{Host: "w1"}
+	if !s.unchanged(p, mine) {
+		t.Fatal("the same entries in another order are a change")
+	}
+	if s.unchanged(p, mine[:1]) {
+		t.Fatal("a side gone is no change")
+	}
+	if Same(mine[:1], mine[1:]) {
+		t.Fatal("different sides are the same")
+	}
+}
