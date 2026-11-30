@@ -222,7 +222,7 @@ func secretCommand(ctx context.Context, c *client.Client, o opts, stdin io.Reade
 	return nil
 }
 
-// revealValue prints a secret's (or a cluster secret's) value: one key's bytes (--key KEY), or
+// revealValue prints a secret's value: one key's bytes (--key KEY), or
 // every key as KEY: VALUE lines (--key "*").
 func revealValue(ctx context.Context, c *client.Client, kind, ns, name, key string, stdout io.Writer) error {
 	if key == "" {

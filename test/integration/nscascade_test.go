@@ -247,3 +247,8 @@ func TestNamespaceCascadeRBAC(t *testing.T) {
 	}
 	gone(t, c, "web3")
 }
+
+func clusterBind(name, role string, subs ...v1.Subject) *v1.ClusterRoleBinding {
+	return &v1.ClusterRoleBinding{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "ClusterRoleBinding"},
+		ObjectMeta: meta.ObjectMeta{Name: name}, RoleRef: v1.RoleRef{Kind: "ClusterRole", Name: role}, Subjects: subs}
+}

@@ -30,10 +30,6 @@
 //	kvo secret set NAME --from-file KEY=F|KEY=-…   set these keys (rotate): every silo using it follows
 //	kvo secret set NAME --remove-key KEY…      remove keys
 //	kvo get secret NAME --reveal --key KEY|"*"   one key, or every key (read-value; never a write-only secret)
-//	kvo create clustersecret NAME [--description D] --from-file KEY=F|KEY=-…
-//	kvo set clustersecret NAME --from-file KEY=F|KEY=-… | --remove-key KEY…
-//	kvo get clustersecret [NAME] [--reveal --key KEY|"*"]   spec and status; --reveal is the value
-//	kvo delete clustersecret NAME
 //	kvo get approvals | kvo watch approvals    silos waiting for a person's yes to use a secret
 //	kvo pane watch SILO                        follow a silo's panes (plain text; one way)
 //	kvo pane bundle PANE -o FILE               save an HTML pane's bundle (for the panes app)
@@ -92,7 +88,6 @@ type opts struct {
 	request                                  string // kvo approve: the request read
 	all, noBrowser                           bool
 	secret                                   secretOpts
-	cluster                                  clusterOpts
 	sets                                     setOpts
 	term                                     termOpts  // exec -it, cp, ui (terminal.go, copy.go)
 	lease                                    leaseOpts // kvo open / close (leases.go)
@@ -245,8 +240,6 @@ func parse(args []string, env func(string) string) (opts, error) {
 			o.ip.hostAddress, err = val()
 		case "--provider":
 			o.ip.provider, err = val()
-		case "--description":
-			o.cluster.description, err = val()
 		case "--region":
 			o.ip.region, err = val()
 		default:
@@ -314,8 +307,6 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		switch what {
 		case "secret":
 			err = createSecret(ctx, c, o, stdin, stdout)
-		case "clustersecret":
-			err = createClusterSecret(ctx, c, o, stdin, stdout)
 		case "ip":
 			err = createIP(ctx, c, o, stdout)
 		default:
@@ -323,8 +314,6 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 	case "secret":
 		err = secretCommand(ctx, c, o, stdin, stdout)
-	case "set":
-		err = setClusterSecret(ctx, c, o, stdin, stdout)
 	case "ip":
 		err = ipCommand(ctx, c, o, stdout)
 	case "invite":
@@ -606,12 +595,6 @@ func get(ctx context.Context, c *client.Client, o opts, stdout io.Writer) error 
 		ns = defaultNS(o)
 	}
 	if o.secret.reveal {
-		if k.Kind == "ClusterSecret" {
-			if len(o.args) != 2 {
-				return errors.New("--reveal works with one clustersecret: kvo get clustersecret NAME --reveal --key KEY")
-			}
-			return revealValue(ctx, c, "ClusterSecret", "", o.args[1], o.secret.key, stdout)
-		}
 		if k.Kind != "Secret" || len(o.args) != 2 {
 			return errors.New("--reveal works with one secret: kvo get secret NAME --reveal --key KEY")
 		}
@@ -807,8 +790,6 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 		head = append(head, "STATUS")
 	case "Secret":
 		head = append(head, "TYPE", "VERSION", "UPDATED", "READABLE")
-	case "ClusterSecret":
-		head = append(head, "DESCRIPTION", "VERSION", "CHANGED")
 	case "Grant":
 		head = append(head, "EGRESS", "SECRETS")
 	case "OpenShellPolicy":
@@ -894,16 +875,6 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 				ver = fmt.Sprint(o.Status.Version)
 			}
 			row = append(row, typ, ver, updated, readable)
-		case *v1.ClusterSecret:
-			changed := "-"
-			if o.Status.ChangedAt != nil {
-				changed = since(*o.Status.ChangedAt)
-			}
-			ver := "no value"
-			if o.Status.Version > 0 {
-				ver = fmt.Sprint(o.Status.Version)
-			}
-			row = append(row, dash(o.Spec.Description), ver, changed)
 		case *v1.OpenShellPolicy:
 			row = append(row, fmt.Sprint(len(o.Spec.NetworkPolicies)))
 		case *v1.Grant:

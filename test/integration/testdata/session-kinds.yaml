@@ -1,4 +1,4 @@
-# The two kinds the plugin owns. Uninstalling it removes them (refused while sessions exist).
+# Two kinds a custom controller would act on (KindDefinitions, applied by a cluster admin).
 apiVersion: kevaso/v1
 kind: KindDefinition
 metadata: { name: sessiontemplates.example.dev }

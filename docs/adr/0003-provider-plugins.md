@@ -1,5 +1,8 @@
 # ADR 0003: Provider plugins
 
+> **Superseded (2026-11-29) by ADR 0013:** nothing of a provider is installed on a host any more.
+> `kvoadm plugin install`, host plugin units, `--package` operators and ClusterSecret are removed.
+
 **Status:** accepted · **Date:** 2026-11-12
 
 > **Note (2026-11-13):** ADR 0010 replaces a host's one address with its internal and external IPs; plugins are told both, and a port's client ranges are `sources`.

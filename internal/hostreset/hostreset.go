@@ -58,7 +58,7 @@ const VG = cloudhypervisor.VG
 
 // Paths are Kevaso's own files, removed by every reset. Each is under one of AllowedRoots.
 var Paths = []string{
-	"/usr/local/bin/kevasod", "/usr/local/bin/kevaso-plugin-*", "/usr/local/lib/kevaso",
+	"/usr/local/bin/kevasod", "/usr/local/lib/kevaso",
 	"/etc/kevaso", "/etc/kevaso-silos.nft", "/etc/profile.d/kevaso-secrets.sh",
 	"/etc/systemd/system/kevasod.service", "/etc/systemd/system/kevaso-*.service", "/etc/systemd/system/kevaso-*.socket", "/etc/systemd/system/kevaso-*.d",
 	"/opt/kevaso",
@@ -416,8 +416,8 @@ func Plan(in PlanInput) []Step {
 		steps = append(steps, Step{Name: name, Script: script, Destructive: true})
 	}
 
-	// 1. Nothing restarts anything: kevasod and the fence first, then every silo, gateway and
-	// plugin unit, then the tests' transient units.
+	// 1. Nothing restarts anything: kevasod and the fence first, then every silo and gateway
+	// unit, then the tests' transient units.
 	add(StopStep, StopUnitsScript("kevasod.service", "kevaso-fence.service"))
 	// Each unit by itself: disable (a transient unit has no file, and disable --now would then
 	// stop nothing), stop (a failure is printed and fails the step), then SIGKILL to whatever

@@ -453,14 +453,6 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 			}
 			kv(0, "Expires", note)
 		}
-	case *v1.ClusterSecret:
-		kv(0, "Description", dash(o.Spec.Description))
-		if o.Status.Version == 0 || o.Status.ChangedAt == nil {
-			kv(0, "Value", "none yet")
-		} else {
-			kv(0, "Value", fmt.Sprintf("version %d, changed %s ago (kvo get clustersecret %s --reveal --key KEY, or --key \"*\")", o.Status.Version, since(*o.Status.ChangedAt), o.Name))
-			kv(0, "Keys", keysLine(o.Status.Keys))
-		}
 	case *v1.OpenShellPolicy:
 		for i, rule := range o.Spec.NetworkPolicies {
 			label := ""

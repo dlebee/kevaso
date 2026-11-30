@@ -130,7 +130,10 @@ secrets:
 
 Access stays per secret: `use` on the secret allows naming any of its keys; `read-value` reads them all.
 
-## ClusterSecrets for plugins
+## ClusterSecrets for plugins (removed)
+
+> ClusterSecret and `kvoadm plugin install` are gone (ADR 0013): a provider's credential is an ordinary
+> Secret in `kevaso-system`. This section is history.
 
 `kvoadm plugin install --cluster-secret NAME` still names a whole ClusterSecret. kevasod keeps it on the host
 as a **folder**, `PLUGINS/PLUGIN/NAME/`, one file per key (root only, 0600, each written atomically), and the

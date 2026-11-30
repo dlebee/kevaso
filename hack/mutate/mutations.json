@@ -2103,7 +2103,7 @@
   "id": "G-341",
   "guard": "a secret deleted by its last finalizer drops the sealed value",
   "file": "internal/apiserver/apiserver.go",
-  "find": "if err == nil && !dryRun(ctx) && s.vault != nil && (t.kind.Kind == \"Secret\" || t.kind.Kind == \"ClusterSecret\") {\n\t\t\t\t\ts.vault.Forget(ctx, t.namespace, t.name) // the sealed value goes with the object\n\t\t\t\t}",
+  "find": "if err == nil && !dryRun(ctx) && s.vault != nil && t.kind.Kind == \"Secret\" {\n\t\t\t\t\ts.vault.Forget(ctx, t.namespace, t.name) // the sealed value goes with the object\n\t\t\t\t}",
   "replace": "if false {\n\t\t\t\t\ts.vault.Forget(ctx, t.namespace, t.name) // the sealed value goes with the object\n\t\t\t\t}",
   "mutation": "sealed value kept",
   "packages": [
@@ -2487,30 +2487,6 @@
   "protects": "silo traffic to this host's own addresses is dropped before a grant's accept"
  },
  {
-  "id": "G-458",
-  "guard": "a plugin renews only its own token",
-  "file": "internal/apiserver/auth.go",
-  "find": "return id.Type == \"serviceaccount\" && r.Method == http.MethodPost && t.token &&\n\t\tt.namespace == v1.PluginNamespace && id.Name == rbac.ServiceAccountUser(t.namespace, t.name) // a plugin renews only its own token",
-  "replace": "return true // a plugin renews only its own token",
-  "mutation": "any write in kevaso-system by a plugin's service account is allowed",
-  "packages": [
-   "./test/integration"
-  ],
-  "protects": "a plugin's service account renews only its own token in kevaso-system"
- },
- {
-  "id": "G-459",
-  "guard": "a plugin package never grants a cluster secret's value",
-  "file": "internal/operators/package.go",
-  "find": "\"clustersecrets/value\"",
-  "replace": "\"invites\"",
-  "mutation": "a plugin package grants a cluster secret's value",
-  "packages": [
-   "./internal/operators"
-  ],
-  "protects": "a plugin package cannot grant a cluster secret's value"
- },
- {
   "id": "G-460",
   "guard": "a refused host delete undoes only the removal record it wrote",
   "file": "internal/apiserver/hostremoval.go",
@@ -2521,80 +2497,6 @@
    "./internal/apiserver"
   ],
   "protects": "a host deleted with confirmation keeps its removal record when an overlapping delete is refused"
- },
- {
-  "id": "G-470",
-  "guard": "a worker certificate asks only for a plugin's node side",
-  "file": "internal/apiserver/clustersecret.go",
-  "find": "if id.Role == \"worker\" && side != \"node\" { // a worker certificate asks only for the node side",
-  "replace": "if false { // a worker certificate asks only for the node side",
-  "mutation": "a worker certificate reads a controller-side cluster secret",
-  "packages": [
-   "./test/integration",
-   "./internal/apiserver"
-  ],
-  "protects": "a worker certificate reads a cluster secret only for a plugin's node side"
- },
- {
-  "id": "G-471",
-  "guard": "a host value read names side=node or side=controller",
-  "file": "internal/apiserver/clustersecret.go",
-  "find": "return false, \"a host reads a clustersecret's value with side=node or side=controller\", nil",
-  "replace": "return true, \"a host reads a clustersecret's value with side=node or side=controller\", nil",
-  "mutation": "a host reads a cluster secret value with no side",
-  "packages": [
-   "./test/integration"
-  ],
-  "protects": "a host reads a cluster secret value only with side=node or side=controller"
- },
- {
-  "id": "G-472",
-  "guard": "the node side's service account is plugin-NAME-node",
-  "file": "internal/operators/package.go",
-  "find": "return \"plugin-\" + plugin + \"-node\"",
-  "replace": "return \"plugin-\" + plugin",
-  "mutation": "the node side is checked as the controller account",
-  "packages": [
-   "./test/integration"
-  ],
-  "protects": "a node-side read is the service account plugin-NAME-node"
- },
- {
-  "id": "G-473",
-  "guard": "a host may read clustersecret metadata and status",
-  "file": "internal/apiserver/auth.go",
-  "find": "if hostCertificate(id) && !t.value && r.Method == http.MethodGet { // metadata and status, never a value",
-  "replace": "if false { // metadata and status, never a value",
-  "mutation": "a host is refused the clustersecret object",
-  "packages": [
-   "./test/integration",
-   "./internal/apiserver"
-  ],
-  "protects": "a host certificate gets, lists and watches a clustersecret's metadata and status"
- },
- {
-  "id": "G-474",
-  "guard": "a delivered cluster secret is remembered by uid and version",
-  "file": "internal/agent/clustersecret.go",
-  "find": "if !d.restarted || d.version != version || d.uid != uid || uid == \"\" { // uid plus version: a re-create is delivered again",
-  "replace": "if !d.restarted || d.version != version { // uid plus version: a re-create is delivered again",
-  "mutation": "a re-created cluster secret with the same version is not delivered",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "a deleted and re-created cluster secret is delivered again"
- },
- {
-  "id": "G-475",
-  "guard": "a side refusal keeps the cached cluster secret",
-  "file": "internal/agent/clustersecret.go",
-  "find": "if sideRefused(err) {",
-  "replace": "if false && sideRefused(err) {",
-  "mutation": "a worker refused the controller side deletes the cached file",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "a side refusal leaves the credential file for the certificate that may read it"
  },
  {
   "id": "G-476",
@@ -2775,18 +2677,6 @@
    "./internal/apiserver"
   ],
   "protects": "only a readable, dated removal makes a host stop its silos"
- },
- {
-  "id": "G-493",
-  "guard": "a delivered cluster secret is fetched again now and then",
-  "file": "internal/agent/clustersecret.go",
-  "find": "if a.csNow().Sub(d.checked) >= recheck { // fetched again now and then: access can change with no object change",
-  "replace": "if false && a.csNow().Sub(d.checked) >= recheck { // fetched again now and then: access can change with no object change",
-  "mutation": "a binding taken away never removes the host's copy",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "a plugin loses a secret's value on every host once its binding is taken away"
  },
  {
   "id": "G-494",

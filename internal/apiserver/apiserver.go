@@ -230,7 +230,7 @@ func parsePath(path string) (target, error) {
 		t.lease = parts[2]
 	case len(parts) == 3 && parts[2] == "token" && k.Kind == "ServiceAccount":
 		t.token = true
-	case len(parts) == 3 && parts[2] == "value" && (k.Kind == "Secret" || k.Kind == "ClusterSecret"):
+	case len(parts) == 3 && parts[2] == "value" && k.Kind == "Secret":
 		t.value = true
 	case len(parts) == 3 && parts[2] == "bundle" && k.Kind == "Pane":
 		t.bundle = true
@@ -270,8 +270,6 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		s.siloLease(w, r, t)
 	case t.token:
 		s.serviceAccountToken(w, r, t)
-	case t.value && r.Method == http.MethodGet && t.kind.Kind == "ClusterSecret":
-		s.clusterSecretValue(ctx, w, t, r.URL.Query().Get("key"))
 	case t.value && r.Method == http.MethodGet:
 		s.secretValue(ctx, w, t, r.URL.Query().Get("key"))
 	case t.answer != "":
@@ -285,11 +283,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	case t.kind.Kind == "Pane" && (r.Method == http.MethodPost || r.Method == http.MethodPut) && !internal(ctx):
 		writeErr(w, errf(http.StatusMethodNotAllowed, "MethodNotAllowed", "panes are reported by their silo (spec.panes); they can't be written through the API"))
 	case t.value:
-		what := "secret"
-		if t.kind.Kind == "ClusterSecret" {
-			what = "clustersecret"
-		}
-		writeErr(w, errf(http.StatusMethodNotAllowed, "MethodNotAllowed", "%s %s: set a value with an update of the %s", r.Method, r.URL.Path, what))
+		writeErr(w, errf(http.StatusMethodNotAllowed, "MethodNotAllowed", "%s %s: set a value with an update of the secret", r.Method, r.URL.Path))
 	case r.Method == http.MethodGet && t.name == "" && r.URL.Query().Get("watch") == "true":
 		s.watch(ctx, w, r, t)
 	case r.Method == http.MethodGet && t.name == "":
@@ -371,6 +365,9 @@ func (s *Server) list(ctx context.Context, w http.ResponseWriter, t target) {
 	if filter, _ := ctx.Value(secretFilterKey).(bool); filter {
 		objs = slices.DeleteFunc(objs, func(o store.Object) bool { return !s.visibleSecret(ctx, o) })
 	}
+	if hide, _ := ctx.Value(systemHiddenKey).(bool); hide {
+		objs = slices.DeleteFunc(objs, func(o store.Object) bool { return o.Namespace == v1.SystemNamespace })
+	}
 	if _, ok := ctx.Value(hostReadKey).(string); ok {
 		objs, err = s.keepRelated(ctx, t.kind.Kind, t.namespace, objs)
 		if err != nil {
@@ -422,8 +419,12 @@ func (s *Server) watch(ctx context.Context, w http.ResponseWriter, r *http.Reque
 	}
 	enc := json.NewEncoder(w)
 	filterSecrets, _ := ctx.Value(secretFilterKey).(bool)
+	hideSystem, _ := ctx.Value(systemHiddenKey).(bool)
 	for ev := range ch {
 		if filterSecrets && !s.visibleSecret(ctx, ev.Object) {
+			continue
+		}
+		if hideSystem && ev.Object.Namespace == v1.SystemNamespace {
 			continue
 		}
 		b, err := render(ev.Object)
@@ -485,13 +486,6 @@ func (s *Server) write(ctx context.Context, w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if sw == nil {
-		sw, err = s.prepareClusterSecret(ctx, t, obj)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-	}
-	if sw == nil {
 		sw = &secretWrite{}
 	}
 	ctx = context.WithValue(ctx, secretWriteKey{}, sw)
@@ -503,11 +497,7 @@ func (s *Server) write(ctx context.Context, w http.ResponseWriter, r *http.Reque
 	}
 	switch {
 	case !sw.sealed && sw.data != nil && o.Data != nil && !dryRun(ctx):
-		if t.kind.Kind == "ClusterSecret" {
-			o, err = s.storeClusterSecretValue(ctx, o, sw.data)
-		} else {
-			o, err = s.storeSecretValue(ctx, o, sw.data, sw.sticky)
-		}
+		o, err = s.storeSecretValue(ctx, o, sw.data, sw.sticky)
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -627,11 +617,6 @@ func (s *Server) create(ctx context.Context, t target, obj meta.Object) (store.O
 	if err != nil {
 		return store.Object{}, err
 	}
-	if t.kind.Kind == "ClusterSecret" {
-		if data, err = withClusterStatus(data, v1.ClusterSecretStatus{}); err != nil {
-			return store.Object{}, err
-		}
-	}
 	admitted, _, err := v1.Decode(data)
 	if err != nil {
 		return store.Object{}, err
@@ -661,9 +646,6 @@ func (s *Server) create(ctx context.Context, t target, obj meta.Object) (store.O
 // update replaces an object (or only its status, for /status). It needs the resourceVersion the
 // client read: a stale one is a 409 Conflict, so concurrent writers never overwrite each other.
 func (s *Server) update(ctx context.Context, t target, obj meta.Object) (store.Object, error) {
-	if t.kind.Kind == "ClusterSecret" && t.status {
-		return store.Object{}, errf(http.StatusUnprocessableEntity, "Invalid", "ClusterSecret %s: status is set by the server when the value changes", t.name)
-	}
 	om := obj.GetObjectMeta()
 	version := om.ResourceVersion // admit clears it on the object; the claim needs the write's version
 	if version == "" {
@@ -813,7 +795,7 @@ func (s *Server) update(ctx context.Context, t target, obj meta.Object) (store.O
 			}
 			if len(nm.Finalizers) == 0 {
 				d, err := s.commitDelete(ctx, t.key(), expected)
-				if err == nil && !dryRun(ctx) && s.vault != nil && (t.kind.Kind == "Secret" || t.kind.Kind == "ClusterSecret") {
+				if err == nil && !dryRun(ctx) && s.vault != nil && t.kind.Kind == "Secret" {
 					s.vault.Forget(ctx, t.namespace, t.name) // the sealed value goes with the object
 				}
 				return store.Object{Key: d.Key}, err // no Data: tells write() the object is gone
@@ -824,11 +806,6 @@ func (s *Server) update(ctx context.Context, t target, obj meta.Object) (store.O
 	data, err := s.admitBuiltin(ctx, t, old, next) // transition: a guard, after mutation policies
 	if err != nil {
 		return store.Object{}, err
-	}
-	if t.kind.Kind == "ClusterSecret" {
-		if data, err = withClusterStatus(data, old.(*v1.ClusterSecret).Status); err != nil {
-			return store.Object{}, err
-		}
 	}
 	admitted, _, err := v1.Decode(data)
 	if err != nil {
@@ -903,7 +880,7 @@ func keepControllerFinalizers(ctx context.Context, old, next []string) []string 
 	}
 	var extra []string
 	for _, f := range old {
-		if have[f] || f == v1.PluginFinalizer || !strings.HasPrefix(f, "kevaso.com/") {
+		if have[f] || !strings.HasPrefix(f, "kevaso.com/") {
 			continue
 		}
 		extra = append(extra, f)
@@ -1036,7 +1013,7 @@ func (s *Server) delete(ctx context.Context, w http.ResponseWriter, r *http.Requ
 				writeErr(w, err)
 				return
 			}
-			if !dryRun(ctx) && s.vault != nil && (t.kind.Kind == "Secret" || t.kind.Kind == "ClusterSecret") {
+			if !dryRun(ctx) && s.vault != nil && t.kind.Kind == "Secret" {
 				s.vault.Forget(ctx, t.namespace, t.name)
 			}
 			if hostRevoked {

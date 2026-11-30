@@ -69,6 +69,7 @@ const (
 	groupsKey
 	nsFilterKey
 	secretFilterKey
+	systemHiddenKey
 	inProcessIDKey // an in-process connection's identity (InProcessAs)
 	hostReadKey    // a worker host whose list or watch of a related kind is filtered
 )
@@ -159,8 +160,6 @@ func attributes(id pki.Identity, groups []string, r *http.Request, t target) rba
 		a.Verb, a.Resource = v1.VerbOpen, v1.ResourceExposure // open and close
 	case t.token:
 		a.Verb, a.Resource = "create", t.kind.Plural+"/token"
-	case t.value && t.kind.Kind == "ClusterSecret":
-		a.Verb, a.Resource = "get", rbac.ClusterSecretValue // pinned: resourceNames, never an empty list
 	case t.value:
 		a.Verb = "read-value"
 	case t.answer != "":
@@ -205,9 +204,6 @@ func (s *Server) authorizeRequest(ctx context.Context, id pki.Identity, groups [
 			return false, false, "only a cluster-admin may settle a frozen silo (kvoadm restore settle SILO -n NS --to HOST)", nil
 		}
 		return true, false, "cluster-admin", nil
-	}
-	if t.kind.Kind == "ClusterSecret" && id != LocalAdmin {
-		return s.authorizeClusterSecret(ctx, id, groups, r, t)
 	}
 	if reason, reserved := reservedNamespace(id, r, t); reserved {
 		admin, err := s.clusterAdmin(ctx, id, groups)
@@ -277,55 +273,6 @@ func (s *Server) authorizeRequest(ctx context.Context, id pki.Identity, groups [
 	return d.Allowed, false, d.Reason, nil
 }
 
-// authorizeClusterSecret (hack/design/clustersecret.md, "Who can do what"):
-//   - manage (create, update, delete, and reveal) is a cluster-admin's. No role grants these,
-//     whatever it says, on the clustersecrets resource;
-//   - get, list and watch of the objects (never a value) is a cluster-admin's, or what a
-//     ClusterRole grants on clustersecrets;
-//   - one value is a cluster-admin's, or get on clustersecrets/value pinned to that name
-//     (rbac.namesGrant: an empty resourceNames grants nothing);
-//   - a host certificate reads a value only with ?for=PLUGIN&side=node|controller. A worker
-//     certificate may ask only for the node side (service account plugin-PLUGIN-node). A
-//     control-plane certificate may ask for either side. The named account in kevaso-system
-//     must itself be allowed the read. A host has no access of its own, so a binding that
-//     happens to name the host is not consulted.
-//   - the same host certificate may get, list and watch the objects (metadata and status).
-//     The value is not on the object; it stays on the value route.
-func (s *Server) authorizeClusterSecret(ctx context.Context, id pki.Identity, groups []string, r *http.Request, t target) (bool, bool, string, error) {
-	admin, err := s.clusterAdmin(ctx, id, groups)
-	if err != nil {
-		return false, false, "", err
-	}
-	if admin {
-		return true, false, "cluster-admin", nil
-	}
-	if id.Type == "host" || id.Type == "component" || id == Component {
-		if t.value && hostCertificate(id) {
-			ok, reason, err := s.hostForPlugin(ctx, id, r, t.name)
-			return ok, false, reason, err
-		}
-		if hostCertificate(id) && !t.value && r.Method == http.MethodGet { // metadata and status, never a value
-			return true, false, "a host reads a clustersecret's metadata and status, never its value", nil
-		}
-		return false, false, "a host has no clustersecret access of its own", nil
-	}
-	a := attributes(id, groups, r, t)
-	switch {
-	case t.value, a.Verb == "get", a.Verb == "list", a.Verb == "watch":
-		p, err := s.policy.Policy(ctx)
-		if err != nil {
-			return false, false, "", err
-		}
-		d := p.Authorize(a)
-		if !d.Allowed && t.value {
-			d.Reason = "reading a clustersecret's value needs a ClusterRole pinned to its name (clustersecrets/value, get, resourceNames)"
-		}
-		return d.Allowed, false, d.Reason, nil
-	default:
-		return false, false, "creating, updating and deleting clustersecrets is for a cluster-admin", nil
-	}
-}
-
 // clusterAdmin reports whether id holds cluster-admin: the admin socket, or rbac.Policy.ClusterAdmin
 // (the built-in cluster-admin role, or a role that grants as much). Hosts and kevasod itself don't.
 func (s *Server) clusterAdmin(ctx context.Context, id pki.Identity, groups []string) (bool, error) {
@@ -342,34 +289,50 @@ func (s *Server) clusterAdmin(ctx context.Context, id pki.Identity, groups []str
 	return p.ClusterAdmin(id.Name, groups), nil
 }
 
-// reservedNamespace is a create, update or delete of any object in v1.PluginNamespace
-// (kevaso-system), including a service account's token, or a delete of that namespace itself.
-// get, list and watch are not: RBAC already decides those. One request is not reserved: a
-// plugin's own service account posting a token for that same account, so its controller can
-// renew the token it runs as. Nothing else in the namespace is opened by that.
+// reservedNamespace is a request about v1.SystemNamespace (kevaso-system), which holds the
+// cluster's own machinery and its credentials (a provider controller's silo and its token):
+//   - a person, or a service account of another namespace, may neither read nor change anything
+//     in it, nor the namespace itself, whatever a role or binding says: only a cluster-admin may;
+//   - a service account of kevaso-system itself (a provider controller) has what RBAC grants it
+//     there. Only a cluster-admin made that account and its bindings;
+//   - a host or kevasod itself may not change anything there (reservedMachine has the exceptions);
+//     its reads stay with its own rules.
 //
-// A RoleBinding elsewhere cannot grant the mutation. Authorize applies a RoleBinding only when
-// its namespace is the request's (internal/rbac: b.Namespace != a.Namespace is skipped), so a
-// binding in another namespace never reaches this one. A binding in kevaso-system, and a
-// ClusterRoleBinding, do reach it; neither overrides this.
+// A RoleBinding elsewhere cannot grant access. Authorize applies a RoleBinding only when its
+// namespace is the request's (internal/rbac: b.Namespace != a.Namespace is skipped), so a binding
+// in another namespace never reaches this one. A ClusterRoleBinding does reach it; it does not
+// override this. A list or watch across namespaces leaves kevaso-system out (systemHidden).
 func reservedNamespace(id pki.Identity, r *http.Request, t target) (string, bool) {
-	if pluginRenewsOwnToken(id, r, t) {
+	ns := t.namespace
+	if t.kind.Kind == "Namespace" {
+		ns = t.name
+	}
+	if ns != v1.SystemNamespace || systemAccount(id) {
 		return "", false
 	}
-	if t.namespace == v1.PluginNamespace && requestMutates(r) {
-		return fmt.Sprintf("namespace %s is reserved: only a cluster-admin may create, update or delete objects in it, whatever a role or binding says", v1.PluginNamespace), true
+	if personOrAccount(id) {
+		return fmt.Sprintf("namespace %s is reserved: only a cluster-admin may read or change what is in it, whatever a role or binding says", v1.SystemNamespace), true
 	}
-	if t.kind.Kind == "Namespace" && t.name == v1.PluginNamespace && r.Method == http.MethodDelete {
-		return fmt.Sprintf("namespace %s is reserved: only a cluster-admin may delete it", v1.PluginNamespace), true
+	if requestMutates(r) {
+		return fmt.Sprintf("namespace %s is reserved: only a cluster-admin may create, update or delete objects in it", v1.SystemNamespace), true
 	}
 	return "", false
 }
 
-// pluginRenewsOwnToken is a plugin controller renewing the token it runs as: a POST of
-// serviceaccounts/<its own name>/token in kevaso-system, by that same service account.
-func pluginRenewsOwnToken(id pki.Identity, r *http.Request, t target) bool {
-	return id.Type == "serviceaccount" && r.Method == http.MethodPost && t.token &&
-		t.namespace == v1.PluginNamespace && id.Name == rbac.ServiceAccountUser(t.namespace, t.name) // a plugin renews only its own token
+// personOrAccount is a user or a service account: someone RBAC decides for (not a host, not kevasod).
+func personOrAccount(id pki.Identity) bool {
+	return id.Type == "user" || id.Type == "serviceaccount"
+}
+
+// systemAccount is a service account of kevaso-system: a provider or custom controller's.
+func systemAccount(id pki.Identity) bool {
+	return id.Type == "serviceaccount" && strings.HasPrefix(id.Name, rbac.ServiceAccountUser(v1.SystemNamespace, ""))
+}
+
+// systemHidden: a list or watch across every namespace, by someone who may not see kevaso-system,
+// leaves its objects out.
+func systemHidden(id pki.Identity, t target) bool {
+	return t.namespace == "" && t.kind.Scope == v1.Namespaced && personOrAccount(id) && !systemAccount(id)
 }
 
 // requestMutates is any method but a read. Watch and a secret's value are GET.
@@ -516,7 +479,7 @@ func (s *Server) wrap(next http.Handler) http.Handler {
 			}
 			s.record(r, id, groups, attributes(id, groups, r, t), ok, reason)
 			if !ok {
-				if t.token && t.namespace != v1.PluginNamespace {
+				if t.token && t.namespace != v1.SystemNamespace {
 					// K-077: a token holds whatever its account holds, so minting one is the
 					// namespace admins' (the built-in editor role no longer has it).
 					// kevaso-system is reserved (reservedNamespace): a namespace admin cannot
@@ -530,6 +493,16 @@ func (s *Server) wrap(next http.Handler) http.Handler {
 				ctx = context.WithValue(ctx, secretFilterKey, true)
 			} else if filter {
 				ctx = context.WithValue(ctx, nsFilterKey, true)
+			}
+			if r.Method == http.MethodGet && systemHidden(id, t) {
+				admin, err := s.clusterAdmin(ctx, id, groups)
+				if err != nil {
+					writeErr(w, err)
+					return
+				}
+				if !admin {
+					ctx = context.WithValue(ctx, systemHiddenKey, true)
+				}
 			}
 			// List and watch of a related kind: the handler returns only what is on this host.
 			if id.Type == "host" && id.Role == "worker" && t.name == "" && r.Method == http.MethodGet && workerReadScope(t.kind.Kind) == workerRelated {

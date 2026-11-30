@@ -136,13 +136,6 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 		return 0
 	}
-	if len(args) > 0 && args[0] == "plugin" {
-		if err := pluginCmd(ctx, args[1:], stdin, stdout); err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
-			return 1
-		}
-		return 0
-	}
 	if len(args) > 0 && args[0] == "system" {
 		if err := systemCmd(ctx, args[1:], stdin, stdout); errors.Is(err, ErrDryRun) {
 			_, _ = fmt.Fprintln(stdout, "Dry run: nothing was changed.")
@@ -242,8 +235,6 @@ const usage = `usage:
   kvoadm users invite NAME [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--group G]… | list | disable NAME | resign HOST|[USER@]ADDRESS --name USER
   kvoadm kms rotate HOST|[USER@]ADDRESS [--new-recovery-key]
   kvoadm reset HOST|[USER@]ADDRESS [--host-key SHA256:…] [--dry-run] [--yes] [--force] [--wipe-storage]
-  kvoadm plugin install HOST|[USER@]ADDRESS --name NAME --binary PATH [--cluster-secret NAME]… [--side controller|node]
-  kvoadm plugin remove HOST|[USER@]ADDRESS --name NAME
   kvoadm ingress install [--class public] [--driver nginx|caddy|kong] [--public] [--host-port internal|external | --provider PROVIDER] [--host NAME=NAMESPACE[,NAMESPACE]]… [--image REF] [--option K=V]…
   kvoadm ingress assign CLASS --host NAME=NAMESPACE[,NAMESPACE]…
   kvoadm restore status [--cluster NAME]
@@ -268,7 +259,7 @@ func addressCommand(args []string) bool {
 		return false
 	}
 	switch args[0] {
-	case "backup", "kms", "plugin", "reset", "store", "check", "system":
+	case "backup", "kms", "reset", "store", "check", "system":
 		return true
 	case "host":
 		return len(args) > 1 && (args[1] == "trust-control-plane" || args[1] == "kept" || args[1] == "enable-worker")

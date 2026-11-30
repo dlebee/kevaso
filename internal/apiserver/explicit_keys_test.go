@@ -88,20 +88,6 @@ func TestExplicitKeysValueRead(t *testing.T) {
 	if err := e.admin.Call(e.ctx, http.MethodGet, p+"?key=value", nil, &v); err == nil || !strings.Contains(err.Error(), `has no key "value"`) {
 		t.Fatalf("?key=value (no fallback): %v", err)
 	}
-
-	// A ClusterSecret's read is the same.
-	if err := e.admin.Create(e.ctx, &v1.ClusterSecret{TypeMeta: tmeta("ClusterSecret"), ObjectMeta: meta.ObjectMeta{Name: "bucket"},
-		Spec: v1.ClusterSecretSpec{Data: map[string][]byte{"access-key": []byte("ak")}}}); err != nil {
-		t.Fatal(err)
-	}
-	cp := "/apis/kevaso/v1/clustersecrets/bucket/value"
-	if err := e.admin.Call(e.ctx, http.MethodGet, cp, nil, &v); err == nil || !strings.Contains(err.Error(), "name a key") {
-		t.Fatalf("clustersecret, no key named: %v", err)
-	}
-	v = client.SecretValue{}
-	if err := e.admin.Call(e.ctx, http.MethodGet, cp+"?key=*", nil, &v); err != nil || string(v.Data["access-key"]) != "ak" {
-		t.Fatalf("clustersecret ?key=*: %v %+v", err, v)
-	}
 }
 
 func TestExplicitKeysGrantAdmission(t *testing.T) {

@@ -108,14 +108,6 @@ func TestAControllerFinalizerStaysUntilItsControllerRemovesIt(t *testing.T) {
 		t.Fatalf("a finalizer that is not the controller's: %v", err)
 	}
 
-	plug := hold("plug", v1.PluginFinalizer)
-	if err := clear(user, plug); err != nil {
-		t.Fatalf("removing %s: %v", v1.PluginFinalizer, err)
-	}
-	if err := comp.Get(ctx, "Silo", "d", "plug", plug); !client.IsNotFound(err) {
-		t.Fatalf("after removing %s: %v", v1.PluginFinalizer, err)
-	}
-
 	gone := hold("gone", "kevaso.com/volumes")
 	if err := clear(comp, gone); err != nil {
 		t.Fatalf("the controller removing its finalizer: %v", err)

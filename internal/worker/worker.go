@@ -78,9 +78,6 @@ type Config struct {
 	// PluginsDir is where the plugins' node sides put their sockets, DIR/NAME/node.sock (default
 	// kplugin.Dir): they mount the volumes of mount-reach storage classes (juicefs).
 	PluginsDir string
-	// PluginsEtc is where kvoadm records cluster-secret names (DIR/PLUGIN/cluster-secrets.json).
-	// Empty: the agent delivers none. kevasod sets plugins.DefaultManifests.
-	PluginsEtc string
 	// InternalCA is the PEM of the CA that signs private certificates (internal-ca). Silos trust
 	// it. Empty: Run fetches /internal-ca.crt. It is not the cluster CA the API client pins.
 	InternalCA []byte
@@ -366,7 +363,7 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 	for name, rt := range rts {
 		runtimes[name] = rt
 	}
-	a := &agent.Agent{Client: c, HostName: cfg.HostName, Runtimes: runtimes, Clock: cfg.Clock, Log: cfg.Log, Nodes: nodes, Watermark: cfg.Watermark, PluginsEtc: cfg.PluginsEtc, Bound: bindings.Port,
+	a := &agent.Agent{Client: c, HostName: cfg.HostName, Runtimes: runtimes, Clock: cfg.Clock, Log: cfg.Log, Nodes: nodes, Watermark: cfg.Watermark, Bound: bindings.Port,
 		Subnet6: func() string { v, _ := subnet6.Load().(string); return v },
 		RuntimeReady: func(name string) bool {
 			mu.Lock()

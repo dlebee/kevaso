@@ -347,10 +347,6 @@ func namespacesNamed(obj meta.Object) []string {
 		allowFromNamespaces(add, o.Spec.Template.Services)
 	case *v1.IngressClass:
 		add(o.Spec.Controller.Namespace)
-	case *v1.Plugin:
-		for _, r := range o.Spec.Owns {
-			add(r.Namespace)
-		}
 	case *v1.ValidationPolicy:
 		for _, ns := range o.Spec.Match.Namespaces {
 			add(ns)

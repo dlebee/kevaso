@@ -10,8 +10,8 @@ for linux and darwin (`make vet-tags`), so tagged code cannot rot, but compiling
 
 | Tag | Where it can run | Tests | Run in CI |
 |---|---|---|---|
-| `e2e` | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | 20 | 1 |
-| `metal` | bare metal (test/e2e/METAL.md) | 10 | 0 |
+| `e2e` | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | 18 | 1 |
+| `metal` | bare metal (test/e2e/METAL.md) | 9 | 0 |
 | `metal` | two bare-metal machines (test/e2e/METAL.md) | 48 | 0 |
 | `metal` | one bare-metal machine (test/e2e/METAL.md) | 32 | 0 |
 
@@ -40,8 +40,6 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestTerminalsAndUI | test/e2e/terminals_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestASecondUserOnlySeesTheirNamespace | test/e2e/users_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestVMLeases | test/e2e/vmleases_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
-| TestVMMoves | test/e2e/vmmoves_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
-| TestVMVolumes | test/e2e/vmvolumes_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 
 ### `metal`
 
@@ -50,7 +48,6 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestLabAPIHardening | test/e2e/lab_audit_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabEgressGateClosedRanges | test/e2e/lab_audit_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabEgressGateWideCIDR | test/e2e/lab_audit_test.go | bare metal (test/e2e/METAL.md) | skips |
-| TestLabClusterSecret | test/e2e/lab_clustersecret_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabContainerDropsNetRaw | test/e2e/lab_forks_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabNoGrantSiloIsNotForwarded | test/e2e/lab_forks_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabOversizedDiskIsRefused | test/e2e/lab_forks_test.go | bare metal (test/e2e/METAL.md) | skips |
@@ -183,4 +180,3 @@ The variable gates the test: without it, it skips.
 - KEVASO_DOCKER_TEST: TestEnvRuntimeOnRealDocker (builtin/kri/container)
 - KEVASO_DOCKER_TEST: TestSecretArgsOnARealEngine (builtin/kri/container)
 - KEVASO_K010: TestSubresourceWildcardsNeverReachPowerfulSubresources (internal/rbac)
-- KEVASO_K045: TestOperatorInstallTakesAllowStatus (internal/cli/kvoadm)

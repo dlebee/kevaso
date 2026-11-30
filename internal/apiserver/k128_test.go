@@ -80,9 +80,6 @@ func testEachOutsideNameBlocksNamespaceDelete(t *testing.T) {
 		{"IngressClass", "", "public", "1 IngressClass (public)", &v1.IngressClass{
 			TypeMeta: tm("IngressClass"), ObjectMeta: meta.ObjectMeta{Name: "public"},
 			Spec: v1.IngressClassSpec{Controller: v1.IngressController{Driver: "nginx", Namespace: "web3", Silo: "edge"}}}},
-		{"Plugin", "", "demo", "1 Plugin (demo)", &v1.Plugin{
-			TypeMeta: tm("Plugin"), ObjectMeta: meta.ObjectMeta{Name: "demo"},
-			Spec: v1.PluginSpec{Version: "1", Owns: []v1.PluginObject{{Kind: "ServiceAccount", Namespace: "web3", Name: "ci"}}}}},
 		{"ValidationPolicy", "", "on-web3", "1 ValidationPolicy (on-web3)", policy(tm, "on-web3", []string{"web3"})},
 		{"MutationPolicy", "", "on-web3", "1 MutationPolicy (on-web3)", &v1.MutationPolicy{
 			TypeMeta: tm("MutationPolicy"), ObjectMeta: meta.ObjectMeta{Name: "on-web3"},

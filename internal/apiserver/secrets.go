@@ -31,7 +31,7 @@ import (
 // maxSecretValue is the largest value a secret can hold.
 const maxSecretValue = 64 << 10
 
-// secretWrite is what a write to a Secret (or a ClusterSecret) carries from prepareSecret to the
+// secretWrite is what a write to a Secret carries from prepareSecret to the
 // guards and the commit: every key the secret will hold (nil: unchanged), whether the write brought
 // them all (value or data, not setData or removeKeys), and whether they have been sealed already.
 type secretWrite struct {

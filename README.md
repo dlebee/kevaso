@@ -102,9 +102,9 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   `kvoadm restore settle SILO -n NS --to HOST` per holder once hosts have reported. That command
   (cluster-admin only; the same through `kvo restore settle` when kvo has the context) places it
   there with no handoff, so every other copy stays stopped with its disk;
-- providers: a plugin protocol (`sdk/kplugin`, gRPC over a unix socket, like CSI) for load-balancer classes,
-  storage classes and DNS, installed with `kvoadm plugin install` as a hardened unit holding its
-  cloud token alone. The first is [Linode](https://github.com/dlebee/kevaso-provider-linode):
+- providers: a provider's controller is a regular container silo in the protected `kevaso-system`
+  namespace, applied with `kvo`, holding its cloud token as an ordinary Secret there; nothing of a
+  provider is installed on a host (ADR 0013, being built). The first is [Linode](https://github.com/dlebee/kevaso-provider-linode):
   NodeBalancers, Block Storage volumes (formatted once, deleted with the silo), shared IPs announced
   over BGP that follow their silo to another Linode, and Linode DNS for Ingress host names;
 - sets and images: a silo says what it starts from in a block named for what the image is:

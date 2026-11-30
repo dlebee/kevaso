@@ -3,20 +3,13 @@
 package e2e
 
 import (
-	"bytes"
 	"encoding/base64"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/internal/cli/kvoadm"
-	"kevaso.com/core/internal/operators"
 )
 
 // TestMetalSecretKeys is a Secret with named keys (hack/design/secret-keys.md), every reference
@@ -24,9 +17,7 @@ import (
 // PREFIX_KEY variables, one key as a file and as one variable, one key injected by the egress gate,
 // the endpoint answering one key or every key (/v1/secrets/NAME/*) and refusing a bare
 // /v1/secrets/NAME; then one key rotated and one removed, reaching each delivery. Admission refuses
-// a reference without a key, "*" for inject, and a key the secret doesn't have. And a ClusterSecret
-// with keys, which a plugin's unit loads through systemd as NAME_KEY credentials, a rotated key
-// restarting it.
+// a reference without a key, "*" for inject, and a key the secret doesn't have.
 func TestMetalSecretKeys(t *testing.T) {
 	c := metal(t)
 	ns := "keys"
@@ -202,102 +193,6 @@ spec:
 		}
 	}
 
-	t.Run("plugin", func(t *testing.T) { metalClusterSecretKeysPlugin(&mt{metalSuite: c.metalSuite, t: t, ctx: c.ctx}) })
 }
 
 func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
-
-// metalClusterSecretKeysPlugin: a ClusterSecret with keys, installed for a plugin's node side.
-// kevasod keeps it as a folder (one file per key, 0600 root); systemd loads each as NAME_KEY.
-func metalClusterSecretKeysPlugin(c *mt) {
-	t := c.t
-	const plugin, secret = "kvtcs", "kvtcs-keys"
-	unit := "kevaso-plugin-" + plugin + "-node.service"
-	a, b, b2 := randomValue(t, "a-"), randomValue(t, "b-"), randomValue(t, "b2-")
-	dir := t.TempDir()
-	write := func(name, v string) string {
-		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(v), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	c.must("", "create", "clustersecret", secret, "--from-file", "access-key="+write("a", a), "--from-file", "secret-key="+write("b", b))
-	c.apply(fmt.Sprintf(`apiVersion: kevaso/v1
-kind: ClusterRole
-metadata: { name: %[1]s }
-rules:
-  - { verbs: [get], resources: [clustersecrets/value], resourceNames: [%[1]s] }
----
-apiVersion: kevaso/v1
-kind: ClusterRoleBinding
-metadata: { name: %[1]s }
-roleRef: { kind: ClusterRole, name: %[1]s }
-subjects:
-  - { kind: ServiceAccount, name: %[2]s, namespace: %[3]s }
-`, secret, operators.ServiceAccountNodeName(plugin), v1.PluginNamespace))
-
-	bin := filepath.Join(t.TempDir(), plugin)
-	build := exec.CommandContext(c.ctx, "go", "build", "-o", bin, "kevaso.com/core/test/e2e/testdata/kvtcs")
-	build.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+c.arch, "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build the plugin: %v\n%s", err, out)
-	}
-	ssh := []string{c.cfg.SSHTarget(), "--ssh-port", strconv.Itoa(c.cfg.Port), "--ssh-key", c.cfg.KeyFile, "--host-key", c.cfg.HostKey}
-	adm := func(args ...string) (string, int) {
-		var o bytes.Buffer
-		code := kvoadm.Run(c.ctx, args, strings.NewReader(""), &o, &o)
-		return o.String(), code
-	}
-	if out, code := adm(append(append([]string{"plugin", "install"}, ssh...), "--name", plugin, "--binary", bin, "--side", "node",
-		"--manifest", "testdata/kvtcs/kevaso-plugin.json", "--cluster-secret", secret)...); code != 0 {
-		t.Fatalf("plugin install: exit %d\n%s", code, out)
-	}
-	t.Cleanup(func() {
-		if out, code := adm(append(append([]string{"plugin", "remove"}, ssh...), "--name", plugin, "--side", "node")...); code != 0 {
-			t.Logf("plugin remove: exit %d %s", code, out)
-		}
-		c.kvo("", "delete", "clusterrolebinding", secret)
-		c.kvo("", "delete", "clusterrole", secret)
-		c.kvo("", "delete", "clustersecret", secret)
-	})
-	folder := "/etc/kevaso/plugins/" + plugin + "/" + secret
-	sums := func(paths ...string) string {
-		out, _ := c.sh("for f in " + strings.Join(paths, " ") + "; do if [ -f $f ]; then stat -c '%a %U' $f; sha256sum < $f | cut -c1-64; else echo missing; fi; done")
-		return strings.TrimSpace(out)
-	}
-	want := func(vals ...string) string {
-		var w []string
-		for _, v := range vals {
-			w = append(w, "600 root", labHash(v))
-		}
-		return strings.Join(w, "\n")
-	}
-	creds := "/run/credentials/" + unit
-	c.eventually("the folder, one file per key", 2*time.Minute, func() (bool, string) {
-		got := sums(folder+"/access-key", folder+"/secret-key")
-		return got == want(a, b), got
-	})
-	credSums := func() string {
-		out, _ := c.sh("for k in access-key secret-key; do f=" + creds + "/" + secret + "_$k; [ -f $f ] && sha256sum < $f | cut -c1-64 || echo missing; done; systemctl show -p ActiveEnterTimestampMonotonic --value " + unit)
-		return strings.TrimSpace(out)
-	}
-	var started string
-	c.eventually("systemd loads each key as NAME_KEY", 2*time.Minute, func() (bool, string) {
-		got := strings.Split(credSums(), "\n")
-		if len(got) == 3 && got[0] == labHash(a) && got[1] == labHash(b) {
-			started = got[2]
-			return true, ""
-		}
-		return false, strings.Join(got, " ")
-	})
-	t.Logf("%s holds %s_access-key and %s_secret-key", creds, secret, secret)
-
-	// One key rotated: rewritten, the unit restarted onto it, the other key unchanged.
-	c.must(b2, "set", "clustersecret", secret, "--from-file", "secret-key=-")
-	c.eventually("the rotated key reaches the unit's credentials", 2*time.Minute, func() (bool, string) {
-		got := strings.Split(credSums(), "\n")
-		return len(got) == 3 && got[0] == labHash(a) && got[1] == labHash(b2) && got[2] != started, strings.Join(got, " ")
-	})
-	c.expect("the folder after rotation", sums(folder+"/access-key", folder+"/secret-key"), want(a, b2))
-}

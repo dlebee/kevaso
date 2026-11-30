@@ -5,7 +5,7 @@ the read rule in this file's design section. There is no field selector and no l
 `client.List` or `client.Watch`: a call is one kind, and either one namespace or all of them
 (`namespace ""`). Every informer below is `informer.New`, which lists all namespaces and then
 watches them. Secret values are not in these objects; a value is a different request, and a host
-is already refused it except a ClusterSecret value with `?for=PLUGIN`.
+is already refused it. (ClusterSecret and its host delivery are gone, ADR 0013: the rows below that name them are history.)
 
 A system node's controllers, and the mesh agent on a system node, use kevasod's own component
 client, not a host certificate. They are not in this inventory. The worker on a system node is:
