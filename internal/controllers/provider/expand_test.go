@@ -118,23 +118,27 @@ func TestAGrownLocalClaimsVolumeIsGrownByItsHost(t *testing.T) {
 	if v := reconcile(placed.Status.Volume); v1.VolumeCapacity(&v) != "1Gi" || !strings.Contains(v.Status.Message, "w1") {
 		t.Fatalf("before w1 grew it: %+v", v.Status)
 	}
-	list := func(size string) {
+	list := func(size string, onRestart ...string) {
 		t.Helper()
 		var h v1.Host
 		x.must(x.c.Get(x.ctx, "Host", "", "w1", &h))
-		h.Status.LocalVolumes = &v1.HostLocalVolumes{Held: []string{placed.Status.Volume}, Sizes: map[string]string{placed.Status.Volume: size}}
+		h.Status.LocalVolumes = &v1.HostLocalVolumes{Held: []string{placed.Status.Volume}, Sizes: map[string]string{placed.Status.Volume: size}, OnRestart: onRestart}
 		x.must(x.c.UpdateStatus(x.ctx, &h))
 	}
-	list("1073741824") // grown, but not usable yet (a VM's guest grows it at its next boot)
-	if v := reconcile(placed.Status.Volume); v1.VolumeCapacity(&v) != "1Gi" {
-		t.Fatalf("while w1 lists it at its old size: %+v", v.Status)
+	list("1073741824", placed.Status.Volume) // grown, but usable only from its silo's next boot (a microVM)
+	if v := reconcile(placed.Status.Volume); v1.VolumeCapacity(&v) != "1Gi" || v.Status.ResizeNote != provider.ApplyOnRestart {
+		t.Fatalf("while w1 lists it at its old size, on restart: %+v", v.Status)
+	}
+	x.reconcileClaim("placed")
+	if cl := x.claimNamed("placed"); cl.Status.Resizing != "3Gi" || cl.Status.ResizeNote != provider.ApplyOnRestart {
+		t.Fatalf("the claim while its grow applies on restart: %+v", cl.Status)
 	}
 	list("3221225472")
 	if v := reconcile(placed.Status.Volume); v1.VolumeCapacity(&v) != "3Gi" {
 		t.Fatalf("once w1 lists it at 3Gi: %+v", v.Status)
 	}
 	x.reconcileClaim("placed")
-	if cl := x.claimNamed("placed"); cl.Status.Capacity != "3Gi" || cl.Status.Resizing != "" {
+	if cl := x.claimNamed("placed"); cl.Status.Capacity != "3Gi" || cl.Status.Resizing != "" || cl.Status.ResizeNote != "" {
 		t.Fatalf("the claim once grown: %+v", cl.Status)
 	}
 }

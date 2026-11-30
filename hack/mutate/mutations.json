@@ -5588,5 +5588,53 @@
    "./internal/moves"
   ],
   "protects": "a claim's capacity is what its silo's host grew"
+ },
+ {
+  "id": "G-983",
+  "guard": "a template asks for more only where its class lets claims grow",
+  "file": "internal/apiserver/claims.go",
+  "find": "if allows := sc != nil && sc.Spec.AllowVolumeExpansion; !allows {",
+  "replace": "if allows := sc != nil; !allows {",
+  "mutation": "a template grows on a class that doesn't allow it",
+  "packages": [
+   "./internal/controllers/siloset"
+  ],
+  "protects": "a class without allowVolumeExpansion keeps its claims' size"
+ },
+ {
+  "id": "G-984",
+  "guard": "a template's size never shrinks",
+  "file": "internal/apiserver/semantic.go",
+  "find": "} else if !grows(o.Size, ct.Spec.Size) {",
+  "replace": "} else if false {",
+  "mutation": "a template's size goes down",
+  "packages": [
+   "./internal/controllers/siloset"
+  ],
+  "protects": "a Volume's data is never asked to shrink"
+ },
+ {
+  "id": "G-985",
+  "guard": "a grown template grows every instance's claim",
+  "file": "internal/controllers/siloset/siloset.go",
+  "find": "if err1 != nil || err2 != nil || asked <= have || cl.Spec.Class != want.Spec.Class {",
+  "replace": "if err1 != nil || err2 != nil || asked <= have || cl.Spec.Class != want.Spec.Class || true {",
+  "mutation": "existing instances keep their old size",
+  "packages": [
+   "./internal/controllers/siloset"
+  ],
+  "protects": "the owner: a set's claims follow its templates"
+ },
+ {
+  "id": "G-986",
+  "guard": "a grow that applies on restart says so on the claim",
+  "file": "internal/controllers/provider/expand.go",
+  "find": "if r := h.Status.LocalVolumes; r != nil && slices.Contains(r.OnRestart, vol.Name) {",
+  "replace": "if r := h.Status.LocalVolumes; r != nil && slices.Contains(r.OnRestart, vol.Name) && false {",
+  "mutation": "a microVM's pending grow looks stuck",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a person sees the grow waits for a restart"
  }
 ]

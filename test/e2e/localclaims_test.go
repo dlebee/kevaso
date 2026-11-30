@@ -184,6 +184,52 @@ spec: { class: local, size: `+size+` }
 	t.Logf("kvo get volumeclaims after the grow:\n%s", list)
 	gone("pad2")
 
+	// A SiloSet's template grows (the owner, unlike a StatefulSet): its instance's claim follows,
+	// and the instance keeps running on its data.
+	set := func(size string) (string, int) {
+		return r.kvo(`apiVersion: kevaso/v1
+kind: SiloSet
+metadata: { name: grow, namespace: lc }
+spec:
+  instances: 1
+  volumeClaimTemplates: [{ name: data, spec: { class: local, size: `+size+` } }]
+  template:
+    runtime: docker
+    container: { image: ubuntu-24.04 }
+    resources: { requests: { cpu: 1, memory: 256Mi } }
+    volumes: [{ name: data, claim: data, mountPath: /data }]
+`, "apply", "-f", "-")
+	}
+	if out, code := set("1Gi"); code != 0 {
+		t.Fatalf("the SiloSet: %d %s", code, out)
+	}
+	r.waitRunning("lc", 10*time.Minute, "w1", "grow-0")
+	if out, code := r.in("lc", "grow-0", "echo set > /data/f"); code != 0 {
+		t.Fatalf("writing in grow-0: %d %s", code, out)
+	}
+	before := r.silo("lc", "grow-0")
+	if out, code := set("2Gi"); code != 0 {
+		t.Fatalf("growing the template: %d %s", code, out)
+	}
+	r.eventually("grow-0's claim grown to 2Gi", 3*time.Minute, func() (bool, string) {
+		cl := claim("data-grow-0")
+		return cl.Spec.Size == "2Gi" && cl.Status.Capacity == "2Gi" && cl.Status.Resizing == "", cl.Spec.Size + " " + cl.Status.Capacity + " " + cl.Status.Resizing
+	})
+	if out, code := set("1Gi"); code == 0 || !strings.Contains(out, "can only grow") {
+		t.Fatalf("shrinking the template: %d %s, want a refusal", code, out)
+	}
+	if after := r.silo("lc", "grow-0"); after.UID != before.UID {
+		t.Fatal("grow-0 was made again for its claim's grow")
+	}
+	if out, code := r.in("lc", "grow-0", "cat /data/f"); code != 0 || !strings.Contains(out, "set") {
+		t.Fatalf("grow-0's data after the grow: %d %s", code, out)
+	}
+	r.must(kvo.Run, "", "delete", "siloset", "grow", "-n", "lc")
+	r.eventually("grow-0 deleted", 3*time.Minute, func() (bool, string) {
+		out, code := r.kvo("", "get", "silo", "grow-0", "-n", "lc")
+		return code != 0, out
+	})
+
 	// 2. Delete: the claim's Volume, its engine volume, and w1's listing of it go.
 	r.must(kvo.Run, "", "delete", "volumeclaim", "scratch", "-n", "lc")
 	r.eventually("Delete: scratch's data and Volume gone", 3*time.Minute, func() (bool, string) {

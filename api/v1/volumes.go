@@ -31,6 +31,9 @@ type VolumeClaimStatus struct {
 	Capacity string `json:"capacity,omitempty"`
 	// Resizing is the size a grow is under way to ("": none): the claim stays Bound meanwhile.
 	Resizing string `json:"resizing,omitempty"`
+	// ResizeNote says what the grow waits for, when it waits on something ("applies on restart":
+	// a microVM's guest grows its filesystem at its next boot).
+	ResizeNote string `json:"resizeNote,omitempty"`
 }
 
 // A claim's phases.
@@ -78,6 +81,8 @@ type StorageVolumeStatus struct {
 	// provider grew the device, and the filesystem on it is Kevaso's): the agent of the host that
 	// has it mounted grows it, now or at its next mount. "": none pending.
 	NodeExpansion string `json:"nodeExpansion,omitempty"`
+	// ResizeNote says what a grow waits for, when it waits on something ("applies on restart").
+	ResizeNote string `json:"resizeNote,omitempty"`
 	// Host is where a local Volume's data is (class local: a host's own disk), set when the first
 	// silo using its claim is placed there; every later silo naming the claim is placed there too.
 	Host    string `json:"host,omitempty"`

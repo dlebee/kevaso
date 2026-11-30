@@ -135,7 +135,15 @@ func (a *Agent) reportLocalVolumes(ctx context.Context, said string) string {
 	if len(sizes) == 0 {
 		sizes = nil
 	}
-	now := kept.History + "\n" + strings.Join(all, ",") + "\n" + fmt.Sprint(sizes)
+	var onRestart []string
+	a.onRestart.Range(func(k, _ any) bool {
+		if slices.Contains(all, k.(string)) {
+			onRestart = append(onRestart, k.(string))
+		}
+		return true
+	})
+	slices.Sort(onRestart)
+	now := kept.History + "\n" + strings.Join(all, ",") + "\n" + fmt.Sprint(sizes) + "\n" + strings.Join(onRestart, ",")
 	if now == said {
 		return said
 	}
@@ -143,7 +151,7 @@ func (a *Agent) reportLocalVolumes(ctx context.Context, said string) string {
 	if err := a.Client.Get(ctx, "Host", "", a.HostName, &h); err != nil {
 		return said
 	}
-	h.Status.LocalVolumes = &v1.HostLocalVolumes{History: kept.History, Held: all, Sizes: sizes}
+	h.Status.LocalVolumes = &v1.HostLocalVolumes{History: kept.History, Held: all, Sizes: sizes, OnRestart: onRestart}
 	if err := a.Client.UpdateStatus(ctx, &h); err != nil {
 		return said
 	}
@@ -433,6 +441,11 @@ func (a *Agent) growLocalVolumes(ctx context.Context) {
 			if err != nil {
 				a.log("growing Volume %s on %s to %s: %v", vol.Name, name, vol.Spec.Size, err)
 				continue
+			}
+			if usable < want {
+				a.onRestart.Store(vol.Name, true)
+			} else {
+				a.onRestart.Delete(vol.Name)
 			}
 			if was, _ := a.localSizes.Swap(vol.Name, usable); was != usable {
 				a.log("Volume %s on %s: grown to %s; its silo can use %d bytes now", vol.Name, name, vol.Spec.Size, usable)

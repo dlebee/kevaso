@@ -988,7 +988,10 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 		case *v1.VolumeClaim:
 			status := dash(o.Status.Phase)
 			if o.Status.Resizing != "" {
-				status += ", resizing to " + o.Status.Resizing
+				status += ", resizing " + dash(o.Status.Capacity) + "→" + o.Status.Resizing
+				if o.Status.ResizeNote != "" {
+					status += ", " + o.Status.ResizeNote
+				}
 			}
 			row = append(row, o.Spec.Class, o.Spec.Size, dash(o.Status.Capacity), status, dash(o.Status.Volume))
 		case *v1.StorageVolume:

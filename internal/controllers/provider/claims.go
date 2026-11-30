@@ -141,9 +141,9 @@ func (c *Claims) grow(ctx context.Context, cl *v1.VolumeClaim, vol *v1.StorageVo
 		}
 	}
 	st := cl.Status
-	st.Capacity, st.Resizing = v1.VolumeCapacity(vol), ""
+	st.Capacity, st.Resizing, st.ResizeNote = v1.VolumeCapacity(vol), "", ""
 	if st.Capacity != vol.Spec.Size {
-		st.Resizing = vol.Spec.Size
+		st.Resizing, st.ResizeNote = vol.Spec.Size, vol.Status.ResizeNote
 	}
 	return c.setClaimStatus(ctx, cl, st)
 }

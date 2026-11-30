@@ -158,7 +158,9 @@ type Agent struct {
 	// knownLocal: the local Volumes held for this host, and under which history (wipeGoneVolumes).
 	knownLocal knownLocal
 	// localSizes: Volume name → the bytes its silo can use, once a grow of it was asked (growLocalVolumes).
-	localSizes  sync.Map
+	localSizes sync.Map
+	// onRestart: Volume name → true while its grow applies only at its silo's next boot.
+	onRestart   sync.Map
 	fenced      atomic.Bool
 	silosSynced atomic.Bool
 	fencePrev   fence.Record  // the fence record as an earlier run left it (FenceDir)

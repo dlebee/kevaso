@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	v1 "kevaso.com/core/api/v1"
@@ -21,7 +22,7 @@ func (c *VolumeData) expand(ctx context.Context, vol *v1.StorageVolume, poll tim
 		return SetVolumeStatus(ctx, c.Client, vol.Name, mutate)
 	}
 	done := func(msg string) error {
-		return set(func(st *v1.StorageVolumeStatus) { st.Capacity, st.NodeExpansion, st.Message = want, "", msg })
+		return set(func(st *v1.StorageVolumeStatus) { st.Capacity, st.NodeExpansion, st.ResizeNote, st.Message = want, "", "", msg })
 	}
 	if vol.Spec.Class == v1.VolumeLocal {
 		return c.expandLocal(ctx, vol)
@@ -84,12 +85,15 @@ func (c *VolumeData) grownWhereMounted(vol *v1.StorageVolume, size string) bool 
 	return false
 }
 
+// ApplyOnRestart is the resize note of a grow its silo sees only at its next boot.
+const ApplyOnRestart = "applies on restart"
+
 // expandLocal: a local Volume's data is grown by its host's agent, which lists the size it has
 // (Host status.localVolumes): grown once that says so. No data made yet: made at the new size.
 func (c *VolumeData) expandLocal(ctx context.Context, vol *v1.StorageVolume) (engine.Result, error) {
 	want := vol.Spec.Size
 	if vol.Status.Host == "" {
-		return engine.Result{}, SetVolumeStatus(ctx, c.Client, vol.Name, func(st *v1.StorageVolumeStatus) { st.Capacity = want })
+		return engine.Result{}, SetVolumeStatus(ctx, c.Client, vol.Name, func(st *v1.StorageVolumeStatus) { st.Capacity, st.ResizeNote = want, "" })
 	}
 	var h v1.Host
 	if err := c.Client.Get(ctx, "Host", "", vol.Status.Host, &h); err != nil {
@@ -97,7 +101,12 @@ func (c *VolumeData) expandLocal(ctx context.Context, vol *v1.StorageVolume) (en
 	}
 	if r := h.Status.LocalVolumes; r != nil && bytesOf(r.Sizes[vol.Name]) >= bytesOf(want) {
 		return engine.Result{}, SetVolumeStatus(ctx, c.Client, vol.Name, func(st *v1.StorageVolumeStatus) {
-			st.Capacity, st.Message = want, "grown to "+want+" on "+vol.Status.Host
+			st.Capacity, st.ResizeNote, st.Message = want, "", "grown to "+want+" on "+vol.Status.Host
+		})
+	}
+	if r := h.Status.LocalVolumes; r != nil && slices.Contains(r.OnRestart, vol.Name) {
+		return engine.Result{}, SetVolumeStatus(ctx, c.Client, vol.Name, func(st *v1.StorageVolumeStatus) {
+			st.ResizeNote, st.Message = ApplyOnRestart, "grown to "+want+" on "+vol.Status.Host+": its silo sees it from its next boot (a microVM grows its filesystem then)"
 		})
 	}
 	return engine.Result{}, SetVolumeStatus(ctx, c.Client, vol.Name, func(st *v1.StorageVolumeStatus) {

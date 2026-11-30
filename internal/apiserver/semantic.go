@@ -247,6 +247,31 @@ func openShellPolicyProblems(o *v1.OpenShellPolicy) []string {
 	return errs
 }
 
+// templateTransition: a volumeClaimTemplate kept under its name may only ask for more (every
+// instance's claim grows with it, where its class allows it: claimGrowth); its class and the rest
+// stay what its instances' claims were made with. Adding or dropping a template is the set's.
+func templateTransition(old, next *v1.SiloSet) []string {
+	was := map[string]v1.VolumeClaimSpec{}
+	for _, ct := range old.Spec.VolumeClaimTemplates {
+		was[ct.Name] = ct.Spec
+	}
+	var errs []string
+	for _, ct := range next.Spec.VolumeClaimTemplates {
+		o, ok := was[ct.Name]
+		if !ok {
+			continue
+		}
+		n := ct.Spec
+		n.Size = o.Size
+		if n != o {
+			errs = append(errs, fmt.Sprintf("volumeClaimTemplate %s: only its size can change (its instances' claims were made on class %s): add a template under another name", ct.Name, o.Class))
+		} else if !grows(o.Size, ct.Spec.Size) {
+			errs = append(errs, fmt.Sprintf("volumeClaimTemplate %s: its size can only grow (%s to %s): a Volume never shrinks", ct.Name, o.Size, ct.Spec.Size))
+		}
+	}
+	return errs
+}
+
 // grows says a size stays or grows (was to now, both as ParseBytes reads them).
 func grows(was, now string) bool {
 	if was == now {
@@ -276,6 +301,9 @@ func transition(old, next meta.Object) []string {
 		} else if !grows(o.Spec.Size, n.Spec.Size) {
 			errs = append(errs, fmt.Sprintf("a VolumeClaim's size can only grow (%s to %s): a Volume never shrinks", o.Spec.Size, n.Spec.Size))
 		}
+	}
+	if o, ok := old.(*v1.SiloSet); ok {
+		errs = append(errs, templateTransition(o, next.(*v1.SiloSet))...)
 	}
 	if o, ok := old.(*v1.StorageVolume); ok {
 		n := next.(*v1.StorageVolume)

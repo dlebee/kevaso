@@ -394,6 +394,11 @@ func (c *Controller) Reconcile(ctx context.Context, k engine.Key) (engine.Result
 			}
 		}
 	}
+	for _, s := range insts {
+		if s.DeletionTimestamp == nil {
+			errs = append(errs, c.growClaims(ctx, set, s.Name)...)
+		}
+	}
 	for _, s := range p.Create {
 		if err := c.Client.Create(ctx, s); err != nil && !client.IsAlreadyExists(err) {
 			errs = append(errs, fmt.Errorf("create %s: %w", s.Name, err))
@@ -555,4 +560,30 @@ func (c *Controller) deleteInstance(ctx context.Context, set *v1.SiloSet, s *v1.
 		return nil
 	}
 	return client.IgnoreNotFound(err)
+}
+
+// growClaims raises instance silo's claims to their template's size when the template asks for
+// more (the owner: a set's claims follow its templates, unlike a StatefulSet's; the API allowed it
+// only where the class lets claims grow, and never less). A claim made bigger by hand is left so.
+func (c *Controller) growClaims(ctx context.Context, set *v1.SiloSet, silo string) []error {
+	var errs []error
+	for _, want := range set.InstanceClaims(silo) {
+		var cl v1.VolumeClaim
+		if err := c.Client.Get(ctx, "VolumeClaim", want.Namespace, want.Name, &cl); err != nil {
+			if !client.IsNotFound(err) {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		have, err1 := v1.ParseBytes(cl.Spec.Size)
+		asked, err2 := v1.ParseBytes(want.Spec.Size)
+		if err1 != nil || err2 != nil || asked <= have || cl.Spec.Class != want.Spec.Class {
+			continue
+		}
+		cl.Spec.Size = want.Spec.Size
+		if err := c.Client.Update(ctx, &cl); err != nil {
+			errs = append(errs, fmt.Errorf("growing claim %s to %s: %w", cl.Name, want.Spec.Size, err))
+		}
+	}
+	return errs
 }

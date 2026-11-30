@@ -63,6 +63,9 @@ func (s *Server) fillClaims(ctx context.Context, obj meta.Object) error {
 // claimGrowth refuses a claim asking for more (its size grown: transition already refuses less)
 // unless its class says allowVolumeExpansion (the local class too, by its object).
 func (s *Server) claimGrowth(ctx context.Context, old, obj meta.Object) error {
+	if o, ok := old.(*v1.SiloSet); ok {
+		return s.templateGrowth(ctx, o, obj.(*v1.SiloSet))
+	}
 	o, ok := old.(*v1.VolumeClaim)
 	n, ok2 := obj.(*v1.VolumeClaim)
 	if !ok || !ok2 || o.Spec.Size == n.Spec.Size {
@@ -74,6 +77,28 @@ func (s *Server) claimGrowth(ctx context.Context, old, obj meta.Object) error {
 	}
 	if sc == nil || !sc.Spec.AllowVolumeExpansion {
 		return errf(http.StatusUnprocessableEntity, "Invalid", "VolumeClaim %s: class %s doesn't allow a claim to grow (its StorageClass says allowVolumeExpansion: true when it does)", n.Name, n.Spec.Class)
+	}
+	return nil
+}
+
+// templateGrowth refuses a volumeClaimTemplate asking for more unless its class allows its claims
+// to grow (the SiloSet controller then grows every instance's claim).
+func (s *Server) templateGrowth(ctx context.Context, old, next *v1.SiloSet) error {
+	was := map[string]string{}
+	for _, ct := range old.Spec.VolumeClaimTemplates {
+		was[ct.Name] = ct.Spec.Size
+	}
+	for _, ct := range next.Spec.VolumeClaimTemplates {
+		if size, ok := was[ct.Name]; !ok || size == ct.Spec.Size {
+			continue
+		}
+		sc, err := s.storageClassNamed(ctx, ct.Spec.Class)
+		if err != nil {
+			return err
+		}
+		if allows := sc != nil && sc.Spec.AllowVolumeExpansion; !allows {
+			return errf(http.StatusUnprocessableEntity, "Invalid", "SiloSet %s: volumeClaimTemplate %s: class %s doesn't allow a claim to grow (its StorageClass says allowVolumeExpansion: true when it does)", next.Name, ct.Name, ct.Spec.Class)
+		}
 	}
 	return nil
 }
