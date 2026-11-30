@@ -44,6 +44,12 @@ func view() View {
 	slow.Spec.Services = []v1.SiloService{{Type: v1.ServiceHostPort, RouteWhen: v1.RouteWhenReady, Ports: []v1.ServicePort{{Port: "http"}}}}
 	slow.Status.Host, slow.Status.SiloIP = "ovh-1", "10.64.2.9"
 
+	// An internal host port, not running: the name exists for a host, with no address.
+	cron := &v1.Silo{ObjectMeta: meta.ObjectMeta{Name: "cron", Namespace: "payments"}}
+	cron.Spec.Ports = []v1.SiloPort{{Name: "http", Port: 8081}}
+	cron.Spec.Services = []v1.SiloService{{Type: v1.ServiceHostPort, HostPort: &v1.HostPortSource{Worker: v1.NetworkInternal}, Ports: []v1.ServicePort{{Port: "http"}}}}
+	cron.Status.Host = "ovh-1"
+
 	// No service: no name.
 	worker := &v1.Silo{ObjectMeta: meta.ObjectMeta{Name: "worker", Namespace: "payments"}}
 	worker.Status.Host, worker.Status.SiloIP = "ovh-1", "10.64.2.8"
@@ -57,7 +63,7 @@ func view() View {
 	svc.Status.ClusterIP = "10.65.0.1"
 	svc.Status.Endpoints = []v1.ServiceEndpoint{{Silo: "rpc-0", Host: "lan-1", SiloIP: "10.64.3.5"}}
 
-	return View{Silos: []*v1.Silo{api, mon, db, slow, worker, rpc0}, Services: []*v1.Service{svc}, Hosts: []*v1.Host{ovh, lan}}
+	return View{Silos: []*v1.Silo{api, mon, db, slow, cron, worker, rpc0}, Services: []*v1.Service{svc}, Hosts: []*v1.Host{ovh, lan}}
 }
 
 func TestResolve(t *testing.T) {
@@ -75,7 +81,14 @@ func TestResolve(t *testing.T) {
 	}{
 		// The plain name, by who asks.
 		{"api.payments.kevaso", FromSilo, "10.64.2.7"},
-		{"api.payments.kevaso", FromHost, "10.64.2.7"},
+		// A host never reaches a silo by its mesh address: the internal answer, NXDOMAIN without one.
+		{"api.payments.kevaso", FromHost, nx},               // HostPort on external only
+		{"mon.payments.kevaso", FromHost, "10.0.0.5"},       // HostPort on internal
+		{"db.payments.kevaso", FromHost, nx},                // no host port at all
+		{"slow.payments.kevaso", FromHost, nx},              // external only (held, too)
+		{"rpc.web3.kevaso", FromHost, "192.168.1.20"},       // a Service: its endpoint's internal way
+		{"cron.payments.kevaso", FromHost, nodata},          // an internal way in, not running now
+		{"api.payments.mesh.kevaso", FromHost, "10.64.2.7"}, // the mesh by name: still answered
 		{"api.payments.kevaso", FromNetwork, "51.38.10.20"}, // no internal answer: external
 		{"api.payments.kevaso", FromOutside, "51.38.10.20"},
 		{"mon.payments.kevaso", FromNetwork, "10.0.0.5"},

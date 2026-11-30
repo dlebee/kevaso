@@ -5504,5 +5504,17 @@
    "./internal/agent"
   ],
   "protects": "data of a Volume that exists is never wiped"
+ },
+ {
+  "id": "G-976",
+  "guard": "names: a host's plain name is the internal answer, NXDOMAIN with no internal way in",
+  "file": "internal/names/resolve.go",
+  "find": "if a.Found && !internalWay(svc, ns, v) {",
+  "replace": "if false {",
+  "mutation": "a host gets a name it can't reach",
+  "packages": [
+   "./internal/names"
+  ],
+  "protects": "a host is never told a silo address it can't reach"
  }
 ]

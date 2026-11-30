@@ -15,7 +15,9 @@ const (
 	// FromSilo: a silo, on its host's bridge. It resolves services by their plain name (the mesh
 	// answer), short names included, and nothing else.
 	FromSilo Asker = iota
-	// FromHost: a host in the cluster, on its mesh IP (or an operator through one): everything.
+	// FromHost: a host in the cluster, on its mesh IP (or an operator through one): every
+	// network's names. A host reaches a silo only through a host port on its internal address (the
+	// mesh is silo-to-silo), so a plain name is the internal answer for it.
 	FromHost
 	// FromNetwork: a machine on a host's network, asking on the host's internal IP: internal and
 	// external names, of services and hosts.
@@ -64,9 +66,10 @@ type Answer struct {
 
 // Resolve answers one question (design §7.0's grammar and table). Pure.
 //
-//	SERVICE.NAMESPACE.SUFFIX           the plain name: mesh for a silo or a host, internal for a
+//	SERVICE.NAMESPACE.SUFFIX           the plain name: mesh for a silo; internal for a host
+//	                                   (NXDOMAIN if it has no internal way in); internal for a
 //	                                   machine on a host's network (external if it has no internal
-//	                                   answer), external for anyone else
+//	                                   answer); external for anyone else
 //	SERVICE.NAMESPACE.NETWORK.SUFFIX   that network's answer
 //	HOST.NETWORK.SUFFIX                that host's address there
 //	SERVICE, SERVICE.NAMESPACE         short names, from a silo only (outside the zone)
@@ -145,8 +148,17 @@ func may(from Asker, network string, host bool) bool {
 // plain is the plain name's answer for the asker: the best network from where it asks.
 func plain(from Asker, svc, ns string, v View) Answer {
 	switch from {
-	case FromSilo, FromHost:
+	case FromSilo:
 		return serviceAnswer(svc, ns, v1.NetworkMesh, v)
+	case FromHost:
+		// A host's process (a provider's side) reaches a silo only on an internal host port whose
+		// sources list the host: never by its mesh address. A service with no internal way in is
+		// no name for it (NXDOMAIN); one that has one and is held or not running now is (NODATA).
+		a := serviceAnswer(svc, ns, v1.NetworkInternal, v)
+		if a.Found && !internalWay(svc, ns, v) {
+			return Answer{InZone: true}
+		}
+		return a
 	case FromNetwork:
 		a := serviceAnswer(svc, ns, v1.NetworkInternal, v)
 		if a.Found && len(a.IPs) == 0 {
@@ -250,6 +262,54 @@ func siloOn(s *v1.Silo, svc, network string, v View) []netip.Addr {
 		return []netip.Addr{a}
 	}
 	return nil
+}
+
+// internalWay says whether service svc of ns has a way in on the internal network at all,
+// whatever its state now: a silo's HostPort service on worker: internal or on an IP whose address
+// is internal; a Service, when one of its endpoints' silos has one.
+func internalWay(svc, ns string, v View) bool {
+	s, sv := Owner(ns, svc, v.Silos, v.Services)
+	switch {
+	case sv != nil:
+		for _, ep := range sv.Status.Endpoints {
+			for _, x := range v.Silos {
+				if x.Namespace == ns && x.Name == ep.Silo {
+					for _, name := range v1.ServiceNames(x) {
+						if siloInternalWay(x, name, v) {
+							return true
+						}
+					}
+				}
+			}
+		}
+	case s != nil:
+		return siloInternalWay(s, svc, v)
+	}
+	return false
+}
+
+// siloInternalWay: the silo's service svc is a HostPort service with ports, arriving on the
+// worker's internal address, or on an IP (named, or its set's) whose address is internal.
+func siloInternalWay(s *v1.Silo, svc string, v View) bool {
+	sv, ok := serviceOf(s, svc)
+	if !ok || sv.TypeOrDefault() != v1.ServiceHostPort || len(sv.Ports) == 0 {
+		return false
+	}
+	way := sv.Way()
+	if way.Worker != "" {
+		return way.Worker == v1.NetworkInternal
+	}
+	for _, x := range v.IPs {
+		if x.Namespace != s.Namespace {
+			continue
+		}
+		named := way.IP != "" && x.Name == way.IP
+		mine := way.Own && x.Labels[v1.LabelIPSet] != "" && x.Status.Holds(s.UID)
+		if (named || mine) && ipNetwork(x, v.Hosts) == v1.NetworkInternal {
+			return true
+		}
+	}
+	return false
 }
 
 // serviceOf is the silo's service named name.
