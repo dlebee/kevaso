@@ -101,11 +101,14 @@ type EmptyDisk struct{ Device, Size string }
 
 // StorageChoice is where a worker's silo disks go.
 type StorageChoice struct {
-	Needed      bool        // a microVM runtime is among the chosen ones
-	VolumeGroup bool        // the machine has a 'kevaso' volume group already: nothing to set up
-	Disks       []EmptyDisk // empty disks found
-	Device      string      // proposed in a terminal: the first empty disk
-	LoopSize    string      // a file of this size at the default path: what's used with no terminal, or no disk
+	Needed      bool // a microVM runtime is among the chosen ones
+	VolumeGroup bool // the machine has a 'kevaso' volume group already: nothing to set up
+	// LoopFile is the size of Kevaso's storage file (LoopPath) when the machine has one: the volume
+	// group it holds is attached again at each start only while the unit names it (--loop-storage).
+	LoopFile string
+	Disks    []EmptyDisk // empty disks found
+	Device   string      // proposed in a terminal: the first empty disk
+	LoopSize string      // a file of this size at the default path: what's used with no terminal, or no disk
 }
 
 // LoopPath is where a worker's storage file goes when it has no disk of its own.
@@ -120,6 +123,7 @@ func DetectStorage(facts map[string]string, runtimes []string) StorageChoice {
 		s.Needed = s.Needed || vmRuntimes[r]
 	}
 	s.VolumeGroup = facts["vg"] == "yes"
+	s.LoopFile = facts["loop_file"]
 	for _, d := range strings.Split(facts["empty_disks"], ",") {
 		if dev, size, ok := strings.Cut(strings.TrimSpace(d), ":"); ok && strings.HasPrefix(dev, "/dev/") {
 			s.Disks = append(s.Disks, EmptyDisk{Device: dev, Size: size})
@@ -164,6 +168,8 @@ func printDetection(out io.Writer, choices []RuntimeChoice, s StorageChoice) {
 	}
 	_ = tw.Flush()
 	switch {
+	case s.VolumeGroup && s.LoopFile != "":
+		_, _ = fmt.Fprintf(out, "Storage: the machine has a 'kevaso' volume group in its %s file (%s): silo disks go there\n", s.LoopFile, LoopPath)
 	case s.VolumeGroup:
 		_, _ = fmt.Fprintln(out, "Storage: the machine has a 'kevaso' volume group: silo disks go there")
 	case !s.Needed:
