@@ -101,11 +101,13 @@ func TestVMVolumesFollowTheSilo(t *testing.T) {
 	if err := admin.Create(ctx, ns("notes")); err != nil {
 		t.Fatal(err)
 	}
+	makeClaim(ctx, t, admin, "notes", "vm-home", drivertest.ClassShare, "5Gi")
+	makeClaim(ctx, t, admin, "notes", "vm-logs", drivertest.ClassShare, "1Gi")
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "vm", Namespace: "notes"},
 		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
 			Disk:         v1.Disk{Class: drivertest.ClassShare, Size: "20Gi"},
 			Availability: v1.Availability{OnHostLoss: v1.OnHostLossMove}, // admitted: disk and volume go anywhere
-			Volumes:      []v1.Volume{{Name: "home", Class: drivertest.ClassShare, Size: "5Gi", MountPath: "/home"}}}}
+			Volumes:      []v1.Volume{{Name: "home", Claim: "vm-home", MountPath: "/home"}}}}
 	if err := admin.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +162,7 @@ func TestVMVolumesFollowTheSilo(t *testing.T) {
 
 	// A new volume: the VM restarts with it (no hot-add).
 	x := get()
-	x.Spec.Volumes = append(x.Spec.Volumes, v1.Volume{Name: "logs", Class: drivertest.ClassShare, Size: "1Gi", MountPath: "/var/log/app"})
+	x.Spec.Volumes = append(x.Spec.Volumes, v1.Volume{Name: "logs", Claim: "vm-logs", MountPath: "/var/log/app"})
 	if err := admin.Update(ctx, x); err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +211,13 @@ func TestVMVolumesFollowTheSilo(t *testing.T) {
 	if err := admin.Delete(ctx, "Silo", "notes", "vm"); err != nil {
 		t.Fatal(err)
 	}
-	eventually("deleting it unmounts and deletes the disk's and the volumes", func() (bool, string) {
+	// Its own disk goes with it; its volumes go with their claims (class: Delete).
+	for _, cl := range []string{"vm-home", "vm-logs"} {
+		if err := admin.Delete(ctx, "VolumeClaim", "notes", cl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eventually("deleting it, then its claims, unmounts and deletes the disk's and the volumes", func() (bool, string) {
 		_, vols, _ := share.Snapshot()
 		var y v1.Silo
 		err := admin.Get(ctx, "Silo", "notes", "vm", &y)

@@ -115,6 +115,21 @@ func (p *Plugin) DetachVolume(context.Context, ksi.Attachment) error {
 	return driver.ErrUnsupported
 }
 
+// GetVolume implements ksi.Controller: the volume's folder, if it is there.
+func (p *Plugin) GetVolume(_ context.Context, ref ksi.VolumeRef) (ksi.VolumeStatus, error) {
+	if err := token(ref.Secrets); err != nil {
+		return ksi.VolumeStatus{}, err
+	}
+	d, err := p.dir(ref.Handle)
+	if err != nil {
+		return ksi.VolumeStatus{}, err
+	}
+	if _, err := os.Lstat(d); os.IsNotExist(err) {
+		return ksi.VolumeStatus{}, driver.ErrNotFound
+	}
+	return ksi.VolumeStatus{Handle: ref.Handle}, nil
+}
+
 // DeleteVolume implements ksi.Controller.
 func (p *Plugin) DeleteVolume(_ context.Context, ref ksi.VolumeRef) error {
 	if err := token(ref.Secrets); err != nil {

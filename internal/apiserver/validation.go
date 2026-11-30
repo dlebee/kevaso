@@ -40,6 +40,10 @@ var builtinRules = map[string][]Rule{
 			"a volume on a plugin's storage class needs a size (e.g. 10Gi)"},
 		{`!has(self.spec.volumes) || self.spec.volumes.all(a, self.spec.volumes.exists_one(b, b.name == a.name))`,
 			"volume names must be unique"},
+		{`!has(self.spec.volumes) || self.spec.volumes.all(v, (has(v.claim) && v.claim != '') || !has(v.class) || v.class == 'local')`,
+			"a volume on a provider's storage class is a VolumeClaim's: make the claim, then name it here (claim: NAME)"},
+		{`!has(self.spec.volumes) || self.spec.volumes.all(v, !has(v.claim) || v.claim == '' || v.claim.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'))`,
+			"a volume's claim is a VolumeClaim's name (lower-case letters, digits, -)"},
 		{`!has(self.spec.update) || !has(self.spec.update.strategy) || self.spec.update.strategy in ['StopFirst', 'StartFirst']`,
 			"update.strategy must be StopFirst or StartFirst"},
 		{`!has(self.spec.update) || !has(self.spec.update.strategy) || self.spec.update.strategy != 'StartFirst'`,
@@ -83,6 +87,10 @@ var builtinRules = map[string][]Rule{
 	},
 	"SiloSet": {
 		{`self.spec.instances >= 0 && (!has(self.spec.standby) || self.spec.standby >= 0)`, "instances and standby can't be negative"},
+		{`!has(self.spec.volumeClaimTemplates) || self.spec.volumeClaimTemplates.all(c, c.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') && c.spec.class.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') && c.spec.class != 'local' && c.spec.size != '' && (!has(c.spec.volume) || c.spec.volume == ''))`,
+			"every volumeClaimTemplate needs a name, a provider's class (not local) and a size, and names no Volume (each instance's claim gets its own)"},
+		{`!has(self.spec.volumeClaimTemplates) || self.spec.volumeClaimTemplates.all(a, self.spec.volumeClaimTemplates.exists_one(b, b.name == a.name))`,
+			"volumeClaimTemplate names must be unique"},
 		{`!has(self.spec.spread) || self.spec.spread in ['host', 'zone', 'region']`, "spread must be host, zone or region"},
 		{`!has(self.spec.upgradePolicy) || self.spec.upgradePolicy in ['Manual', 'Rolling']`, "upgradePolicy must be Manual or Rolling"},
 		{`!has(self.spec.scaleInPolicy) || self.spec.scaleInPolicy in ['NewestFirst', 'OldestFirst']`, "scaleInPolicy must be NewestFirst or OldestFirst"},
@@ -158,6 +166,17 @@ var builtinRules = map[string][]Rule{
 	},
 	"LeaderLease": {
 		{`self.spec.leaseDurationSeconds >= 1 && self.spec.leaseDurationSeconds <= 3600`, "spec.leaseDurationSeconds is from 1 to 3600"},
+	},
+	"VolumeClaim": {
+		{`self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') && self.metadata.name.size() <= 63`, "a VolumeClaim's name is lower-case letters, digits and -, at most 63"},
+		{`self.spec.class.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') && self.spec.class != 'local'`, "spec.class is a provider's StorageClass (local volumes are still written in the silo, with no claim)"},
+		{`self.spec.size != ''`, "spec.size is needed (e.g. 10Gi)"},
+		{`!has(self.spec.volume) || self.spec.volume == '' || self.spec.volume.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')`, "spec.volume names a Released Volume to take"},
+	},
+	"Volume": {
+		{`self.spec.class.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')`, "spec.class is a StorageClass"},
+		{`self.spec.size != ''`, "spec.size is needed"},
+		{`!has(self.spec.reclaimPolicy) || self.spec.reclaimPolicy in ['Delete', 'Retain']`, "spec.reclaimPolicy is Delete or Retain"},
 	},
 	"StorageClass": {
 		{`self.metadata.name != 'local' || ((!has(self.spec.provider) || self.spec.provider == '') && (!has(self.spec.driver) || self.spec.driver == '') && (!has(self.spec.parameters) || self.spec.parameters.size() == 0) && (!has(self.spec.secretRef) || !has(self.spec.secretRef.name) || self.spec.secretRef.name == ''))`,

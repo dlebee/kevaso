@@ -614,6 +614,14 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 		e.Register(balancers, engine.Options{Workers: 2})
 		e.Register(provider.ServiceBalancers{Balancers: balancers}, engine.Options{Workers: 2})
 		e.Register(&provider.Volumes{Client: c, Silos: silos, Hosts: hosts, Plugins: reg, Records: cd.store, Providers: known, Gates: gates}, engine.Options{Workers: 2})
+		// VolumeClaims and Volumes (the owner's P2): binding, release, and a Volume's data deleted.
+		volumeClaims, volumeObjs := newInf("VolumeClaim"), newInf("Volume")
+		e.Register(&provider.Claims{Client: c, Claims: volumeClaims, Volumes: volumeObjs, Silos: silos, Plugins: reg}, engine.Options{Workers: 2})
+		e.Register(&provider.VolumeData{Client: c, Claims: volumeClaims, Volumes: volumeObjs, Plugins: reg}, engine.Options{Workers: 1})
+		volumeClaims.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "VolumeClaim", Namespace: k.Namespace, Name: k.Name}) })
+		volumeObjs.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "Volume", Name: k.Name}) })
+		go volumeClaims.Run(ctx)
+		go volumeObjs.Run(ctx)
 		e.Register(&provider.IngressDNS{Client: c, Ingresses: ingresses, Classes: classes, Plugins: reg, Cluster: cfg.ClusterName, Clock: cfg.Clock}, engine.Options{Workers: 1})
 		classes.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "IngressClass", Name: k.Name}) })
 		// Which controller side the registry uses, in each Provider's status (active).

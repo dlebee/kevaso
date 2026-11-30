@@ -119,11 +119,12 @@ func TestMountClassFollowsTheSilo(t *testing.T) {
 	if err := admin.Create(ctx, ns("notes")); err != nil {
 		t.Fatal(err)
 	}
+	makeClaim(ctx, t, admin, "notes", "pad-home", drivertest.ClassShare, "5Gi")
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "pad", Namespace: "notes"},
 		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "busybox"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
 			Placement:    v1.Placement{HostSelector: map[string]string{}},
 			Availability: v1.Availability{OnHostLoss: v1.OnHostLossRecreate}, // a container moves only as a fresh copy; its volume goes with it
-			Volumes:      []v1.Volume{{Name: "home", Class: drivertest.ClassShare, Size: "5Gi", MountPath: "/home"}}}}
+			Volumes:      []v1.Volume{{Name: "home", Claim: "pad-home", MountPath: "/home"}}}}
 	if err := admin.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +206,11 @@ func TestMountClassFollowsTheSilo(t *testing.T) {
 	if err := admin.Delete(ctx, "Silo", "notes", "pad"); err != nil {
 		t.Fatal(err)
 	}
-	eventually("deleting it unmounts and deletes the volume", func() (bool, string) {
+	// The claim outlives the silo; deleting it (its class: Delete) deletes the data.
+	if err := admin.Delete(ctx, "VolumeClaim", "notes", "pad-home"); err != nil {
+		t.Fatal(err)
+	}
+	eventually("deleting it, then its claim, unmounts and deletes the volume", func() (bool, string) {
 		_, vols, _ := share.Snapshot()
 		var x v1.Silo
 		err := admin.Get(ctx, "Silo", "notes", "pad", &x)

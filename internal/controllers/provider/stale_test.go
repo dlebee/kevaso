@@ -60,9 +60,11 @@ func TestK033StaleReconcileLeavesAMountedVolumeAlone(t *testing.T) {
 		h.Status.Conditions = []meta.Condition{{Type: "Ready", Status: meta.ConditionTrue, LastTransitionTime: time.Now().UTC().Truncate(time.Second)}}
 		must(c.UpdateStatus(ctx, h))
 	}
+	must(c.Create(ctx, &v1.VolumeClaim{TypeMeta: tm("VolumeClaim"), ObjectMeta: meta.ObjectMeta{Name: "db-data", Namespace: "d"},
+		Spec: v1.VolumeClaimSpec{Class: drivertest.ClassBlock, Size: "1Gi"}}))
 	s := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "d", Finalizers: []string{provider.FinalizerVolumes}},
 		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
-			Volumes: []v1.Volume{{Name: "data", Class: drivertest.ClassBlock, Size: "1Gi", MountPath: "/data"}}}}
+			Volumes: []v1.Volume{{Name: "data", Claim: "db-data", MountPath: "/data"}}}}
 	must(c.Create(ctx, s))
 	// Moved from w1 to w2; w1 has let go of the volume (unmounted), still attached there.
 	s.Status.Host, s.Status.Phase = "w2", "Scheduled"

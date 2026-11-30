@@ -314,6 +314,14 @@ func (s *side) DeleteVolume(ctx context.Context, ref ksi.VolumeRef) error {
 	return s.storage.DeleteVolume(ctx, ref)
 }
 
+// GetVolume implements ksi.Controller.
+func (s *side) GetVolume(ctx context.Context, ref ksi.VolumeRef) (ksi.VolumeStatus, error) {
+	if !s.serves(driver.KSI) {
+		return ksi.VolumeStatus{}, unsupported(s, driver.KSI)
+	}
+	return s.storage.GetVolume(ctx, ref)
+}
+
 // MountClasses implements ksi.Node.
 func (s *side) MountClasses(ctx context.Context) ([]ksi.Class, error) {
 	if !s.serves(driver.KSINode) {

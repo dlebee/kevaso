@@ -111,11 +111,12 @@ func TestProviderPlugin(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	makeClaim(ctx, t, admin, "payments", "db-data", "fake-block", "10Gi")
 	db := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "payments"},
 		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "postgres:17"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
 			Ports:    []v1.SiloPort{{Name: "pg", Port: 5432}},
 			Services: []v1.SiloService{{Type: v1.ServiceLoadBalancer, LoadBalancer: &v1.LoadBalancerSpec{Provider: "fake"}, Ports: []v1.ServicePort{{Port: "pg"}}}},
-			Volumes:  []v1.Volume{{Name: "data", Class: "fake-block", Size: "10Gi", MountPath: "/var/lib/postgresql/data"}}}}
+			Volumes:  []v1.Volume{{Name: "data", Claim: "db-data", MountPath: "/var/lib/postgresql/data"}}}}
 	if err := admin.Create(ctx, db); err != nil {
 		t.Fatal(err)
 	}
@@ -173,10 +174,11 @@ func TestProviderPlugin(t *testing.T) {
 	}
 
 	// A silo on a class only the plugin's machines serve, held to home by a label: no host fits.
+	makeClaim(ctx, t, admin, "payments", "stray-x", "fake-block", "1Gi")
 	stray := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "stray", Namespace: "payments"},
 		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "busybox"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
 			Placement: v1.Placement{HostSelector: map[string]string{"site": "home"}},
-			Volumes:   []v1.Volume{{Name: "x", Class: "fake-block", Size: "1Gi", MountPath: "/x"}}}}
+			Volumes:   []v1.Volume{{Name: "x", Claim: "stray-x", MountPath: "/x"}}}}
 	if err := admin.Create(ctx, stray); err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +258,10 @@ func TestProviderPlugin(t *testing.T) {
 	if !strings.Contains(volMsgs(held.Status.Volumes), "waiting for w1 to unmount it") {
 		t.Fatalf("while mounted: %s", volMsgs(held.Status.Volumes))
 	}
-	setMounted(false) // the agent removed the container and unmounted
+	setMounted(false)                                                               // the agent removed the container and unmounted
+	if err := admin.Delete(ctx, "VolumeClaim", "payments", "db-data"); err != nil { // its data goes with its claim (class: Delete)
+		t.Fatal(err)
+	}
 	eventually("volume detached (slowly) and deleted, silo gone, and its balancer", func() (bool, string) {
 		_, vols, _ := fake.Snapshot()
 		var x v1.Silo

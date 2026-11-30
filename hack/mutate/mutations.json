@@ -2614,18 +2614,6 @@
   "protects": "a root disk is not written beside its volume"
  },
  {
-  "id": "G-505",
-  "guard": "a volume taken out of the spec is kept",
-  "file": "internal/controllers/provider/volumes.go",
-  "find": "case !wanted && s.DeletionTimestamp == nil: // taken out of the spec: kept until the silo is deleted",
-  "replace": "case false && s.DeletionTimestamp == nil: // taken out of the spec: kept until the silo is deleted",
-  "mutation": "a volume taken out of the spec is deleted while the silo lives",
-  "packages": [
-   "./internal/controllers/provider"
-  ],
-  "protects": "a provider volume stays until the silo is deleted"
- },
- {
   "id": "G-506",
   "guard": "a volume's class cannot change in place",
   "file": "internal/apiserver/semantic.go",
@@ -5339,14 +5327,14 @@
  },
  {
   "id": "G-958",
-  "guard": "provider volumes: a released volume on a Retain class is detached, never deleted",
+  "guard": "volumes controller: a claim's volume is only detached by its silo, never deleted (its data is its claim's Volume's)",
   "file": "internal/controllers/provider/volumes.go",
-  "find": "if c.Plugins.Reclaim(vs.Class) == v1.ReclaimRetain {",
-  "replace": "if false {",
-  "mutation": "Retain ignored",
+  "find": "if vs.Claim != \"\" {\n\t\t// A claim's volume: its data is its Volume's",
+  "replace": "if false {\n\t\t// A claim's volume: its data is its Volume's",
+  "mutation": "a silo's delete deletes its claim's data",
   "packages": [
    "./internal/controllers/provider"
   ],
-  "protects": "reclaimPolicy Retain keeps the data"
+  "protects": "a claim's data outlives its silo"
  }
 ]

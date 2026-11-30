@@ -14,7 +14,8 @@ import (
 )
 
 // A removal recorded under one restore history is not resumed under another: the record is
-// dropped and the volume stays. A removal recorded under the history now open is still deleted.
+// dropped and the volume stays. A removal recorded under the history now open is still done: a
+// claim's volume is detached (its data stays with its claim).
 func TestARemovalFromAnotherHistoryIsDroppedAndTheVolumeKept(t *testing.T) {
 	x := newK037(t)
 	kept := x.silo("kept", "w1")
@@ -64,13 +65,14 @@ func TestARemovalFromAnotherHistoryIsDroppedAndTheVolumeKept(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	deleted := false
+	detached := false
 	for _, c := range x.callsOn(mark, own) {
+		detached = detached || strings.HasPrefix(c, "detach ")
 		if strings.HasPrefix(c, "delete-volume ") {
-			deleted = true
+			t.Fatalf("a claim's data was deleted with its silo: %v", x.callsOn(mark, own))
 		}
 	}
-	if !deleted {
-		t.Fatalf("a removal under the open history was not done: %v", x.callsOn(mark, own))
+	if !detached {
+		t.Fatalf("a removal under the open history was not done (detached): %v", x.callsOn(mark, own))
 	}
 }

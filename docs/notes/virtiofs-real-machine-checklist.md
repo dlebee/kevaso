@@ -107,6 +107,11 @@ Apply a microVM with a JuiceFS volume and a local one:
 
 ```yaml
 apiVersion: kevaso/v1
+kind: VolumeClaim
+metadata: { name: vm-home, namespace: notes }
+spec: { class: juicefs, size: 5Gi }
+---
+apiVersion: kevaso/v1
 kind: Silo
 metadata: { name: vm, namespace: notes }
 spec:
@@ -114,7 +119,7 @@ spec:
   vm: { image: ubuntu-24.04 }
   resources: { cpu: 2, memory: 2Gi }
   volumes:
-    - { name: home, class: juicefs, size: 5Gi, mountPath: /home/data }
+    - { name: home, claim: vm-home, mountPath: /home/data }
     - { name: scratch, size: 2Gi, mountPath: /scratch }
 ```
 

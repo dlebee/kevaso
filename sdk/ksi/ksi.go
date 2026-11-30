@@ -51,7 +51,7 @@ const (
 // Volume is a volume for one silo's volume.
 type Volume struct {
 	Class      string            `json:"class"`
-	ID         string            `json:"id"`   // stable: the silo's UID and the volume's name
+	ID         string            `json:"id"`   // stable, UID/NAME: a claim's UID and name, or a silo's UID and its own disk's volume name
 	Name       string            `json:"name"` // a label for humans (provider side)
 	SizeBytes  int64             `json:"sizeBytes"`
 	Region     string            `json:"region"` // where to create it (the silo's host's)
@@ -109,6 +109,9 @@ type Controller interface {
 	AttachVolume(ctx context.Context, a Attachment) (AttachmentStatus, error)
 	DetachVolume(ctx context.Context, a Attachment) error
 	DeleteVolume(ctx context.Context, ref VolumeRef) error
+	// GetVolume only reads: the volume's status as the provider has it, driver.ErrNotFound when
+	// its data is gone. It never creates one. A side built before it answers driver.ErrUnsupported.
+	GetVolume(ctx context.Context, ref VolumeRef) (VolumeStatus, error)
 }
 
 // Node is KSI's node side, on each worker. Both calls are idempotent: mounting what is mounted
@@ -192,6 +195,14 @@ func (s controllerServer) DeleteVolume(ctx context.Context, r *pb.VolumeRef) (*p
 		Parameters: r.GetParameters(), Secrets: r.GetSecrets()}))
 }
 
+func (s controllerServer) GetVolume(ctx context.Context, r *pb.VolumeRef) (*pb.VolumeStatus, error) {
+	st, err := s.c.GetVolume(ctx, VolumeRef{Class: r.GetClass(), Handle: r.GetHandle(), Parameters: r.GetParameters(), Secrets: r.GetSecrets()})
+	if err != nil {
+		return nil, driver.ToStatus(err)
+	}
+	return &pb.VolumeStatus{Handle: st.Handle, Region: st.Region, SizeBytes: st.SizeBytes, SizeEnforced: st.SizeEnforced}, nil
+}
+
 type nodeServer struct {
 	pb.UnimplementedNodeServer
 	n Node
@@ -269,6 +280,15 @@ func (c *ControllerClient) DetachVolume(ctx context.Context, a Attachment) error
 func (c *ControllerClient) DeleteVolume(ctx context.Context, ref VolumeRef) error {
 	_, err := c.c.DeleteVolume(ctx, &pb.VolumeRef{Class: ref.Class, Handle: ref.Handle, Parameters: ref.Parameters, Secrets: ref.Secrets})
 	return driver.FromStatus(err)
+}
+
+// GetVolume implements Controller.
+func (c *ControllerClient) GetVolume(ctx context.Context, ref VolumeRef) (VolumeStatus, error) {
+	r, err := c.c.GetVolume(ctx, &pb.VolumeRef{Class: ref.Class, Handle: ref.Handle, Parameters: ref.Parameters, Secrets: ref.Secrets})
+	if err != nil {
+		return VolumeStatus{}, driver.FromStatus(err)
+	}
+	return VolumeStatus{Handle: r.GetHandle(), Region: r.GetRegion(), SizeBytes: r.GetSizeBytes(), SizeEnforced: r.GetSizeEnforced()}, nil
 }
 
 // NodeClient calls a side's KSI node service.

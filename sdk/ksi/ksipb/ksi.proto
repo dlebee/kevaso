@@ -16,6 +16,9 @@ service Controller {
   rpc AttachVolume(Attachment) returns (AttachmentStatus);
   rpc DetachVolume(Attachment) returns (DetachVolumeResponse);
   rpc DeleteVolume(VolumeRef) returns (DeleteVolumeResponse);
+  // GetVolume only reads: the volume's status as the provider has it, NOT_FOUND when its data is
+  // gone. It never creates one (a restored Volume is checked with it before it is bound again).
+  rpc GetVolume(VolumeRef) returns (VolumeStatus);
 }
 
 service Node {
@@ -39,7 +42,7 @@ message Class {
 
 message Volume {
   string class = 1;
-  string id = 2;   // the silo's UID and the volume's name
+  string id = 2;   // UID/NAME: a claim's UID and name, or a silo's UID and its own disk's volume name
   string name = 3; // a label on the provider's side
   int64 size_bytes = 4;
   string region = 5;
