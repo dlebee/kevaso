@@ -22,7 +22,9 @@ func (c *VolumeData) expand(ctx context.Context, vol *v1.StorageVolume, poll tim
 		return SetVolumeStatus(ctx, c.Client, vol.Name, mutate)
 	}
 	done := func(msg string) error {
-		return set(func(st *v1.StorageVolumeStatus) { st.Capacity, st.NodeExpansion, st.ResizeNote, st.Message = want, "", "", msg })
+		return set(func(st *v1.StorageVolumeStatus) {
+			st.Capacity, st.NodeExpansion, st.ResizeNote, st.Message = want, "", "", msg
+		})
 	}
 	if vol.Spec.Class == v1.VolumeLocal {
 		return c.expandLocal(ctx, vol)
