@@ -13,8 +13,10 @@ import (
 
 // Where a provider's files are on a host.
 const (
-	// BinDir holds each side's binary, named by its sha256: a new version is a new file.
-	BinDir = "/var/lib/kevaso/providers"
+	// BinDir holds each side's binary, named by its sha256: a new version is a new file. Not under
+	// /var/lib/kevaso (kevasod's data, root's alone): a side runs as a dynamic user by default, and
+	// it must reach its own binary (BinDir and each provider's folder are 0755, the binary too).
+	BinDir = "/opt/kevaso/providers"
 	// EtcDir holds each provider's config.json and the controller side's secret (one file per key),
 	// root's alone: the unit hands them to the side as systemd credentials.
 	EtcDir = "/etc/kevaso/providers"

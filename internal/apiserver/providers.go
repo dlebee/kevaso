@@ -154,8 +154,16 @@ func providerStatusWrite(old, next v1.ProviderStatus, host string) string {
 			return "a host writes its own entries of a Provider's status only (" + strings.TrimSpace(a[i].Host) + "'s changed)"
 		}
 	}
-	for _, h := range next.Hosts {
+	// Active is the control plane's: a host's write may carry it as it read it (or clear it, when
+	// its side is no longer Registered), never set it.
+	wasActive := map[string]bool{}
+	for _, h := range old.Hosts {
 		if h.Host == host && h.Active {
+			wasActive[h.Side] = true
+		}
+	}
+	for _, h := range next.Hosts {
+		if h.Host == host && h.Active && !wasActive[h.Side] {
 			return "a host can't mark its own controller side active: the control plane picks it"
 		}
 	}

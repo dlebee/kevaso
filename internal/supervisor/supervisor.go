@@ -352,6 +352,13 @@ func (s *Supervisor) fetch(ctx context.Context, src v1.ProviderSource, dst strin
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
+	// A side that isn't root execs its binary as a dynamic user: the provider's folder and BinDir
+	// must be traversable whatever made them (an older kevasod, a umask).
+	for _, d := range []string{filepath.Dir(filepath.Dir(dst)), filepath.Dir(dst)} {
+		if err := os.Chmod(d, 0o755); err != nil {
+			return err
+		}
+	}
 	body, err := get(ctx, src.URL)
 	if err != nil {
 		return fmt.Errorf("fetching %s: %w", src.URL, err)

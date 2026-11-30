@@ -507,6 +507,25 @@ func (r *Registry) All() []*Plugin {
 	return out
 }
 
+// ServedFrom is where the registered side of provider name is: the worker whose controller side is
+// reached through its tunnel (remote), or this process's own socket folder (remote false). ok is
+// false when none is registered, or it was added directly (built-in drivers, tests).
+func (r *Registry) ServedFrom(name string) (host string, remote, ok bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for k, n := range r.keys {
+		if n != name {
+			continue
+		}
+		if rest, isRelay := strings.CutPrefix(k, "relay:"); isRelay {
+			h, _, _ := strings.Cut(rest, "/")
+			return h, true, true
+		}
+		return "", false, true
+	}
+	return "", false, false
+}
+
 // Provider is the registered side of provider name.
 func (r *Registry) Provider(name string) (*Plugin, bool) {
 	r.mu.RLock()

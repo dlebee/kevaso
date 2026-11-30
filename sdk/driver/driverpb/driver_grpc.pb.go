@@ -1,6 +1,6 @@
 // Driver registration (tools-and-extensions, "Interfaces, drivers and providers"; brainstorm §6,
 // copied from the kubelet's plugin registration): a provider's side serves this on its socket,
-// /run/kevaso/providers/PROVIDER/{node,controller}.sock, beside the interfaces it implements.
+// /run/kevaso-providers/PROVIDER/{node,controller}.sock, beside the interfaces it implements.
 // kevasod connects, asks GetInfo, picks the highest version of each interface both speak, and
 // answers NotifyRegistrationStatus (accepted, or refused with why).
 //

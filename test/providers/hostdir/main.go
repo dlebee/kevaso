@@ -4,8 +4,8 @@
 // system (JuiceFS) where the tests need a real mount class without one. kevasod runs it from its
 // Provider (provider.yaml):
 //
-//	hostdir controller --socket /run/kevaso/providers/hostdir/controller.sock --config FILE
-//	hostdir node       --socket /run/kevaso/providers/hostdir/node.sock       --config FILE
+//	hostdir controller --socket /run/kevaso-providers/hostdir/controller.sock --config FILE
+//	hostdir node       --socket /run/kevaso-providers/hostdir/node.sock       --config FILE
 //
 // The config's root is the shared folder. The controller side makes and deletes
 // ROOT/volumes/UID/NAME; the node side bind-mounts that folder where kevasod asks. Every call needs

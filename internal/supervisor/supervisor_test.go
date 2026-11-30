@@ -36,13 +36,13 @@ func juicefs() *v1.Provider {
 
 func TestUnitDefaultsAreHardened(t *testing.T) {
 	p := juicefs()
-	u, err := Unit(p, v1.SideController, "/var/lib/kevaso/providers/juicefs/controller-abc", []string{"token", "access-key"})
+	u, err := Unit(p, v1.SideController, "/opt/kevaso/providers/juicefs/controller-abc", []string{"token", "access-key"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"ExecStart=/var/lib/kevaso/providers/juicefs/controller-abc controller --socket /run/kevaso/providers/juicefs/controller.sock --config %d/config\n",
-		"DynamicUser=yes", "RuntimeDirectory=kevaso/providers/juicefs\n", "RuntimeDirectoryPreserve=yes",
+		"ExecStart=/opt/kevaso/providers/juicefs/controller-abc controller --socket /run/kevaso-providers/juicefs/controller.sock --config %d/config\n",
+		"DynamicUser=yes", "RuntimeDirectory=kevaso-providers/juicefs\n", "RuntimeDirectoryPreserve=yes",
 		"LoadCredential=config:/etc/kevaso/providers/juicefs/config.json\n",
 		"LoadCredential=access-key:/etc/kevaso/providers/juicefs/secret/access-key\nLoadCredential=token:/etc/kevaso/providers/juicefs/secret/token\n",
 		"CapabilityBoundingSet=\n", "AmbientCapabilities=\n", "NoNewPrivileges=yes", "ProtectSystem=strict", "PrivateDevices=yes",

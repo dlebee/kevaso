@@ -40,8 +40,10 @@ const (
 // V1 is the only version of each interface so far.
 const V1 = "v1"
 
-// Dir is where providers' sides put their sockets: Dir/PROVIDER/node.sock and controller.sock.
-const Dir = "/run/kevaso/providers"
+// Dir is where providers' sides put their sockets: Dir/PROVIDER/node.sock and controller.sock. Not
+// under /run/kevaso (the agent's secrets and admin socket, root's alone): a side runs as a dynamic
+// user by default and must reach its own folder (systemd's RuntimeDirectory, made for it).
+const Dir = "/run/kevaso-providers"
 
 // The sockets of a provider's two sides, in Dir/PROVIDER.
 const (
