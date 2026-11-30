@@ -115,7 +115,8 @@ func TestHostWrittenDeliveries(t *testing.T) {
 	if fi, err := os.Stat(s.root + "/run/secrets"); err != nil || fi.Mode().Perm() != 0o755 {
 		t.Fatalf("the file's folder: %v %v", fi, err)
 	}
-	if v, mode := s.read(t, EnvFile); v != "LEGACY_TOKEN='tok'\\''en'\n" || mode != 0o400 {
+	// The env file too (0444): a login shell of a user other than root sources it.
+	if v, mode := s.read(t, EnvFile); v != "LEGACY_TOKEN='tok'\\''en'\n" || mode != 0o444 {
 		t.Fatalf("env delivery: %q %v", v, mode)
 	}
 	if v, mode := s.read(t, EnvProfile); !strings.Contains(v, ". "+EnvFile) || mode != 0o644 || strings.Contains(v, "tok") {

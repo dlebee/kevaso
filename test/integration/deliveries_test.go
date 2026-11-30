@@ -107,6 +107,9 @@ func TestHostWritesSecrets(t *testing.T) {
 		if fi.Mode().Perm() != agent.SecretFileMode {
 			t.Fatalf("%s: mode %v", name, fi.Mode().Perm())
 		}
+		if e, _ := os.Stat(filepath.Join(rootOf(name), agent.EnvFile)); e.Mode().Perm() != agent.SecretFileMode {
+			t.Fatalf("%s: env file mode %v", name, e.Mode().Perm())
+		}
 		if d, _ := os.Stat(filepath.Join(rootOf(name), "/run/secrets")); d.Mode().Perm() != 0o755 {
 			t.Fatalf("%s: folder mode %v", name, d.Mode().Perm())
 		}

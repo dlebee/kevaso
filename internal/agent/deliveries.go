@@ -31,8 +31,9 @@ import (
 
 // SecretFileMode is a delivered secret file's mode, its folder's 0755 (as Kubernetes does): an
 // image that runs as a user other than root reads its service account's token and its file
-// secrets. A container's are in its own tmpfs (0700 on the host, root's), reached only through
-// its mounts; a VM's are in its own /run.
+// secrets, and a VM's login shell of any user sources its env secrets (EnvFile). A container's
+// are in its own tmpfs (0700 on the host, root's), reached only through its mounts; a VM's are
+// in its own /run.
 const SecretFileMode = 0o444
 
 // Where env deliveries go and what was written, inside the silo.
@@ -425,7 +426,7 @@ func (a *Agent) writeDeliveries(ctx context.Context, rt kri.Runtime, id kri.ID, 
 		}
 		if len(env) > 0 {
 			text := envFileText(env)
-			_, err := execIn(ctx, rt, id, text, writeScript, EnvFile, "0400", "secret")
+			_, err := execIn(ctx, rt, id, text, writeScript, EnvFile, fmt.Sprintf("%04o", SecretFileMode), "secret") // read by a login shell of any user, as the files are
 			clear(text)
 			if err != nil {
 				return "", fmt.Errorf("env secrets: %w", err)
