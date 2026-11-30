@@ -3,9 +3,12 @@ package apiserver
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 
+	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/store"
 	"kevaso.com/core/sdk/ksi"
@@ -154,4 +157,59 @@ func providerStatusWrite(old, next v1.ProviderStatus, host string) string {
 		}
 	}
 	return ""
+}
+
+// checkDeleteInUse refuses deleting a Provider a StorageClass names, and a StorageClass a silo's
+// volume is on: their volumes would be left with nothing to reach them.
+func (s *Server) checkDeleteInUse(ctx context.Context, obj meta.Object) error {
+	switch o := obj.(type) {
+	case *v1.Provider:
+		var users []string
+		for _, sc := range s.listKind(ctx, "StorageClass") {
+			if c, ok := sc.(*v1.StorageClass); ok && c.Spec.Provider == o.Name {
+				users = append(users, c.Name)
+			}
+		}
+		if len(users) > 0 {
+			sort.Strings(users)
+			return errf(http.StatusConflict, "InUse", "provider %s is in use: StorageClass %s names it; delete those classes first (each is refused while a silo's volume is on it)", o.Name, strings.Join(users, ", "))
+		}
+	case *v1.StorageClass:
+		var users []string
+		for _, so := range s.listKind(ctx, "Silo") {
+			silo, ok := so.(*v1.Silo)
+			if !ok {
+				continue
+			}
+			on := false
+			for _, v := range v1.PluginVolumes(silo) {
+				on = on || v.Class == o.Name
+			}
+			for _, v := range silo.Status.Volumes {
+				on = on || v.Class == o.Name
+			}
+			if on {
+				users = append(users, silo.Namespace+"/"+silo.Name)
+			}
+		}
+		if len(users) > 0 {
+			sort.Strings(users)
+			return errf(http.StatusConflict, "InUse", "StorageClass %s is in use: the volumes of silo %s are on it; delete those silos (or their volumes) first", o.Name, strings.Join(users, ", "))
+		}
+	}
+	return nil
+}
+
+func (s *Server) listKind(ctx context.Context, kind string) []meta.Object {
+	objs, _, err := s.store.List(ctx, store.Selector{Kind: kind})
+	if err != nil {
+		return nil
+	}
+	var out []meta.Object
+	for _, o := range objs {
+		if obj, _, err := v1.Decode(o.Data); err == nil {
+			out = append(out, obj)
+		}
+	}
+	return out
 }

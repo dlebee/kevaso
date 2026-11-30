@@ -958,6 +958,10 @@ func (s *Server) delete(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			writeErr(w, err)
 			return
 		}
+		if err := s.checkDeleteInUse(ctx, obj); err != nil {
+			writeErr(w, err)
+			return
+		}
 		om := obj.GetObjectMeta()
 		if wantUID != "" && om.UID != wantUID {
 			writeErr(w, errf(http.StatusConflict, "Conflict", "%s is another object now (uid %s, not %s): not deleted", t.key(), om.UID, wantUID))
