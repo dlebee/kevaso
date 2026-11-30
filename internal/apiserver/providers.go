@@ -142,6 +142,9 @@ func providerStatusWrite(old, next v1.ProviderStatus, host string) string {
 		}
 		return out
 	}
+	if strings.Join(old.DNS, ",") != strings.Join(next.DNS, ",") {
+		return "a host can't change the DNS names a Provider serves: the control plane writes them"
+	}
 	a, b := theirs(old), theirs(next)
 	if len(a) != len(b) {
 		return "a host writes its own entries of a Provider's status only"
@@ -164,15 +167,8 @@ func providerStatusWrite(old, next v1.ProviderStatus, host string) string {
 func (s *Server) checkDeleteInUse(ctx context.Context, obj meta.Object) error {
 	switch o := obj.(type) {
 	case *v1.Provider:
-		var users []string
-		for _, sc := range s.listKind(ctx, "StorageClass") {
-			if c, ok := sc.(*v1.StorageClass); ok && c.Spec.Provider == o.Name {
-				users = append(users, c.Name)
-			}
-		}
-		if len(users) > 0 {
-			sort.Strings(users)
-			return errf(http.StatusConflict, "InUse", "provider %s is in use: StorageClass %s names it; delete those classes first (each is refused while a silo's volume is on it)", o.Name, strings.Join(users, ", "))
+		if users := s.providerUsers(ctx, o); len(users) > 0 {
+			return errf(http.StatusConflict, "InUse", "provider %s is in use: %s; delete or change those first. What it made (volumes, balancers, addresses, records) is deleted at the provider only while it runs: deleting it first would leave those there, and what uses them waiting for good", o.Name, strings.Join(users, "; "))
 		}
 	case *v1.StorageClass:
 		var users []string
@@ -198,6 +194,68 @@ func (s *Server) checkDeleteInUse(ctx context.Context, obj meta.Object) error {
 		}
 	}
 	return nil
+}
+
+// providerUsers says what uses provider p: StorageClasses naming it; silos, SiloSets and Services
+// whose load balancer it makes; IPs of type Provider and dynamic IPSets it holds addresses for; and
+// IngressClasses publishing DNS through it (one of the DNS names it serves, status.dns, or its own
+// name). Objects being deleted count: what backs them is deleted through the provider too.
+func (s *Server) providerUsers(ctx context.Context, p *v1.Provider) []string {
+	kinds := map[string][]string{}
+	add := func(kind, name string) { kinds[kind] = append(kinds[kind], name) }
+	lb := func(svcs []v1.SiloService) bool {
+		for _, sv := range svcs {
+			if sv.LoadBalancer != nil && sv.LoadBalancer.Provider == p.Name {
+				return true
+			}
+		}
+		return false
+	}
+	dns := map[string]bool{p.Name: true}
+	for _, d := range p.Status.DNS {
+		dns[d] = true
+	}
+	for _, kind := range []string{"StorageClass", "Silo", "SiloSet", "Service", "IP", "IPSet", "IngressClass"} {
+		for _, o := range s.listKind(ctx, kind) {
+			switch x := o.(type) {
+			case *v1.StorageClass:
+				if x.Spec.Provider == p.Name {
+					add("StorageClass", x.Name)
+				}
+			case *v1.Silo:
+				if lb(x.Spec.Services) {
+					add("silo (its load balancer)", x.Namespace+"/"+x.Name)
+				}
+			case *v1.SiloSet:
+				if lb(x.Spec.Template.Services) {
+					add("SiloSet (its load balancers)", x.Namespace+"/"+x.Name)
+				}
+			case *v1.Service:
+				if x.Spec.LoadBalancer != nil && x.Spec.LoadBalancer.Provider == p.Name {
+					add("Service (its load balancer)", x.Namespace+"/"+x.Name)
+				}
+			case *v1.IP:
+				if x.Spec.Type == v1.IPTypeProvider && x.Spec.Provider == p.Name {
+					add("IP", x.Namespace+"/"+x.Name)
+				}
+			case *v1.IPSet:
+				if x.Spec.Provider == p.Name {
+					add("IPSet", x.Namespace+"/"+x.Name)
+				}
+			case *v1.IngressClass:
+				if x.Spec.DNS != nil && dns[x.Spec.DNS.Provider] {
+					add("IngressClass (its DNS)", x.Name)
+				}
+			}
+		}
+	}
+	var out []string
+	for kind, names := range kinds {
+		sort.Strings(names)
+		out = append(out, kind+" "+strings.Join(names, ", "))
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (s *Server) listKind(ctx context.Context, kind string) []meta.Object {
