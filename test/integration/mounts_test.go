@@ -45,6 +45,7 @@ func TestMountClassFollowsTheSilo(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin := client.NewUnix(filepath.Join(dir, "a.sock"))
+	fakeStorageClasses(ctx, t, admin)
 	eventually := func(what string, cond func() (bool, string)) {
 		t.Helper()
 		last := ""

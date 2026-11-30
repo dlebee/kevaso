@@ -56,8 +56,8 @@ func TestPluginClasses(t *testing.T) {
 			hosts(host("fra", provider("hetzner", "fsn1")), host("home")), "", "service a: provider linode's balancer needs a linode machine"},
 		{"another provider's machine won't do", silo("a", volume("linode-block")),
 			hosts(host("fra", provider("hetzner", "fsn1"))), "", "fra: class linode-block needs a linode machine"},
-		{"a class no plugin serves", silo("a", volume("ebs")),
-			hosts(host("tor", provider("linode", "ca-central"))), "", "class ebs: no plugin serves it"},
+		{"a class no provider serves", silo("a", volume("ebs")),
+			hosts(host("tor", provider("linode", "ca-central"))), "", "class ebs: no provider serves it"},
 		{"an existing volume keeps the silo in its region", silo("a", volume("linode-block"), func(s *v1.Silo) {
 			s.Status.Volumes = []v1.VolumeStatus{{Name: "data", Class: "linode-block", Handle: "9", Region: "us-ord"}}
 		}), hosts(host("tor", provider("linode", "ca-central")), host("chi", provider("linode", "us-ord"))), "chi", ""},

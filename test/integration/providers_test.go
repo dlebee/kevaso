@@ -43,6 +43,7 @@ func TestProviderPlugin(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin := client.NewUnix(filepath.Join(dir, "a.sock"))
+	fakeStorageClasses(ctx, t, admin)
 	tm := func(k string) meta.TypeMeta { return meta.TypeMeta{APIVersion: v1.APIVersion, Kind: k} }
 	eventually := func(what string, cond func() (bool, string)) {
 		t.Helper()

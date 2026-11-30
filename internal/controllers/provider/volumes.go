@@ -372,7 +372,7 @@ func (c *Volumes) ensure(ctx context.Context, s *v1.Silo, h *v1.Host, spec v1.Vo
 	vs.Class, vs.Message = spec.Class, ""
 	p, cls, ok := c.Plugins.Storage(spec.Class)
 	if !ok {
-		vs.Message = "no plugin serves storage class " + spec.Class
+		vs.Message = "no provider serves storage class " + spec.Class
 		return vs, 30 * time.Second, nil
 	}
 	if h == nil {

@@ -223,7 +223,7 @@ func (c *Balancers) ensure(ctx context.Context, p *plugins.Plugin, lb klbi.LoadB
 func (c *Balancers) remove(ctx context.Context, provider, id string) error {
 	p, ok := c.plugin(provider)
 	if !ok {
-		return fmt.Errorf("removing balancer %s needs the plugin named %s", id, provider)
+		return fmt.Errorf("removing balancer %s needs the provider named %s", id, provider)
 	}
 	err := p.Conn.DeleteLoadBalancer(ctx, klbi.LoadBalancerRef{Class: balancerClass(p, false).Name, ID: id})
 	if err != nil && !errors.Is(err, driver.ErrNotFound) {
@@ -325,7 +325,7 @@ func (c *Balancers) siloService(ctx context.Context, s *v1.Silo, sv v1.SiloServi
 	}
 	p, ok := c.plugin(sv.LoadBalancer.Provider)
 	if !ok {
-		return wait("PluginMissing", "no plugin named "+sv.LoadBalancer.Provider+" makes balancers", 30*time.Second)
+		return wait("ProviderMissing", "no provider named "+sv.LoadBalancer.Provider+" makes balancers", 30*time.Second)
 	}
 	fronted := sv.LoadBalancer.IP != ""
 	pc := balancerClass(p, fronted)
@@ -628,7 +628,7 @@ func (c ServiceBalancers) service(ctx context.Context, svc *v1.Service, finalize
 	}
 	p, ok := c.plugin(l.Provider)
 	if !ok {
-		return wait("PluginMissing", "no plugin named "+l.Provider+" makes balancers", 30*time.Second)
+		return wait("ProviderMissing", "no provider named "+l.Provider+" makes balancers", 30*time.Second)
 	}
 	pc := balancerClass(p, l.IP != "")
 	lb := klbi.LoadBalancer{Class: pc.Name, ID: svc.UID, Namespace: svc.Namespace, Name: svc.Name, Annotations: annotations(svc.Annotations, p.Info.Name)}

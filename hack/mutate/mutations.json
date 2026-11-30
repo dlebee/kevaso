@@ -1684,8 +1684,8 @@
   "id": "G-181",
   "guard": "worker: the network loop is given the shared bindings (K-079)",
   "file": "internal/worker/worker.go",
-  "find": "StateFile: stateFile, Bindings: bindings})",
-  "replace": "StateFile: stateFile})",
+  "find": "StateFile: stateFile, Bindings: bindings,",
+  "replace": "StateFile: stateFile,",
   "mutation": "bindings not shared",
   "packages": [
    "./internal/worker",

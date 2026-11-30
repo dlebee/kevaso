@@ -49,7 +49,7 @@ func topologyOf(class string, classes map[string]scheduler.Class) (string, error
 	}
 	c, ok := classes[class]
 	if !ok {
-		return "", fmt.Errorf("storage class %s: no plugin serves it", class)
+		return "", fmt.Errorf("storage class %s: no provider serves it", class)
 	}
 	if _, known := rank[c.Topology]; !known {
 		return ksi.TopologyHost, nil // a class that doesn't say is treated as host-bound

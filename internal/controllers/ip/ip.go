@@ -361,7 +361,7 @@ func (c *Controller) reserve(ctx context.Context, x *v1.IP, st *v1.IPStatus) tim
 		}
 		p, class, ok := c.provider(x.Spec.Provider)
 		if !ok {
-			cond.Status, cond.Reason, cond.Message = meta.ConditionFalse, "PluginMissing", "no plugin named "+x.Spec.Provider+" reserves addresses"
+			cond.Status, cond.Reason, cond.Message = meta.ConditionFalse, "ProviderMissing", "no provider named "+x.Spec.Provider+" reserves addresses"
 			return 30 * time.Second
 		}
 		family := ""
@@ -402,7 +402,7 @@ func (c *Controller) release(ctx context.Context, x *v1.IP) (engine.Result, erro
 		p, class, ok := c.provider(x.Spec.Provider)
 		if !ok {
 			return engine.Result{RequeueAfter: 30 * time.Second},
-				c.condition(ctx, x, "Reserved", meta.ConditionFalse, "PluginMissing", "releasing "+x.Status.Address+" needs the plugin named "+x.Spec.Provider)
+				c.condition(ctx, x, "Reserved", meta.ConditionFalse, "ProviderMissing", "releasing "+x.Status.Address+" needs the provider named "+x.Spec.Provider)
 		}
 		if class != "" && x.Status.Address != "" { // unshared from any host first
 			err := p.Conn.DeleteLoadBalancer(ctx, klbi.LoadBalancerRef{Class: class, ID: x.UID, Address: x.Status.Address})

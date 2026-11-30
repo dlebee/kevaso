@@ -388,7 +388,7 @@ func classFilter(silo *v1.Silo, h *v1.Host, classes map[string]Class) string {
 	for _, name := range used {
 		c, ok := classes[name]
 		if !ok {
-			return "class " + name + ": no plugin serves it (is its plugin installed and running?)"
+			return "class " + name + ": no provider serves it (is there a StorageClass of that name, and has its Provider registered? kvo get provider)"
 		}
 		if c.OwnHostsOnly && (h.Status.Provider == nil || h.Status.Provider.Name != c.Plugin) {
 			return "class " + name + " needs a " + c.Plugin + " machine"

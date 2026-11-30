@@ -93,7 +93,7 @@ func (c *IngressDNS) Reconcile(ctx context.Context, k engine.Key) (engine.Result
 	}
 	p, ok := c.Plugins.DNS(provider)
 	if !ok {
-		return c.condition(ctx, ing, nil, meta.ConditionFalse, "PluginMissing", "no plugin serves DNS provider "+dashed(provider), 30*time.Second)
+		return c.condition(ctx, ing, nil, meta.ConditionFalse, "ProviderMissing", "no provider serves DNS provider "+dashed(provider), 30*time.Second)
 	}
 	ttl := 300
 	if dns != nil && dns.TTL > 0 {
@@ -262,7 +262,7 @@ type DNSProvider struct {
 func (d *DNSProvider) Present(ctx context.Context, fqdn, value string) error {
 	p, ok := d.Plugins.DNS(d.Name)
 	if !ok {
-		return fmt.Errorf("no plugin serves DNS provider %s", d.Name)
+		return fmt.Errorf("no provider serves DNS provider %s", d.Name)
 	}
 	return p.Conn.EnsureRecord(ctx, kdi.Record{Provider: d.Name, Name: strings.TrimSuffix(fqdn, "."), Type: "TXT", Values: []string{value}, TTL: 60, Owner: d.Owner})
 }
@@ -271,7 +271,7 @@ func (d *DNSProvider) Present(ctx context.Context, fqdn, value string) error {
 func (d *DNSProvider) CleanUp(ctx context.Context, fqdn, _ string) error {
 	p, ok := d.Plugins.DNS(d.Name)
 	if !ok {
-		return fmt.Errorf("no plugin serves DNS provider %s", d.Name)
+		return fmt.Errorf("no provider serves DNS provider %s", d.Name)
 	}
 	err := p.Conn.DeleteRecord(ctx, kdi.Record{Provider: d.Name, Name: strings.TrimSuffix(fqdn, "."), Type: "TXT", Owner: d.Owner})
 	if errors.Is(err, driver.ErrNotFound) {
