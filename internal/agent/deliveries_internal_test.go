@@ -107,8 +107,13 @@ func TestHostWrittenDeliveries(t *testing.T) {
 	if !strings.Contains(note, "1 files, 1 environment variables") {
 		t.Errorf("note %q", note)
 	}
-	if v, mode := s.read(t, "/run/secrets/tls.pem"); v != "-----BEGIN KEY-----" || mode != 0o400 {
+	// 0444 in a 0755 folder (as Kubernetes does): an image that runs as a user other than root
+	// reads it.
+	if v, mode := s.read(t, "/run/secrets/tls.pem"); v != "-----BEGIN KEY-----" || mode != 0o444 {
 		t.Fatalf("file delivery: %q %v", v, mode)
+	}
+	if fi, err := os.Stat(s.root + "/run/secrets"); err != nil || fi.Mode().Perm() != 0o755 {
+		t.Fatalf("the file's folder: %v %v", fi, err)
 	}
 	if v, mode := s.read(t, EnvFile); v != "LEGACY_TOKEN='tok'\\''en'\n" || mode != 0o400 {
 		t.Fatalf("env delivery: %q %v", v, mode)
