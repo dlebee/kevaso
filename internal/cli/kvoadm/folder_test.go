@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -74,7 +75,7 @@ func TestParseFolderInit(t *testing.T) {
 	if err != nil || o.SSHKey != "/k" || o.Cluster != "prod" || o.Dir != "/repo/kevaso" {
 		t.Fatalf("%+v %v", o, err)
 	}
-	if o, err := parseFolderInit(nil); err != nil || o != (FolderOptions{}) {
+	if o, err := parseFolderInit(nil); err != nil || !reflect.DeepEqual(o, FolderOptions{}) {
 		t.Fatalf("no flags: %+v %v", o, err)
 	}
 	// The old spelling, a machine: refused, with the command that installs it.

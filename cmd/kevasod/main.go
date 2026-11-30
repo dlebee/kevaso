@@ -29,6 +29,9 @@
 //	    puts a backup into a fresh data dir; its next start begins a new history of the cluster
 //	    (a new epoch), which workers accept as a deliberate restore
 //
+//	kevasod admin hosts
+//	    on a control-plane host, as root: the cluster's Hosts through the admin socket, as JSON
+//
 //	kevasod admin recovery-key
 //	    the recovery key for secrets, made once (kvoadm system install prints it); refused after that
 //
@@ -97,7 +100,7 @@ func usage() {
   kevasod worker --name HOST --server https://CP:6443 [--ca-file F] [--token-file F] [--data D]
   kevasod fence-watch [--runtime NAME]… [--fence-after 30s]
   kevasod admin sign-user --name NAME [--replace] < csr.pem
-  kevasod admin recovery-key | kms-rotate [--new-recovery-key] | backup
+  kevasod admin hosts | recovery-key | kms-rotate [--new-recovery-key] | backup
   kevasod admin create-cluster --cluster NAME [--data /var/lib/kevaso]
   kevasod admin restore [--data /var/lib/kevaso] < {"backup":…,"recoveryKey":…}
   kevasod dev [--listen 127.0.0.1:8080] [--data PATH]`)
@@ -144,6 +147,8 @@ func main() {
 				req.NewRecoveryKey = true
 			}
 			err = runAdminCall(ctx, "/admin/kms/rotate", req, &client.KMSRotation{})
+		case len(os.Args) >= 3 && os.Args[2] == "hosts":
+			err = runAdminHosts(ctx)
 		case len(os.Args) >= 3 && os.Args[2] == "backup":
 			err = runAdminCall(ctx, "/admin/backup", nil, &client.Backup{})
 		case len(os.Args) >= 3 && os.Args[2] == "restore":
@@ -492,6 +497,18 @@ func runCreateCluster(args []string) error {
 
 // runAdminCall POSTs to the admin socket (as root on a control-plane host) and prints the JSON
 // answer: the recovery key (once), or a master key rotation.
+// runAdminHosts prints the cluster's Hosts as one JSON line, read through the admin socket (kvoadm
+// init --from builds its inventory from it, over SSH, before it has a certificate).
+func runAdminHosts(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	l, err := client.NewUnix(defaultAdminSocket).List(ctx, "Host", "")
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(l)
+}
+
 func runAdminCall(ctx context.Context, path string, in, out any) error {
 	c := client.NewUnix(defaultAdminSocket)
 	if err := c.Call(ctx, http.MethodPost, path, in, out); err != nil {

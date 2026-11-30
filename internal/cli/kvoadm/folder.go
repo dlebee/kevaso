@@ -31,9 +31,14 @@ type FolderOptions struct {
 	SSHKey  string // --ssh-key: your private key
 	Cluster string // --cluster: the cluster's name
 	Dir     string // --cluster-dir: where the folder is
+	// Rebuilding a lost folder from the machines (rebuild.go).
+	From       []string // --from [USER@]ADDRESS[:PORT], repeated
+	Name       string   // --name: the admin you are
+	Yes        bool     // --yes: no question
+	APIServers []string // --api-server URL: where this computer reaches the API, when not where the system nodes say
 }
 
-const initUsage = "kvoadm init [--ssh-key PATH] [--cluster NAME] [--cluster-dir PATH]"
+const initUsage = "kvoadm init [--ssh-key PATH] [--cluster NAME] [--cluster-dir PATH], or to rebuild a lost folder: " + rebuildUsage
 
 // parseFolderInit reads kvoadm init's flags. Pure.
 func parseFolderInit(args []string) (FolderOptions, error) {
@@ -41,7 +46,17 @@ func parseFolderInit(args []string) (FolderOptions, error) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		var dst *string
+		var from string
 		switch a {
+		case "--yes":
+			o.Yes = true
+			continue
+		case "--from":
+			dst = &from
+		case "--name":
+			dst = &o.Name
+		case "--api-server":
+			dst = &from
 		case "--ssh-key":
 			dst = &o.SSHKey
 		case "--cluster":
@@ -59,6 +74,18 @@ func parseFolderInit(args []string) (FolderOptions, error) {
 		}
 		i++
 		*dst = args[i]
+		switch a {
+		case "--from":
+			o.From = append(o.From, from)
+		case "--api-server":
+			if !strings.HasPrefix(from, "https://") {
+				return o, fmt.Errorf("--api-server %s: an https:// URL", from)
+			}
+			o.APIServers = append(o.APIServers, from)
+		}
+	}
+	if len(o.From) == 0 && (o.Name != "" || o.Yes || len(o.APIServers) > 0) {
+		return o, fmt.Errorf("--name, --yes and --api-server go with --from, when rebuilding a lost folder from the machines (%s)", rebuildUsage)
 	}
 	if o.Cluster != "" && (strings.ContainsAny(o.Cluster, "/\\ \t") || strings.HasPrefix(o.Cluster, ".")) {
 		return o, fmt.Errorf("--cluster %q: a name, one word (the folder's place is --cluster-dir PATH)", o.Cluster)

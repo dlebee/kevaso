@@ -4,6 +4,8 @@
 //
 //	kvoadm init [--ssh-key PATH] [--cluster NAME] [--cluster-dir PATH]  the cluster folder, with your SSH
 //	                                                                    key in it. It touches no machine.
+//	kvoadm init --from [USER@]ADDRESS [--from …]… [--name USER] [--yes] a lost folder, rebuilt from the
+//	                                                                    machines (rebuild.go)
 //	kvoadm system install --host HOST [--host HOST]… --kevasod PATH     the control plane, on 1 host or on 3 or
 //	             [--api-server URL] [--user NAME]                       more (system.go): your kvo context, the
 //	                                                                    recovery key. HOST is
@@ -214,7 +216,11 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
 		return 2
 	}
-	if err := initFolder(ctx, o, stdin, stdout); err != nil {
+	run := initFolder
+	if len(o.From) > 0 {
+		run = rebuildFolder
+	}
+	if err := run(ctx, o, stdin, stdout); err != nil {
 		_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
 		return 1
 	}
@@ -226,6 +232,9 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 // usage is what kvoadm prints when it's run with no command it knows.
 const usage = `usage:
   kvoadm init [--ssh-key PATH] [--cluster NAME] [--cluster-dir PATH]   the cluster folder, with your SSH key in it; touches no machine
+  kvoadm init --from [USER@]ADDRESS [--from …]… [--ssh-key PATH] [--name USER] [--yes]
+                                                                   rebuild a lost folder from the machines: a new admin certificate (the old one
+                                                                   revoked) and a new signing key. Control plane down: name every machine
   kvoadm system install --host HOST [--host HOST]… --kevasod PATH [--api-server URL] [--cluster-dns NAME] [--dry-run]
                                                                    the cluster's control plane: 1 host, or 3 or more (2 are refused)
   kvoadm system install --host HOST --kevasod PATH [--store sqlite|etcd] [--worker [--runtime NAME]…] [--restore BACKUP (--no-hosts-added | --host-added NAME)] [--replace-unit]
@@ -249,6 +258,7 @@ const usage = `usage:
                                                                    a machine that runs silos. It looks at the machine first and proposes the runtimes it can
                                                                    run and where silo disks go; in a terminal it asks for what the flags leave out, without
                                                                    one it takes what it proposes; it ends with the full command that asks nothing
+  kvoadm host pin-signing-key HOST|[USER@]ADDRESS                  put the folder's signing key on a host kvoadm init --from couldn't reach
   kvoadm host uninstall HOST control-plane | remove HOST | confirm-off NAME
   kvoadm host list | drain NAME | uncordon NAME
   kvoadm host sync                                                 refresh the folder's hosts (cluster.yaml) from the cluster; it only writes the file
@@ -302,7 +312,7 @@ func addressCommand(args []string) bool {
 	case "backup", "kms", "plugin", "reset", "check", "system":
 		return true
 	case "host":
-		return len(args) > 1 && (args[1] == "trust-control-plane" || args[1] == "kept" || args[1] == "enable-worker")
+		return len(args) > 1 && (args[1] == "trust-control-plane" || args[1] == "kept" || args[1] == "enable-worker" || args[1] == "pin-signing-key")
 	}
 	return false
 }
@@ -864,6 +874,9 @@ func installFirst(ctx context.Context, kc *admconfig.Config, o InitOptions, stdi
 		server = "https://" + net.JoinHostPort(o.Address, "6443")
 	}
 	kc.Shared.Cluster, kc.Shared.Server = o.Cluster, server
+	if err := keepAPIServer(ctx, conn, server); err != nil {
+		return err
+	}
 	kc.Local.Admin = o.UserName
 	if kc.Local.SSHKey == "" && o.SSHKey != "" {
 		if abs, err := filepath.Abs(o.SSHKey); err == nil {

@@ -779,6 +779,9 @@ func joinHeld(ctx context.Context, c *client.Client, kc *admconfig.Config, h Sys
 	if err := installSystemNode(ctx, conn, o, kc.CAPEM(), tok.Token, servers, false); err != nil {
 		return err
 	}
+	if err := keepAPIServer(ctx, conn, kc.Server()); err != nil {
+		return err
+	}
 	say("kevasod started on %s: it joins the store as a learner", o.Name)
 	target := fmt.Sprintf("%s@%s", o.User, net.JoinHostPort(o.Address, strconv.Itoa(o.SSHPort)))
 	if err := annotateSSH(ctx, c, o.Name, target, conn.Fingerprint); err != nil {
@@ -841,6 +844,9 @@ func convertHeld(ctx context.Context, c *client.Client, kc *admconfig.Config, h 
 	}
 	worker := h.worker.Spec.Components.Worker != nil && !h.dbOnly()
 	if err := installSystemNode(ctx, conn, o, kc.CAPEM(), tok.Token, servers, worker); err != nil {
+		return err
+	}
+	if err := keepAPIServer(ctx, conn, kc.Server()); err != nil {
 		return err
 	}
 	say("kevasod restarted on %s as a system node: it joins the store as a learner", h.Name)

@@ -389,13 +389,15 @@ func hostList(ctx context.Context, kctx string, out io.Writer) error {
 // hostCmd dispatches kvoadm worker install|list|… .
 func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("host needs uninstall, remove, confirm-off, enable-worker, reconnect, list, sync, label, drain, uncordon, addresses, ssh, trust-control-plane or kept")
+		return errors.New("host needs uninstall, remove, confirm-off, enable-worker, reconnect, list, sync, label, drain, uncordon, addresses, ssh, trust-control-plane, kept or pin-signing-key")
 	}
 	switch args[0] {
 	case "add":
 		return errors.New("kvoadm host add is gone: a worker is set up with kvoadm worker install --host [NAME=][USER@]ADDRESS --kevasod PATH, a system node with kvoadm system add --host [NAME=][USER@]ADDRESS[,db-only] --kevasod PATH")
 	case "enable-worker":
 		return enableWorker(ctx, args[1:], stdin, out)
+	case "pin-signing-key":
+		return pinSigningKeyCmd(ctx, args[1:], stdin, out)
 	case "install":
 		return errors.New("kvoadm host install is gone: a worker becomes a system node with kvoadm system add --host HOST[,db-only] (the same shape checks as any system add)")
 	case "uninstall":
