@@ -286,6 +286,11 @@ type Host struct {
 	// Reserved: host-port numbers this host listens on beyond ReservedHostPort, and why. A silo's
 	// host-port DNAT for one of them is left out. Nil means this host adds none.
 	Reserved map[int]string
+	// Self is the cgroup (v2, from the root: system.slice/kevasod.service) of this host's own
+	// agent, the one process on the host that reaches its silos directly: its probes, panes and a
+	// VM's SSH. Any other host process reaches a silo here only through a host port whose sources
+	// list the host. "": not known, and then host processes are not held back (reported).
+	Self string
 	// Revoke is the allowFrom entries previously loaded (nil on the first load). A flow that was
 	// allowed then and is not allowed now is reset, the same way a lease's connections are when
 	// the lease ends. Flows that are still allowed are not. A grant is not remembered and adds no
@@ -441,6 +446,21 @@ func (p Problem) String() string {
 		at = "port " + p.Port + ": "
 	}
 	return at + p.Entry + ": " + p.Reason
+}
+
+// selfCgroup is the agent's cgroup as a socket cgroupv2 match takes it: a path below the root,
+// of plain names (no quotes, no empty or dot parts). ok false: none to match on.
+func selfCgroup(c string) (string, bool) {
+	c = strings.Trim(c, "/")
+	if c == "" {
+		return "", false
+	}
+	for _, part := range strings.Split(c, "/") {
+		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "\"\\ \t\n;{}") {
+			return "", false
+		}
+	}
+	return c, true
 }
 
 // gen collects what Generate leaves out.
@@ -938,13 +958,14 @@ func Generate(h Host) (string, []Problem) {
 	}
 	w("  }")
 	if len(localDnat) > 0 { // host ports reached from this host itself (see localDnat)
-		w("  chain output {")
+		w("  chain hostnat {")
 		w("    type nat hook output priority dstnat; policy accept;")
 		for _, r := range localDnat {
 			w("    %s", r)
 		}
 		w("  }")
 	}
+
 	w("  chain postrouting {")
 	w("    type nat hook postrouting priority srcnat; policy accept;")
 	for _, r := range snat {
@@ -1028,6 +1049,23 @@ func Generate(h Host) (string, []Problem) {
 		}
 	}
 	w("    iifname %q drop", h.Bridge)
+	w("  }")
+	// What this host's own processes send onto the bridge (output: such a packet never passes
+	// forward, where allowFrom is checked). A host is never an allowFrom source, so a new
+	// connection from the host to a silo here is refused, except a host port reached from here
+	// (hostnat translated it, its sources listing the host) and the host's agent (Self). Replies
+	// (DNS, the egress gate, the local endpoint) and what isn't a connection (IPv6 neighbour
+	// discovery) pass.
+	w("  chain hostout {")
+	w("    type filter hook output priority filter; policy accept;")
+	w("    oifname %q ct state established,related accept", h.Bridge)
+	w("    oifname %q ct status dnat accept", h.Bridge)
+	if self, ok := selfCgroup(h.Self); ok {
+		w("    oifname %q socket cgroupv2 level %d %q accept", h.Bridge, strings.Count(self, "/")+1, self)
+		w("    oifname %q ct state new drop", h.Bridge)
+	} else {
+		g.bad("Host", "", "", h.Self, "this host's agent's cgroup isn't known: the host's processes still reach its silos directly, without allowFrom")
+	}
 	w("  }")
 	w("}")
 	w("table bridge kevaso")

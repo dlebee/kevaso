@@ -35,9 +35,9 @@ func TestHostPortOnTheHostsIPs(t *testing.T) {
 		return dnat
 	}
 	want := []string{"ip daddr 10.0.0.5 tcp dport 30303 dnat ip to 10.64.2.2:30303", "ip daddr 198.51.100.10 tcp dport 30303 dnat ip to 10.64.2.2:30303"}
-	// Arriving (prerouting), and from the host itself (output: the port has no sources, so anyone
+	// Arriving (prerouting), and from the host itself (hostnat: the port has no sources, so anyone
 	// who reaches the address, the host too).
-	for _, chain := range []string{"inet prerouting", "inet output"} {
+	for _, chain := range []string{"inet prerouting", "inet hostnat"} {
 		if dnat := dnatIn(chain); strings.Join(dnat, "\n") != strings.Join(want, "\n") {
 			t.Fatalf("the host port's DNAT in %s:\n%s\nwant\n%s", chain, strings.Join(dnat, "\n"), strings.Join(want, "\n"))
 		}

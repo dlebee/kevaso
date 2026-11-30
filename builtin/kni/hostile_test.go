@@ -179,6 +179,19 @@ func lintRule(r []string) error {
 				}
 				i = j + 1
 			}
+		case "socket": // socket cgroupv2 level N "PATH": N is the path's depth, PATH a quoted plain path
+			if err = need(i, 5); err == nil {
+				n, e := strconv.Atoi(r[i+3])
+				path, q := strings.CutPrefix(r[i+4], `"`)
+				path, q2 := strings.CutSuffix(path, `"`)
+				switch {
+				case r[i+1] != "cgroupv2" || r[i+2] != "level":
+					err = fmt.Errorf("socket %v", r[i+1:i+3])
+				case e != nil || !q || !q2 || n != strings.Count(path, "/")+1 || strings.ContainsAny(path, "\"\\ ;{}"):
+					err = fmt.Errorf("socket cgroupv2 level %s %s", r[i+3], r[i+4])
+				}
+			}
+			i += 5
 		case "icmp":
 			if i+2 >= len(r) || r[i+1] != "type" || r[i+2] != "echo-request" {
 				err = fmt.Errorf("icmp %v", r[i+1:])
@@ -188,7 +201,7 @@ func lintRule(r []string) error {
 			switch {
 			case i+2 < len(r) && r[i+1] == "status" && r[i+2] == "dnat":
 				i += 3
-			case i+2 < len(r) && r[i+1] == "state" && r[i+2] == "established,related":
+			case i+2 < len(r) && r[i+1] == "state" && (r[i+2] == "established,related" || r[i+2] == "new"):
 				i += 3
 			case i+4 < len(r) && r[i+1] == "original" && r[i+2] == "ip" && r[i+3] == "daddr":
 				err = lintV4(r[i+4])

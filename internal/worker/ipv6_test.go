@@ -44,6 +44,7 @@ func web6() *v1.Silo {
 
 func generate(t *testing.T, v kni.Host) string {
 	t.Helper()
+	v.Self = "system.slice/kevasod.service" // as the running worker sets it (SelfCgroup)
 	text, problems := kni.Generate(v)
 	if len(problems) > 0 {
 		t.Fatalf("problems: %v", problems)

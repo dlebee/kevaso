@@ -935,8 +935,8 @@
   "id": "G-104",
   "guard": "kni: default deny of silos to the host",
   "file": "builtin/kni/rules.go",
-  "find": "w(\"    iifname %q drop\", h.Bridge)\n\tw(\"  }\")\n\tw(\"}\")\n",
-  "replace": "w(\"  }\")\n\tw(\"}\")\n",
+  "find": "w(\"    iifname %q drop\", h.Bridge)\n\tw(\"  }\")\n\t// What this host's own processes send",
+  "replace": "w(\"  }\")\n\t// What this host's own processes send",
   "mutation": "rule removed",
   "packages": [
    "./builtin/kni",
@@ -5372,5 +5372,29 @@
    "./internal/apiserver"
   ],
   "protects": "a HostDaemon is only ever what a host really runs"
+ },
+ {
+  "id": "G-962",
+  "guard": "kni: a host process reaches a silo on its host only through a host port that lists it, or as its agent",
+  "file": "builtin/kni/rules.go",
+  "find": "w(\"    oifname %q ct state new drop\", h.Bridge)\n",
+  "replace": "",
+  "mutation": "rule removed",
+  "packages": [
+   "./builtin/kni"
+  ],
+  "protects": "no host process reaches a local silo unchecked"
+ },
+ {
+  "id": "G-963",
+  "guard": "kni: a host port reached from its own host keeps its sources",
+  "file": "builtin/kni/rules.go",
+  "find": "localDnat = append(localDnat, fmt.Sprintf(\"%s%s daddr %s %s dport %d dnat %s to %s\", src, fam,",
+  "replace": "localDnat = append(localDnat, fmt.Sprintf(\"%s%s daddr %s %s dport %d dnat %s to %s\", \"\", fam,",
+  "mutation": "sources dropped",
+  "packages": [
+   "./builtin/kni"
+  ],
+  "protects": "the host passes a host port only where its sources list it"
  }
 ]
