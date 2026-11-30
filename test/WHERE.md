@@ -10,7 +10,7 @@ for linux and darwin (`make vet-tags`), so tagged code cannot rot, but compiling
 
 | Tag | Where it can run | Tests | Run in CI |
 |---|---|---|---|
-| `e2e` | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | 18 | 1 |
+| `e2e` | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | 19 | 1 |
 | `metal` | bare metal (test/e2e/METAL.md) | 11 | 0 |
 | `metal` | two bare-metal machines (test/e2e/METAL.md) | 48 | 0 |
 | `metal` | one bare-metal machine (test/e2e/METAL.md) | 32 | 0 |
@@ -32,6 +32,7 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestMoves | test/e2e/moves_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestOpenShellSilos | test/e2e/openshell_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestPanes | test/e2e/panes_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
+| TestLocalVolumeReclaim | test/e2e/reclaim_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestBackupAndRestore | test/e2e/restore_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestSecretsInASilo | test/e2e/secrets_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestServicesAndExposure | test/e2e/services_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
