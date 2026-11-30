@@ -77,6 +77,11 @@ type Config struct {
 	// already the judge of the client's answers: while it holds, the agent and the network change
 	// nothing (§0.7). Nil: nothing is judged (a system node's own worker: it is the control plane).
 	Watermark *agent.Watermark
+	// SiloAPI, if set, carries the silos' own requests to the cluster API (the endpoint's API
+	// route): a client with no identity of this host's, so a request is the silo's token alone. A
+	// system node sets it (its client is in-process, authenticated as the host by the connection
+	// itself). Nil: the worker's client without its certificate (client.Anonymous).
+	SiloAPI *client.Client
 	// PluginsDir is where the plugins' node sides put their sockets, DIR/NAME/node.sock (default
 	// driver.Dir): they mount the volumes of mount-reach storage classes (juicefs).
 	PluginsDir string
@@ -402,6 +407,7 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 		runtimes[name] = rt
 	}
 	a := &agent.Agent{Client: c, HostName: cfg.HostName, ProvidersDir: cfg.PluginsDir, Runtimes: runtimes, Clock: cfg.Clock, Log: cfg.Log, Nodes: nodes, Watermark: cfg.Watermark, Bound: bindings.Port,
+		SiloAPI: cfg.SiloAPI,
 		Subnet6: func() string { v, _ := subnet6.Load().(string); return v },
 		RuntimeReady: func(name string) bool {
 			mu.Lock()
