@@ -69,3 +69,11 @@ func TestWorkerInstallAgainUpdatesTheHostsRuntimes(t *testing.T) {
 		t.Fatalf("after the rerun: %+v labels %v", got.Spec, got.Labels)
 	}
 }
+
+// The fact is a size with its unit: GNU du -BG printed "64" on the Intel, and --loop-size 64 is 64
+// bytes to truncate.
+func TestTheStorageFileFactHasItsUnit(t *testing.T) {
+	if !strings.Contains(checkScript, `loop_file=$(( ($(stat -c %s /var/lib/kevaso-storage.img) + 1073741823) / 1073741824 ))G"`) {
+		t.Fatal("the check's loop_file line changed: keep the G")
+	}
+}
