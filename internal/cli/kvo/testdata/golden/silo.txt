@@ -26,7 +26,9 @@ Labels:                 -
 Runtime:                docker
 Container image:        docker.io/library/busybox:1.36
 Command:                sleep 1000000
+Service account:        -
 Pinned:                 no: tag 1.36 is mutable (it can move to another image); pin it by digest, docker.io/library/busybox@sha256:…
+Pull secret:            none for docker.io: pulled without credentials
 Resources:              1 CPU, 256Mi memory
 Disk:                   -
 Phase:                  -
