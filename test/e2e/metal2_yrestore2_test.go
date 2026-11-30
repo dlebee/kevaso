@@ -5,7 +5,6 @@ package e2e
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -59,7 +58,7 @@ func (r *restorer) backup() {
 func (r *restorer) restore() { r.restoreAs(false) }
 
 // restoreAs is restore; worker: machine 1 comes back a worker too (cloud-hypervisor and docker on
-// a fresh storage file), so it reports the copies it holds: none, its storage wiped.
+// a fresh storage file): the restored state may place silos there again.
 func (r *restorer) restoreAs(worker bool) {
 	r.t.Helper()
 	cfg := r.p.m1.cfg
@@ -84,25 +83,24 @@ func (r *restorer) restoreAs(worker bool) {
 	}
 }
 
-// TestMetal2RestoreHoldsAnUnsettledCopy is a restore whose history has the silo but can't settle
-// it by itself: a microVM on machine 1 at the backup, then moved to machine 2
-// (onHostLoss: Recreate, kvo move --recreate), a file written there. Machine 1 is restored from the backup as a worker
-// again, its storage wiped: the store places the silo on machine 1, which is live and holds
-// nothing, while machine 2 holds the one copy. The silo is frozen; machine 2 holds its copy
-// stopped, its root disk kept, and lists it as kept; machine 1 starts nothing. kvoadm
-// restore settle picks machine 2: the copy starts there with its file.
+// TestMetal2RestoreDeletesACopyPlacedElsewhere is a restore under the owner's rule (as
+// Kubernetes: the restored state is the desired state): a microVM on machine 1 at the backup, then
+// moved to machine 2 (onHostLoss: Recreate, kvo move --recreate), a file written there. Machine 1
+// is restored from the backup as a worker again, its storage wiped. The restored state places the
+// silo on machine 1, so machine 1 runs it, from its image (the file isn't there), and machine 2
+// deletes its copy, root disk included, and lists nothing kept. Nothing waits for a person.
+// (A local volume can't move, so it has none; TestMetal2RestoreDeletesWhatItDoesntKnow shows a
+// deleted copy's local volume staying.)
 //
 // Listens on nothing outside.
-func TestMetal2RestoreHoldsAnUnsettledCopy(t *testing.T) {
+func TestMetal2RestoreDeletesACopyPlacedElsewhere(t *testing.T) {
 	p := metal2(t)
 	r := newRestorer(t, p)
 	p.ensureTwoWorkers()
 	c := p.c1
-	ns := "restorehold2"
+	ns := "restoreplace2"
 	c.namespace(ns)
-	// No volume: a microVM with a local volume can't move, and onHostLoss: Recreate (which kvo
-	// move --recreate needs) refuses one. Its root disk is what the held copy keeps.
-	vm := vmEcho(ns, "vm", 8080) + "  availability: { onHostLoss: Recreate }\n"
+	vm := vmEcho(ns, "vm", 8080) + "  availability: { onHostLoss: Recreate }\n" // kvo move --recreate needs it
 	c.apply(vm + on(metalHost))
 	c.waitRunning(ns, 20*time.Minute, "vm")
 	r.backup()
@@ -114,57 +112,37 @@ func TestMetal2RestoreHoldsAnUnsettledCopy(t *testing.T) {
 		s := c.silo(ns, "vm")
 		return s.Status.Host == metalHost2 && s.Status.Phase == "Running", s.Status.Host + " " + s.Status.Phase
 	})
-	if out, code := c.in(ns, "vm", "echo held > /root/marker && sync"); code != 0 {
+	if out, code := c.in(ns, "vm", "echo moved > /root/marker && sync"); code != 0 {
 		t.Fatalf("write: %d %s", code, out)
 	}
 	uid := c.silo(ns, "vm").UID
 	n := cloudhypervisor.NamesFor(kri.ID{Namespace: ns, Name: "vm", UID: uid})
-	lvs := func() string {
-		return strings.TrimSpace(p.c2.mustSh("lvs --noheadings -o lv_name kevaso | tr -d ' ' | grep '^" + n.LV + "' | sort | tr '\\n' ' ' || true"))
+	if lv := strings.TrimSpace(p.c2.mustSh("lvs --noheadings -o lv_name kevaso/" + n.LV + " 2>/dev/null || true")); lv == "" {
+		t.Fatalf("machine 2 has no root disk %s for it", n.LV)
 	}
-	before := lvs()
 
 	r.restoreAs(true)
-	c.eventually("the restored history freezes it", 10*time.Minute, func() (bool, string) {
+	c.eventually("the restored state runs it on machine 1", 15*time.Minute, func() (bool, string) {
 		s := c.silo(ns, "vm")
-		if s.Status.Restore == nil {
-			return false, "no restore mark"
-		}
-		return s.Status.Restore.Phase == v1.RestoreFrozen, s.Status.Restore.Phase
+		return s.UID == uid && s.Status.Host == metalHost && s.Status.Phase == "Running", s.Status.Host + " " + s.Status.Phase
 	})
-	c.eventually("machine 2 holds its copy stopped", 5*time.Minute, func() (bool, string) {
-		a := strings.TrimSpace(p.c2.mustSh("systemctl is-active " + n.Unit + " || true"))
-		return a != "active", a
+	c.eventually("machine 2 deletes its copy, root disk included", 5*time.Minute, func() (bool, string) {
+		active := strings.TrimSpace(p.c2.mustSh("systemctl is-active " + n.Unit + " 2>/dev/null || true"))
+		file := strings.TrimSpace(p.c2.mustSh("ls /etc/systemd/system/" + n.Unit + " 2>/dev/null || true"))
+		lv := strings.TrimSpace(p.c2.mustSh("lvs --noheadings -o lv_name kevaso/" + n.LV + " 2>/dev/null || true"))
+		return active != "active" && file == "" && lv == "", "unit " + active + " " + file + "; root disk " + lv
 	})
-	c.eventually("machine 2 lists it as kept, unsettled", 3*time.Minute, func() (bool, string) {
-		k := meta.FindCondition(c.hostNamed(metalHost2).Status.Conditions, agent.ConditionKeptSilos)
-		return k != nil && strings.Contains(k.Message, ns+"/vm") && strings.Contains(k.Message, "hasn't settled"), fmt.Sprint(k)
-	})
-	time.Sleep(time.Minute) // a resync or two: still held
-	if a := strings.TrimSpace(p.c2.mustSh("systemctl is-active " + n.Unit + " || true")); a == "active" {
-		t.Errorf("machine 2 started its copy before the settle")
+	got, _ := c.in(ns, "vm", "cat /root/marker 2>&1 || true")
+	if strings.Contains(got, "moved") {
+		t.Errorf("machine 1's copy has machine 2's file: %q (it starts from its image)", got)
 	}
-	if now := lvs(); now != before {
-		t.Errorf("machine 2's disks of it: %q before, %q held (its root disk stays)", before, now)
+	if k := meta.FindCondition(c.hostNamed(metalHost2).Status.Conditions, agent.ConditionKeptSilos); k != nil && strings.Contains(k.Message, ns+"/vm") {
+		t.Errorf("machine 2 lists it as kept: %s", k.Message)
 	}
-	if out := strings.TrimSpace(p.c1.mustSh("systemctl list-units --all --plain --no-legend '" + n.Unit + "' 2>/dev/null || true")); out != "" {
-		t.Errorf("machine 1 has a copy of it: %s", out)
-	}
-	t.Logf("restore status:\n%s", r.kvoadm("", "restore", "status"))
-
-	t.Log(r.kvoadm("", "restore", "settle", "vm", "-n", ns, "--to", metalHost2))
-	c.eventually("settled: it runs on machine 2", 10*time.Minute, func() (bool, string) {
-		s := c.silo(ns, "vm")
-		ph := ""
-		if s.Status.Restore != nil {
-			ph = s.Status.Restore.Phase
-		}
-		return s.Status.Host == metalHost2 && s.Status.Phase == "Running" && ph == v1.RestoreSettled, s.Status.Host + " " + s.Status.Phase + " " + ph
-	})
-	got, _ := c.in(ns, "vm", "cat /root/marker")
-	c.expect("the held copy's file", got, "held")
-	if now := lvs(); now != before {
-		t.Errorf("after the settle its disks are %q, were %q (the held copy, not a new one)", now, before)
+	st := r.kvoadm("", "restore", "status")
+	t.Logf("restore status:\n%s", st)
+	if !strings.Contains(st, "history") {
+		t.Errorf("restore status names no history:\n%s", st)
 	}
 	c.must("", "delete", "silo", "vm", "-n", ns)
 }

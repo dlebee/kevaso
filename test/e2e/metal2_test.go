@@ -39,7 +39,7 @@ type metalPair struct {
 	m1Worker bool // machine 1 runs silos too (ensureTwoWorkers)
 	bin      string
 	// recoveryKey is what kvoadm system install printed for the cluster (in memory only, never logged):
-	// TestMetal2RestoreKeepsWhatItDoesntKnow restores with it. Empty on a reused cluster.
+	// The restore tests (TestMetal2Restore…) restore with it. Empty on a reused cluster.
 	recoveryKey string
 	// apiPort is the port the Mac and the tests dial for machine 1's API. A pair lab sets
 	// KEVASO_METAL_API_PORT to its slot port; a real pair leaves it unset and listens on 6443.
