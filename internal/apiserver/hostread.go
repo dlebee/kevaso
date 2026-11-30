@@ -26,7 +26,7 @@ const (
 // workerReadScope is the read scope of one kind for a worker certificate.
 func workerReadScope(kind string) workerScope {
 	switch kind {
-	case "Host", "Silo", "Service", "IngressClass", "IP", "StorageClass", "Volume":
+	case "Host", "Silo", "Service", "IngressClass", "IP", "StorageClass", "Volume", "BGPPeering":
 		// Silo is cluster-wide on purpose: allowFrom, DNS and the egress denylist need every
 		// silo's addresses, and mayRemove reads a silo that has moved to another host. The API
 		// returns the whole object. IP too (networking v2): a HostPort on an IP opens on its

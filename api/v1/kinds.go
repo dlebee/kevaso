@@ -52,6 +52,7 @@ func init() {
 	register(KindInfo{Kind: "ServiceAccount", Plural: "serviceaccounts", ShortNames: []string{"sa"}, Scope: Namespaced, New: func() meta.Object { return &ServiceAccount{} }})
 	register(KindInfo{Kind: "StorageClass", Plural: "storageclasses", ShortNames: []string{"sc"}, Scope: Cluster, HasSpec: true, New: func() meta.Object { return &StorageClass{} }})
 	register(KindInfo{Kind: "Volume", Plural: "volumes", ShortNames: []string{"vol"}, Scope: Namespaced, HasSpec: true, New: func() meta.Object { return &VolumeObject{} }})
+	register(KindInfo{Kind: "BGPPeering", Plural: "bgppeerings", Scope: Cluster, HasSpec: true, New: func() meta.Object { return &BGPPeering{} }})
 	register(KindInfo{Kind: "LeaderLease", Plural: "leaderleases", Scope: Namespaced, HasSpec: true, New: func() meta.Object { return &LeaderLease{} }})
 	register(KindInfo{Kind: "RestoreGate", Plural: "restoregates", Scope: Cluster, HasSpec: true, New: func() meta.Object { return &RestoreGate{} }})
 }

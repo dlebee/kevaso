@@ -282,6 +282,10 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 			go inf.Run(ctx)
 		}
 		go storage.Run(ctx)
+		// The address announcer: BGP for the BGPPeering that selects this host, if any.
+		announce := &Announce{HostName: cfg.HostName, Peerings: informer.New(c, "BGPPeering"), Hosts: storage.Hosts, Log: cfg.Log}
+		go announce.Peerings.Run(ctx)
+		go announce.RunLoop(ctx)
 	}
 	// The egress gate's CA: made on this host, its silos trust it (design §8.1, E025).
 	var egressCA *gate.CA

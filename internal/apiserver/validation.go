@@ -170,6 +170,12 @@ var builtinRules = map[string][]Rule{
 		{`!has(self.spec.block) || !has(self.spec.block.topology) || self.spec.block.topology in ['host', 'zone', 'region', 'global']`,
 			"block.topology must be host, zone, region or global"},
 	},
+	"BGPPeering": {
+		{`has(self.spec.hostSelector) && self.spec.hostSelector.size() > 0`, "spec.hostSelector names the workers it is for (e.g. kevaso.com/provider: linode, kevaso.com/region: us-ord): a peering selects only what it names"},
+		{`self.spec.localASN > 0 && self.spec.routerID != ''`, "spec.localASN and spec.routerID are required"},
+		{`has(self.spec.peers) && self.spec.peers.size() > 0 && self.spec.peers.all(p, p.address != '' && p.asn > 0)`, "spec.peers needs at least one peer, each with an address and an asn"},
+		{`!has(self.spec.peers) || self.spec.peers.all(p, !has(p.multihop) || p.multihop <= 255)`, "a peer's multihop is a TTL, at most 255"},
+	},
 	"LeaderLease": {
 		{`self.spec.leaseDurationSeconds >= 1 && self.spec.leaseDurationSeconds <= 3600`, "spec.leaseDurationSeconds is from 1 to 3600"},
 	},

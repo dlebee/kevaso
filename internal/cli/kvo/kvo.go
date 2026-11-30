@@ -788,6 +788,8 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 		head = append(head, "STATUS")
 	case "Secret":
 		head = append(head, "TYPE", "VERSION", "UPDATED", "READABLE")
+	case "BGPPeering":
+		head = append(head, "SELECTS", "LOCAL ASN", "PEERS")
 	case "LeaderLease":
 		head = append(head, "HOLDER", "RENEWED", "TRANSITIONS")
 	case "StorageClass":
@@ -881,6 +883,16 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 			row = append(row, typ, ver, updated, readable)
 		case *v1.OpenShellPolicy:
 			row = append(row, fmt.Sprint(len(o.Spec.NetworkPolicies)))
+		case *v1.BGPPeering:
+			var sel, peers []string
+			for k, v := range o.Spec.HostSelector {
+				sel = append(sel, k+"="+v)
+			}
+			sort.Strings(sel)
+			for _, p := range o.Spec.Peers {
+				peers = append(peers, fmt.Sprintf("%s (AS%d)", p.Address, p.ASN))
+			}
+			row = append(row, strings.Join(sel, ","), fmt.Sprint(o.Spec.LocalASN), strings.Join(peers, ", "))
 		case *v1.LeaderLease:
 			renewed := "-"
 			if o.Spec.RenewTime != nil {

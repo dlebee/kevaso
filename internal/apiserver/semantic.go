@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -89,6 +90,24 @@ func semantic(obj meta.Object) []string {
 		}
 	case *v1.StorageClass:
 		errs = append(errs, storageClassProblems(o)...)
+	case *v1.BGPPeering:
+		if a, err := netip.ParseAddr(o.Spec.RouterID); err != nil || !a.Is4() {
+			errs = append(errs, fmt.Sprintf("spec.routerID %q must be an IPv4 address (BGP's router ID)", o.Spec.RouterID))
+		}
+		for _, p := range o.Spec.Peers {
+			if _, err := netip.ParseAddr(p.Address); err != nil {
+				errs = append(errs, fmt.Sprintf("peer %q isn't an IP address", p.Address))
+			}
+		}
+		for _, c := range o.Spec.Communities {
+			hi, lo, ok := strings.Cut(c, ":")
+			if _, err1 := strconv.ParseUint(hi, 10, 16); !ok || err1 != nil {
+				errs = append(errs, fmt.Sprintf("community %q: want ASN:VALUE, each 0 to 65535", c))
+			} else if _, err2 := strconv.ParseUint(lo, 10, 16); err2 != nil {
+				errs = append(errs, fmt.Sprintf("community %q: want ASN:VALUE, each 0 to 65535", c))
+			}
+		}
+		errs = append(errs, v1.HostLabelProblems("spec.hostSelector", o.Spec.HostSelector)...)
 	case *v1.IngressClass:
 		seen := map[string]bool{}
 		for _, a := range o.Spec.Hosts {

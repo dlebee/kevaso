@@ -318,6 +318,18 @@ StorageClass spec.driver="block" spec.juicefs=null spec.block={"provisioner":"",
   StorageClass shared: block needs its provisioner (the provider serving it, e.g. linode) and devicePrefix (where its devices appear under /dev/disk/by-id/); block.provisioner "": lower-case letters, digits and - (a provider's name)
 StorageClass spec.driver="block" spec.juicefs=null spec.block={"provisioner":"linode","devicePrefix":"/dev/disk/by-id/x-","topology":"planet"}
   StorageClass shared: block.topology must be host, zone, region or global
+BGPPeering spec.hostSelector={}
+  BGPPeering linode-us-ord: spec.hostSelector names the workers it is for (e.g. kevaso.com/provider: linode, kevaso.com/region: us-ord): a peering selects only what it names
+BGPPeering spec.localASN=0
+  BGPPeering linode-us-ord: spec.localASN and spec.routerID are required
+BGPPeering spec.peers=[]
+  BGPPeering linode-us-ord: spec.peers needs at least one peer, each with an address and an asn
+BGPPeering spec.peers=[{"address":"2600:3c0f:18:34::1","asn":65000,"multihop":300}]
+  BGPPeering linode-us-ord: a peer's multihop is a TTL, at most 255
+BGPPeering spec.routerID="r1"
+  BGPPeering linode-us-ord: spec.routerID "r1" must be an IPv4 address (BGP's router ID)
+BGPPeering spec.communities=["65000"]
+  BGPPeering linode-us-ord: community "65000": want ASN:VALUE, each 0 to 65535
 LeaderLease spec.leaseDurationSeconds=0
   LeaderLease ctl: spec.leaseDurationSeconds is from 1 to 3600
 Volume spec.silo=""
