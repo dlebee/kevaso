@@ -86,6 +86,9 @@ type pkt struct {
 	origDport int
 	// set by meta mark set
 	mark uint32
+	// cgroup is the sending process's cgroup (from the host itself only), e.g.
+	// system.slice/kevasod.service.
+	cgroup string
 }
 
 func (p pkt) family() string {
@@ -277,6 +280,13 @@ func match(t *testing.T, r []string, p *pkt) (bool, []string) {
 			}
 		case "icmp", "icmpv6":
 			return false, nil // not modelled: never a TCP/UDP packet (nor ARP)
+		case "socket": // socket cgroupv2 level N "PATH": the sending process's cgroup, at that depth
+			if r[i+1] != "cgroupv2" || r[i+2] != "level" {
+				t.Fatalf("socket %v", r[i:])
+			}
+			want := strings.Trim(r[i+4], `"`)
+			ok = ok && (p.cgroup == want || strings.HasPrefix(p.cgroup, want+"/"))
+			i += 5
 		case "ct":
 			switch r[i+1] {
 			case "status":
@@ -286,7 +296,7 @@ func match(t *testing.T, r []string, p *pkt) (bool, []string) {
 				ok = ok && p.dnat
 				i += 3
 			case "state":
-				ok = false // new connections only
+				ok = ok && strings.Contains(r[i+2], "new") // new connections only
 				i += 3
 			case "original":
 				switch r[i+2] {
@@ -320,7 +330,12 @@ func match(t *testing.T, r []string, p *pkt) (bool, []string) {
 
 // prerouting applies the first DNAT (or redirect) that matches. redirected: to the host itself.
 func (rs nftRuleset) prerouting(t *testing.T, p pkt) (out pkt, redirected bool) {
-	for _, r := range rs.chains["inet prerouting"] {
+	return rs.translate(t, "inet prerouting", p)
+}
+
+// translate applies chain's first DNAT (or redirect) that matches p.
+func (rs nftRuleset) translate(t *testing.T, chain string, p pkt) (out pkt, redirected bool) {
+	for _, r := range rs.chains[chain] {
 		ok, v := match(t, r, &p)
 		if !ok {
 			continue
@@ -419,6 +434,22 @@ func (rs nftRuleset) reaches(t *testing.T, h Host, p pkt) (netip.AddrPort, bool)
 	}
 	p.oif = h.Bridge
 	if rs.verdict(t, "inet forward", p) != "accept" {
+		return netip.AddrPort{}, false
+	}
+	return netip.AddrPortFrom(p.daddr, uint16(p.dport)), true
+}
+
+// fromHost sends p from a process on the host itself (p.cgroup): the nat output hook (hostnat),
+// then the output filter (hostout). It reaches a silo (its address and port after translation)
+// when it is on the silo subnet then and hostout accepts it. Such a packet passes neither
+// prerouting nor forward.
+func (rs nftRuleset) fromHost(t *testing.T, h Host, p pkt) (netip.AddrPort, bool) {
+	p, _ = rs.translate(t, "inet hostnat", p)
+	if !h.Subnet.Contains(p.daddr) && !h.Subnet6.Contains(p.daddr) {
+		return netip.AddrPort{}, false
+	}
+	p.oif = h.Bridge // routed onto the bridge: the host's output filter decides
+	if rs.verdict(t, "inet hostout", p) != "accept" {
 		return netip.AddrPort{}, false
 	}
 	return netip.AddrPortFrom(p.daddr, uint16(p.dport)), true

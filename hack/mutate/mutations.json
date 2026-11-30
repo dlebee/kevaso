@@ -935,8 +935,8 @@
   "id": "G-104",
   "guard": "kni: default deny of silos to the host",
   "file": "builtin/kni/rules.go",
-  "find": "w(\"    iifname %q drop\", h.Bridge)\n\tw(\"  }\")\n\tw(\"}\")\n",
-  "replace": "w(\"  }\")\n\tw(\"}\")\n",
+  "find": "w(\"    iifname %q drop\", h.Bridge)\n\tw(\"  }\")\n\t// What this host's own processes send",
+  "replace": "w(\"  }\")\n\t// What this host's own processes send",
   "mutation": "rule removed",
   "packages": [
    "./builtin/kni",
@@ -5339,6 +5339,30 @@
  },
  {
   "id": "G-962",
+  "guard": "kni: a host process reaches a silo on its host only through a host port that lists it, or as its agent",
+  "file": "builtin/kni/rules.go",
+  "find": "w(\"    oifname %q ct state new drop\", h.Bridge)\n",
+  "replace": "",
+  "mutation": "rule removed",
+  "packages": [
+   "./builtin/kni"
+  ],
+  "protects": "no host process reaches a local silo unchecked"
+ },
+ {
+  "id": "G-963",
+  "guard": "kni: a host port reached from its own host keeps its sources",
+  "file": "builtin/kni/rules.go",
+  "find": "localDnat = append(localDnat, fmt.Sprintf(\"%s%s daddr %s %s dport %d dnat %s to %s\", src, fam,",
+  "replace": "localDnat = append(localDnat, fmt.Sprintf(\"%s%s daddr %s %s dport %d dnat %s to %s\", \"\", fam,",
+  "mutation": "sources dropped",
+  "packages": [
+   "./builtin/kni"
+  ],
+  "protects": "the host passes a host port only where its sources list it"
+ },
+ {
+  "id": "G-964",
   "guard": "a runtime refuses to delete a local Volume a silo still has (cloud-hypervisor)",
   "file": "builtin/kri/cloudhypervisor/volumes.go",
   "find": "if v.HostPath == \"\" && v.ID == id {",
@@ -5350,7 +5374,7 @@
   "protects": "a local Volume's data goes only once no silo has it"
  },
  {
-  "id": "G-963",
+  "id": "G-965",
   "guard": "a runtime refuses to delete a local Volume a silo still has (container)",
   "file": "builtin/kri/container/runtime.go",
   "find": "if v.HostPath == \"\" && v.ID == id {",
@@ -5362,7 +5386,7 @@
   "protects": "a local Volume's data goes only once no silo has it"
  },
  {
-  "id": "G-964",
+  "id": "G-966",
   "guard": "an agent deletes only the local Volumes whose data is on its own host",
   "file": "internal/agent/localvolumes.go",
   "find": "if vol.DeletionTimestamp != nil && vol.Spec.Class == v1.VolumeLocal && vol.Status.Host == a.HostName {",
@@ -5374,7 +5398,7 @@
   "protects": "a Volume being deleted deletes its data on its host only"
  },
  {
-  "id": "G-965",
+  "id": "G-967",
   "guard": "an agent mounts a local claim only where its Volume's data is",
   "file": "internal/agent/localvolumes.go",
   "find": "case vol.Status.Host != a.HostName:",
@@ -5386,7 +5410,7 @@
   "protects": "a local Volume's data is used where it is, never made again elsewhere"
  },
  {
-  "id": "G-966",
+  "id": "G-968",
   "guard": "a local Volume goes once its host no longer lists it",
   "file": "internal/controllers/provider/local.go",
   "find": "if reported, holds := holdsLocal(&h, g, vol.Name); reported && !holds {",
@@ -5398,7 +5422,7 @@
   "protects": "a deleted local Volume's object stays until its data is gone"
  },
  {
-  "id": "G-967",
+  "id": "G-969",
   "guard": "a local Volume's host is set once",
   "file": "internal/controllers/provider/local.go",
   "find": "if st.Host == \"\" { // only ever set once: its latest copy decides",
@@ -5410,7 +5434,7 @@
   "protects": "a local Volume's data never moves"
  },
  {
-  "id": "G-968",
+  "id": "G-970",
   "guard": "the scheduler places a silo where its local Volume's data is",
   "file": "internal/scheduler/scheduler.go",
   "find": "if pin != \"\" && h.Name != pin {",
@@ -5422,7 +5446,7 @@
   "protects": "every silo using a local Volume runs on its host"
  },
  {
-  "id": "G-969",
+  "id": "G-971",
   "guard": "a restored local Volume is checked by its host's list in the restored history only",
   "file": "internal/controllers/provider/local.go",
   "find": "if r == nil || (g != nil && g.Spec.History != \"\" && r.History != g.Spec.History) {",
@@ -5434,7 +5458,7 @@
   "protects": "a restored local Volume isn't used before its host says it holds the data"
  },
  {
-  "id": "G-970",
+  "id": "G-972",
   "guard": "a restored local Volume with data placed is checked",
   "file": "internal/controllers/provider/claims.go",
   "find": "if made := vol.Status.Handle != \"\" || (vol.Spec.Class == v1.VolumeLocal && vol.Status.Host != \"\"); !made {",
@@ -5446,7 +5470,7 @@
   "protects": "a restored local Volume isn't used before its host says it holds the data"
  },
  {
-  "id": "G-971",
+  "id": "G-973",
   "guard": "a local Volume on a removed host finishes its delete",
   "file": "internal/controllers/provider/local.go",
   "find": "case client.IsNotFound(err): // removed: its data is assumed gone with it",
@@ -5458,7 +5482,7 @@
   "protects": "the owner: a removed host's local data is assumed gone"
  },
  {
-  "id": "G-972",
+  "id": "G-974",
   "guard": "a returning host wipes only Volumes it held under the history it trusts now",
   "file": "internal/agent/localvolumes.go",
   "find": "if !known || seenUnder != hist {",
@@ -5470,7 +5494,7 @@
   "protects": "local data is never a restore's to delete"
  },
  {
-  "id": "G-973",
+  "id": "G-975",
   "guard": "a returning host wipes only a Volume the store says is gone",
   "file": "internal/agent/localvolumes.go",
   "find": "if !client.IsNotFound(err) || !a.watermark().acceptedSince(m) {",

@@ -23,15 +23,24 @@ func TestHostPortOnTheHostsIPs(t *testing.T) {
 	node := Silo{Key: "web3/node", IP: a("10.64.2.2"), Spec: spec(v1.NetworkInternal, v1.NetworkExternal)}
 	client := Silo{Key: "web3/client", IP: a("10.64.2.3"), Spec: v1.SiloSpec{}}
 	r := Rules(host(node, client))
-	var dnat []string
-	for _, l := range strings.Split(r, "\n") {
-		if strings.Contains(l, "dport 30303") && strings.Contains(l, "dnat ip to") {
-			dnat = append(dnat, strings.TrimSpace(l))
+	rs := parseNFT(t, r)
+	dnatIn := func(chain string) []string {
+		var dnat []string
+		for _, rule := range rs.chains[chain] {
+			l := strings.Join(rule, " ")
+			if strings.Contains(l, "dport 30303") && strings.Contains(l, "dnat ip to") {
+				dnat = append(dnat, l)
+			}
 		}
+		return dnat
 	}
 	want := []string{"ip daddr 10.0.0.5 tcp dport 30303 dnat ip to 10.64.2.2:30303", "ip daddr 198.51.100.10 tcp dport 30303 dnat ip to 10.64.2.2:30303"}
-	if strings.Join(dnat, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("the host port's DNAT:\n%s\nwant\n%s", strings.Join(dnat, "\n"), strings.Join(want, "\n"))
+	// Arriving (prerouting), and from the host itself (hostnat: the port has no sources, so anyone
+	// who reaches the address, the host too).
+	for _, chain := range []string{"inet prerouting", "inet hostnat"} {
+		if dnat := dnatIn(chain); strings.Join(dnat, "\n") != strings.Join(want, "\n") {
+			t.Fatalf("the host port's DNAT in %s:\n%s\nwant\n%s", chain, strings.Join(dnat, "\n"), strings.Join(want, "\n"))
+		}
 	}
 	// Every rule taking port 30303 matches on its destination being the host's own: a connection
 	// from the client silo to 30303 on some other machine goes out untouched.
