@@ -20,8 +20,6 @@ var builtinRules = map[string][]Rule{
 	"Silo": {
 		{`self.spec.runtime in ['cloud-hypervisor', 'openshell', 'docker', 'podman', 'openshell-container', 'tart']`,
 			"spec.runtime must be one of cloud-hypervisor, openshell, docker, podman, openshell-container, tart"},
-		{`!has(self.spec.resources) || !has(self.spec.resources.cpu) || self.spec.resources.cpu >= 0`,
-			"spec.resources.cpu can't be negative"},
 		{`!has(self.spec.tolerations) || self.spec.tolerations.all(t, t.key != '')`,
 			"every toleration needs a key"},
 		{`!has(self.spec.tolerations) || self.spec.tolerations.all(t, !has(t.effect) || t.effect in ['NoSchedule', 'PreferNoSchedule'])`,

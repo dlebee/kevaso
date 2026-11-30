@@ -42,6 +42,9 @@ spec:
     placement:
       hostSelector: { kevaso.com/provider: linode }   # Kevaso keeps this label on every host a provider made
     volumes: [{ name: chain, mountPath: /root/.ethereum, size: 100Gi }]
+    resources:                    # as Kubernetes: requests are reserved on the host, limits are the cap
+      requests: { cpu: 500m, memory: 2Gi }
+      limits: { cpu: 2, memory: 4Gi }
     probes:
       startup: { tcp: { port: rpc }, period: 5s, timeout: 10m }   # "it has come up"
       readiness:                  # "it can take work now"

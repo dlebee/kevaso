@@ -35,7 +35,7 @@ func TestMoves(t *testing.T) {
 		h.Status.Runtimes = rts
 		h.Status.Conditions = []meta.Condition{{Type: "Ready", Status: meta.ConditionTrue, Reason: "Heartbeat", LastTransitionTime: now}}
 		h.Status.LastHeartbeat = &now
-		h.Status.Allocatable = v1.Resources{CPU: 8, Memory: "16Gi"}
+		h.Status.Allocatable = v1.HostResources{CPU: 8, Memory: "16Gi"}
 		if err := c.admin.UpdateStatus(c.ctx, h); err != nil {
 			t.Fatal(err)
 		}

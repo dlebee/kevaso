@@ -30,14 +30,14 @@ func readyHost(name string) *v1.Host {
 	h.Spec.Components.Worker = &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "cloud-hypervisor"}}}
 	h.Status.Conditions = []meta.Condition{{Type: "Ready", Status: meta.ConditionTrue}}
 	h.Status.Runtimes = map[string]v1.RuntimeStatus{"cloud-hypervisor": {State: "Ready"}}
-	h.Status.Allocatable = v1.Resources{CPU: 4, Memory: "8Gi"}
+	h.Status.Allocatable = v1.HostResources{CPU: 4, Memory: "8Gi"}
 	return h
 }
 
 func newSilo(name string) *v1.Silo {
 	return &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"},
 		ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev", Generation: 1},
-		Spec:       v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{CPU: 2, Memory: "4Gi"}}}
+		Spec:       v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "2", Memory: "4Gi"}}}}
 }
 
 // ── decide: pure, table-style ────────────────────────────────────────────────

@@ -92,9 +92,9 @@ func TestOpenShellPoliciesOnlyOnOpenShell(t *testing.T) {
 	}
 	s := &Server{valid: v}
 	ok := []string{
-		`{"apiVersion":"kevaso/v1","kind":"Silo","metadata":{"name":"s","namespace":"d"},"spec":{"runtime":"openshell","container":{"image":"ubuntu-24.04"},"openshellPolicies":["web"]}}`,
+		`{"apiVersion":"kevaso/v1","kind":"Silo","metadata":{"name":"s","namespace":"d"},"spec":{"runtime":"openshell","resources":{"requests":{"cpu":1,"memory":"1Gi"}},"container":{"image":"ubuntu-24.04"},"openshellPolicies":["web"]}}`,
 		`{"apiVersion":"kevaso/v1","kind":"Silo","metadata":{"name":"s","namespace":"d"},"spec":{"runtime":"openshell-container","container":{"image":"ubuntu-24.04"},"openshellPolicies":["web"]}}`,
-		`{"apiVersion":"kevaso/v1","kind":"SiloSet","metadata":{"name":"set","namespace":"d"},"spec":{"instances":1,"template":{"runtime":"openshell","container":{"image":"ubuntu-24.04"},"openshellPolicies":["web"]}}}`,
+		`{"apiVersion":"kevaso/v1","kind":"SiloSet","metadata":{"name":"set","namespace":"d"},"spec":{"instances":1,"template":{"runtime":"openshell","resources":{"requests":{"cpu":1,"memory":"1Gi"}},"container":{"image":"ubuntu-24.04"},"openshellPolicies":["web"]}}}`,
 	}
 	for _, body := range ok {
 		kind := "Silo"
@@ -108,7 +108,7 @@ func TestOpenShellPoliciesOnlyOnOpenShell(t *testing.T) {
 	no := []struct{ kind, body string }{
 		{"Silo", `{"apiVersion":"kevaso/v1","kind":"Silo","metadata":{"name":"s","namespace":"d"},"spec":{"runtime":"docker","container":{"image":"nginx:1.27"},"openshellPolicies":["web"]}}`},
 		{"Silo", `{"apiVersion":"kevaso/v1","kind":"Silo","metadata":{"name":"s","namespace":"d"},"spec":{"runtime":"podman","container":{"image":"nginx:1.27"},"openshellPolicies":["web"]}}`},
-		{"Silo", `{"apiVersion":"kevaso/v1","kind":"Silo","metadata":{"name":"s","namespace":"d"},"spec":{"runtime":"cloud-hypervisor","vm":{"image":"ubuntu-24.04"},"openshellPolicies":["web"]}}`},
+		{"Silo", `{"apiVersion":"kevaso/v1","kind":"Silo","metadata":{"name":"s","namespace":"d"},"spec":{"runtime":"cloud-hypervisor","resources":{"requests":{"cpu":1,"memory":"1Gi"}},"vm":{"image":"ubuntu-24.04"},"openshellPolicies":["web"]}}`},
 		{"SiloSet", `{"apiVersion":"kevaso/v1","kind":"SiloSet","metadata":{"name":"set","namespace":"d"},"spec":{"instances":1,"template":{"runtime":"docker","container":{"image":"nginx:1.27"},"openshellPolicies":["web"]}}}`},
 	}
 	for _, c := range no {
@@ -125,7 +125,7 @@ func TestOpenShellPoliciesOnlyOnOpenShell(t *testing.T) {
 	for i := 0; i < v1.MaxOpenShellPolicyNames+1; i++ {
 		names = append(names, fmt.Sprintf("%q", fmt.Sprintf("p%d", i)))
 	}
-	over := `{"apiVersion":"kevaso/v1","kind":"Silo","metadata":{"name":"s","namespace":"d"},"spec":{"runtime":"openshell","container":{"image":"ubuntu-24.04"},"openshellPolicies":[` + strings.Join(names, ",") + `]}}`
+	over := `{"apiVersion":"kevaso/v1","kind":"Silo","metadata":{"name":"s","namespace":"d"},"spec":{"runtime":"openshell","resources":{"requests":{"cpu":1,"memory":"1Gi"}},"container":{"image":"ubuntu-24.04"},"openshellPolicies":[` + strings.Join(names, ",") + `]}}`
 	if err := admitJSON(t, s, "Silo", []byte(over)); err == nil || !strings.Contains(err.Error(), "at most 32") {
 		t.Fatalf("33 names: %v", err)
 	}

@@ -150,7 +150,7 @@ func TestExplicitKeysBroker(t *testing.T) {
 	silos := map[string]*v1.Silo{}
 	for name, grant := range map[string]string{"api": "one", "job": "all"} {
 		s := &v1.Silo{TypeMeta: tmeta("Silo"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
-			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ghcr.io/acme/api:v1"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}, Grants: []string{grant}}}
+			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ghcr.io/acme/api:v1"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{grant}}}
 		must(e.admin.Create(e.ctx, s))
 		s.Status.Host = "hv2"
 		must(e.admin.UpdateStatus(e.ctx, s))

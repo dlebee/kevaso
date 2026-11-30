@@ -152,7 +152,7 @@ func TestIPv6AddressesAndFamilies(t *testing.T) {
 
 	// egress.source { ip: mail6 } sets the IPv6 address out only: IPv4 out stays the worker's.
 	if err := admin.Create(ctx, &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "mx6", Namespace: "mail"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "postfix"}, Resources: v1.Resources{CPU: 1, Memory: "256Mi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "postfix"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}},
 			Ports:    []v1.SiloPort{{Name: "smtp", Port: 2525}},
 			Services: []v1.SiloService{{Name: "mx6", Type: v1.ServiceHostPort, HostPort: &v1.HostPortSource{IP: "mail6"}, Ports: []v1.ServicePort{{Port: "smtp", As: 25}}}},
 			Network:  v1.SiloNetwork{Egress: v1.Egress{Source: &v1.EgressSource{IP: "mail6"}}}}}); err != nil {

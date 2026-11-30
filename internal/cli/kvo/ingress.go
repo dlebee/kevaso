@@ -181,7 +181,7 @@ func IngressObjects(o IngressOptions, drivers kii.Registry) (*v1.Silo, *v1.Ingre
 	}
 	silo := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"},
 		ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "kevaso-system"},
-		Spec: v1.SiloSpec{Runtime: o.Runtime, Container: &v1.ContainerSource{Image: image}, Resources: v1.Resources{CPU: 1, Memory: "256Mi"},
+		Spec: v1.SiloSpec{Runtime: o.Runtime, Container: &v1.ContainerSource{Image: image}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "100m", Memory: "128Mi"}, Limits: v1.ResourceList{CPU: "1", Memory: "256Mi"}},
 			Ports: declared, Services: []v1.SiloService{svc}}}
 	class := &v1.IngressClass{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "IngressClass"}, ObjectMeta: meta.ObjectMeta{Name: o.Class},
 		Spec: v1.IngressClassSpec{Public: o.Public, Hosts: o.Hosts, Controller: v1.IngressController{Driver: o.Driver, Options: o.Options, Namespace: "kevaso-system", Silo: name}}}

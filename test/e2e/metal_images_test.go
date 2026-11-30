@@ -33,7 +33,7 @@ metadata: { name: %s, namespace: %s }
 spec:
   runtime: docker
   container: { image: %s, command: [sh, -c, "while :; do sleep 3600; done"] }
-  resources: { cpu: 1, memory: 64Mi }
+  resources: { requests: { cpu: 1, memory: 64Mi } }
 `, name, ns, image)
 	}
 
@@ -81,7 +81,7 @@ metadata: { name: %s, namespace: %s }
 spec:
   runtime: cloud-hypervisor
   vm: { disk: { url: %s, sha256: %s } }
-  resources: { cpu: 1, memory: 768Mi }
+  resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
 `, name, ns, url, sha)
 	}

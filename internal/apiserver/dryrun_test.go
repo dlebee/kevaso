@@ -21,19 +21,19 @@ func TestDryRunUpdateStoresNothing(t *testing.T) {
 	}
 	rv := s.ResourceVersion
 	trial := *s
-	trial.Spec.Resources.CPU = 8
+	trial.Spec.Resources.Requests.CPU = "8"
 	if err := c.DryRunUpdate(ctx, &trial); err != nil {
 		t.Fatal(err)
 	}
-	if trial.Spec.Resources.CPU != 8 || trial.Generation != 2 {
-		t.Errorf("dry run answer: cpu %d, generation %d", trial.Spec.Resources.CPU, trial.Generation)
+	if trial.Spec.Resources.Requests.CPU != "8" || trial.Generation != 2 {
+		t.Errorf("dry run answer: cpu %s, generation %d", trial.Spec.Resources.Requests.CPU, trial.Generation)
 	}
 	var got v1.Silo
 	if err := c.Get(ctx, "Silo", "dev", "web", &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.ResourceVersion != rv || got.Spec.Resources.CPU != 2 {
-		t.Errorf("stored after a dry run: rv %s→%s, cpu %d", rv, got.ResourceVersion, got.Spec.Resources.CPU)
+	if got.ResourceVersion != rv || got.Spec.Resources.Requests.CPU != "2" {
+		t.Errorf("stored after a dry run: rv %s→%s, cpu %s", rv, got.ResourceVersion, got.Spec.Resources.Requests.CPU)
 	}
 	bad := got
 	bad.Spec.Runtime = "nope"

@@ -49,7 +49,7 @@ metadata: { name: named, namespace: ` + ns + ` }
 spec:
   runtime: docker
   container: { image: docker.io/library/python:3.12-slim, command: ["sh", "-c", "cp /bin/sleep /tmp/kevasod && exec /tmp/kevasod infinity"] }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
 `)
 	c.waitRunning(ns, 15*time.Minute, "named")
 	if n, _ := strconv.Atoi(strings.TrimSpace(c.mustSh("pgrep -xc kevasod || true"))); n < 2 {

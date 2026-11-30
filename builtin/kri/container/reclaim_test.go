@@ -15,7 +15,7 @@ func TestDeleteKeepingVolumesLeavesTheEngineVolumes(t *testing.T) {
 		ctx := context.Background()
 		f := newFake()
 		r := runtime(t, f)
-		spec := kri.Spec{ID: silo, Image: "ubuntu-24.04", CPU: 1, Memory: 256 << 20, Volumes: []kri.Volume{{Name: "data", MountPath: "/data"}}}
+		spec := kri.Spec{ID: silo, Image: "ubuntu-24.04", CPUMilli: 1000, Memory: 256 << 20, Volumes: []kri.Volume{{Name: "data", MountPath: "/data"}}}
 		if err := r.Create(ctx, spec); err != nil {
 			t.Fatal(err)
 		}

@@ -40,7 +40,7 @@ spec:
   container:
     image: ghcr.io/acme/api:v12   # better: ghcr.io/acme/api@sha256:… (a tag can move)
     pull: { secrets: [ghcr-pull] }
-  resources: { cpu: 1, memory: 1Gi }
+  resources: { requests: { cpu: 1, memory: 1Gi } }
 ---
 apiVersion: kevaso/v1
 kind: VMImage
@@ -58,5 +58,5 @@ metadata: { name: ledger, namespace: payments }
 spec:
   runtime: cloud-hypervisor
   vm: { image: payments-os:v1 }   # a VMImage's version (or a built-in OS image: ubuntu-24.04)
-  resources: { cpu: 2, memory: 4Gi }
+  resources: { requests: { cpu: 2, memory: 4Gi } }
   disk: { size: 20Gi }

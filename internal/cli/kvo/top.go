@@ -164,7 +164,7 @@ func writeHostTop(w io.Writer, us []v1.HostUsage) {
 		if u.Unknown != "" && u.Memory == nil {
 			cpu, mem = "-", "-"
 		} else {
-			cpu, mem = cpuOf(u.CPU, u.CPUCapacity), memOf(u.Memory, u.MemoryCapacity)
+			cpu, mem = cpuOf(u.CPU, float64(u.CPUCapacity)), memOf(u.Memory, u.MemoryCapacity)
 		}
 		row := u.Name + "\t" + cpu + "\t" + mem + "\t" + strconv.Itoa(u.Silos) + "\t" + req + "\t" + using + "\t" + alloc + "\t"
 		if u.Unknown != "" {
@@ -176,13 +176,13 @@ func writeHostTop(w io.Writer, us []v1.HostUsage) {
 }
 
 // cpuOf is "0.41 / 4": cores used of the cores it has ("-" for either it doesn't know).
-func cpuOf(cpu *float64, of int) string {
+func cpuOf(cpu *float64, of float64) string {
 	s := "-"
 	if cpu != nil {
 		s = fmt.Sprintf("%.2f", *cpu)
 	}
 	if of > 0 {
-		s += " / " + strconv.Itoa(of)
+		s += " / " + strconv.FormatFloat(of, 'f', -1, 64)
 	}
 	return s
 }
@@ -283,7 +283,7 @@ func writeHostUsage(w io.Writer, u v1.HostUsage, err error) {
 	case u.Unknown != "" && u.Memory == nil:
 		_, _ = fmt.Fprintf(tw, "  -\t(%s)\n", u.Unknown)
 	default:
-		_, _ = fmt.Fprintf(tw, "  CPU:\t%s\n", cpuOf(u.CPU, u.CPUCapacity))
+		_, _ = fmt.Fprintf(tw, "  CPU:\t%s\n", cpuOf(u.CPU, float64(u.CPUCapacity)))
 		_, _ = fmt.Fprintf(tw, "  Memory:\t%s\n", memOf(u.Memory, u.MemoryCapacity))
 		_, _ = fmt.Fprintf(tw, "  Silos:\t%d, requested %s CPU / %s, using %.2f CPU / %s\n", u.Silos,
 			trimFloat(u.Requested.CPU), bytesOf(u.Requested.Memory), u.SilosUsing.CPU, bytesOf(u.SilosUsing.Memory))

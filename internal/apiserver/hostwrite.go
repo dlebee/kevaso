@@ -75,7 +75,7 @@ func boundHostWrite(oh v1.HostStatus, nh *v1.HostStatus, host string, now time.T
 // largeSteps says what changed by a large step in what the host offers, after its first report.
 func largeSteps(oh, nh v1.HostStatus) []string {
 	var out []string
-	if oh.Allocatable == (v1.Resources{}) {
+	if oh.Allocatable == (v1.HostResources{}) {
 		return nil // its first report
 	}
 	far := func(a, b float64) bool { return a > 0 && (b > 2*a || b < a/2) }

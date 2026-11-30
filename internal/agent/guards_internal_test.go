@@ -74,7 +74,7 @@ func newGuardRig(t *testing.T, rt kri.Runtime, tweak func(*Agent)) *guardRig {
 
 func guardSilo(name string, mutate func(*v1.Silo)) *v1.Silo {
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 1, Memory: "256Mi"}}}
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}}}}
 	if mutate != nil {
 		mutate(s)
 	}
@@ -306,7 +306,7 @@ func TestTheStartClaimAndTheStartCheckRefuseAnySiloThatChanged(t *testing.T) {
 		{"handed over from another host", func(g *guardRig, s *v1.Silo) { g.setPlacement(s, "hv1", "hv0") }},
 		{"its spec changed (another generation)", func(g *guardRig, s *v1.Silo) {
 			cur := g.stored(s.Name)
-			cur.Spec.Resources.Memory = "512Mi"
+			cur.Spec.Resources.Requests.Memory = "512Mi"
 			if err := g.c.Update(g.ctx, cur); err != nil {
 				g.t.Fatal(err)
 			}

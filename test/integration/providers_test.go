@@ -70,7 +70,7 @@ func TestProviderPlugin(t *testing.T) {
 			meta.SetCondition(&h.Status.Conditions, meta.Condition{Type: "Ready", Status: meta.ConditionTrue, Reason: "WorkerUp"}, now)
 			h.Status.LastHeartbeat = &now
 			h.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}
-			h.Status.Allocatable = v1.Resources{CPU: 8, Memory: "16Gi"}
+			h.Status.Allocatable = v1.HostResources{CPU: 8, Memory: "16Gi"}
 		})
 	}
 	go func() { // the workers' heartbeats
@@ -113,7 +113,7 @@ func TestProviderPlugin(t *testing.T) {
 	}
 	makeClaim(ctx, t, admin, "payments", "db-data", "fake-block", "10Gi")
 	db := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "payments"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "postgres:17"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "postgres:17"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 			Ports:    []v1.SiloPort{{Name: "pg", Port: 5432}},
 			Services: []v1.SiloService{{Type: v1.ServiceLoadBalancer, LoadBalancer: &v1.LoadBalancerSpec{Provider: "fake"}, Ports: []v1.ServicePort{{Port: "pg"}}}},
 			Volumes:  []v1.Volume{{Name: "data", Claim: "db-data", MountPath: "/var/lib/postgresql/data"}}}}
@@ -176,7 +176,7 @@ func TestProviderPlugin(t *testing.T) {
 	// A silo on a class only the plugin's machines serve, held to home by a label: no host fits.
 	makeClaim(ctx, t, admin, "payments", "stray-x", "fake-block", "1Gi")
 	stray := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "stray", Namespace: "payments"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "busybox"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "busybox"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 			Placement: v1.Placement{HostSelector: map[string]string{"site": "home"}},
 			Volumes:   []v1.Volume{{Name: "x", Claim: "stray-x", MountPath: "/x"}}}}
 	if err := admin.Create(ctx, stray); err != nil {
@@ -191,7 +191,7 @@ func TestProviderPlugin(t *testing.T) {
 
 	// Ingress host names published through the class's DNS provider, at the controller's address.
 	ingress := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "ingress", Namespace: "kevaso-system"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "caddy"}, Resources: v1.Resources{CPU: 1, Memory: "512Mi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "caddy"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "512Mi"}},
 			Ports: []v1.SiloPort{{Name: "https", Port: 443}},
 			Services: []v1.SiloService{{Type: v1.ServiceLoadBalancer, LoadBalancer: &v1.LoadBalancerSpec{Provider: "fake"},
 				Ports: []v1.ServicePort{{Port: "https"}}}}}}

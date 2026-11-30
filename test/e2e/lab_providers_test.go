@@ -208,7 +208,7 @@ spec:
   container:
     image: docker.io/library/busybox:1.36
     command: ["sh", "-c", "hostname >> /data/boots; exec sleep 1000000"]
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
   availability: { onHostLoss: Recreate }
   volumes:
     - { name: data, claim: data, mountPath: /data }

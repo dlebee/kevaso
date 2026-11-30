@@ -76,7 +76,7 @@ func TestControlPlaneComesUpReadyAndIssuesAdminCredentials(t *testing.T) {
 	ctx := context.Background()
 	_ = kvo.Create(ctx, &v1.Namespace{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Namespace"}, ObjectMeta: meta.ObjectMeta{Name: "dev"}})
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "dev"},
-		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor"}}
+		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}}}
 	if err := kvo.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}

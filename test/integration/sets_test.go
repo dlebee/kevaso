@@ -81,7 +81,7 @@ func TestSiloSetAndService(t *testing.T) {
 					meta.SetCondition(&h.Status.Conditions, meta.Condition{Type: "Ready", Status: meta.ConditionTrue, Reason: "WorkerUp"}, now)
 					h.Status.LastHeartbeat = &now
 					h.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}
-					h.Status.Allocatable = v1.Resources{CPU: 8, Memory: "16Gi"}
+					h.Status.Allocatable = v1.HostResources{CPU: 8, Memory: "16Gi"}
 					_ = admin.UpdateStatus(ctx, &h)
 				}
 			}
@@ -154,7 +154,7 @@ func TestSiloSetAndService(t *testing.T) {
 		Spec: v1.SiloSetSpec{Instances: 3, Spread: "host", UpgradePolicy: v1.UpgradeRolling,
 			Template: v1.SiloTemplate{Labels: map[string]string{"app": "rpc"}, SiloSpec: v1.SiloSpec{Runtime: "docker",
 				Container: &v1.ContainerSource{Image: "docker.io/ethereum/client-go:v1.14.0"},
-				Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+				Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 				Ports:     []v1.SiloPort{{Name: "rpc", Port: 8545}},
 				Services:  []v1.SiloService{{Ports: []v1.ServicePort{{Port: "rpc"}}}}}}}}
 	if err := admin.Create(ctx, set); err != nil {

@@ -17,8 +17,9 @@ type SiloUsage struct {
 	// CPU is the cores it used over Window (0.25: a quarter of one core); nil until its host has
 	// read it twice (a silo started less than one window ago).
 	CPU *float64 `json:"cpu,omitempty"`
-	// CPULimit is its resources.cpu, the cores it may use (0: none set).
-	CPULimit int `json:"cpuLimit,omitempty"`
+	// CPULimit is the cores it may use: a container's resources.limits.cpu, a VM's vCPUs (its
+	// request rounded up). 0: no cap (a container with no limit).
+	CPULimit float64 `json:"cpuLimit,omitempty"`
 	// Memory is what it holds of its host's memory, in bytes: its cgroup's working set (memory
 	// less inactive file cache), or its VM process's memory where it has no cgroup of its own.
 	Memory *int64 `json:"memory,omitempty"`
@@ -58,7 +59,7 @@ type HostUsage struct {
 	// Allocatable is what its worker offers silos (status.allocatable); Requested the sum of the
 	// resources of the silos placed on it: whether another silo fits is Requested against
 	// Allocatable, what scheduling counts.
-	Allocatable Resources       `json:"allocatable,omitempty"`
+	Allocatable HostResources   `json:"allocatable,omitempty"`
 	Requested   UsageQuantities `json:"requested,omitempty"`
 	// SilosUsing is the sum of its silos' usage: against Requested, whether its silos ask for
 	// more than they use.

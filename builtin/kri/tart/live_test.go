@@ -34,7 +34,7 @@ func TestLiveLifecycleAndLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	mk := func(n string) kri.Spec {
-		return kri.Spec{ID: kri.ID{Namespace: "live", Name: n, UID: "t" + n}, Image: image, CPU: 4, Memory: 8 << 30}
+		return kri.Spec{ID: kri.ID{Namespace: "live", Name: n, UID: "t" + n}, Image: image, CPUMilli: 4000, Memory: 8 << 30}
 	}
 	var made []kri.ID
 	t.Cleanup(func() {

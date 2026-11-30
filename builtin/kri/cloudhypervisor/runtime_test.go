@@ -227,7 +227,7 @@ func newRuntime(t *testing.T, h Host) *Runtime {
 func id(name string) kri.ID { return kri.ID{Namespace: "dev", Name: name, UID: "uid-" + name} }
 
 func spec(name string) kri.Spec {
-	return kri.Spec{ID: id(name), Image: "ubuntu-24.04", CPU: 2, Memory: 4 << 30, DiskBytes: 20 << 30}
+	return kri.Spec{ID: id(name), Image: "ubuntu-24.04", CPUMilli: 2000, Memory: 4 << 30, DiskBytes: 20 << 30}
 }
 
 // unwrapHost is the LVM command a restart-surviving wrapper runs, or the command itself.

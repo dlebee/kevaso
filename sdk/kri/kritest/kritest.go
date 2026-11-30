@@ -31,7 +31,7 @@ func Run(t *testing.T, newRuntime func(t *testing.T) kri.Runtime, o Options) {
 	}
 	spec := func(name string) kri.Spec {
 		return kri.Spec{ID: kri.ID{Namespace: "kritest", Name: name, UID: "uid-" + name}, Image: o.Image,
-			CPU: 1, Memory: 512 << 20, DiskBytes: 4 << 30}
+			CPUMilli: 1000, Memory: 512 << 20, DiskBytes: 4 << 30}
 	}
 	cleanup := func(t *testing.T, r kri.Runtime, id kri.ID) {
 		t.Cleanup(func() {

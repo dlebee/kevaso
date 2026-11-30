@@ -21,7 +21,7 @@ func TestANonHostCannotWriteThatAFenceStoppedTheSilo(t *testing.T) {
 		_ = e.admin.Create(e.ctx, host(h))
 	}
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "dev"},
-		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Availability: v1.Availability{OnControlPlaneLoss: v1.OnControlPlaneLossStop}}}
+		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Availability: v1.Availability{OnControlPlaneLoss: v1.OnControlPlaneLossStop}}}
 	if err := e.admin.Create(e.ctx, s); err != nil {
 		t.Fatal(err)
 	}

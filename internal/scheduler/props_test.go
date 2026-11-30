@@ -63,7 +63,7 @@ func TestPropertyPlacementsNeverClash(t *testing.T) {
 		}
 		for _, h := range hosts {
 			held := map[HostPort]string{}
-			cpu, mem := 0, int64(0)
+			cpu, mem := int64(0), int64(0)
 			for _, s := range placed {
 				if s.Status.Host != h.Name {
 					continue
@@ -80,11 +80,11 @@ func TestPropertyPlacementsNeverClash(t *testing.T) {
 					}
 					held[p] = s.Name
 				}
-				m, _ := v1.ParseBytes(s.Spec.Resources.Memory)
-				cpu, mem = cpu+s.Spec.Resources.CPU, mem+m
+				r := s.Spec.Resources.Requested()
+				cpu, mem = cpu+r.CPU, mem+r.Memory
 			}
 			alloc, _ := v1.ParseBytes(h.Status.Allocatable.Memory)
-			if cpu > h.Status.Allocatable.CPU || mem > alloc {
+			if cpu > int64(h.Status.Allocatable.CPU)*1000 || mem > alloc {
 				t.Fatalf("seed %d: %s overcommitted: %d CPU, %d bytes", seed, h.Name, cpu, mem)
 			}
 		}

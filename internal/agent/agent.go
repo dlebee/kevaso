@@ -692,10 +692,7 @@ func (a *Agent) runHere(ctx context.Context, k engine.Key, s *v1.Silo) (engine.R
 		if wait, err := a.mayStartHere(ctx, s); wait || err != nil {
 			return engine.Result{RequeueAfter: 2 * time.Second}, nil
 		}
-		mem, err := v1.ParseBytes(s.Spec.Resources.Memory)
-		if err != nil {
-			return engine.Result{}, err
-		}
+		size := s.Spec.Resources.Size(s.Spec.Runtime) // a VM's requests, a container's limits
 		disk, err := v1.ParseBytes(s.Spec.Disk.Size)
 		if err != nil {
 			return engine.Result{}, err
@@ -712,7 +709,7 @@ func (a *Agent) runHere(ctx context.Context, k engine.Key, s *v1.Silo) (engine.R
 		digest, err := a.pull(ctx, rt, s, image)
 		sub6, gw6 := a.ipv6()
 		if err == nil {
-			err = rt.Create(ctx, kri.Spec{ID: id, Image: image, CPU: s.Spec.Resources.CPU, Memory: mem, DiskBytes: disk,
+			err = rt.Create(ctx, kri.Spec{ID: id, Image: image, CPUMilli: size.CPU, Memory: size.Memory, DiskBytes: disk,
 				Volumes: vols, Command: s.Spec.Command(), DiskHostPath: diskPath, GuestHostKey: guestHostKeyFor(s),
 				Subnet6: sub6, Gateway6: gw6})
 		}
@@ -1162,10 +1159,7 @@ func (a *Agent) update(ctx context.Context, rt kri.Runtime, s *v1.Silo, image st
 	if err := rt.Stop(ctx, id); err != nil {
 		return true, fmt.Errorf("stop for %s: %w", what, err)
 	}
-	mem, err := v1.ParseBytes(s.Spec.Resources.Memory)
-	if err != nil {
-		return true, err
-	}
+	size := s.Spec.Resources.Size(s.Spec.Runtime) // a VM's requests, a container's limits
 	disk, err := v1.ParseBytes(s.Spec.Disk.Size)
 	if err != nil {
 		return true, err
@@ -1186,7 +1180,7 @@ func (a *Agent) update(ctx context.Context, rt kri.Runtime, s *v1.Silo, image st
 		}
 		return err
 	}
-	spec := kri.Spec{ID: id, Image: image, CPU: s.Spec.Resources.CPU, Memory: mem, DiskBytes: disk,
+	spec := kri.Spec{ID: id, Image: image, CPUMilli: size.CPU, Memory: size.Memory, DiskBytes: disk,
 		Volumes: vols, Command: s.Spec.Command(), DiskHostPath: diskPath, Reset: s.Spec.Reset}
 	spec.Subnet6, spec.Gateway6 = a.ipv6()
 	if g, ok := rr.(gatedResetter); ok {

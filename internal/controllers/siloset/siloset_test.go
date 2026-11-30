@@ -15,7 +15,7 @@ var t0 = time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
 func newSet(instances int, mut ...func(*v1.SiloSet)) *v1.SiloSet {
 	s := &v1.SiloSet{ObjectMeta: meta.ObjectMeta{Name: "rpc", Namespace: "web3", UID: "set-uid", Generation: 1},
 		Spec: v1.SiloSetSpec{Instances: instances,
-			Template: v1.SiloTemplate{Labels: map[string]string{"app": "rpc"}, SiloSpec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "geth:v1"}}}}}
+			Template: v1.SiloTemplate{Labels: map[string]string{"app": "rpc"}, SiloSpec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, VM: &v1.VMSource{Image: "geth:v1"}}}}}
 	for _, m := range mut {
 		m(s)
 	}

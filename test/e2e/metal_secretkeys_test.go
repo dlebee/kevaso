@@ -90,7 +90,7 @@ metadata: { name: vm, namespace: ` + ns + ` }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 768Mi }
+  resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
   grants: [vmkeys]
 ---
@@ -100,7 +100,7 @@ metadata: { name: box, namespace: ` + ns + ` }
 spec:
   runtime: docker
   container: { image: ` + metalShell + `, command: [sh, -c, "while :; do sleep 3600; done"] }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
   grants: [boxkeys]
 `)
 	c.waitRunning(ns, 20*time.Minute, "vm", "box")

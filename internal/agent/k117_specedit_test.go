@@ -25,7 +25,7 @@ func TestASpecEditWaitsForARunningInitStep(t *testing.T) {
 	waitReal(t, "the step runs", func() bool { return runningStep(rt, get()) == "migrate" })
 	for {
 		cur := get()
-		cur.Spec.Resources.Memory = "512Mi"
+		cur.Spec.Resources.Requests.Memory = "512Mi"
 		err := c.Update(context.Background(), cur)
 		if err == nil {
 			break

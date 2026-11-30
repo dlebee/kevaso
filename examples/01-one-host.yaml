@@ -16,7 +16,7 @@ metadata: { name: hello, namespace: demo }
 spec:
   runtime: cloud-hypervisor       # a microVM with a real network card
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 1Gi }
+  resources: { requests: { cpu: 1, memory: 1Gi } }  # a VM is made this size (requests only: it uses all of it)
   disk: { size: 10Gi }            # thin LVM on the host
   init:                           # run inside the VM, in order, before the silo is Ready
     steps:

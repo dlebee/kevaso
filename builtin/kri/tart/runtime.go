@@ -251,8 +251,8 @@ func (r *Runtime) Create(ctx context.Context, spec kri.Spec) error {
 		}
 	}
 	args := []string{"set", name}
-	if spec.CPU > 0 {
-		args = append(args, "--cpu", strconv.Itoa(spec.CPU))
+	if cpus := kri.VCPUs(spec.CPUMilli); cpus > 0 { // its request, rounded up to whole vCPUs
+		args = append(args, "--cpu", strconv.Itoa(cpus))
 	}
 	if spec.Memory > 0 {
 		args = append(args, "--memory", strconv.FormatInt((spec.Memory+(1<<20)-1)>>20, 10)) // MiB
@@ -265,7 +265,7 @@ func (r *Runtime) Create(ctx context.Context, spec kri.Spec) error {
 			return err
 		}
 	}
-	return r.save(state{ID: id, VM: name, Image: spec.Image, CPU: spec.CPU, Memory: spec.Memory, Disk: spec.DiskBytes})
+	return r.save(state{ID: id, VM: name, Image: spec.Image, CPU: kri.VCPUs(spec.CPUMilli), Memory: spec.Memory, Disk: spec.DiskBytes})
 }
 
 // ensureImage pulls image unless Tart already has it. A pull is slow (27 GB for the base image):
@@ -449,8 +449,8 @@ func (r *Runtime) Reset(ctx context.Context, spec kri.Spec) error {
 		if spec.Image == "" {
 			spec.Image = s.Image
 		}
-		if spec.CPU == 0 {
-			spec.CPU, spec.Memory, spec.DiskBytes = s.CPU, s.Memory, s.Disk
+		if spec.CPUMilli == 0 {
+			spec.CPUMilli, spec.Memory, spec.DiskBytes = int64(s.CPU)*1000, s.Memory, s.Disk
 		}
 	}
 	return r.Create(ctx, spec)

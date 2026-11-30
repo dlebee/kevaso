@@ -68,7 +68,7 @@ func TestMetalOpenShell(t *testing.T) {
 	c.must("x", "create", "secret", "plain", "-n", ns, "--from-file", "token=-")
 	c.must("x", "create", "secret", "regcred", "-n", ns, "--type", "registry", "--server", "registry.example", "--username", "u", "--from-file", "password=-")
 	osSilo := func(name, runtime, extra string) string {
-		return fmt.Sprintf("---\napiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: %s, namespace: %s }\nspec:\n  runtime: %s\n  container: { image: ubuntu-24.04 }\n  resources: { cpu: 1, memory: 1Gi }\n%s",
+		return fmt.Sprintf("---\napiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: %s, namespace: %s }\nspec:\n  runtime: %s\n  container: { image: ubuntu-24.04 }\n  resources: { requests: { cpu: 1, memory: 1Gi } }\n%s",
 			name, ns, runtime, extra)
 	}
 	grant := func(name, secret string) string {

@@ -118,7 +118,7 @@ metadata: { name: secret-project }
 apiVersion: kevaso/v1
 kind: Silo
 metadata: { name: ledger, namespace: secret-project }
-spec: { runtime: cloud-hypervisor, vm: { image: ubuntu-24.04 }, resources: { cpu: 1, memory: 1Gi } }
+spec: { runtime: cloud-hypervisor, vm: { image: ubuntu-24.04 }, resources: { requests: { cpu: 1, memory: 1Gi } } }
 `, "apply", "-f", "-")
 	inv := must(kvoadm.Run, "", "users", "invite", "bob", "--namespace", "payments", "--role", "clusterrole/editor")
 	t.Setenv("KVO_CONFIG", userConfig)
@@ -138,7 +138,7 @@ spec: { runtime: cloud-hypervisor, vm: { image: ubuntu-24.04 }, resources: { cpu
 		t.Fatalf("login: %s", o)
 	}
 	must(kvo.Run, "", "ns", "payments")
-	must(kvo.Run, `{"apiVersion":"kevaso/v1","kind":"Silo","metadata":{"name":"api"},"spec":{"runtime":"cloud-hypervisor","vm":{"image":"ubuntu-24.04"},"resources":{"cpu":1,"memory":"1Gi"}}}`, "apply", "-f", "-")
+	must(kvo.Run, `{"apiVersion":"kevaso/v1","kind":"Silo","metadata":{"name":"api"},"spec":{"runtime":"cloud-hypervisor","vm":{"image":"ubuntu-24.04"},"resources":{"requests":{"cpu":1,"memory":"1Gi"}}}}`, "apply", "-f", "-")
 	if o := must(kvo.Run, "", "get", "silos"); !strings.Contains(o, "api") {
 		t.Fatalf("bob's silos: %s", o)
 	}

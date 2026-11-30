@@ -67,8 +67,9 @@ func (d Decision) Message() string {
 	return "no host fits (" + strings.Join(parts, "; ") + ")"
 }
 
+// usage is what the silos placed on a host request (v1.Resources.Requested): CPU in thousandths.
 type usage struct {
-	cpu int
+	cpu int64
 	mem int64
 }
 
@@ -133,24 +134,25 @@ func ScheduleIn(silo *v1.Silo, hosts []*v1.Host, placed []*v1.Silo, env Env) (De
 	if env.Hosts == nil {
 		env.Hosts = hosts
 	}
-	needMem, err := v1.ParseBytes(silo.Spec.Resources.Memory)
-	if err != nil {
+	if _, err := silo.Spec.Resources.Requests.Read(); err != nil {
 		return Decision{}, err
 	}
+	if _, err := silo.Spec.Resources.Limits.Read(); err != nil {
+		return Decision{}, err
+	}
+	need := silo.Spec.Resources.Requested() // requests are what is reserved (a limit alone is one)
+	needMem := need.Memory
 	used := map[string]usage{}
 	runtimeCount := map[string]int{} // host\x00runtime → silos placed there
 	for _, s := range placed {
 		if s.Status.Host == "" || (s.Namespace == silo.Namespace && s.Name == silo.Name) {
 			continue
 		}
-		m, err := v1.ParseBytes(s.Spec.Resources.Memory)
-		if err != nil {
-			continue // already admitted; a bad value can't happen, and must not block scheduling
-		}
+		r := s.Spec.Resources.Requested() // already admitted: a bad value counts as 0, never blocks
 		runtimeCount[s.Status.Host+"\x00"+s.Spec.Runtime]++
 		u := used[s.Status.Host]
-		u.cpu += s.Spec.Resources.CPU
-		u.mem += m
+		u.cpu += r.CPU
+		u.mem += r.Memory
 		used[s.Status.Host] = u
 	}
 
@@ -263,11 +265,12 @@ func filter(silo *v1.Silo, h *v1.Host, w *v1.WorkerSpec, u usage, needMem int64,
 	if err != nil {
 		return "allocatable memory unreadable"
 	}
-	if h.Status.Allocatable.CPU > 0 && u.cpu+silo.Spec.Resources.CPU > h.Status.Allocatable.CPU {
-		return fmt.Sprintf("not enough CPU (%d of %d in use, needs %d)", u.cpu, h.Status.Allocatable.CPU, silo.Spec.Resources.CPU)
+	needCPU, allocCPU := silo.Spec.Resources.Requested().CPU, int64(h.Status.Allocatable.CPU)*1000
+	if allocCPU > 0 && u.cpu+needCPU > allocCPU {
+		return fmt.Sprintf("not enough CPU (needs %s; %s of %s free)", v1.FormatCPU(needCPU), v1.FormatCPU(max(allocCPU-u.cpu, 0)), v1.FormatCPU(allocCPU))
 	}
 	if allocMem > 0 && u.mem+needMem > allocMem {
-		return fmt.Sprintf("not enough memory (needs %s)", silo.Spec.Resources.Memory)
+		return fmt.Sprintf("not enough memory (needs %s; %s of %s free)", v1.FormatBytes(needMem), v1.FormatBytes(max(allocMem-u.mem, 0)), v1.FormatBytes(allocMem))
 	}
 	return ""
 }

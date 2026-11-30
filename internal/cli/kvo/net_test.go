@@ -99,7 +99,7 @@ func TestIPCommandsOnTheAPI(t *testing.T) {
 	}
 
 	silo := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "smtp", Namespace: "mail"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "mail:v1"}, Resources: v1.Resources{CPU: 1, Memory: "256Mi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "mail:v1"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}},
 			Ports: []v1.SiloPort{{Name: "smtp", Port: 25}, {Name: "https", Port: 8443}},
 			Services: []v1.SiloService{
 				{Name: "smtp", Type: v1.ServiceHostPort, HostPort: &v1.HostPortSource{IP: "mail"}, Ports: []v1.ServicePort{{Port: "smtp"}}},

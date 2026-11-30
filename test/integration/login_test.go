@@ -139,7 +139,7 @@ func ns(name string) *v1.Namespace {
 
 func silo(name, namespace string) *v1.Silo {
 	return &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: namespace},
-		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}}}
+		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}}}
 }
 
 // containerSilo is silo on a container runtime: the same OS image, in a container: block.
@@ -366,7 +366,7 @@ func TestExposePublicNeedsItsOwnPermission(t *testing.T) {
 	// The editor can still change other things on the exposed silo.
 	var s v1.Silo
 	_ = ed.Get(c.ctx, "Silo", "web3", "by-ada", &s)
-	s.Spec.Resources.CPU = 2
+	s.Spec.Resources.Requests.CPU = "2"
 	if err := ed.Update(c.ctx, &s); err != nil {
 		t.Fatalf("editor updating an already-exposed silo: %v", err)
 	}

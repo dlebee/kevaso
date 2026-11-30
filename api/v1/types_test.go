@@ -14,8 +14,8 @@ const siloJSON = `{
   "apiVersion": "kevaso/v1", "kind": "Silo",
   "metadata": {"name": "hello", "namespace": "demo", "labels": {"app": "hello"}},
   "spec": {
-    "runtime": "cloud-hypervisor", "vm": {"image": "ubuntu-24.04"},
-    "resources": {"cpu": 2, "memory": "4Gi"},
+    "runtime": "cloud-hypervisor","resources":{"requests":{"cpu":1,"memory":"1Gi"}}, "vm": {"image": "ubuntu-24.04"},
+    "resources": {"requests": {"cpu": 2, "memory": "4Gi"}},
     "placement": {"hostSelector": {"region": "ca-central"}},
     "tolerations": [{"key": "pool", "value": "quarantine", "effect": "NoSchedule"}]
   }
@@ -31,7 +31,7 @@ func TestDecodeSilo(t *testing.T) {
 		t.Fatalf("decoded %T as %+v", obj, k)
 	}
 	if s.Name != "hello" || s.Namespace != "demo" || s.Spec.Runtime != "cloud-hypervisor" || s.Spec.VM == nil || s.Spec.From() != "ubuntu-24.04" ||
-		s.Spec.Resources.CPU != 2 || s.Spec.Placement.HostSelector["region"] != "ca-central" ||
+		s.Spec.Resources.Requests.CPU != "2" || s.Spec.Placement.HostSelector["region"] != "ca-central" ||
 		len(s.Spec.Tolerations) != 1 {
 		t.Fatalf("decoded silo %+v", s)
 	}
@@ -43,7 +43,7 @@ func TestDecodeRejects(t *testing.T) {
 		"wrong version":  `{"apiVersion":"kevaso/v2","kind":"Silo"}`,
 		"unknown kind":   `{"apiVersion":"kevaso/v1","kind":"Pod"}`,
 		"no kind":        `{"apiVersion":"kevaso/v1"}`,
-		"bad field type": `{"apiVersion":"kevaso/v1","kind":"Silo","spec":{"resources":{"cpu":"two"}}}`,
+		"bad field type": `{"apiVersion":"kevaso/v1","kind":"Silo","spec":{"resources":{"requests":{"cpu":true}}}}`,
 	} {
 		if _, _, err := Decode([]byte(in)); err == nil {
 			t.Errorf("%s: want an error", name)
@@ -175,7 +175,9 @@ func TestResolveImage(t *testing.T) {
 		{Name: "v2", Disk: &VMDisk{URL: "https://x/geth-2.img", SHA256: sum}},
 	}}}
 	empty := &VMImage{ObjectMeta: meta.ObjectMeta{Name: "empty", Namespace: "web3"}}
-	ch := func(src VMSource) SiloSpec { return SiloSpec{Runtime: "cloud-hypervisor", VM: &src} }
+	ch := func(src VMSource) SiloSpec {
+		return SiloSpec{Runtime: "cloud-hypervisor", Resources: Resources{Requests: ResourceList{CPU: "1", Memory: "1Gi"}}, VM: &src}
+	}
 	ctr := func(rt, image string) SiloSpec {
 		return SiloSpec{Runtime: rt, Container: &ContainerSource{Image: image}}
 	}
@@ -200,7 +202,7 @@ func TestResolveImage(t *testing.T) {
 		{"vm.image unknown name", ch(VMSource{Image: "other"}), "", "no VMImage other"},
 		{"vm.image unknown version", ch(VMSource{Image: "geth:v9"}), "", "VMImage geth has no version v9"},
 		{"vm.image no versions", ch(VMSource{Image: "empty"}), "", "VMImage empty has no versions"},
-		{"nothing", SiloSpec{Runtime: "cloud-hypervisor"}, "", ""},
+		{"nothing", SiloSpec{Runtime: "cloud-hypervisor", Resources: Resources{Requests: ResourceList{CPU: "1", Memory: "1Gi"}}}, "", ""},
 	} {
 		got, err := ResolveImage(tc.spec, []*VMImage{img, empty})
 		if tc.err != "" {
@@ -219,7 +221,7 @@ func TestResolveImage(t *testing.T) {
 func TestSiloSetRevisionFollowsTheDisk(t *testing.T) {
 	set := func(sum string) *SiloSet {
 		return &SiloSet{ObjectMeta: meta.ObjectMeta{Name: "rpc", Namespace: "web3"}, Spec: SiloSetSpec{Instances: 2,
-			Template: SiloTemplate{SiloSpec: SiloSpec{Runtime: "cloud-hypervisor",
+			Template: SiloTemplate{SiloSpec: SiloSpec{Runtime: "cloud-hypervisor", Resources: Resources{Requests: ResourceList{CPU: "1", Memory: "1Gi"}},
 				VM: &VMSource{Disk: &VMDisk{URL: "https://x/geth.img", SHA256: sum}}}}}}
 	}
 	a, b := set(strings.Repeat("ab", 32)), set(strings.Repeat("cd", 32))

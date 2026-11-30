@@ -32,7 +32,7 @@ func TestHostSelector(t *testing.T) {
 	}
 	spec := func(sel map[string]string) v1.SiloSpec {
 		return v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "docker.io/library/nginx:1.27"},
-			Resources: v1.Resources{CPU: 1, Memory: "256Mi"}, Placement: v1.Placement{HostSelector: sel},
+			Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}}, Placement: v1.Placement{HostSelector: sel},
 			Availability: v1.Availability{OnHostLoss: v1.OnHostLossRecreate}}
 	}
 	if err := r.admin.Create(r.ctx, &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "train", Namespace: "shop"},

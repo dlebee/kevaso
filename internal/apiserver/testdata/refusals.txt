@@ -8,8 +8,16 @@ Silo spec.openshellPolicies=["web"]
   Silo s: openshellPolicies is only for runtime openshell or openshell-container; docker can't use one
 SiloSet spec.template.openshellPolicies=["web"]
   SiloSet set: template: openshellPolicies is only for runtime openshell or openshell-container; docker can't use one
-Silo spec.resources={"cpu":-1}
-  Silo s: spec.resources.cpu can't be negative
+Silo spec.resources={"requests":{"cpu":"-1"}}
+  Silo s: resources.requests.cpu "-1": want CPUs as Kubernetes writes them: 500m, 1, 2.5 (at most three decimals)
+Silo spec.runtime="cloud-hypervisor" spec.container=null spec.vm={"image":"ubuntu-24.04"} spec.resources={"requests":{"cpu":"2","memory":"4Gi"},"limits":{"cpu":"2"}}
+  Silo s: resources.limits: runtime cloud-hypervisor runs a virtual machine, made the size it requests and using all of it: set resources.requests only (no limits)
+Silo spec.runtime="cloud-hypervisor" spec.container=null spec.vm={"image":"ubuntu-24.04"} spec.resources={}
+  Silo s: resources.requests: runtime cloud-hypervisor runs a virtual machine, which needs a size: set both cpu and memory (e.g. requests: { cpu: 2, memory: 4Gi })
+Silo spec.resources={"requests":{"memory":"2Gi"},"limits":{"memory":"1Gi"}}
+  Silo s: resources.limits.memory 1Gi is under its request 2Gi
+SiloSet spec.template.resources={"requests":{"cpu":"2"},"limits":{"cpu":"500m"}}
+  SiloSet set: template.resources.limits.cpu 500m is under its request 2; template: resources.limits.cpu 500m is under its request 2
 Silo spec.tolerations=[{"key":""}]
   Silo s: every toleration needs a key
 Silo spec.tolerations=[{"key":"k","effect":"NoExecute"}]

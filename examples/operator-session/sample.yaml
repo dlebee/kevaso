@@ -6,7 +6,7 @@ spec:
   silo:
     runtime: cloud-hypervisor
     vm: { image: ubuntu-24.04 }
-    resources: { cpu: 2, memory: 4Gi }
+    resources: { requests: { cpu: 2, memory: 4Gi } }
 ---
 apiVersion: example.dev/v1
 kind: Session

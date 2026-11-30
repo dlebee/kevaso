@@ -46,7 +46,7 @@ func TestAWorkersStaleHostWriteIsAConflictAndOwnedFieldsAreKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The worker's write of its stale copy: a conflict.
-	mine.Status.Allocatable = v1.Resources{CPU: 3}
+	mine.Status.Allocatable = v1.HostResources{CPU: 3}
 	if err := worker.UpdateStatus(e.ctx, &mine); code(err) != http.StatusConflict {
 		t.Fatalf("a worker's stale Host write: %v, want 409 (read again), not a refusal", err)
 	}
@@ -54,7 +54,7 @@ func TestAWorkersStaleHostWriteIsAConflictAndOwnedFieldsAreKept(t *testing.T) {
 	if err := worker.Get(e.ctx, "Host", "", "hv2", &mine); err != nil {
 		t.Fatal(err)
 	}
-	mine.Status.Allocatable = v1.Resources{CPU: 3}
+	mine.Status.Allocatable = v1.HostResources{CPU: 3}
 	if err := worker.UpdateStatus(e.ctx, &mine); err != nil {
 		t.Fatalf("after reading again: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestAWorkersStaleHostWriteIsAConflictAndOwnedFieldsAreKept(t *testing.T) {
 	}
 	mine.Status.Network.MeshIP, mine.Status.Network.Index, mine.Status.Network.PublicKey = "10.63.0.99", 9, "k"
 	mine.Status.Provider = &v1.HostProvider{Name: "linode", ID: "999"}
-	mine.Status.Allocatable = v1.Resources{CPU: 2}
+	mine.Status.Allocatable = v1.HostResources{CPU: 2}
 	if err := worker.UpdateStatus(e.ctx, &mine); err != nil {
 		t.Fatalf("a write that carries other values for the control plane's fields: %v, want accepted", err)
 	}

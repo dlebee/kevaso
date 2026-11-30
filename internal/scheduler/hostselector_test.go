@@ -42,7 +42,7 @@ func TestHostSelector(t *testing.T) {
 			message: "no host fits (hv1: hostSelector: lacks gpu=true; hv2: host not Ready)"},
 		{name: "a matching host that is full isn't traded for one that doesn't match", silo: silo("big", selector("gpu", "true"), size(2, "12Gi")),
 			hosts: hosts(host("hv1", labels("gpu", "true")), host("hv2")), placed: placed(silo("x", on("hv1"), size(1, "8Gi"))),
-			message: "no host fits (hv1: not enough memory (needs 12Gi); hv2: hostSelector: lacks gpu=true)"},
+			message: "no host fits (hv1: not enough memory (needs 12Gi; 8Gi of 16Gi free); hv2: hostSelector: lacks gpu=true)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d, err := Schedule(tc.silo, tc.hosts, tc.placed)

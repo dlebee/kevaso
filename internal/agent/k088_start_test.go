@@ -72,7 +72,7 @@ func newClaimRig(t *testing.T, rt kri.Runtime) *claimRig {
 func (r *claimRig) place(steps ...v1.InitStep) {
 	r.t.Helper()
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "single", Namespace: "dev"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 1, Memory: "256Mi"}}}
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}}}}
 	if len(steps) > 0 {
 		s.Spec.Init = &v1.Init{Steps: steps}
 	}

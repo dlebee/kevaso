@@ -182,7 +182,7 @@ func rt(m *fakeMac) *Runtime {
 
 func silo(name string) kri.Spec {
 	return kri.Spec{ID: kri.ID{Namespace: "ios", Name: name, UID: "abcdef123456"}, Image: "ghcr.io/cirruslabs/macos-tahoe-base:latest",
-		CPU: 4, Memory: 8 << 30, DiskBytes: 100 << 30}
+		CPUMilli: 4000, Memory: 8 << 30, DiskBytes: 100 << 30}
 }
 
 func TestLifecycle(t *testing.T) {

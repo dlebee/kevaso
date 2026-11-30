@@ -598,7 +598,7 @@ func UpdateHost(ctx context.Context, c *client.Client, cfg Config, states map[st
 }
 
 // allocatable is what silos may use: all CPUs but one, and memory minus 1Gi for the host itself.
-func allocatable() v1.Resources {
+func allocatable() v1.HostResources {
 	cpus := runtime.NumCPU() - 1
 	if cpus < 1 {
 		cpus = 1
@@ -607,7 +607,7 @@ func allocatable() v1.Resources {
 	if mem < 512<<20 {
 		mem = 512 << 20
 	}
-	return v1.Resources{CPU: cpus, Memory: fmt.Sprintf("%dMi", mem>>20)}
+	return v1.HostResources{CPU: cpus, Memory: fmt.Sprintf("%dMi", mem>>20)}
 }
 
 // memTotalLinux reads MemTotal from /proc/meminfo (Linux); memTotal picks the reader per system.

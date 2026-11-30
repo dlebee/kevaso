@@ -41,7 +41,7 @@ metadata: { name: ` + name + `, namespace: rc }
 spec:
   runtime: docker
   container: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
   volumes: [{ name: data, mountPath: /data }]
 `
 	}

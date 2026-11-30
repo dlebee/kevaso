@@ -23,7 +23,7 @@ func TestLifecycle(t *testing.T) {
 	ctx := context.Background()
 	f := newFake()
 	r := newRuntime(f, "")
-	if err := r.Create(ctx, kri.Spec{ID: silo, Image: "ubuntu-24.04", CPU: 2, Memory: 1 << 30}); err != nil {
+	if err := r.Create(ctx, kri.Spec{ID: silo, Image: "ubuntu-24.04", CPUMilli: 2000, Memory: 1 << 30}); err != nil {
 		t.Fatal(err)
 	}
 	g := Gateway{Key: GatewayKey(DriverVM, ScopeNamespace, silo), Port: BasePort, Driver: DriverVM}

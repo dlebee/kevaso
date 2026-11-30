@@ -260,7 +260,7 @@ func (c *cluster) worker(name string, servers ...string) (*client.Client, string
 			c.t.Fatal(err)
 		}
 		cur.Status.Runtimes = map[string]v1.RuntimeStatus{"cloud-hypervisor": {State: "Ready"}}
-		cur.Status.Allocatable = v1.Resources{CPU: 8, Memory: "16Gi"}
+		cur.Status.Allocatable = v1.HostResources{CPU: 8, Memory: "16Gi"}
 		err := wc.UpdateStatus(ctx, &cur)
 		if client.IsConflict(err) {
 			continue
@@ -280,7 +280,7 @@ func (c *cluster) worker(name string, servers ...string) (*client.Client, string
 func (c *cluster) silo(name string) *v1.Silo {
 	ctx := context.Background()
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
-		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor"}}
+		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}}}
 	if err := c.admin.Create(ctx, s); err != nil {
 		c.t.Fatal(err)
 	}

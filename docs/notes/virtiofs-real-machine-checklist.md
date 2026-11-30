@@ -117,7 +117,7 @@ metadata: { name: vm, namespace: notes }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 2, memory: 2Gi }
+  resources: { requests: { cpu: 2, memory: 2Gi } }
   volumes:
     - { name: home, claim: vm-home, mountPath: /home/data }
     - { name: scratch, size: 2Gi, mountPath: /scratch }

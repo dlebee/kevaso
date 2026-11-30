@@ -29,7 +29,7 @@ func silo() *v1.Silo {
 	zero := 0
 	return &v1.Silo{
 		ObjectMeta: meta.ObjectMeta{Name: "hello", Namespace: "demo", CreationTimestamp: &created, Labels: map[string]string{"b": "2", "a": "1"}},
-		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}, Disk: v1.Disk{Size: "10Gi"},
+		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Disk: v1.Disk{Size: "10Gi"},
 			Init: &v1.Init{Steps: []v1.InitStep{{Name: "one", Run: "x"}, {Name: "two", Run: "y"}, {Name: "three", Run: "z"}}}},
 		Status: v1.SiloStatus{Phase: "Starting", Host: "hv1",
 			Init:       []v1.StepStatus{{Name: "one", State: "Done", ExitCode: &zero, Duration: "27s"}, {Name: "two", State: "Running"}},
@@ -58,7 +58,7 @@ func TestDescribeSilo(t *testing.T) {
 	out := b.String()
 	for _, want := range []string{
 		"Name:", "hello", "Namespace:", "demo", "a=1, b=2", "(3m ago)",
-		"1 CPU, 1Gi memory", "10Gi", "Phase:", "Starting",
+		"requests cpu 1, memory 1Gi (a VM of 1 vCPU, 1Gi)", "10Gi", "Phase:", "Starting",
 		"Init steps:", "one    Done     0     27s", "two    Running  -     -", "three  Pending  -     -",
 		"Conditions:", "Ready  False   Initializing  3m     init step two",
 	} {
@@ -72,7 +72,7 @@ func TestDescribeHost(t *testing.T) {
 	h := &v1.Host{ObjectMeta: meta.ObjectMeta{Name: "hv1"},
 		Spec: v1.HostSpec{ExternalIP: "203.0.113.10", Components: v1.HostComponents{ControlPlane: &v1.ControlPlaneSpec{},
 			Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "cloud-hypervisor"}}, Taints: []v1.Taint{{Key: "gpu", Value: "yes", Effect: v1.NoSchedule}}}}},
-		Status: v1.HostStatus{Allocatable: v1.Resources{CPU: 3, Memory: "4886Mi"},
+		Status: v1.HostStatus{Allocatable: v1.HostResources{CPU: 3, Memory: "4886Mi"},
 			Runtimes: map[string]v1.RuntimeStatus{"cloud-hypervisor": {State: "Failed", Version: "v54.1", Message: "install image: checksum mismatch"}}}}
 	var b bytes.Buffer
 	_ = describeObject(&b, h)

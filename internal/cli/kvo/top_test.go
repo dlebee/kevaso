@@ -42,7 +42,7 @@ func TestTopHostsTable(t *testing.T) {
 	var b bytes.Buffer
 	writeHostTop(&b, []v1.HostUsage{
 		{ObjectMeta: meta.ObjectMeta{Name: "w1"}, CPU: f64(1.9), CPUCapacity: 32, Memory: i64(22 << 30), MemoryCapacity: 125 << 30,
-			Allocatable: v1.Resources{CPU: 30, Memory: "118Gi"}, Requested: v1.UsageQuantities{CPU: 9, Memory: 40 << 30},
+			Allocatable: v1.HostResources{CPU: 30, Memory: "118Gi"}, Requested: v1.UsageQuantities{CPU: 9, Memory: 40 << 30},
 			SilosUsing: v1.UsageQuantities{CPU: 1.2, Memory: 18 << 30}, Silos: 5},
 		{ObjectMeta: meta.ObjectMeta{Name: "cp1"}, Unknown: "host cp1 isn't connected"},
 	})

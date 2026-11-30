@@ -57,7 +57,7 @@ spec:
   runtime: docker
   container:
     image: ` + ref + pull + `
-  resources: { cpu: 1, memory: 64Mi }
+  resources: { requests: { cpu: 1, memory: 64Mi } }
 `
 	}
 	labKvo(t, ctx, silo("with", "\n    pull: { secrets: [test-registry] }"), "apply", "--context", admin, "-f", "-")

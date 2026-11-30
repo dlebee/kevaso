@@ -24,6 +24,7 @@ func semantic(obj meta.Object) []string {
 	var errs []string
 	switch o := obj.(type) {
 	case *v1.Silo:
+		errs = append(errs, o.Spec.Resources.Problems(o.Spec.Runtime, "resources")...)
 		errs = append(errs, checkPorts(o.Spec, o.Name, ownedBySet(o))...)
 		for _, u := range o.Spec.Upkeep {
 			if d, err := time.ParseDuration(u.Every); err != nil || d < time.Minute {
@@ -37,6 +38,7 @@ func semantic(obj meta.Object) []string {
 			errs = append(errs, fmt.Sprintf("openshellPolicies is only for runtime openshell or openshell-container; %s can't use one", o.Spec.Runtime))
 		}
 	case *v1.SiloSet:
+		errs = append(errs, o.Spec.Template.Resources.Problems(o.Spec.Template.Runtime, "template.resources")...)
 		errs = append(errs, checkTemplate(o)...)
 		errs = append(errs, v1.HostLabelProblems("template.placement.hostSelector", o.Spec.Template.Placement.HostSelector)...)
 	case *v1.Service:

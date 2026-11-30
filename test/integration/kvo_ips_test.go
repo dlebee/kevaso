@@ -36,7 +36,7 @@ metadata: { name: other, namespace: demo }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 2, memory: 4Gi }
+  resources: { requests: { cpu: 2, memory: 4Gi } }
   ports: [{ name: p2p, port: 30303 }]
   services:
     - type: LoadBalancer
@@ -61,7 +61,7 @@ metadata: { name: eth-node-1, namespace: demo }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 2, memory: 4Gi }
+  resources: { requests: { cpu: 2, memory: 4Gi } }
   ports: [{ name: p2p, port: 30303 }]
   services:
     - type: HostPort

@@ -73,7 +73,7 @@ func TestAPlacedSiloCannotTakeAHostPortAnotherSiloHolds(t *testing.T) {
 	must(c.Create(ctx, &v1.Namespace{TypeMeta: tm("Namespace"), ObjectMeta: meta.ObjectMeta{Name: "d"}}))
 	mk := func(name string, ports []v1.SiloPort, svc []v1.ServicePort) *v1.Silo {
 		t.Helper()
-		spec := v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}, Ports: ports}
+		spec := v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Ports: ports}
 		if len(svc) > 0 {
 			spec.Services = onWorker(v1.NetworkInternal, svc...)
 		}
@@ -110,7 +110,7 @@ func TestAPlacedSiloCannotTakeAHostPortAnotherSiloHolds(t *testing.T) {
 	}
 
 	a = get("a")
-	a.Spec.Resources.Memory = "2Gi"
+	a.Spec.Resources.Requests.Memory = "2Gi"
 	must(c.Update(ctx, a))
 
 	a = get("a")
@@ -288,7 +288,7 @@ func placeHostPort(t *testing.T, ctx context.Context, c *client.Client, name str
 		t.Fatal(err)
 	}
 	s := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "d"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}}}
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}}}
 	if err := c.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}

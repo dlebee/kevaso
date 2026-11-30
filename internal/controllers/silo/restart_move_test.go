@@ -31,7 +31,7 @@ func TestAMoveWhoseNewHostIsLostStillWaitsForTheOldOne(t *testing.T) {
 	s.Status.Image = &v1.SiloImage{From: "app", Ref: "app:1", Running: "app:1"}
 	s.Status.Volumes = []v1.VolumeStatus{{Name: "data", Class: "juicefs", Handle: "vol-1", AttachedTo: "hv1", Mounted: true}}
 	hosts := []*v1.Host{docker(readyHost("hv1")), docker(lostHost("hv2", now.Add(-time.Minute))), docker(readyHost("hv3"))}
-	hosts[0].Status.Allocatable = v1.Resources{} // full: it goes to hv3
+	hosts[0].Status.Allocatable = v1.HostResources{} // full: it goes to hv3
 	st, _, _, err := silo.DecideIn(s, hosts, nil, now, env)
 	if err != nil {
 		t.Fatal(err)
