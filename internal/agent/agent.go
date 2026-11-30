@@ -155,22 +155,24 @@ type Agent struct {
 	volumes            *informer.Informer
 	volumesKick        chan struct{}
 	volumeDeleteLogged sync.Map
-	fenced             atomic.Bool
-	silosSynced        atomic.Bool
-	fencePrev          fence.Record  // the fence record as an earlier run left it (FenceDir)
-	started            time.Time     // when this run began (Run)
-	startedBoot        time.Duration // the same, on the boot clock
-	fenceMu            sync.Mutex    // the record: built and written by one at a time
-	recorded           map[string]fence.Silo
-	goneChecked        time.Time
-	endpoint           *Endpoint
-	delivered          sync.Map // silo uid → delivered: its file and env secrets as this agent last wrote them
-	leftovers          sync.Map // silo uid → struct{}: looked at for what an earlier run delivered (deliveries.go)
-	paneRuns           sync.Map // silo uid → paneRun: its pane fetcher
-	panesMu            sync.Mutex
-	runCtx             context.Context
-	kept               sync.Map // silo uid → keptState: its daemons and upkeep as this agent last decided
-	probed             sync.Map // silo uid → probeState: its probes as this agent last decided
+	// knownLocal: the local Volumes held for this host, and under which history (wipeGoneVolumes).
+	knownLocal  knownLocal
+	fenced      atomic.Bool
+	silosSynced atomic.Bool
+	fencePrev   fence.Record  // the fence record as an earlier run left it (FenceDir)
+	started     time.Time     // when this run began (Run)
+	startedBoot time.Duration // the same, on the boot clock
+	fenceMu     sync.Mutex    // the record: built and written by one at a time
+	recorded    map[string]fence.Silo
+	goneChecked time.Time
+	endpoint    *Endpoint
+	delivered   sync.Map // silo uid → delivered: its file and env secrets as this agent last wrote them
+	leftovers   sync.Map // silo uid → struct{}: looked at for what an earlier run delivered (deliveries.go)
+	paneRuns    sync.Map // silo uid → paneRun: its pane fetcher
+	panesMu     sync.Mutex
+	runCtx      context.Context
+	kept        sync.Map // silo uid → keptState: its daemons and upkeep as this agent last decided
+	probed      sync.Map // silo uid → probeState: its probes as this agent last decided
 	// nodeMounts: volume path → handle, mounted here by a node side during this agent's run.
 	nodeMounts sync.Map
 	// probes: a mount-reach volume's folder → its probe going (probe.go); probeSaid: → what the

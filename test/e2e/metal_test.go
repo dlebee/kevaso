@@ -35,6 +35,7 @@ import (
 	"time"
 
 	v1 "kevaso.com/core/api/v1"
+	"kevaso.com/core/builtin/kri/cloudhypervisor"
 	"kevaso.com/core/internal/approvals"
 	"kevaso.com/core/internal/cli/kvo"
 	"kevaso.com/core/internal/cli/kvoadm"
@@ -467,6 +468,18 @@ func (c *mt) upload(ns, silo, path, data string) {
 		strings.NewReader(data), &o, &o); code != 0 {
 		c.t.Fatalf("upload %s to %s: exit %d %s", path, silo, code, o.String())
 	}
+}
+
+// localVolumeLV is the LV of local claim ns/claim's Volume (kvl-VOLUME), once the claim is bound.
+func (c *mt) localVolumeLV(ns, claim string) string {
+	c.t.Helper()
+	var cl v1.VolumeClaim
+	c.eventually("claim "+claim+" bound", 2*time.Minute, func() (bool, string) {
+		out, _ := c.kvo("", "get", "volumeclaim", claim, "-n", ns, "-o", "json")
+		_ = json.Unmarshal([]byte(out), &cl)
+		return cl.Status.Volume != "", cl.Status.Phase + " " + cl.Status.Message
+	})
+	return cloudhypervisor.LocalVolumeLV(cl.Status.Volume)
 }
 
 func (c *mt) silo(ns, name string) *v1.Silo {

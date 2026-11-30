@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -108,5 +109,49 @@ func TestLocalVolumesAreListedAndDeletedWithTheirVolume(t *testing.T) {
 	g.a.deleteVolumes(g.ctx)
 	if held, _ := rt.ListLocalVolumes(g.ctx); slices.Contains(held, "vol-used") {
 		t.Fatalf("held %v: the Volume no silo has any more stayed", held)
+	}
+}
+
+// A host that comes back (removed, or away while its Volume was deleted) wipes the data of a local
+// Volume that is gone: one it held for this host under the history it trusts now, which the store
+// no longer has. The data of a Volume still there, one never seen here, or one seen under another
+// history (a restore older than it) is kept. What it held is remembered beside its watermark, so a
+// restart in between doesn't forget it.
+func TestAReturningHostWipesTheDataOfAGoneVolumeOnly(t *testing.T) {
+	dir := t.TempDir()
+	rt := fake.New()
+	g := newGuardRig(t, rt, func(a *Agent) { a.WatermarkFile = dir + "/watermark.json" })
+	rt.HoldLocal("vol-gone", "vol-there", "vol-never", "vol-older", "vol-uncached")
+	inStore := localVol("vol-uncached", "dev", "e", "hv1", nil) // in the store, missing from a cache behind
+	inStore.Spec.ClaimRef = nil
+	if err := g.c.Create(g.ctx, inStore); err != nil {
+		t.Fatal(err)
+	}
+	seedVolumes(g,
+		localVol("vol-gone", "dev", "a", "hv1", nil),
+		localVol("vol-there", "dev", "b", "hv1", nil),
+		localVol("vol-older", "dev", "d", "hv1", nil),
+		localVol("vol-uncached", "dev", "e", "hv1", nil),
+	)
+	g.a.wipeGoneVolumes(g.ctx) // learns what it holds for this host: nothing is gone yet
+	if held, _ := rt.ListLocalVolumes(g.ctx); len(held) != 5 {
+		t.Fatalf("held %v after a first look", held)
+	}
+	b, err := os.ReadFile(dir + "/" + KnownLocalVolumesFile)
+	if err != nil || !strings.Contains(string(b), "vol-gone") || strings.Contains(string(b), "vol-never") {
+		t.Fatalf("%s: %s %v", KnownLocalVolumesFile, b, err)
+	}
+	// Later: a restart (the file is read again), vol-older was seen under another history, and the
+	// store no longer has vol-gone, vol-never or vol-older (never made in the API here).
+	g.a.knownLocal = knownLocal{}
+	g.a.knownLocal.mu.Lock()
+	g.a.knownLocal.loadLocked(g.a)
+	g.a.knownLocal.entries["vol-older"] = "cluster/an-older-history"
+	g.a.knownLocal.mu.Unlock()
+	seedVolumes(g, localVol("vol-there", "dev", "b", "hv1", nil))
+	g.a.wipeGoneVolumes(g.ctx)
+	held, _ := rt.ListLocalVolumes(g.ctx)
+	if want := []string{"vol-never", "vol-older", "vol-there", "vol-uncached"}; !slices.Equal(held, want) {
+		t.Fatalf("held %v, want %v (only the gone Volume's data wiped)", held, want)
 	}
 }

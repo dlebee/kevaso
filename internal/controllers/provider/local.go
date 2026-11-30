@@ -101,8 +101,11 @@ func (c *LocalPlacement) Map(changed engine.Key) []engine.Key {
 	return out
 }
 
-// deleteLocal lets a local Volume being deleted go once its data is: made nowhere yet, or no
-// longer listed by its host (whose agent deletes it, deleteVolumes).
+// deleteLocal lets a local Volume being deleted go once its data is: made nowhere yet, no longer
+// listed by its host (whose agent deletes it, deleteVolumes), or on a host that was removed
+// (kvoadm host remove, kvo delete host --confirm-off): its data is assumed gone with the host, and
+// were the machine to come back, its agent wipes the data of a Volume that is gone
+// (wipeGoneVolumes). A host that is only unreachable is still a Host: the delete waits for it.
 func (c *VolumeData) deleteLocal(ctx context.Context, vol *v1.StorageVolume, poll time.Duration) (engine.Result, error) {
 	host := vol.Status.Host
 	if host == "" { // no silo ever used it: no data made
@@ -111,10 +114,8 @@ func (c *VolumeData) deleteLocal(ctx context.Context, vol *v1.StorageVolume, pol
 	var h v1.Host
 	err := c.Client.Get(ctx, "Host", "", host, &h)
 	switch {
-	case client.IsNotFound(err):
-		return engine.Result{RequeueAfter: time.Minute}, SetVolumeStatus(ctx, c.Client, vol.Name, func(st *v1.StorageVolumeStatus) {
-			st.Phase, st.Message = v1.VolumeDeleting, "its data is on "+host+", which isn't a host now: it goes when "+host+"'s agent deletes it (if it joins again)"
-		})
+	case client.IsNotFound(err): // removed: its data is assumed gone with it
+		return engine.Result{}, updateFinalizers(ctx, c.Client, vol, FinalizerVolumeData, "")
 	case err != nil:
 		return engine.Result{}, err
 	}

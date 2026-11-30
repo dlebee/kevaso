@@ -2,10 +2,17 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
+
+	"kevaso.com/core/api/client"
 
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/sdk/kri"
@@ -79,6 +86,7 @@ func (a *Agent) runLocalVolumes(ctx context.Context) {
 			continue
 		}
 		a.deleteVolumes(ctx)
+		a.wipeGoneVolumes(ctx)
 		said = a.reportLocalVolumes(ctx, said)
 	}
 }
@@ -164,6 +172,144 @@ func (a *Agent) deleteVolumes(ctx context.Context) {
 			}
 			a.volumeDeleteLogged.Delete(vol.Name)
 			a.log("deleted Volume %s's data on %s: the Volume is being deleted", vol.Name, name)
+		}
+	}
+}
+
+// KnownLocalVolumesFile is where a worker keeps the local Volumes it held for its own host, each
+// with the history it trusted then, next to its control-plane watermark (kevasod --data).
+const KnownLocalVolumesFile = "local-volumes.json"
+
+// knownLocal is that file: Volume name → history. Its zero value (no path) keeps them in memory.
+type knownLocal struct {
+	mu      sync.Mutex
+	loaded  bool
+	path    string
+	entries map[string]string
+}
+
+// knownLocalFile is KnownLocalVolumesFile beside the watermark's file ("": none kept).
+func (a *Agent) knownLocalFile() string {
+	if w := a.watermark(); w != nil && w.path != "" {
+		return filepath.Join(filepath.Dir(w.path), KnownLocalVolumesFile)
+	}
+	return ""
+}
+
+// loadLocked reads the file once. Unreadable: nothing in it is known, so nothing is wiped for it.
+func (k *knownLocal) loadLocked(a *Agent) {
+	if k.loaded {
+		return
+	}
+	k.loaded, k.path, k.entries = true, a.knownLocalFile(), map[string]string{}
+	if k.path == "" {
+		return
+	}
+	b, err := os.ReadFile(k.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &k.entries)
+	}
+	if err != nil {
+		a.log("known local Volumes %s: %v: none is wiped until it is held and seen again", k.path, err)
+		k.entries = map[string]string{}
+	}
+}
+
+func (k *knownLocal) writeLocked() error {
+	if k.path == "" {
+		return nil
+	}
+	b, err := json.Marshal(k.entries)
+	if err != nil {
+		return err
+	}
+	return (&deletesLog{path: k.path}).writeBytes(b)
+}
+
+// knowHeld records the held local Volumes the store has placed on this host, under the history
+// trusted now, and forgets the ones no longer held.
+func (a *Agent) knowHeld(held []string) {
+	hist := a.watermark().history()
+	k := &a.knownLocal
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.loadLocked(a)
+	changed := false
+	for name := range k.entries {
+		if !slices.Contains(held, name) {
+			delete(k.entries, name)
+			changed = true
+		}
+	}
+	for _, name := range held {
+		o, ok := a.volumes.Get("", name)
+		if !ok || o.(*v1.StorageVolume).Status.Host != a.HostName {
+			continue
+		}
+		if was, known := k.entries[name]; known && was == hist {
+			continue
+		}
+		k.entries[name], changed = hist, true
+	}
+	if changed {
+		if err := k.writeLocked(); err != nil {
+			a.log("known local Volumes %s: %v", k.path, err)
+		}
+	}
+}
+
+// wipeGoneVolumes deletes the data this host holds of local Volumes that are gone: a Volume it
+// held for this host under the history it trusts now, which the store, answering under that same
+// history, no longer has (deleted while this host was removed or away: the owner's rule, its data
+// was assumed gone with the host). Data of a Volume never seen here, or seen under another history
+// (a restore older than it), is never wiped: local data is not a restore's to delete.
+func (a *Agent) wipeGoneVolumes(ctx context.Context) {
+	if a.volumes == nil {
+		return
+	}
+	held, ok := a.heldLocal(ctx)
+	if !ok {
+		return
+	}
+	var all []string
+	for _, ids := range held {
+		all = append(all, ids...)
+	}
+	a.knowHeld(all)
+	hist := a.watermark().history()
+	k := &a.knownLocal
+	for name, ids := range held {
+		lv := a.Runtimes[name].(kri.LocalVolumes)
+		for _, id := range ids {
+			k.mu.Lock()
+			seenUnder, known := k.entries[id]
+			k.mu.Unlock()
+			if !known || seenUnder != hist {
+				continue
+			}
+			if _, inCache := a.volumes.Get("", id); inCache {
+				continue
+			}
+			m := a.watermark().mark()
+			var vol v1.StorageVolume
+			err := a.Client.Get(ctx, "Volume", "", id, &vol)
+			if !client.IsNotFound(err) || !a.watermark().acceptedSince(m) {
+				continue // there, unreadable, or an answer this host can't act on
+			}
+			if err := lv.DeleteLocalVolume(ctx, id); err != nil {
+				a.log("wiping the data of Volume %s on %s (the Volume is gone): %v", id, name, err)
+				continue
+			}
+			a.log("wiped the data of Volume %s on %s: the Volume is gone (deleted while this host was away or removed)", id, name)
+			k.mu.Lock()
+			delete(k.entries, id)
+			if err := k.writeLocked(); err != nil {
+				a.log("known local Volumes %s: %v", k.path, err)
+			}
+			k.mu.Unlock()
 		}
 	}
 }

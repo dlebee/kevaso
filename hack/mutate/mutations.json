@@ -5444,5 +5444,41 @@
    "./internal/controllers/provider"
   ],
   "protects": "a restored local Volume isn't used before its host says it holds the data"
+ },
+ {
+  "id": "G-971",
+  "guard": "a local Volume on a removed host finishes its delete",
+  "file": "internal/controllers/provider/local.go",
+  "find": "case client.IsNotFound(err): // removed: its data is assumed gone with it",
+  "replace": "case false: // removed: its data is assumed gone with it",
+  "mutation": "a local Volume on a removed host never goes",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "the owner: a removed host's local data is assumed gone"
+ },
+ {
+  "id": "G-972",
+  "guard": "a returning host wipes only Volumes it held under the history it trusts now",
+  "file": "internal/agent/localvolumes.go",
+  "find": "if !known || seenUnder != hist {",
+  "replace": "if !known || (seenUnder != hist && false) {",
+  "mutation": "a restore older than a local Volume wipes its data",
+  "packages": [
+   "./internal/agent"
+  ],
+  "protects": "local data is never a restore's to delete"
+ },
+ {
+  "id": "G-973",
+  "guard": "a returning host wipes only a Volume the store says is gone",
+  "file": "internal/agent/localvolumes.go",
+  "find": "if !client.IsNotFound(err) || !a.watermark().acceptedSince(m) {",
+  "replace": "if (err != nil && !client.IsNotFound(err)) || !a.watermark().acceptedSince(m) {",
+  "mutation": "a cache behind wipes a Volume's data",
+  "packages": [
+   "./internal/agent"
+  ],
+  "protects": "data of a Volume that exists is never wiped"
  }
 ]

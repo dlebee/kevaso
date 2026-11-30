@@ -535,12 +535,13 @@ func TestMetal2KeptWhenMissing(t *testing.T) {
 	c.waitRunning(ns, 20*time.Minute, "db")
 	s := c.silo(ns, "db")
 	n := cloudhypervisor.NamesFor(kri.ID{Namespace: s.Namespace, Name: s.Name, UID: s.UID})
+	volLV := c.localVolumeLV(ns, "db-data") // the claim's Volume's, kvl-VOLUME: not the silo's
 	lvs := func() string {
-		return strings.TrimSpace(p.c2.mustSh("lvs --noheadings -o lv_name kevaso | tr -d ' ' | grep '^" + n.LV + "' | sort"))
+		return strings.TrimSpace(p.c2.mustSh("lvs --noheadings -o lv_name kevaso | tr -d ' ' | grep -E '^(" + n.LV + "|" + volLV + ")$' | sort"))
 	}
 	before := lvs()
-	if !strings.Contains(before, n.LV+"-") {
-		t.Fatalf("no volume LV for db: %q", before)
+	if !strings.Contains(before, volLV) {
+		t.Fatalf("no volume LV %s for db: %q", volLV, before)
 	}
 	p.c2.mustSh("systemctl stop kevasod")
 	t.Cleanup(func() { _, _ = p.c2.sh("systemctl start kevasod") })

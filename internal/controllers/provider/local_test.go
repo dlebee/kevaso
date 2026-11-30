@@ -81,11 +81,17 @@ func TestALocalClaimsVolumeIsPlacedOnceAndGoesWithItsHostsList(t *testing.T) {
 	}
 }
 
-// A local Volume being deleted whose host is gone waits (a worker that comes back deletes it);
-// one whose data was never made goes at once.
-func TestALocalVolumesDeleteWaitsForAGoneHost(t *testing.T) {
+// A local Volume being deleted whose host was removed (no Host object: kvoadm host remove, kvo
+// delete host --confirm-off) goes at once, its data assumed gone with the host; one whose host is
+// only unreachable (its Host still there, its list not saying) waits; one whose data was never
+// made goes at once.
+func TestALocalVolumesDeleteOnARemovedOrUnreachableHost(t *testing.T) {
 	x := newK037(t)
-	for _, c := range []struct{ name, host string }{{"vol-never", ""}, {"vol-gone", "w9"}} {
+	var w1 v1.Host
+	x.must(x.c.Get(x.ctx, "Host", "", "w1", &w1))
+	w1.Status.Conditions = []meta.Condition{{Type: "Ready", Status: meta.ConditionFalse, Reason: "Unreachable", LastTransitionTime: time.Now().UTC().Truncate(time.Second)}}
+	x.must(x.c.UpdateStatus(x.ctx, &w1))
+	for _, c := range []struct{ name, host string }{{"vol-never", ""}, {"vol-removed", "w9"}, {"vol-unreachable", "w1"}} {
 		v := &v1.StorageVolume{TypeMeta: tm037("Volume"), ObjectMeta: meta.ObjectMeta{Name: c.name, Finalizers: []string{provider.FinalizerVolumeData}},
 			Spec: v1.StorageVolumeSpec{Class: v1.VolumeLocal, Size: "1Gi"}}
 		x.must(x.c.Create(x.ctx, v))
@@ -95,12 +101,14 @@ func TestALocalVolumesDeleteWaitsForAGoneHost(t *testing.T) {
 	}
 	x.reconcileVolumes()
 	var v v1.StorageVolume
-	if err := x.c.Get(x.ctx, "Volume", "", "vol-never", &v); err == nil {
-		t.Fatal("a local Volume with no data made stayed")
+	for _, n := range []string{"vol-never", "vol-removed"} {
+		if err := x.c.Get(x.ctx, "Volume", "", n, &v); err == nil {
+			t.Fatalf("%s stayed: %+v", n, v.Status)
+		}
 	}
-	x.must(x.c.Get(x.ctx, "Volume", "", "vol-gone", &v))
-	if v.Status.Phase != v1.VolumeDeleting || !strings.Contains(v.Status.Message, "w9, which isn't a host now") {
-		t.Fatalf("on a gone host: %+v", v.Status)
+	x.must(x.c.Get(x.ctx, "Volume", "", "vol-unreachable", &v))
+	if v.Status.Phase != v1.VolumeDeleting || !strings.Contains(v.Status.Message, "w1") {
+		t.Fatalf("on an unreachable host: %+v", v.Status)
 	}
 }
 
