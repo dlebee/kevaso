@@ -1,0 +1,9 @@
+# A ValidationPolicy on the operator's own kind.
+apiVersion: kevaso/v1
+kind: ValidationPolicy
+metadata: { name: sessions-not-in-system }
+spec:
+  match: { kinds: [sessions.example.dev], operations: [CREATE] }
+  validations:
+    - expression: "object.metadata.namespace != 'kevaso-system'"
+      message: sessions run in people's namespaces, not kevaso-system

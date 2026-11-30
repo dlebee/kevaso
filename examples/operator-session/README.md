@@ -1,0 +1,56 @@
+# Example operator: sessions
+
+An operator that adds two kinds, `SessionTemplate` and `Session` (`sessions.example.dev/v1`), and
+the controller for them: each Session gets `spec.replicas` silos (default 1) made from its
+template, named `SESSION-0`, `SESSION-1`, …, and its status says which exist and how far along
+they are. An operator is a custom kind plus a silo running its controller (brainstorm §6, rule
+2): nothing is installed on the hosts; a cluster admin applies it with kvo.
+
+| File | What it is |
+|---|---|
+| `kinds.yaml` | The two `KindDefinition`s (a scale subresource, a transition rule: the template can't change) |
+| `policies.yaml` | A `ValidationPolicy` on sessions |
+| `operator.yaml` | Its namespace, the controller's ServiceAccount, its ClusterRole and Role (its LeaderLease) with their bindings, and the SiloSet running the controller |
+| `Dockerfile` | The controller's image |
+| `session/` | The controller, on `kevaso.com/core/api` and `kevaso.com/core/sdk` only: `client.InCluster` (the silo's service account) and `controller.LeaderElector` (one copy acts) |
+| `cmd/kevaso-operator-session/` | Its program |
+| `sample.yaml` | A template and a session |
+
+Build the image from core's root, push it where the cluster's workers pull from, and put its name
+in `operator.yaml` (IMAGE):
+
+```bash
+docker build -f examples/operator-session/Dockerfile -t REGISTRY/kevaso-operator-session:dev .
+```
+
+```bash
+docker push REGISTRY/kevaso-operator-session:dev
+```
+
+A private registry needs a pull secret on the SiloSet's template (examples/08-images-and-registries.yaml).
+
+Apply it, try it, and remove it:
+
+```bash
+kvo apply -f examples/operator-session/kinds.yaml -f examples/operator-session/policies.yaml -f examples/operator-session/operator.yaml
+```
+
+```bash
+kvo apply -f examples/operator-session/sample.yaml -n dev
+```
+
+```bash
+kvo get sessions -n dev
+```
+
+```bash
+kvo scale session fix-login-bug --replicas 2 -n dev
+```
+
+```bash
+kvo delete session fix-login-bug -n dev
+```
+
+```bash
+kvo delete -f examples/operator-session/operator.yaml
+```
