@@ -1687,7 +1687,7 @@ func (a *Agent) releaseMove(ctx context.Context, s *v1.Silo) error {
 func (a *Agent) HostRemoved(ctx context.Context) {
 	a.removedOnce.Do(func() {
 		a.removed.Store(true)
-		a.log("host %s was removed from the cluster: stopping every silo here. Disks and volumes are kept. Not reconciling until this machine joins again (kvoadm host add)", a.HostName)
+		a.log("host %s was removed from the cluster: stopping every silo here. Disks and volumes are kept. Not reconciling until this machine joins again (kvoadm worker install)", a.HostName)
 		a.stopSilosKept(ctx)
 	})
 }

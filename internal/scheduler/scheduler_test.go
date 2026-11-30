@@ -24,9 +24,9 @@ func host(name string, opts ...hostOpt) *v1.Host {
 
 func labels(kv ...string) hostOpt {
 	return func(h *v1.Host) {
-		h.Spec.Components.Worker.Labels = map[string]string{}
+		h.Labels = map[string]string{}
 		for i := 0; i < len(kv); i += 2 {
-			h.Spec.Components.Worker.Labels[kv[i]] = kv[i+1]
+			h.Labels[kv[i]] = kv[i+1]
 		}
 	}
 }

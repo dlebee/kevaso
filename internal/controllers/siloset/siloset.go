@@ -4,7 +4,7 @@
 //
 // Nothing is replaced to "heal": an instance that breaks is restarted in place by its host's
 // agent. Scale-in follows the set's policy (NewestFirst or OldestFirst, the ones not Ready first)
-// and never removes a protected instance (kevaso.com/protected=true). A template with volumes
+// and never removes a protected instance (spec.protected, kvo protect). A template with volumes
 // keeps the data on a not-Ready instance: the surge instances, the newest beyond the desired
 // count, are removed first. Standby instances are booted
 // and idle; when the set needs more instances it takes a standby one first (a warm pool), then
@@ -61,7 +61,7 @@ func Owned(set *v1.SiloSet, s *v1.Silo) bool {
 	return false
 }
 
-func protected(s *v1.Silo) bool { return s.Labels[v1.LabelProtected] == "true" }
+func protected(s *v1.Silo) bool { return s.Spec.Protected }
 func standby(s *v1.Silo) bool   { return s.Labels[v1.LabelStandby] == "true" }
 
 // Decide plans the set's next step from its instances (the silos it owns). Pure.
@@ -107,11 +107,8 @@ func Decide(set *v1.SiloSet, instances []*v1.Silo) Plan {
 		n := *s
 		want := set.Instance(v1.InstanceIndex(set.Name, s.Name), standby)
 		n.Spec = want.Spec
-		labels := want.Labels
-		if protected(s) {
-			labels[v1.LabelProtected] = "true"
-		}
-		n.Labels = labels
+		n.Spec.Protected = s.Spec.Protected // kvo protect's, on the instance: a roll keeps it
+		n.Labels = want.Labels
 		return &n
 	}
 

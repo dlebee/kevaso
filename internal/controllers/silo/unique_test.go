@@ -58,7 +58,7 @@ func TestK029NodePortsAndHostPortsAreUniqueByTheStore(t *testing.T) {
 	for _, n := range []string{"hv1", "hv2"} {
 		h := readyHost(n)
 		h.Spec.InternalIP = "10.0.0.1"
-		h.Spec.Components.Worker.Labels = map[string]string{"name": n}
+		h.Labels = map[string]string{"name": n}
 		must(c.Create(ctx, h))
 		h.Status = readyHost(n).Status
 		h.Status.Provider = &v1.HostProvider{Name: "nb", ID: n, Region: "r"} // a balancer is its provider's machines'

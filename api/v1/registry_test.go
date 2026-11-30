@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -149,29 +150,37 @@ func TestRegistrySecretShape(t *testing.T) {
 	}
 }
 
+// The silo's own list first, then its service account's, each in the order written; the first
+// one for the image's registry wins; a missing name or a non-registry secret is passed over;
+// none for the registry: no credentials.
 func TestPullSecretFor(t *testing.T) {
-	sec := func(name, server string, def bool) *Secret {
-		s := &Secret{ObjectMeta: meta.ObjectMeta{Name: name}, Spec: SecretSpec{Type: SecretRegistry, Server: server}}
-		if def {
-			s.Labels = map[string]string{LabelDefaultPull: "true"}
-		}
-		return s
+	sec := func(name, server string) *Secret {
+		return &Secret{ObjectMeta: meta.ObjectMeta{Name: name}, Spec: SecretSpec{Type: SecretRegistry, Server: server}}
 	}
-	all := []*Secret{sec("ghcr-b", "ghcr.io", true), sec("ghcr-a", "ghcr.io", true), sec("hub", "docker.io", true), sec("other", "quay.io", false),
-		{ObjectMeta: meta.ObjectMeta{Name: "opaque", Labels: map[string]string{LabelDefaultPull: "true"}}, Spec: SecretSpec{Server: "quay.io"}}}
+	byName := map[string]*Secret{"ghcr-b": sec("ghcr-b", "ghcr.io"), "ghcr-a": sec("ghcr-a", "ghcr.io"), "hub": sec("hub", "docker.io"),
+		"opaque": {ObjectMeta: meta.ObjectMeta{Name: "opaque"}, Spec: SecretSpec{Server: "quay.io"}}}
+	spec := func(names ...string) SiloSpec {
+		return SiloSpec{Container: &ContainerSource{Pull: &ImagePull{Secrets: names}}}
+	}
+	sa := &ServiceAccount{ImagePullSecrets: []string{"ghcr-a", "hub"}}
 	for _, tc := range []struct {
-		pull       *ImagePull
+		names      []string
 		ref, wants string
 	}{
-		{&ImagePull{SecretRef: "mine"}, "ghcr.io/acme/api", "mine"}, // named: that one
-		{nil, "ghcr.io/acme/api:v1", "ghcr-a"},                      // the default, first by name
-		{nil, "nginx:1.27", "hub"},                                  // Docker Hub
-		{nil, "ubuntu-24.04", "hub"},                                // the built-in is on Docker Hub
-		{nil, "quay.io/x/y", ""},                                    // not a default; an opaque secret never is
-		{&ImagePull{}, "registry.example.com/x", ""},
+		{PullSecrets(spec("ghcr-b"), sa), "ghcr.io/acme/api", "ghcr-b"}, // the silo's own first
+		{PullSecrets(spec(), sa), "ghcr.io/acme/api:v1", "ghcr-a"},      // then the service account's
+		{PullSecrets(spec("ghcr-b", "ghcr-a"), nil), "ghcr.io/x", "ghcr-b"},
+		{PullSecrets(spec("gone", "ghcr-a"), nil), "ghcr.io/x", "ghcr-a"}, // a missing one passed over
+		{PullSecrets(spec(), sa), "nginx:1.27", "hub"},                    // Docker Hub
+		{PullSecrets(spec(), sa), "ubuntu-24.04", "hub"},                  // the built-in is on Docker Hub
+		{PullSecrets(spec("opaque"), sa), "quay.io/x/y", ""},              // none for quay.io: no credentials
+		{PullSecrets(SiloSpec{}, nil), "registry.example.com/x", ""},
 	} {
-		if got := PullSecretFor(tc.pull, tc.ref, all); got != tc.wants {
-			t.Errorf("%v %s: %q, want %q", tc.pull, tc.ref, got, tc.wants)
+		if got := PullSecretFor(tc.names, tc.ref, byName); got != tc.wants {
+			t.Errorf("%v %s: %q, want %q", tc.names, tc.ref, got, tc.wants)
 		}
+	}
+	if got := PullSecrets(spec("a", "b"), &ServiceAccount{ImagePullSecrets: []string{"c"}}); !reflect.DeepEqual(got, []string{"a", "b", "c"}) {
+		t.Fatalf("order: %v", got)
 	}
 }

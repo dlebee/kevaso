@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -74,7 +75,7 @@ func TestParseFolderInit(t *testing.T) {
 	if err != nil || o.SSHKey != "/k" || o.Cluster != "prod" || o.Dir != "/repo/kevaso" {
 		t.Fatalf("%+v %v", o, err)
 	}
-	if o, err := parseFolderInit(nil); err != nil || o != (FolderOptions{}) {
+	if o, err := parseFolderInit(nil); err != nil || !reflect.DeepEqual(o, FolderOptions{}) {
 		t.Fatalf("no flags: %+v %v", o, err)
 	}
 	// The old spelling, a machine: refused, with the command that installs it.
@@ -247,26 +248,6 @@ func TestTakeClusterDir(t *testing.T) {
 	}
 	if _, _, err := takeClusterDir([]string{"host", "list", "--cluster-dir"}); err == nil {
 		t.Fatal("--cluster-dir with no value accepted")
-	}
-}
-
-func TestParseSystemInstall(t *testing.T) {
-	o, err := parseSystemInstall([]string{"--host", "ubuntu@203.0.113.10", "--kevasod", "/k", "--name", "cp-1", "--ssh-port", "2222"})
-	if err != nil || o.User != "ubuntu" || o.Address != "203.0.113.10" || o.Name != "cp-1" || o.SSHPort != 2222 || o.SSHKey != "" {
-		t.Fatalf("%+v %v", o, err)
-	}
-	_, err = parseSystemInstall([]string{"--kevasod", "/k"})
-	if err == nil || !strings.Contains(err.Error(), "which machine? give --host [USER@]ADDRESS") {
-		t.Fatalf("no --host: %v", err)
-	}
-	_, err = parseSystemInstall([]string{"--host", "a", "--host", "b", "--kevasod", "/k"})
-	if err == nil || !strings.Contains(err.Error(), "one --host for now (got a, b)") {
-		t.Fatalf("two hosts: %v", err)
-	}
-	for _, bad := range [][]string{{"--host"}, {"--host", "--kevasod", "/k"}, {"--host", "a", "b", "--kevasod", "/k"}} {
-		if _, err := parseSystemInstall(bad); err == nil {
-			t.Errorf("%v accepted", bad)
-		}
 	}
 }
 

@@ -6,16 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"text/tabwriter"
 
-	"kevaso.com/core/api/client"
 	"kevaso.com/core/internal/admconfig"
 	"kevaso.com/core/internal/invite"
 	"kevaso.com/core/internal/kvoconfig"
+	"kevaso.com/core/internal/users"
 )
 
 // usersCmd runs kvoadm users invite|list|disable, as the cluster-admin of a cluster folder (--cluster).
@@ -23,8 +21,9 @@ import (
 //	kvoadm users invite NAME [--group G]… [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--ttl 15m] [--cluster NAME]
 //	kvoadm users list
 //	kvoadm users disable NAME
-//	kvoadm users resign [USER@]ADDRESS --name USER [--kvo] [--cluster NAME]
-//	  (the admin certificate in the cluster folder; --kvo: kvo's plain user certificate)
+//	kvoadm users resign [USER@]ADDRESS --name USER [--kvo | --revoke-older] [--cluster NAME]
+//	  (the admin certificate in the cluster folder; --kvo: kvo's plain user certificate;
+//	  --revoke-older: every older certificate of USER, admin or kvo's, is refused from then on)
 func usersCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
 		return errors.New("users needs invite, list, disable or resign")
@@ -81,33 +80,12 @@ func usersCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Wri
 		}
 		return invite.Create(ctx, c, kc.Server(), invite.Request{User: rest[0], Groups: groups, Namespace: namespace, Role: role, ClusterRole: clusterRole, TTL: ttl}, stdout)
 	case "list":
-		var out struct{ Items []client.User }
-		if err := c.Call(ctx, http.MethodGet, "/admin/users", nil, &out); err != nil {
-			return err
-		}
-		tw := tabwriter.NewWriter(stdout, 0, 0, 3, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "NAME\tGROUPS\tSTATUS\tCREATED")
-		for _, u := range out.Items {
-			st := "active"
-			if u.Disabled {
-				st = "disabled"
-			}
-			g := strings.Join(u.Groups, ",")
-			if g == "" {
-				g = "-"
-			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", u.Name, g, st, u.Created.Local().Format("2006-01-02"))
-		}
-		return tw.Flush()
+		return users.List(ctx, c, stdout)
 	case "disable":
 		if len(rest) != 1 {
 			return errors.New("users disable needs NAME")
 		}
-		if err := c.Call(ctx, http.MethodPost, "/admin/users/"+rest[0]+"/disable", nil, nil); err != nil {
-			return err
-		}
-		_, _ = fmt.Fprintf(stdout, "→ %s is disabled; their sessions ended\n", rest[0])
-		return nil
+		return users.Disable(ctx, c, rest[0], stdout)
 	}
 	return fmt.Errorf("unknown users command %q", args[0])
 }
@@ -116,12 +94,14 @@ func usersCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Wri
 // The key is made here. The control plane only sees the request.
 func usersResign(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
 	var name, kctx string
-	var forKvo bool
+	var forKvo, revokeOlder bool
 	var rest []string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--kvo":
 			forKvo = true
+		case "--revoke-older":
+			revokeOlder = true
 		case "--name":
 			if i+1 >= len(args) {
 				return errors.New("--name needs a value")
@@ -140,6 +120,9 @@ func usersResign(ctx context.Context, args []string, stdin io.Reader, stdout io.
 	}
 	if name == "" {
 		return errors.New("users resign needs --name USER")
+	}
+	if forKvo && revokeOlder {
+		return errors.New("--revoke-older replaces the admin certificate; it doesn't go with --kvo")
 	}
 	o, err := parseTarget(rest)
 	if err != nil {
@@ -193,7 +176,7 @@ func usersResign(ctx context.Context, args []string, stdin io.Reader, stdout io.
 		_, _ = fmt.Fprintf(stdout, "kvo certificate for %s written to context %s\n", name, kc.Cluster())
 		return nil
 	}
-	keyPEM, certPEM, _, err := signUserOverSSH(ctx, conn, name)
+	keyPEM, certPEM, _, err := signUserOverSSHOpts(ctx, conn, name, "", revokeOlder)
 	if err != nil {
 		return err
 	}
@@ -218,6 +201,9 @@ func usersResign(ctx context.Context, args []string, stdin io.Reader, stdout io.
 		return err
 	}
 	_, _ = fmt.Fprintf(stdout, "certificate for %s written to cluster %s (%s)\n", name, kc.Cluster(), kc.Folder())
+	if revokeOlder {
+		_, _ = fmt.Fprintf(stdout, "every older certificate of %s, admin or kvo's, is refused from now on (kvo's new one: kvoadm users resign %s --name %s --kvo)\n", name, o.Address, name)
+	}
 	return nil
 }
 

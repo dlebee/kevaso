@@ -30,7 +30,7 @@ func WithWorker(unit string, o InitOptions) (string, error) {
 		}
 		f := strings.Fields(rest)
 		if len(f) == 0 || f[0] != "control-plane" {
-			return "", errors.New("this host's kevasod isn't a control plane (worker-only hosts are added with kvoadm host add)")
+			return "", errors.New("this host's kevasod isn't a control plane (worker-only hosts are added with kvoadm worker install)")
 		}
 		var keep, storage []string
 		for j := 0; j < len(f); j++ {
@@ -58,6 +58,31 @@ func WithWorker(unit string, o InitOptions) (string, error) {
 	return "", errors.New("no kevasod ExecStart in the unit: is the control plane installed here (kvoadm system install)?")
 }
 
+// unitHasStorage reports whether a kevasod unit already says where silo disks go.
+func unitHasStorage(unit string) bool {
+	for _, f := range strings.Fields(execStart(unit)) {
+		if storageFlags[f] {
+			return true
+		}
+	}
+	return false
+}
+
+// EnableWorkerCommand is the full kvoadm host enable-worker command for what was settled. Pure.
+func EnableWorkerCommand(host string, o InitOptions) string {
+	args := []string{"kvoadm", "host", "enable-worker", host}
+	for _, r := range o.Runtimes {
+		args = append(args, "--runtime", r)
+	}
+	if o.StorageDevice != "" {
+		args = append(args, "--storage-device", o.StorageDevice)
+	}
+	if o.LoopStorage != "" {
+		args = append(args, "--loop-storage", o.LoopStorage)
+	}
+	return strings.Join(args, " ")
+}
+
 // workerArgs are kevasod's worker flags for o.
 func workerArgs(o InitOptions) []string {
 	args := []string{"--worker"}
@@ -71,7 +96,7 @@ func workerArgs(o InitOptions) []string {
 	return append(args, workerHostArgs(o)...)
 }
 
-// workerHostArgs are the worker settings init writes for a system node and host add writes for a
+// workerHostArgs are the worker settings init writes for a system node and worker install writes for a
 // worker-only host: storage, the egress CA, and the OpenShell gateway scope. One list, so the two
 // units can't drift.
 func workerHostArgs(o InitOptions) []string {
@@ -112,18 +137,34 @@ func enableWorker(ctx context.Context, args []string, stdin io.Reader, out io.Wr
 	if err != nil {
 		return fmt.Errorf("reading kevasod.service: %w (is the control plane installed? kvoadm system install)", err)
 	}
+	// What the flags left out, from what's on the machine (as kvoadm worker install does): the
+	// runtimes it can run, and storage for them unless the unit already says where silo disks go.
+	facts, err := readFacts(ctx, conn)
+	if err != nil {
+		return err
+	}
+	plan := HostAddOptions{InitOptions: o, Runtimes: o.Runtimes, runtimesGiven: len(o.Runtimes) > 0}
+	if plan.Name = unitFlag(string(unit), "--name"); plan.Name == "" {
+		plan.Name = o.Address
+	}
+	storageGiven := o.LoopStorage != "" || o.StorageDevice != ""
+	if _, err := planWorker(&plan, facts, false, stdin, out); err != nil {
+		return err
+	}
+	o.Runtimes = plan.Runtimes
+	if !storageGiven && !unitHasStorage(string(unit)) {
+		o.LoopStorage, o.StorageDevice = plan.LoopStorage, plan.StorageDevice
+	}
 	next, err := WithWorker(string(unit), o)
 	if err != nil {
 		return err
 	}
 	rts := o.Runtimes
-	if len(rts) == 0 {
-		rts = []string{"cloud-hypervisor"}
-	}
 	if err := installUnits(ctx, conn, UnitsFor(next, true, rts)); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(out, "→ kevasod restarted with the worker (%s), and its fence (%s). Its runtimes install now: kvoadm kvo watch hosts\n", strings.Join(rts, ", "), FenceUnitName)
+	_, _ = fmt.Fprintf(out, "→ the same, with no question: %s\n", EnableWorkerCommand(plan.Name, o))
 	if name := unitFlag(next, "--name"); name != "" && kc != nil { // the inventory: this control plane runs silos too
 		recordHost(kc, name, admconfig.RoleFull, true, "", conn.Fingerprint, func(f string, a ...any) { _, _ = fmt.Fprintf(out, "→ "+f+"\n", a...) })
 	}

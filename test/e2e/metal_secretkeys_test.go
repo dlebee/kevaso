@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
 )
 
 // TestMetalSecretKeys is a Secret with named keys (hack/design/secret-keys.md), every reference

@@ -48,7 +48,7 @@ func (s *Server) systemNodeJoin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.joinNode == nil {
-		writeErr(w, errf(http.StatusConflict, "StoreNotHA", "this control plane keeps its state in SQLite: switch it to etcd first (kvoadm store migrate)"))
+		writeErr(w, errf(http.StatusConflict, "StoreNotHA", "this control plane keeps its state in SQLite: kvoadm system add moves it to etcd before it joins a host"))
 		return
 	}
 	resp, err := s.joinNode(r.Context(), req.Host, req.Recipient)

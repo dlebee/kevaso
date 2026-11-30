@@ -1,4 +1,4 @@
-package kvoadm
+package hostops
 
 import (
 	"testing"
@@ -23,5 +23,31 @@ func TestK070DrainLeavesAHandoffUnderWay(t *testing.T) {
 		if err := moves.Replaces(m.Status, DrainStatus(m, "D", time.Now())); err != nil {
 			t.Fatalf("drain of D rewrites the handoff S → D: %v", err)
 		}
+	}
+}
+
+func TestDrainPlan(t *testing.T) {
+	mk := func(name, host, policy string) *v1.Silo {
+		s := &v1.Silo{}
+		s.Name, s.Namespace, s.Status.Host, s.Spec.Availability.OnHostLoss = name, "d", host, policy
+		return s
+	}
+	move, stay := DrainPlan("hv1", []*v1.Silo{mk("runner", "hv1", "Recreate"), mk("db", "hv1", ""), mk("web", "hv1", "Wait"), mk("other", "hv2", "Recreate")})
+	if len(move) != 1 || move[0].Name != "runner" || len(stay) != 2 {
+		t.Fatalf("move %v stay %v", move, stay)
+	}
+}
+
+// Found by test-gaps: drain cleared a Recreate silo's host without a handoff, so the host it
+// landed on could start it while the old one still ran it.
+func TestDrainHandsOff(t *testing.T) {
+	s := &v1.Silo{}
+	s.Status.Host, s.Status.Phase, s.Status.SiloIP = "hv1", "Running", "10.64.1.2"
+	st := DrainStatus(s, "hv1", time.Now())
+	if st.Host != "" || st.Phase != "Pending" || st.SiloIP != "" || st.MovingFrom != "hv1" {
+		t.Fatalf("drained: %+v", st)
+	}
+	if s.Status.Host != "hv1" || len(s.Status.Conditions) != 0 {
+		t.Error("DrainStatus changed the silo it was given")
 	}
 }

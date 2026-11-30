@@ -49,6 +49,7 @@ Namespace:              demo
 Labels:                 -
 Runtime:                cloud-hypervisor
 VM image:               ubuntu-24.04
+Service account:        -
 Resources:              1 CPU, 1Gi memory
 Disk:                   10Gi
 Phase:                  -
@@ -74,6 +75,7 @@ Labels:                 a=1, b=2
 Created:                YYYY-MM-DD hh:mm:ss (<age> ago)
 Runtime:                cloud-hypervisor
 VM image:               ubuntu-24.04
+Service account:        -
 Resources:              1 CPU, 1Gi memory
 Disk:                   10Gi
 Phase:                  Starting
@@ -117,6 +119,7 @@ Labels:                 -
 Created:                YYYY-MM-DD hh:mm:ss (<age> ago)
 Runtime:                docker
 Starts from:            -
+Service account:        -
 Resources:              0 CPU, - memory
 Disk:                   -
 Phase:                  -
@@ -152,6 +155,7 @@ Labels:                 -
 Created:                YYYY-MM-DD hh:mm:ss (<age> ago)
 Runtime:                cloud-hypervisor
 Starts from:            -
+Service account:        -
 Resources:              0 CPU, - memory
 Disk:                   -
 Phase:                  Running
@@ -190,6 +194,7 @@ Labels:                 -
 Created:                YYYY-MM-DD hh:mm:ss (<age> ago)
 Runtime:                docker
 Starts from:            -
+Service account:        -
 Resources:              0 CPU, - memory
 Disk:                   -
 Phase:                  -
@@ -223,8 +228,9 @@ Namespace:              payments
 Labels:                 -
 Runtime:                docker
 Container image:        ghcr.io/acme/api:v12
+Service account:        -
 Pinned:                 no: tag v12 is mutable (it can move to another image); pin it by digest, ghcr.io/acme/api@sha256:…
-Pull secret:            ghcr-pull
+Pull secret:            the first for ghcr.io of: ghcr-pull (couldn't read them)
 Resources:              1 CPU, 1Gi memory
 Disk:                   -
 Phase:                  -
@@ -244,6 +250,7 @@ Namespace:              payments
 Labels:                 -
 Runtime:                cloud-hypervisor
 VM image:               payments-os:v1
+Service account:        -
 Resources:              2 CPU, 4Gi memory
 Disk:                   20Gi
 Phase:                  -
@@ -263,6 +270,7 @@ Namespace:              web3
 Labels:                 -
 Runtime:                cloud-hypervisor
 VM image:               ubuntu-24.04
+Service account:        -
 Resources:              2 CPU, 4Gi memory
 Disk:                   100Gi
 Phase:                  -

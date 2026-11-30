@@ -105,7 +105,7 @@ func assessMac(facts map[string]string, sup Supported) []CheckResult {
 		add("ok", "SSH password login", "off", "")
 	}
 	if facts["kevasod"] == "running" {
-		add("warn", "kevasod", "already running", "host add replaces its launchd daemon")
+		add("warn", "kevasod", "already running", "worker install replaces its launchd daemon")
 	}
 	if facts["port_6443"] == "taken" && facts["kevasod"] != "running" {
 		add("fail", "port 6443", "taken", "the API listens on 6443: something else already does")
@@ -220,7 +220,7 @@ func macPlist(label, logPath string, args []string) string {
 	return b.String()
 }
 
-// macRefusals are the options of host add that only mean something on Linux, named when a Mac is
+// macRefusals are the options of worker install that only mean something on Linux, named when a Mac is
 // asked for them.
 func macRefusals(o HostAddOptions) []string {
 	var out []string

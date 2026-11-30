@@ -229,41 +229,46 @@ func SourceProblems(spec SiloSpec, isVMImage func(name string) bool) []string {
 
 // SecretRegistry is a registry credential: spec.server and spec.username, with the password or
 // token as the sealed value. Write-only by default, and never delivered to a silo: only a host's
-// agent gets it, for one pull of an image of a silo placed there (container.pull).
+// agent gets it, for one pull of an image of a silo placed there.
 const SecretRegistry = "registry"
-
-// LabelDefaultPull, "true" on a registry secret, makes it the namespace's pull secret for its
-// server: every silo there pulling from that host uses it unless it names another.
-const LabelDefaultPull = "kevaso.com/default-pull"
 
 // ImagePull says how a container silo's image is pulled (container.pull).
 type ImagePull struct {
-	// SecretRef is a registry Secret in the silo's namespace (naming it needs use on it). Default:
-	// the namespace's default pull secret for the image's registry, if there is one.
-	SecretRef string `json:"secretRef,omitempty"`
+	// Secrets are registry Secrets in the silo's namespace (naming one needs use on it), tried
+	// before its service account's imagePullSecrets, each in the order written.
+	Secrets []string `json:"secrets,omitempty"`
 }
 
-// DefaultPull reports whether a secret is its namespace's default pull secret for its server.
-func (s *Secret) DefaultPull() bool {
-	return s.Spec.Type == SecretRegistry && s.Labels[LabelDefaultPull] == "true"
-}
-
-// PullSecretFor picks the secret a silo pulls ref with: the one it names, or the namespace's
-// default for ref's registry (the first by name, if several claim it). secrets are the
-// namespace's. "" when there's none.
-func PullSecretFor(pull *ImagePull, ref string, secrets []*Secret) string {
-	if pull != nil && pull.SecretRef != "" {
-		return pull.SecretRef
+// PullSecrets are the registry secrets a silo's pull may use, in the order they're tried: its
+// own container.pull.secrets, then its service account's imagePullSecrets (sa nil: none). Pure.
+func PullSecrets(spec SiloSpec, sa *ServiceAccount) []string {
+	var out []string
+	if p := spec.Pull(); p != nil {
+		out = append(out, p.Secrets...)
 	}
+	if sa != nil {
+		out = append(out, sa.ImagePullSecrets...)
+	}
+	return out
+}
+
+// PullSecretFor is the secret a pull of ref uses: the first of names (PullSecrets' order) that
+// is a registry secret for ref's registry. byName holds the namespace's secrets that exist; a
+// name that isn't there is passed over. "" when none is for that registry: the pull goes without
+// credentials. Pure.
+func PullSecretFor(names []string, ref string, byName map[string]*Secret) string {
 	r, err := ParseImageRef(PullRef(ref))
 	if err != nil {
 		return ""
 	}
-	best := ""
-	for _, s := range secrets {
-		if h, err := RegistryHost(s.Spec.Server); err == nil && s.DefaultPull() && h == r.Registry && (best == "" || s.Name < best) {
-			best = s.Name
+	for _, n := range names {
+		s := byName[n]
+		if s == nil || s.Spec.Type != SecretRegistry {
+			continue
+		}
+		if h, err := RegistryHost(s.Spec.Server); err == nil && h == r.Registry {
+			return n
 		}
 	}
-	return best
+	return ""
 }

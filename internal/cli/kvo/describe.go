@@ -98,7 +98,10 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 		if c := o.Spec.Command(); len(c) > 0 {
 			kv(0, "Command", strings.Join(c, " "))
 		}
-		describePull(kv, o)
+		describePull(kv, o, env)
+		if o.Spec.Protected {
+			kv(0, "Protected", "yes: its set's scale-in never removes it (kvo protect silo "+o.Name+" --off)")
+		}
 		if o.Spec.Exclusive {
 			kv(0, "Exclusive", "at most one copy ever runs: updates stop-first, no automatic failover")
 		}
@@ -338,7 +341,6 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 		}
 		kv(0, "Components", dash(strings.Join(comps, ", ")))
 		if wk := o.Spec.Components.Worker; wk != nil {
-			kv(0, "Worker labels", pairs(wk.Labels))
 			var ts []string
 			for _, t := range wk.Taints {
 				ts = append(ts, fmt.Sprintf("%s=%s:%s", t.Key, t.Value, t.Effect))
@@ -411,9 +413,6 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 		kv(0, "Type", typ)
 		if typ == v1.SecretRegistry {
 			kv(0, "Registry", o.Spec.Server+" as "+o.Spec.Username)
-			if o.DefaultPull() {
-				kv(0, "Default pull", "yes: silos in "+o.Namespace+" pulling from "+o.Spec.Server+" use it unless they name another")
-			}
 		}
 		if o.Status.Version == 0 {
 			kv(0, "Value", "none yet")

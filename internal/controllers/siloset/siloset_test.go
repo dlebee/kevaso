@@ -90,14 +90,14 @@ func TestScaleOutAndIn(t *testing.T) {
 	}
 
 	// Scale in, NewestFirst: rpc-2 then rpc-1; a protected one stays and the condition says so.
-	insts[1].Labels[v1.LabelProtected] = "true" // rpc-1
+	insts[1].Spec.Protected = true // rpc-1
 	set.Spec.Instances = 1
 	p = siloset.Decide(set, insts)
 	if len(p.Delete) != 2 || p.Delete[0] != "rpc-2" || p.Delete[1] != "rpc-0" {
 		t.Fatalf("scale in with rpc-1 protected: %v", p.Delete)
 	}
 	set.Spec.Instances, set.Spec.ScaleInPolicy = 2, v1.OldestFirst
-	delete(insts[1].Labels, v1.LabelProtected)
+	insts[1].Spec.Protected = false
 	if p = siloset.Decide(set, insts); len(p.Delete) != 1 || p.Delete[0] != "rpc-0" {
 		t.Fatalf("OldestFirst: %v", p.Delete)
 	}
@@ -108,7 +108,7 @@ func TestScaleOutAndIn(t *testing.T) {
 	}
 	// Everything protected: blocked, said so.
 	for _, s := range insts {
-		s.Labels[v1.LabelProtected] = "true"
+		s.Spec.Protected = true
 	}
 	set.Spec.Instances = 0
 	p = siloset.Decide(set, insts)

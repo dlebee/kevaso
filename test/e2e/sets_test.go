@@ -144,8 +144,8 @@ func TestSiloSetsAndServices(t *testing.T) {
 	}
 	t.Logf("%s", must(kvoadm.Run, "", systemInstall(append(sshArgs("a"),
 		"--name", "a", "--cluster", "e2e", "--api-server", "https://127.0.0.1:6443", "--internal-ip", aIP, "--worker", "--runtime", "docker")...)...))
-	t.Logf("%s", must(kvoadm.Run, "", append(append([]string{"host", "add"}, sshArgs("b")...),
-		"--name", "b", "--install", "worker", "--runtime", "docker", "--internal-ip", bIP, "--server", "https://"+aIP+":6443")...))
+	t.Logf("%s", must(kvoadm.Run, "", append(append([]string{"worker", "install", "--host"}, sshArgs("b")...),
+		"--name", "b", "--runtime", "docker", "--internal-ip", bIP, "--server", "https://"+aIP+":6443")...))
 
 	// Both workers' docker Ready first: spread is a preference, and a placed silo never moves.
 	for deadline := time.Now().Add(15 * time.Minute); ; {

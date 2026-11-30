@@ -248,8 +248,7 @@ struct DetailView: View {
                             Circle().fill(ident.rim).frame(width: 9, height: 9)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(verbatim: ident.silo + " · " + PlainText.clean(p.spec.pane, max: 60)).font(.system(size: 12, weight: .medium))
-                                Text(verbatim: [p.spec.kind, PlainText.clean(p.spec.state, max: 20), p.isStale(now: store.now) ? "stale" : "",
-                                                ident.striped ? (ident.trust == .untrusted ? "untrusted" : "trust unknown") : ""]
+                                Text(verbatim: [p.spec.kind, PlainText.clean(p.spec.state, max: 20), p.isStale(now: store.now) ? "stale" : ""]
                                     .filter { !$0.isEmpty }.joined(separator: " · "))
                                     .font(.system(size: 10.5)).foregroundStyle(p.spec.state == "needs-you" ? Brand.amber : .secondary)
                             }

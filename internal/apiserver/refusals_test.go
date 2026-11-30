@@ -84,7 +84,7 @@ var refusals = []refusal{
 	{"Silo", []string{`spec.panes={"maxPanes":17,"http":{"port":8080}}`}, "panes.maxPanes: 0 to 16"},
 	{"Silo", []string{`spec.panes={"maxPanes":1}`}, "panes needs http.port"},
 	{"Silo", []string{`spec.panes={"http":{"port":8080,"path":"/x?y"}}`}, "panes.http.path: an absolute path"},
-	{"Silo", []string{`spec.container.pull={"secretRef":""}`}, "container.pull needs secretRef"},
+	{"Silo", []string{`spec.container.pull={"secrets":[]}`}, "container.pull needs secrets"},
 	{"Silo", []string{`spec.placement={"spread":{"by":"rack","selector":{"a":"b"}}}`}, "placement.spread needs by"},
 	// Silo: ports and service (checkPorts)
 	{"Silo", []string{`spec.ports=[{"name":"Web","port":80}]`}, `spec.ports: "Web": a port needs a name`},
@@ -172,7 +172,6 @@ var refusals = []refusal{
 	{"Secret", []string{`spec.type="registry"`}, "a registry secret needs spec.server"},
 	{"Secret", []string{`spec.server="ghcr.io"`}, "spec.server and spec.username are for type: registry"},
 	{"Secret", []string{`spec.type="registry"`, `spec.server="ghcr.io"`, `spec.username="bot"`, `spec.allowedDelivery=["env"]`}, "a registry secret is never delivered to a silo"},
-	{"Secret", []string{`metadata.labels={"kevaso.com/default-pull":"true"}`}, "kevaso.com/default-pull: \"true\", on a registry secret only"},
 	{"Secret", []string{`spec.allowedDelivery=["email"]`}, "spec.allowedDelivery: broker, inject, file, env or sign"},
 	{"Secret", []string{`spec.type="ed25519"`, `spec.valueReadable=true`}, "a signing key is never readable"},
 	{"Secret", []string{`spec.type="ed25519"`, `spec.allowedDelivery=["env"]`}, "a signing key is only used through sign"},

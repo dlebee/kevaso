@@ -123,7 +123,7 @@ func TestAnInstanceProtectedAfterTheReadIsNotDeleted(t *testing.T) {
 	e.setInstances(1)
 	stale := e.ctl()
 	for _, s := range e.silos() {
-		s.Labels = map[string]string{v1.LabelProtected: "true"}
+		s.Spec.Protected = true
 		e.must(e.c.Update(e.ctx, &s))
 	}
 	e.reconcile(stale)

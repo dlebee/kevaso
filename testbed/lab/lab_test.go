@@ -678,3 +678,28 @@ func exports(text string) map[string]string {
 	}
 	return out
 }
+
+// A bare lab's env has each VM as the --host value kvoadm system install takes.
+func TestBareEnvFile(t *testing.T) {
+	e := BareEnv{Name: "smoke", Address: "54.39.243.98", KeyPath: "/work/.labs/smoke/id_ed25519", Dir: "/work/.labs/smoke", APIPort: 21143,
+		Nodes: []BareNode{{Name: "sys", SSHPort: 21122, InternalIP: "10.77.1.10", HostKey: "SHA256:abc"}, {Name: "w1", SSHPort: 21123, InternalIP: "10.77.1.11", HostKey: "SHA256:def"}}}
+	text, err := BareEnvFile(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"export LAB_HOST_SYS='sys=ubuntu@54.39.243.98:21122,internal-ip=10.77.1.10,host-key=SHA256:abc'",
+		"export LAB_HOST_W1='w1=ubuntu@54.39.243.98:21123,internal-ip=10.77.1.11,host-key=SHA256:def'",
+		"export LAB_API='https://54.39.243.98:21143'",
+		"export LAB_KEVASOD='/work/.labs/smoke/bin/kevasod'",
+		"export KVOADM_HOME='/work/.labs/smoke/.kevaso'",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("env lacks %q\n%s", want, text)
+		}
+	}
+	e.Nodes[1].HostKey = ""
+	if _, err := BareEnvFile(e); err == nil {
+		t.Fatal("a node with no host key accepted")
+	}
+}

@@ -46,7 +46,7 @@ func MergeUnit(existing string, o InitOptions) (InitOptions, string, error) {
 		dropped = droppedFlags(old, execStart(unit))
 	}
 	if !o.ReplaceUnit && dropped != "" { // this run would drop a worker, a runtime, storage, or the etcd store
-		return o, "", fmt.Errorf("kevasod.service on this machine has %s, and this init would drop them: repeat those flags, or pass --replace-unit to write the unit from this run only", dropped)
+		return o, "", fmt.Errorf("kevasod.service on this machine has %s, and this install would drop them: repeat those flags, or pass --replace-unit to write the unit from this run only", dropped)
 	}
 	return o, unit, nil
 }

@@ -31,6 +31,11 @@ echo "disk_free_gib=$(df -P -BG /var/lib 2>/dev/null | awk 'NR==2 {gsub("G","",$
 echo "password_login=$(sshd -T 2>/dev/null | awk '/^passwordauthentication/ {print $2}')"
 systemctl is-active --quiet kevasod 2>/dev/null && echo kevasod=running || echo kevasod=absent
 (ss -ltnH 2>/dev/null | awk '{print $4}' | grep -q ':6443$') && echo port_6443=taken || echo port_6443=free
+echo "docker_version=$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
+(vgs --noheadings -o vg_name 2>/dev/null | grep -qw kevaso) && echo vg=yes || echo vg=no
+echo "empty_disks=$(lsblk -dnpo NAME,TYPE,RO,SIZE 2>/dev/null | awk '$2=="disk" && $3=="0" {print $1 ":" $4}' | while IFS=: read -r d size; do
+  [ "$(lsblk -n "$d" 2>/dev/null | wc -l)" = 1 ] && [ -z "$(lsblk -dno FSTYPE,MOUNTPOINT "$d" 2>/dev/null | tr -d ' \n')" ] && [ -z "$(wipefs -n "$d" 2>/dev/null)" ] && printf '%s:%s,' "$d" "$size"
+done)"
 `
 
 // CheckResult is one line of what kvoadm found on a machine.
@@ -139,22 +144,9 @@ var ErrDryRun = errors.New("dry run: nothing was changed")
 // inspectMachine reads the machine (changing nothing), prints what it found, and reports whether
 // it's fit (no ✗). Every command that sets a machine up does this first.
 func inspectMachine(ctx context.Context, conn *sshboot.Conn, kevasod string, out io.Writer) (map[string]string, bool, error) {
-	script := checkScript
-	if goos, err := conn.OS(ctx); err == nil && goos == "darwin" {
-		script = checkScriptDarwin
-	}
-	raw, err := conn.Run(ctx, "sh -c "+shQuote(script), nil)
+	facts, err := readFacts(ctx, conn)
 	if err != nil {
-		return nil, false, fmt.Errorf("reading the machine: %w", err)
-	}
-	facts := map[string]string{}
-	for _, line := range strings.Split(string(raw), "\n") {
-		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
-			facts[k] = v
-		}
-	}
-	if facts["arch"] == "" {
-		return facts, false, errors.New("the machine answered nothing kvoadm understands")
+		return facts, false, err
 	}
 	_, _ = fmt.Fprintln(out, "\nWhat's on this machine:")
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
@@ -175,7 +167,29 @@ func inspectMachine(ctx context.Context, conn *sshboot.Conn, kevasod string, out
 	return facts, ok, nil
 }
 
-// lookFirst logs in and reads the machine before anything is created for it (host add declares the
+// readFacts runs the check script on the machine: what's on it, as KEY=VALUE. It only reads.
+func readFacts(ctx context.Context, conn *sshboot.Conn) (map[string]string, error) {
+	script := checkScript
+	if goos, err := conn.OS(ctx); err == nil && goos == "darwin" {
+		script = checkScriptDarwin
+	}
+	raw, err := conn.Run(ctx, "sh -c "+shQuote(script), nil)
+	if err != nil {
+		return nil, fmt.Errorf("reading the machine: %w", err)
+	}
+	facts := map[string]string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			facts[k] = v
+		}
+	}
+	if facts["arch"] == "" {
+		return facts, errors.New("the machine answered nothing kvoadm understands")
+	}
+	return facts, nil
+}
+
+// lookFirst logs in and reads the machine before anything is created for it (worker install declares the
 // Host and makes a join token before installing): a dry run or an unfit machine leaves nothing behind.
 func lookFirst(ctx context.Context, o InitOptions, stdin io.Reader, out io.Writer) (map[string]string, error) {
 	conn, _, err := dialHost(ctx, o, bufio.NewReader(stdin), stdin, out)

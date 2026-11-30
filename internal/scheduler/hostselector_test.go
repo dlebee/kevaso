@@ -18,7 +18,7 @@ func selectors(kv ...string) siloOpt {
 // A hostSelector is exact and every label must match; what a silo says when no host does names
 // the selector, what each host lacks, and how to fix it.
 func TestHostSelector(t *testing.T) {
-	const fix = ". Label a worker (kvoadm host label HOST disk=ssd gpu=true) or change spec.placement.hostSelector: it goes ahead once one matches"
+	const fix = ". Label a worker (kvo label host HOST disk=ssd gpu=true) or change spec.placement.hostSelector: it goes ahead once one matches"
 	for _, tc := range []struct {
 		name    string
 		silo    *v1.Silo
@@ -68,7 +68,7 @@ func TestHostSelectorOnAMove(t *testing.T) {
 	hv3 := host("hv3", labels("gpu", "true", "disk", "ssd"))
 	all := hosts(hv1, hv2, hv3)
 	why, err := MoveTo(s, hv2, all, placed(s), Env{})
-	const want = "hostSelector: has disk=hdd, not ssd and lacks gpu=true: label it (kvoadm host label hv2 disk=ssd gpu=true) or change the silo's spec.placement.hostSelector"
+	const want = "hostSelector: has disk=hdd, not ssd and lacks gpu=true: label it (kvo label host hv2 disk=ssd gpu=true) or change the silo's spec.placement.hostSelector"
 	if err != nil || why != want {
 		t.Fatalf("move to hv2:\n got %q (%v)\nwant %q", why, err, want)
 	}

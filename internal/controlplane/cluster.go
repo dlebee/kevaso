@@ -224,7 +224,7 @@ func mayHavePeers(cfg Config) bool { return cfg.Store == StoreEtcd && cfg.Etcd.P
 // offered only to a node with no record of one.
 func howToRecover(cfg Config, hasRecord bool) string {
 	if mayHavePeers(cfg) {
-		return fmt.Sprintf("if the cluster's other system nodes still run, take this one out and add it again: kvoadm host remove %s (from a machine with kvoadm), kvoadm reset (on this machine), then kvoadm host add %s --install control-plane (with the options it was added with). Only if it was the cluster's only system node, %s. Don't run kvoadm system install here: it would make a second cluster",
+		return fmt.Sprintf("if the cluster's other system nodes still run, take this one out and add it again: kvoadm host remove %s (from a machine with kvoadm), kvoadm reset (on this machine), then kvoadm system add --host %s=ADDRESS (with the role it had). Only if it was the cluster's only system node, %s. Don't run kvoadm system install here: it would make a second cluster",
 			cfg.HostName, cfg.HostName, howToRestore)
 	}
 	if hasRecord {

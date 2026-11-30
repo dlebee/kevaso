@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -116,9 +115,9 @@ func MoveTo(silo *v1.Silo, to *v1.Host, hosts []*v1.Host, placed []*v1.Silo, env
 		return "", err
 	}
 	if why := d.Excluded[to.Name]; why != "" {
-		if w := to.Spec.Components.Worker; w != nil && strings.HasPrefix(why, selectorPrefix) {
-			_, fix := selectorMiss(silo.Spec.Placement.HostSelector, w.Labels)
-			why += fmt.Sprintf(": label it (kvoadm host label %s %s) or change the silo's spec.placement.hostSelector", to.Name, strings.Join(fix, " "))
+		if strings.HasPrefix(why, selectorPrefix) {
+			_, fix := selectorMiss(silo.Spec.Placement.HostSelector, v1.HostLabels(to))
+			why += ": " + LabelFix(to.Name, fix, "label it") + " or change the silo's spec.placement.hostSelector"
 		}
 		return why, nil
 	}

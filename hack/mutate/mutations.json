@@ -2574,7 +2574,7 @@
   "id": "G-482",
   "guard": "a removed host without a token is told how to join again",
   "file": "internal/worker/join.go",
-  "find": "return nil, fmt.Errorf(\"host %s was removed from the cluster; its certificate in %s is refused. Move %s aside and join again with kvoadm host add\", cfg.HostName, dir, dir)",
+  "find": "return nil, fmt.Errorf(\"host %s was removed from the cluster; its certificate in %s is refused. Move %s aside and join again with kvoadm worker install\", cfg.HostName, dir, dir)",
   "replace": "return c, nil",
   "mutation": "a removed certificate with no token is reused",
   "packages": [
@@ -3816,19 +3816,19 @@
   "packages": [
    "kevaso.com/core/api/v1"
   ],
-  "protects": "a refused ingress host names IngressClass.spec.hosts and kvoadm ingress assign"
+  "protects": "a refused ingress host names IngressClass.spec.hosts and kvo ingress assign"
  },
  {
   "id": "G-598",
   "guard": "ingress install writes the hosts it was given",
-  "file": "internal/cli/kvoadm/ingress.go",
+  "file": "internal/cli/kvo/ingress.go",
   "find": "Public: o.Public, Hosts: o.Hosts, Controller:",
   "replace": "Public: o.Public, Controller:",
   "mutation": "ingress install drops the hosts it was given",
   "packages": [
-   "./internal/cli/kvoadm"
+   "./internal/cli/kvo"
   ],
-  "protects": "kvoadm ingress install records --host on the class it creates"
+  "protects": "kvo ingress install records --host on the class it creates"
  },
  {
   "id": "G-600",
@@ -6097,5 +6097,29 @@
    "./builtin/kni"
   ],
   "protects": "removing a same-host allowFrom entry resets that flow on the bridge"
+ },
+ {
+  "id": "G-948",
+  "guard": "a kevaso.com/ label on a Host is the admin certificate's and Kevaso's controllers' only",
+  "file": "internal/apiserver/syslabels.go",
+  "find": "if was, had := stored[k]; (!had || was != v) && !writer {",
+  "replace": "if was, had := stored[k]; (!had || was != v) && false {",
+  "mutation": "anyone with update on hosts may add or change a kevaso.com/ label",
+  "packages": [
+   "./internal/cli/kvo"
+  ],
+  "protects": "kvo apply of a Host with kevaso.com/rack by a kvo cluster-admin is refused"
+ },
+ {
+  "id": "G-949",
+  "guard": "a Host carries kevaso.com/hostname, region, zone and provider, kept from it",
+  "file": "internal/apiserver/syslabels.go",
+  "find": "\tif isHost {\n\t\tv1.SetHostSystemLabels(h)\n\t}",
+  "replace": "\tif isHost {\n\t}",
+  "mutation": "the API stops keeping a host's kevaso.com/ labels",
+  "packages": [
+   "./internal/cli/kvo"
+  ],
+  "protects": "a host's kevaso.com/zone and kevaso.com/provider follow its zone and its provider"
  }
 ]

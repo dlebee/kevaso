@@ -9,23 +9,24 @@ import (
 
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/internal/cli/kvoadm"
+	"kevaso.com/core/internal/cli/kvo"
 	"kevaso.com/core/internal/moves"
 )
 
 // A silo chooses its worker by labels (placement.hostSelector), on a real control plane: it waits
-// while no worker matches and says what each lacks; labelling a worker (kvoadm host label) places
+// while no worker matches and says what each lacks; labelling a worker (kvo label host) places
 // it; MOVABLE says which workers it can go to; a move to a worker that doesn't match is refused;
 // and labels changing afterwards never move it.
 func TestHostSelector(t *testing.T) {
 	r := newModelRig(t) // workers ext-1, lb-1, lan-1, labelled site=cloud, lb, lan
 	label := func(host string, args ...string) {
 		t.Helper()
-		set, remove, err := kvoadm.ParseHostLabels(args)
+		set, remove, err := kvo.ParseLabels(args)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := kvoadm.EditHostLabels(r.ctx, r.admin, host, set, remove, &bytes.Buffer{}); err != nil {
+		k, _ := v1.Lookup("Host")
+		if err := kvo.Label(r.ctx, r.admin, k, "", host, set, remove, &bytes.Buffer{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -39,7 +40,7 @@ func TestHostSelector(t *testing.T) {
 		t.Fatal(err)
 	}
 	const waiting = "no worker has the labels its hostSelector asks for (gpu=true): ext-1 lacks gpu=true; lan-1 lacks gpu=true; lb-1 lacks gpu=true. " +
-		"Label a worker (kvoadm host label HOST gpu=true) or change spec.placement.hostSelector: it goes ahead once one matches"
+		"Label a worker (kvo label host HOST gpu=true) or change spec.placement.hostSelector: it goes ahead once one matches"
 	r.eventually("train waits, and says why", func() (bool, string) {
 		s := r.silo("train")
 		c := meta.FindCondition(s.Status.Conditions, "Scheduled")
@@ -61,7 +62,7 @@ func TestHostSelector(t *testing.T) {
 		var out v1.Silo
 		return r.admin.Call(r.ctx, http.MethodPost, "/apis/kevaso/v1/namespaces/shop/silos/train/move", moves.Request{To: to, Recreate: true}, &out)
 	}
-	const refused = "ext-1 can't take it: hostSelector: lacks gpu=true: label it (kvoadm host label ext-1 gpu=true) or change the silo's spec.placement.hostSelector"
+	const refused = "ext-1 can't take it: hostSelector: lacks gpu=true: label it (kvo label host ext-1 gpu=true) or change the silo's spec.placement.hostSelector"
 	if err := move("ext-1"); err == nil || !strings.Contains(err.Error(), refused) {
 		t.Fatalf("a move to a worker that doesn't match: %v\nwant %s", err, refused)
 	}
@@ -82,6 +83,30 @@ func TestHostSelector(t *testing.T) {
 	}
 	if s := r.silo("train"); s.Status.Host != "lan-1" || s.Status.Phase != "Running" {
 		t.Fatalf("train moved when its worker's labels changed: on %s, %s", s.Status.Host, s.Status.Phase)
+	}
+
+	// kevaso.com/zone is a label like the others for a selector, kept from the host's zone: a
+	// silo asking for zone b waits, says the zone follows the host, and lands once lb-1 is in b.
+	if err := r.admin.Create(r.ctx, &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "zoned", Namespace: "shop"},
+		Spec: spec(map[string]string{v1.LabelZone: "b"})}); err != nil {
+		t.Fatal(err)
+	}
+	const zoneWaiting = "no worker has the labels its hostSelector asks for (kevaso.com/zone=b): ext-1 lacks kevaso.com/zone=b; lan-1 lacks kevaso.com/zone=b; lb-1 lacks kevaso.com/zone=b. " +
+		"kevaso.com/zone=b follow the host itself (kvoadm sets its region and zone: kvoadm worker install --region, --zone) or change spec.placement.hostSelector: it goes ahead once one matches"
+	r.eventually("zoned waits for a worker in zone b", func() (bool, string) {
+		c := meta.FindCondition(r.silo("zoned").Status.Conditions, "Scheduled")
+		return c != nil && c.Message == zoneWaiting, fmt.Sprintf("%+v", c)
+	})
+	var lb v1.Host
+	if err := r.admin.Get(r.ctx, "Host", "", "lb-1", &lb); err != nil {
+		t.Fatal(err)
+	}
+	lb.Spec.Zone = "b"
+	if err := r.admin.Update(r.ctx, &lb); err != nil {
+		t.Fatal(err)
+	}
+	if s := r.running("zoned", "10.90.0.7"); s.Status.Host != "lb-1" {
+		t.Fatalf("zoned placed on %s, want lb-1, the only worker in zone b", s.Status.Host)
 	}
 
 	// A selector that can't be one is refused when written, on a silo and on a set's template.

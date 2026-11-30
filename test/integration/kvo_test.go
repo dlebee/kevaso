@@ -26,13 +26,12 @@ metadata: { name: demo }
 ---
 apiVersion: kevaso/v1
 kind: Host
-metadata: { name: hv1 }
+metadata: { name: hv1, labels: { site: ca-central } }
 spec:
   externalIP: 203.0.113.10
   components:
     controlPlane: {}
     worker:
-      labels: { region: ca-central }
       runtimes: [{ name: cloud-hypervisor }]
 ---
 apiVersion: kevaso/v1
@@ -101,7 +100,7 @@ func TestKvoAgainstAnInProcessServer(t *testing.T) {
 	if out := h.ok("", "describe", "silo", "hello", "-n", "demo"); !strings.Contains(out, "Runtime:") || !strings.Contains(out, "2 CPU, 4Gi memory") {
 		t.Fatalf("describe silo:\n%s", out)
 	}
-	if out := h.ok("", "describe", "host", "hv1"); !strings.Contains(out, "region=ca-central") || !strings.Contains(out, "Runtimes:") {
+	if out := h.ok("", "describe", "host", "hv1"); !strings.Contains(out, "Labels:             kevaso.com/hostname=hv1, site=ca-central\n") || strings.Contains(out, "Worker labels") || !strings.Contains(out, "Runtimes:") {
 		t.Fatalf("describe host:\n%s", out)
 	}
 

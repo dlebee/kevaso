@@ -26,6 +26,7 @@ func cmdUp(args []string) error {
 	fs := flag.NewFlagSet("up", flag.ContinueOnError)
 	recreate := fs.Bool("recreate", false, "replace an existing lab of this name")
 	pair := fs.Bool("pair", false, "two machine VMs (m1, m2), Kevaso not installed, for the two-machine metal tests")
+	bare := fs.Bool("bare", false, "the three cluster VMs (sys, w1, w2) with Kevaso not installed: for trying kvoadm system install by hand")
 	vcpu := fs.Int("vcpu", lab.PairVCPU, fmt.Sprintf("vCPUs for each machine of a pair lab (%d to %d)", lab.PairVCPUMin, lab.PairVCPUMax))
 	name := nameFlag(args, fs)
 	if err := lab.ValidName(name); err != nil {
@@ -107,6 +108,9 @@ func cmdUp(args []string) error {
 	if _, err := h.run(ctx, claimScript(name, slot)); err != nil {
 		return fmt.Errorf("claiming slot %d: %w", slot, err)
 	}
+	if *bare && *pair {
+		return errors.New("--bare or --pair, not both")
+	}
 	if *pair {
 		if _, err := h.run(ctx, "printf '%s\\n' pair > "+sshboot.Quote(lab.StateDir(name)+"/mode")); err != nil {
 			return fmt.Errorf("recording pair mode: %w", err)
@@ -177,7 +181,8 @@ func cmdUp(args []string) error {
 
 	envPath := filepath.Join(local, "env.sh")
 	var text string
-	if *pair {
+	switch {
+	case *pair:
 		// The tests reset each machine against the harness baseline and install Kevaso
 		// themselves. Record that baseline now, on the fresh VM, the same way a real
 		// machine had it recorded (remote.RecordBaseline).
@@ -204,7 +209,20 @@ func cmdUp(args []string) error {
 			M1Internal: lab.IP(slot, 10), M2Internal: lab.IP(slot, 11), SpareDisk: lab.SpareByID,
 			APIPort: ports.API, HostPorts: hostPorts,
 		})
-	} else {
+	case *bare:
+		if err := <-buildDone; err != nil {
+			return err
+		}
+		clk.mark("build")
+		text, err = lab.BareEnvFile(lab.BareEnv{
+			Name: name, Address: h.cfg.ExternalIP, KeyPath: keyPath, Dir: local, APIPort: ports.API,
+			Nodes: []lab.BareNode{
+				{Name: "sys", SSHPort: ports.SysSSH, InternalIP: lab.IP(slot, 10), HostKey: pins["sys"]},
+				{Name: "w1", SSHPort: ports.W1SSH, InternalIP: lab.IP(slot, 11), HostKey: pins["w1"]},
+				{Name: "w2", SSHPort: ports.W2SSH, InternalIP: lab.IP(slot, 12), HostKey: pins["w2"]},
+			},
+		})
+	default:
 		seedPath := lab.StateDir(name) + "/seed.sh"
 		if err := h.upload(ctx, seedPath, []byte(seedScript(name, slot)), 0o700); err != nil {
 			return fmt.Errorf("seed script: %w", err)
@@ -254,7 +272,7 @@ func cmdUp(args []string) error {
 		fmt.Printf("  m2   ssh %s:%d   internal %s   external %s   spare %s\n", h.cfg.ExternalIP, ports.SSH("m2"), lab.IP(slot, 11), m2Ext, lab.SpareByID)
 		fmt.Printf("  api  https://%s\n", net.JoinHostPort(h.cfg.ExternalIP, strconv.Itoa(ports.API)))
 	} else {
-		fmt.Printf("\nlab %s is up (slot %d, %s)\n", name, slot, lab.CIDR(slot))
+		fmt.Printf("\nlab %s is up (slot %d, %s%s)\n", name, slot, lab.CIDR(slot), map[bool]string{true: ", bare: Kevaso is not installed"}[*bare])
 		fmt.Printf("  sys  ssh %s:%d   %s\n", h.cfg.ExternalIP, ports.SysSSH, lab.IP(slot, 10))
 		fmt.Printf("  w1   ssh %s:%d   %s\n", h.cfg.ExternalIP, ports.W1SSH, lab.IP(slot, 11))
 		fmt.Printf("  w2   ssh %s:%d   %s\n", h.cfg.ExternalIP, ports.W2SSH, lab.IP(slot, 12))
@@ -740,10 +758,9 @@ func installKevaso(ctx context.Context, h *labHost, name string, slot int, ports
 		}
 		n := n
 		go func() {
-			errc <- run("host", "add", "ubuntu@"+h.cfg.ExternalIP,
+			errc <- run("worker", "install", "--host", "ubuntu@"+h.cfg.ExternalIP,
 				"--ssh-port", strconv.Itoa(ports.SSH(n.Role)), "--host-key", pins[n.Role],
-				"--kevasod", kevasod, "--name", n.Role, "--install", "worker",
-				"--runtime", "cloud-hypervisor", "--runtime", "docker",
+				"--kevasod", kevasod, "--name", n.Role, "--runtime", "cloud-hypervisor", "--runtime", "docker",
 				"--internal-ip", lab.IP(slot, n.Octet),
 				"--server", "https://"+net.JoinHostPort(lab.IP(slot, 10), "6443"),
 				"--loop-storage", "20G", "--no-extra-hardening")

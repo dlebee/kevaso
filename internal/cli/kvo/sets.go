@@ -155,14 +155,7 @@ func protect(ctx context.Context, c *client.Client, o opts, stdout io.Writer) er
 		if err := c.Get(ctx, "Silo", ns, o.args[1], &s); err != nil {
 			return err
 		}
-		if s.Labels == nil {
-			s.Labels = map[string]string{}
-		}
-		if o.sets.off {
-			delete(s.Labels, v1.LabelProtected)
-		} else {
-			s.Labels[v1.LabelProtected] = "true"
-		}
+		s.Spec.Protected = !o.sets.off
 		return c.Update(ctx, &s)
 	})
 	if client.IsConflict(err) {
