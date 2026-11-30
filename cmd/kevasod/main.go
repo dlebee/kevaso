@@ -15,9 +15,10 @@
 //	    host's Recreate and Move silos when its agent hasn't reached the control plane for too long,
 //	    cut off or not running at all
 //
-//	kevasod admin sign-user --name NAME [--admin-socket PATH] < csr.pem
+//	kevasod admin sign-user --name NAME [--role user] [--replace] [--wait 2m] [--admin-socket PATH] < csr.pem
 //	    on a control-plane host, as root: sign a user's CSR through the admin socket; prints JSON
 //	    {certificate, ca}. kvoadm runs it over SSH, so the user's key never leaves their machine.
+//	    --replace revokes every certificate of that name issued before this one, of any role
 //
 //	kevasod admin create-cluster --cluster NAME [--data /var/lib/kevaso]
 //	    the explicit create (kvoadm system install runs it before installing the unit): the next start of
@@ -95,7 +96,7 @@ func usage() {
   kevasod version
   kevasod worker --name HOST --server https://CP:6443 [--ca-file F] [--token-file F] [--data D]
   kevasod fence-watch [--runtime NAME]… [--fence-after 30s]
-  kevasod admin sign-user --name NAME < csr.pem
+  kevasod admin sign-user --name NAME [--replace] < csr.pem
   kevasod admin recovery-key | kms-rotate [--new-recovery-key] | backup
   kevasod admin create-cluster --cluster NAME [--data /var/lib/kevaso]
   kevasod admin restore [--data /var/lib/kevaso] < {"backup":…,"recoveryKey":…}
@@ -404,6 +405,7 @@ func runSignUser(ctx context.Context, args []string) error {
 	role := fs.String("role", "", "cluster-admin (default) or user (only what RBAC binds to the name)")
 	sock := fs.String("admin-socket", defaultAdminSocket, "admin unix socket")
 	wait := fs.Duration("wait", 2*time.Minute, "how long to wait for the control plane to come up")
+	replace := fs.Bool("replace", false, "revoke every certificate of this name issued before this one, of any role")
 	_ = fs.Parse(args)
 	csr, err := io.ReadAll(io.LimitReader(os.Stdin, 64<<10))
 	if err != nil {
@@ -412,7 +414,11 @@ func runSignUser(ctx context.Context, args []string) error {
 	c := client.NewUnix(*sock)
 	deadline := time.Now().Add(*wait)
 	for {
-		cert, ca, err := c.SignUserCSRAs(ctx, *name, *role, csr)
+		sign := c.SignUserCSRAs
+		if *replace {
+			sign = c.ReplaceUserCSR
+		}
+		cert, ca, err := sign(ctx, *name, *role, csr)
 		if err == nil {
 			return json.NewEncoder(os.Stdout).Encode(map[string]string{"certificate": string(cert), "ca": string(ca)})
 		}

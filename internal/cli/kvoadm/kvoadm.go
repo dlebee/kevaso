@@ -258,7 +258,7 @@ const usage = `usage:
   kvoadm admins [list] | add NAME KEY.pub… | remove NAME | sync [--dry-run]
   kvoadm kvo [--cluster NAME] ARGS…   any kvo command, as the cluster's admin (kvo's own context is a plain user)
   kvoadm upgrade --kevasod PATH [--kevasod PATH…, one per OS and CPU] [--batch N] [--version V] [--dry-run]
-  kvoadm users invite NAME [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--group G]… | list | disable NAME | resign HOST|[USER@]ADDRESS --name USER
+  kvoadm users invite NAME [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--group G]… | list | disable NAME | resign HOST|[USER@]ADDRESS --name USER [--revoke-older]
   kvoadm kms rotate HOST|[USER@]ADDRESS [--new-recovery-key]
   kvoadm reset HOST|[USER@]ADDRESS [--host-key SHA256:…] [--dry-run] [--yes] [--force] [--wipe-storage]
   kvoadm plugin install HOST|[USER@]ADDRESS --name NAME --binary PATH [--cluster-secret NAME]… [--side controller|node]
@@ -1084,11 +1084,25 @@ func signUserOverSSH(ctx context.Context, run runner, userName string) (keyPEM, 
 // signUserOverSSHAs signs a user certificate for a role ("" is cluster-admin; userRole has no
 // power of its own, only what RBAC binds to the name).
 func signUserOverSSHAs(ctx context.Context, run runner, userName, role string) (keyPEM, certPEM, caPEM []byte, err error) {
+	return signUserOverSSHWith(ctx, run, userName, role, "")
+}
+
+// signUserOverSSHOpts is signUserOverSSHAs that, with replace, revokes every older certificate
+// of that name and role.
+func signUserOverSSHOpts(ctx context.Context, run runner, userName, role string, replace bool) (keyPEM, certPEM, caPEM []byte, err error) {
+	if !replace {
+		return signUserOverSSHAs(ctx, run, userName, role)
+	}
+	return signUserOverSSHWith(ctx, run, userName, role, " --replace")
+}
+
+// signUserOverSSHWith is signUserOverSSHAs with more of sign-user's flags (" --replace").
+func signUserOverSSHWith(ctx context.Context, run runner, userName, role, flags string) (keyPEM, certPEM, caPEM []byte, err error) {
 	keyPEM, csrPEM, err := client.NewKeyAndCSR(userName)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	cmd := "kevasod admin sign-user --name " + sshboot.Quote(userName)
+	cmd := "kevasod admin sign-user --name " + sshboot.Quote(userName) + flags
 	if role != "" {
 		cmd += " --role " + sshboot.Quote(role)
 	}
