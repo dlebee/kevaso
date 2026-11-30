@@ -66,6 +66,9 @@ type State struct {
 	// class's folder holding its root disk image (spec.disk.class).
 	Volumes []kri.Volume `json:"volumes,omitempty"`
 	RootDir string       `json:"rootDir,omitempty"`
+	// GuestSizes are the sizes of its local Volumes' LVs when its guest last mounted them (and
+	// grew their filesystems to them), by Volume: what it can use until its next boot.
+	GuestSizes map[string]int64 `json:"guestSizes,omitempty"`
 	// KeyFromDisk is set when this copy was created onto a root image that was already
 	// there, so the guest already has its host key. A key generated for a new image stays:
 	// adopting the reported one would pin a key the guest does not have.
@@ -1619,4 +1622,5 @@ var (
 	_ kri.GuestHostKeySetter = (*Runtime)(nil)
 	_ kri.HostStorage        = (*Runtime)(nil)
 	_ kri.LocalVolumes       = (*Runtime)(nil)
+	_ kri.LocalVolumeGrower  = (*Runtime)(nil)
 )

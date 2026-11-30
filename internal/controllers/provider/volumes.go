@@ -268,10 +268,10 @@ func (c *Volumes) Reconcile(ctx context.Context, k engine.Key) (engine.Result, e
 				return
 			}
 		}
-		// The agent owns Mounted: keep what it says now.
+		// The agent owns Mounted and FilesystemSize: keep what it says now.
 		for i := range keep {
 			if j := find(st.Volumes, keep[i].Name); j >= 0 {
-				keep[i].Mounted = st.Volumes[j].Mounted
+				keep[i].Mounted, keep[i].FilesystemSize = st.Volumes[j].Mounted, st.Volumes[j].FilesystemSize
 			}
 		}
 		st.Volumes = keep
@@ -317,7 +317,7 @@ func (c *Volumes) Reconcile(ctx context.Context, k engine.Key) (engine.Result, e
 func placesOf(vs []v1.VolumeStatus) string {
 	out := make([]v1.VolumeStatus, len(vs))
 	for i, v := range vs {
-		v.Mounted, v.Message = false, ""
+		v.Mounted, v.FilesystemSize, v.Message = false, "", ""
 		out[i] = v
 	}
 	return fmt.Sprintf("%+v", out)

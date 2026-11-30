@@ -652,7 +652,10 @@ type VolumeStatus struct {
 	AttachedTo string `json:"attachedTo,omitempty"` // the host it's attached to
 	Device     string `json:"device,omitempty"`     // its path on that host
 	Mounted    bool   `json:"mounted,omitempty"`
-	Message    string `json:"message,omitempty"` // what's going on, or what went wrong
+	// FilesystemSize is the size the host grew this volume's filesystem to (its claim grown, its
+	// Volume's status.nodeExpansion): the agent says, once resize2fs is done.
+	FilesystemSize string `json:"filesystemSize,omitempty"`
+	Message        string `json:"message,omitempty"` // what's going on, or what went wrong
 	// SizeBytes is the size the plugin was last given (asked again when spec's size grows).
 	SizeBytes int64 `json:"sizeBytes,omitempty"`
 	// SizeNotEnforced: the class can't hold the volume to its size (a folder with no quota): it can

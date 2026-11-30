@@ -23,6 +23,8 @@ type HostCopies struct {
 type HostLocalVolumes struct {
 	History string   `json:"history,omitempty"`
 	Held    []string `json:"held,omitempty"`
+	// Sizes are the sizes their data has here (a grown one's once it is grown), by Volume.
+	Sizes map[string]string `json:"sizes,omitempty"`
 }
 
 // HostHeldCopy is one silo a host's runtime has, running or kept stopped.

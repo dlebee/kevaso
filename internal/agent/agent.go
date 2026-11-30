@@ -156,7 +156,9 @@ type Agent struct {
 	volumesKick        chan struct{}
 	volumeDeleteLogged sync.Map
 	// knownLocal: the local Volumes held for this host, and under which history (wipeGoneVolumes).
-	knownLocal  knownLocal
+	knownLocal knownLocal
+	// localSizes: Volume name → the bytes its silo can use, once a grow of it was asked (growLocalVolumes).
+	localSizes  sync.Map
 	fenced      atomic.Bool
 	silosSynced atomic.Bool
 	fencePrev   fence.Record  // the fence record as an earlier run left it (FenceDir)

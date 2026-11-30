@@ -407,8 +407,8 @@
   "id": "G-035",
   "guard": "HostWrite: only the attached host says a volume is mounted",
   "file": "internal/moves/moves.go",
-  "find": "case n.Mounted != o.Mounted && o.AttachedTo != host:",
-  "replace": "case false:",
+  "find": "case (n.Mounted != o.Mounted || n.FilesystemSize != o.FilesystemSize) && o.AttachedTo != host:",
+  "replace": "case n.FilesystemSize != o.FilesystemSize && o.AttachedTo != host:",
   "mutation": "check removed",
   "packages": [
    "./internal/moves",
@@ -5516,5 +5516,77 @@
    "./internal/names"
   ],
   "protects": "a host is never told a silo address it can't reach"
+ },
+ {
+  "id": "G-977",
+  "guard": "a claim grows only where its class allows it",
+  "file": "internal/apiserver/claims.go",
+  "find": "if sc == nil || !sc.Spec.AllowVolumeExpansion {",
+  "replace": "if sc == nil {",
+  "mutation": "a claim grows on a class that doesn't allow it",
+  "packages": [
+   "./internal/apiserver"
+  ],
+  "protects": "a class without allowVolumeExpansion keeps its claims' size"
+ },
+ {
+  "id": "G-978",
+  "guard": "a claim or a Volume never shrinks",
+  "file": "internal/apiserver/semantic.go",
+  "find": "return err1 == nil && err2 == nil && b > a",
+  "replace": "return err1 == nil && err2 == nil && (b > a || true)",
+  "mutation": "a claim's size goes down",
+  "packages": [
+   "./internal/apiserver"
+  ],
+  "protects": "a Volume's data is never asked to shrink"
+ },
+ {
+  "id": "G-979",
+  "guard": "a Volume grown at its provider waits for its filesystem where it is mounted",
+  "file": "internal/controllers/provider/expand.go",
+  "find": "if c.grownWhereMounted(vol, want) {",
+  "replace": "if true {",
+  "mutation": "the claim says grown before the filesystem is",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a claim's capacity is what its silo can use"
+ },
+ {
+  "id": "G-980",
+  "guard": "a local Volume is grown once its host lists it at the new size",
+  "file": "internal/controllers/provider/expand.go",
+  "find": "if r := h.Status.LocalVolumes; r != nil && bytesOf(r.Sizes[vol.Name]) >= bytesOf(want) {",
+  "replace": "if r := h.Status.LocalVolumes; r != nil {",
+  "mutation": "a local claim says grown before its host grew it",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a claim's capacity is what its silo can use"
+ },
+ {
+  "id": "G-981",
+  "guard": "a local Volume's LV never shrinks",
+  "file": "builtin/kri/cloudhypervisor/volumes.go",
+  "find": "\tif cur < sizeBytes {\n\t\tif err := r.fits(ctx, \"volume \"+id, sizeBytes-cur); err != nil {",
+  "replace": "\tif true {\n\t\tif err := r.fits(ctx, \"volume \"+id, sizeBytes-cur); err != nil {",
+  "mutation": "an LV is lvextended to less than it has",
+  "packages": [
+   "./builtin/kri/cloudhypervisor"
+  ],
+  "protects": "a local Volume's data is never cut"
+ },
+ {
+  "id": "G-982",
+  "guard": "only the host a volume is attached to says its filesystem grew",
+  "file": "internal/moves/moves.go",
+  "find": "case (n.Mounted != o.Mounted || n.FilesystemSize != o.FilesystemSize) && o.AttachedTo != host:",
+  "replace": "case n.Mounted != o.Mounted && o.AttachedTo != host:",
+  "mutation": "another host completes a volume's grow",
+  "packages": [
+   "./internal/moves"
+  ],
+  "protects": "a claim's capacity is what its silo's host grew"
  }
 ]

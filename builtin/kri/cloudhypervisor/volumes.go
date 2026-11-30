@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -399,6 +400,12 @@ systemctl daemon-reload
 		q := shellQuote([]string{p})
 		fmt.Fprintf(&b, "mkdir -p %s; mountpoint -q %s || mount %s\n", q, q, q)
 	}
+	// A local volume's disk may have grown (its claim did) since its filesystem was made: grown
+	// online to the disk's size, mounted (nothing to do when it already is).
+	for _, d := range l.Disks {
+		dev := shellQuote([]string{"/dev/disk/by-id/virtio-" + d.Serial})
+		fmt.Fprintf(&b, "resize2fs %s >/dev/null 2>&1 || echo \"growing the filesystem of volume %s failed\" >&2\n", dev, d.Name)
+	}
 	return b.String()
 }
 
@@ -611,7 +618,86 @@ func (r *Runtime) MountGuestVolumes(ctx context.Context, id kri.ID) error {
 	if code != 0 {
 		return fmt.Errorf("exit %d: %s", code, strings.TrimSpace(out.String()))
 	}
-	return nil
+	return r.noteGuestSizes(ctx, id, st)
+}
+
+// noteGuestSizes records the sizes of the VM's local Volumes' LVs its guest just mounted, and grew
+// its filesystems to: what it can use until its next boot (GrowLocalVolume's usable).
+func (r *Runtime) noteGuestSizes(ctx context.Context, id kri.ID, st State) error {
+	sizes := map[string]int64{}
+	for _, v := range st.Volumes {
+		if v.HostPath == "" && validVolumeID(v.ID) {
+			if n, err := r.lvBytes(ctx, LocalVolumeLV(v.ID)); err == nil {
+				sizes[v.ID] = n
+			}
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cur, ok := r.state(id)
+	if !ok || maps.Equal(cur.GuestSizes, sizes) {
+		return nil
+	}
+	cur.GuestSizes = sizes
+	return r.saveState(cur)
+}
+
+// lvBytes is an LV's size in bytes.
+func (r *Runtime) lvBytes(ctx context.Context, lv string) (int64, error) {
+	out, err := r.Host.Run(ctx, "lvs", "--noheadings", "--units", "b", "--nosuffix", "-o", "lv_size", VG+"/"+lv)
+	if err != nil {
+		return 0, fmt.Errorf("lvs %s/%s: %w", VG, lv, err)
+	}
+	return strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+}
+
+// GrowLocalVolume implements kri.LocalVolumeGrower: lvextend to sizeBytes (rounded up to MiB),
+// never shrinking it. A VM using it, running, sees the new size at its next boot (its guest grows
+// the filesystem then, GuestMountScript): until then usable is the size its guest last mounted.
+func (r *Runtime) GrowLocalVolume(ctx context.Context, id string, sizeBytes int64) (int64, error) {
+	if !validVolumeID(id) {
+		return 0, fmt.Errorf("local volume %q: not a Volume's name", id)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	lv := LocalVolumeLV(id)
+	present, err := r.lvExists(ctx, lv)
+	if err != nil {
+		return 0, err
+	}
+	if !present {
+		return 0, fmt.Errorf("local volume %s: %w", id, kri.ErrNotFound)
+	}
+	cur, err := r.lvBytes(ctx, lv)
+	if err != nil {
+		return 0, err
+	}
+	if cur < sizeBytes {
+		if err := r.fits(ctx, "volume "+id, sizeBytes-cur); err != nil {
+			return 0, err
+		}
+		if err := r.runPool(ctx, "lvextend", "-q", "-L", strconv.FormatInt((sizeBytes+(1<<20)-1)>>20, 10)+"m", VG+"/"+lv); err != nil {
+			return 0, err
+		}
+		if cur, err = r.lvBytes(ctx, lv); err != nil {
+			return 0, err
+		}
+	}
+	sts, err := r.states()
+	if err != nil {
+		return 0, err
+	}
+	for _, st := range sts {
+		for _, v := range st.Volumes {
+			if v.HostPath != "" || v.ID != id {
+				continue
+			}
+			if _, up := r.vmm(ctx, NamesFor(st.ID)); up {
+				return st.GuestSizes[id], nil // its filesystem grows at the VM's next boot
+			}
+		}
+	}
+	return cur, nil // no VM runs on it: the next one to mount it grows its filesystem first
 }
 
 var (

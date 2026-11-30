@@ -27,6 +27,10 @@ type VolumeClaimStatus struct {
 	Phase   string `json:"phase,omitempty"` // Pending | Bound | Lost
 	Volume  string `json:"volume,omitempty"`
 	Message string `json:"message,omitempty"`
+	// Capacity is what its Volume has now (spec.size until a grow asked for more is done).
+	Capacity string `json:"capacity,omitempty"`
+	// Resizing is the size a grow is under way to ("": none): the claim stays Bound meanwhile.
+	Resizing string `json:"resizing,omitempty"`
 }
 
 // A claim's phases.
@@ -67,6 +71,13 @@ type StorageVolumeStatus struct {
 	Phase  string `json:"phase,omitempty"` // Pending | Bound | Released | Unverified | Lost | Deleting
 	Handle string `json:"handle,omitempty"`
 	Region string `json:"region,omitempty"`
+	// Capacity is the size its data has now: spec.size once a grow (its claim asking for more)
+	// is done, the size before until then. Empty: no data made yet, or made at spec.size.
+	Capacity string `json:"capacity,omitempty"`
+	// NodeExpansion is the size its filesystem is to be grown to where it is attached (its
+	// provider grew the device, and the filesystem on it is Kevaso's): the agent of the host that
+	// has it mounted grows it, now or at its next mount. "": none pending.
+	NodeExpansion string `json:"nodeExpansion,omitempty"`
 	// Host is where a local Volume's data is (class local: a host's own disk), set when the first
 	// silo using its claim is placed there; every later silo naming the claim is placed there too.
 	Host    string `json:"host,omitempty"`
@@ -75,6 +86,15 @@ type StorageVolumeStatus struct {
 	// (KSI GetVolume). A Volume from before a restore is Unverified until then, and not bound,
 	// attached or re-bound meanwhile.
 	Verified string `json:"verified,omitempty"`
+}
+
+// VolumeCapacity is what a Volume's data has now: status.capacity once a grow was asked for,
+// spec.size otherwise.
+func VolumeCapacity(v *StorageVolume) string {
+	if v.Status.Capacity != "" {
+		return v.Status.Capacity
+	}
+	return v.Spec.Size
 }
 
 // A Volume's phases.

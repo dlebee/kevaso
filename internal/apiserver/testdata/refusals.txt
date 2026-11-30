@@ -331,7 +331,7 @@ Grant spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/run/s/a:b"}]
 Grant spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/etc/k"}]
   Grant g: secret k: path "/etc/k" must be under /run/ (tmpfs: a secret file never reaches the silo's disk), a clean path of letters, digits, . _ - and /
 StorageClass metadata.name="local"
-  StorageClass local: local is the built-in class (the host's own disk): its object sets only spec.reclaimPolicy (no provider, driver, parameters or secretRef)
+  StorageClass local: local is the built-in class (the host's own disk): its object sets only spec.reclaimPolicy and spec.allowVolumeExpansion (no provider, driver, parameters or secretRef)
 StorageClass metadata.name="Shared"
   StorageClass Shared: a StorageClass's name is lower-case letters, digits and -, at most 63 (volumes name it)
 StorageClass spec.provider="Juice"

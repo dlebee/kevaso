@@ -79,6 +79,9 @@ func (a *Agent) mountVolumes(ctx context.Context, s *v1.Silo) (vols []kri.Volume
 				return nil, false, why, nil
 			}
 			kv.ID = vol.Name
+			if n, err := v1.ParseBytes(vol.Spec.Size); err == nil && n > 0 {
+				kv.SizeBytes = n // the Volume's: a claim grown since the silo was written asks for more
+			}
 			vols = append(vols, kv)
 			continue
 		}
@@ -119,6 +122,9 @@ func (a *Agent) mountVolumes(ctx context.Context, s *v1.Silo) (vols []kri.Volume
 		}
 		kv.HostPath = dir
 		vols = append(vols, kv)
+		if err := a.growFilesystem(ctx, s, v, vs); err != nil {
+			a.log("silo %s/%s: volume %s: growing its filesystem: %v (tried again on the next look)", s.Namespace, s.Name, v.Name, err)
+		}
 		if !vs.Mounted {
 			name := v.Name
 			if err := a.setStatus(ctx, s, func(st *v1.SiloStatus) {

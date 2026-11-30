@@ -82,7 +82,7 @@ spec: { class: local, size: 1Gi }
 	r.must(kvo.Run, `apiVersion: kevaso/v1
 kind: StorageClass
 metadata: { name: local }
-spec: { reclaimPolicy: Delete }
+spec: { reclaimPolicy: Delete, allowVolumeExpansion: true }
 ---
 apiVersion: kevaso/v1
 kind: VolumeClaim
@@ -155,6 +155,33 @@ spec:
 		t.Fatalf("a new silo on the same claims: %d %s", code, out)
 	}
 	t.Log("the local claims' data outlived the silo, and the next silo on them reads it")
+
+	// A claim grows (its class allows it), never shrinks: its Volume, then the claim, have the new
+	// capacity once w1 grew it; the silo using it keeps its data.
+	growTo := func(size string) (string, int) {
+		return r.kvo(`apiVersion: kevaso/v1
+kind: VolumeClaim
+metadata: { name: notes, namespace: lc }
+spec: { class: local, size: `+size+` }
+`, "apply", "-f", "-")
+	}
+	if out, code := growTo("2Gi"); code != 0 {
+		t.Fatalf("growing notes: %d %s", code, out)
+	}
+	r.eventually("notes grown to 2Gi", 3*time.Minute, func() (bool, string) {
+		cl := claim("notes")
+		vol, _ := volume(notesVol)
+		return cl.Status.Capacity == "2Gi" && cl.Status.Resizing == "" && v1.VolumeCapacity(&vol) == "2Gi",
+			cl.Status.Capacity + " " + cl.Status.Resizing + " " + vol.Status.Message
+	})
+	if out, code := growTo("1Gi"); code == 0 || !strings.Contains(out, "can only grow") {
+		t.Fatalf("shrinking notes: %d %s, want a refusal", code, out)
+	}
+	if out, code := r.in("lc", "pad2", "cat /notes/f"); code != 0 || !strings.Contains(out, "kept") {
+		t.Fatalf("its data after the grow: %d %s", code, out)
+	}
+	list, _ := r.kvo("", "get", "volumeclaims", "-n", "lc")
+	t.Logf("kvo get volumeclaims after the grow:\n%s", list)
 	gone("pad2")
 
 	// 2. Delete: the claim's Volume, its engine volume, and w1's listing of it go.
@@ -170,7 +197,7 @@ spec:
 		vol, there := volume(notesVol)
 		return there && vol.Status.Phase == v1.VolumeReleased && vol.Spec.ClaimRef == nil && held(notesVol), vol.Status.Phase
 	})
-	list, _ := r.kvo("", "get", "volumes")
+	list, _ = r.kvo("", "get", "volumes")
 	t.Logf("kvo get volumes:\n%s", list)
 	r.must(kvo.Run, "", "delete", "volume", notesVol)
 	r.eventually("kvo delete volume: its data gone from w1", 3*time.Minute, func() (bool, string) {

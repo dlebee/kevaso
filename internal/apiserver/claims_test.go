@@ -47,13 +47,21 @@ func TestASilosProviderVolumeIsAClaims(t *testing.T) {
 		t.Fatal(err)
 	}
 	cl.Spec.Size = "2Gi"
-	if err := c.Update(ctx, &cl); !client.IsInvalid(err) || !strings.Contains(err.Error(), "spec can't change") {
-		t.Fatalf("a claim's size changed: %v", err)
+	if err := c.Update(ctx, &cl); !client.IsInvalid(err) || !strings.Contains(err.Error(), "doesn't allow a claim to grow") {
+		t.Fatalf("a claim grown on a class with no allowVolumeExpansion: %v", err)
+	}
+	cl.Spec.Size, cl.Spec.Class = "1Gi", "other"
+	if err := c.Update(ctx, &cl); !client.IsInvalid(err) || !strings.Contains(err.Error(), "class and the Volume it names can't change") {
+		t.Fatalf("a claim's class changed: %v", err)
 	}
 	sc := &v1.StorageClass{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "StorageClass"}, ObjectMeta: meta.ObjectMeta{Name: "juicefs"},
 		Spec: v1.StorageClassSpec{Provider: "juicefs", Driver: "juicefs"}}
 	if err := c.Create(ctx, sc); err != nil {
 		t.Fatal(err)
+	}
+	cl.Spec.Size, cl.Spec.Class = "2Gi", "juicefs"
+	if err := c.Update(ctx, &cl); !client.IsInvalid(err) || !strings.Contains(err.Error(), "doesn't allow a claim to grow") {
+		t.Fatalf("a claim grown on a class whose object doesn't allow it: %v", err)
 	}
 	if err := c.Delete(ctx, "Silo", "dev", "db"); err != nil {
 		t.Fatal(err)

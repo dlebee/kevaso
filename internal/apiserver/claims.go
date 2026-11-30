@@ -60,6 +60,41 @@ func (s *Server) fillClaims(ctx context.Context, obj meta.Object) error {
 	return nil
 }
 
+// claimGrowth refuses a claim asking for more (its size grown: transition already refuses less)
+// unless its class says allowVolumeExpansion (the local class too, by its object).
+func (s *Server) claimGrowth(ctx context.Context, old, obj meta.Object) error {
+	o, ok := old.(*v1.VolumeClaim)
+	n, ok2 := obj.(*v1.VolumeClaim)
+	if !ok || !ok2 || o.Spec.Size == n.Spec.Size {
+		return nil
+	}
+	sc, err := s.storageClassNamed(ctx, n.Spec.Class)
+	if err != nil {
+		return err
+	}
+	if sc == nil || !sc.Spec.AllowVolumeExpansion {
+		return errf(http.StatusUnprocessableEntity, "Invalid", "VolumeClaim %s: class %s doesn't allow a claim to grow (its StorageClass says allowVolumeExpansion: true when it does)", n.Name, n.Spec.Class)
+	}
+	return nil
+}
+
+// storageClassNamed is the stored StorageClass name, or nil.
+func (s *Server) storageClassNamed(ctx context.Context, name string) (*v1.StorageClass, error) {
+	o, err := s.store.Get(ctx, store.Key{Kind: "StorageClass", Name: name})
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	obj, _, err := v1.Decode(o.Data)
+	if err != nil {
+		return nil, err
+	}
+	sc, _ := obj.(*v1.StorageClass)
+	return sc, nil
+}
+
 func fillFrom(silo string, v *v1.Volume, c v1.VolumeClaimSpec) error {
 	if v.Class != "" && v.Class != c.Class {
 		return errf(http.StatusUnprocessableEntity, "Invalid", "%s: volume %s: class %s, but its claim %s is on %s (leave class out: it comes from the claim)", silo, v.Name, v.Class, v.Claim, c.Class)

@@ -135,6 +135,18 @@ func (r *Runtime) ListLocalVolumes(ctx context.Context) ([]string, error) {
 	return ids, nil
 }
 
+// GrowLocalVolume implements kri.LocalVolumeGrower: an engine volume has no size of its own (the
+// size isn't enforced), so there is nothing to grow once it is there.
+func (r *Runtime) GrowLocalVolume(ctx context.Context, id string, sizeBytes int64) (int64, error) {
+	if !validVolumeID(id) {
+		return 0, fmt.Errorf("local volume %q: not a Volume's name", id)
+	}
+	if _, err := r.eng(ctx, nil, "volume", "inspect", VolumeName(id)); err != nil {
+		return 0, fmt.Errorf("local volume %s: %w", id, kri.ErrNotFound)
+	}
+	return sizeBytes, nil
+}
+
 // DeleteLocalVolume implements kri.LocalVolumes: its engine volume goes, unless a silo of this
 // engine still has it among its volumes (and the engine refuses one a container still uses).
 func (r *Runtime) DeleteLocalVolume(ctx context.Context, id string) error {
@@ -1098,11 +1110,12 @@ func (c chHost) RemoveAll(p string) error                          { return c.h.
 func (c chHost) Glob(p string) ([]string, error)                   { return c.h.Glob(p) }
 
 var (
-	_ kri.Runtime        = (*Runtime)(nil)
-	_ kri.InitContainers = (*Runtime)(nil)
-	_ kri.HostSecrets    = (*Runtime)(nil)
-	_ kri.EnvPath        = (*Runtime)(nil)
-	_ kri.LocalVolumes   = (*Runtime)(nil)
+	_ kri.Runtime           = (*Runtime)(nil)
+	_ kri.InitContainers    = (*Runtime)(nil)
+	_ kri.HostSecrets       = (*Runtime)(nil)
+	_ kri.EnvPath           = (*Runtime)(nil)
+	_ kri.LocalVolumes      = (*Runtime)(nil)
+	_ kri.LocalVolumeGrower = (*Runtime)(nil)
 )
 
 // vethAdd makes the silo's veth pair; its peer (the container's eth0) gets the silo's fixed MAC.

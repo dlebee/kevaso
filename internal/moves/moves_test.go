@@ -255,6 +255,8 @@ func TestHostWrite(t *testing.T) {
 		ok        bool
 	}{
 		{"new host sets its own volume mounted", moving, with(moving, mount(1, true)), "hv2", true},
+		{"new host says it grew its own volume's filesystem", moving, with(moving, func(st *v1.SiloStatus) { st.Volumes[1].FilesystemSize = "3Gi" }), "hv2", true},
+		{"new host says it grew the old host's volume's filesystem", moving, with(moving, func(st *v1.SiloStatus) { st.Volumes[0].FilesystemSize = "3Gi" }), "hv2", false},
 		{"new host writes its phase", moving, with(moving, func(st *v1.SiloStatus) { st.Phase = "Starting" }), "hv2", true},
 		{"new host clears the old host's mounted", moving, with(moving, mount(0, false)), "hv2", false},
 		{"new host clears movingFrom", moving, with(moving, func(st *v1.SiloStatus) { st.MovingFrom = "" }), "hv2", false},

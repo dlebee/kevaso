@@ -69,7 +69,7 @@ func (c *Claims) Reconcile(ctx context.Context, k engine.Key) (engine.Result, er
 	}
 	if cl.Status.Phase == v1.ClaimBound && cl.Status.Volume != "" {
 		if vol := c.volume(ctx, cl.Status.Volume); vol != nil && holds(vol, &cl) && vol.Status.Phase != v1.VolumeLost {
-			return engine.Result{}, nil
+			return engine.Result{}, c.grow(ctx, &cl, vol)
 		}
 	}
 	name := cl.Spec.Volume
@@ -117,6 +117,41 @@ func (c *Claims) Reconcile(ctx context.Context, k engine.Key) (engine.Result, er
 		}
 	}
 	return engine.Result{}, c.setClaimStatus(ctx, &cl, v1.VolumeClaimStatus{Phase: v1.ClaimBound, Volume: name})
+}
+
+// grow carries a claim's size to its Volume (the API lets it only grow, and only where its class
+// allows it), and says on the claim what the Volume has: its capacity, and the size a grow is under
+// way to. The data is grown by VolumeData (at the provider) or by its host (a local one).
+func (c *Claims) grow(ctx context.Context, cl *v1.VolumeClaim, vol *v1.StorageVolume) error {
+	if cl.Spec.Size != vol.Spec.Size && bytesOf(cl.Spec.Size) > bytesOf(vol.Spec.Size) {
+		was := v1.VolumeCapacity(vol)
+		if err := SetVolumeStatus(ctx, c.Client, vol.Name, func(st *v1.StorageVolumeStatus) { // first: what it has now
+			if st.Capacity == "" {
+				st.Capacity = was
+			}
+		}); err != nil {
+			return err
+		}
+		if err := c.Client.Get(ctx, "Volume", "", vol.Name, vol); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		vol.Spec.Size = cl.Spec.Size
+		if err := c.Client.Update(ctx, vol); err != nil {
+			return err
+		}
+	}
+	st := cl.Status
+	st.Capacity, st.Resizing = v1.VolumeCapacity(vol), ""
+	if st.Capacity != vol.Spec.Size {
+		st.Resizing = vol.Spec.Size
+	}
+	return c.setClaimStatus(ctx, cl, st)
+}
+
+// bytesOf is a size in bytes (0 when it doesn't read).
+func bytesOf(size string) int64 {
+	n, _ := v1.ParseBytes(size)
+	return n
 }
 
 // release is a claim being deleted: once no silo uses it, its Volume follows its reclaimPolicy.
@@ -281,25 +316,60 @@ func holds(vol *v1.StorageVolume, cl *v1.VolumeClaim) bool {
 type VolumeData struct {
 	Client  *client.Client
 	Claims  *informer.Informer
+	Silos   *informer.Informer // for a filesystem grown where a Volume is mounted (expand.go); nil: none seen
 	Volumes *informer.Informer // for Map: a restore's gate looks at every Volume again
 	Plugins *plugins.Registry
 	Poll    time.Duration
 }
 
 // Map implements engine.Mapper: a restored history (its gate) has every Volume checked; a host's
-// change (its list of local Volumes) looks again at the local Volumes on it that wait for that list.
+// change (its list of local Volumes) looks again at the local Volumes on it that wait for that list;
+// a silo's (a filesystem grown where it is mounted) at the Volumes of its claims being grown.
 func (c *VolumeData) Map(changed engine.Key) []engine.Key {
-	if (changed.Kind != "RestoreGate" && changed.Kind != "Host") || c.Volumes == nil {
+	if c.Volumes == nil {
+		return nil
+	}
+	if changed.Kind == "Silo" {
+		return c.mapSilo(changed)
+	}
+	if changed.Kind != "RestoreGate" && changed.Kind != "Host" {
 		return nil
 	}
 	var out []engine.Key
 	for _, o := range c.Volumes.List() {
 		vol := o.(*v1.StorageVolume)
 		if changed.Kind == "Host" && (vol.Spec.Class != v1.VolumeLocal || vol.Status.Host != changed.Name ||
-			(vol.DeletionTimestamp == nil && vol.Status.Phase != v1.VolumeUnverified)) {
+			(vol.DeletionTimestamp == nil && vol.Status.Phase != v1.VolumeUnverified && v1.VolumeCapacity(vol) == vol.Spec.Size)) {
 			continue // only the ones waiting on that host's list (heartbeats change Hosts often)
 		}
 		out = append(out, engine.Key{Kind: "Volume", Name: vol.Name})
+	}
+	return out
+}
+
+// mapSilo: the Volumes of a silo's claims whose filesystem is being grown where they are mounted.
+func (c *VolumeData) mapSilo(changed engine.Key) []engine.Key {
+	if c.Silos == nil {
+		return nil
+	}
+	o, ok := c.Silos.Get(changed.Namespace, changed.Name)
+	if !ok {
+		return nil
+	}
+	s := o.(*v1.Silo)
+	var out []engine.Key
+	for _, vo := range c.Volumes.List() {
+		vol := vo.(*v1.StorageVolume)
+		r := vol.Spec.ClaimRef
+		if vol.Status.NodeExpansion == "" || r == nil || r.Namespace != s.Namespace {
+			continue
+		}
+		for _, vs := range s.Status.Volumes {
+			if vs.Claim == r.Name {
+				out = append(out, engine.Key{Kind: "Volume", Name: vol.Name})
+				break
+			}
+		}
 	}
 	return out
 }
@@ -381,6 +451,9 @@ func (c *VolumeData) Reconcile(ctx context.Context, k engine.Key) (engine.Result
 			return c.verify(ctx, &vol, &g, poll)
 		} else if err != nil && !client.IsNotFound(err) {
 			return engine.Result{}, err
+		}
+		if v1.VolumeCapacity(&vol) != vol.Spec.Size && vol.Status.Phase != v1.VolumeUnverified && vol.Status.Phase != v1.VolumeLost {
+			return c.expand(ctx, &vol, poll)
 		}
 		return engine.Result{}, nil
 	}

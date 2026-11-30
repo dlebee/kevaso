@@ -591,7 +591,7 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 	// Binding, release, a Volume's data deleted, and where a local one's data is: with or without
 	// providers (class local needs none; a nil registry knows no provider class).
 	e.Register(&provider.Claims{Client: c, Claims: volumeClaims, Volumes: volumeObjs, Silos: silos, Plugins: cfg.Plugins}, engine.Options{Workers: 2})
-	e.Register(&provider.VolumeData{Client: c, Claims: volumeClaims, Volumes: volumeObjs, Plugins: cfg.Plugins}, engine.Options{Workers: 1})
+	e.Register(&provider.VolumeData{Client: c, Claims: volumeClaims, Volumes: volumeObjs, Silos: silos, Plugins: cfg.Plugins}, engine.Options{Workers: 1})
 	e.Register(&provider.LocalPlacement{Client: c, Silos: silos, Claims: volumeClaims, Volumes: volumeObjs}, engine.Options{Workers: 1})
 	volumeClaims.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "VolumeClaim", Namespace: k.Namespace, Name: k.Name}) })
 	volumeObjs.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "Volume", Name: k.Name}) })

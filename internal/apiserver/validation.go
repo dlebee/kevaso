@@ -174,7 +174,7 @@ var builtinRules = map[string][]Rule{
 	},
 	"StorageClass": {
 		{`self.metadata.name != 'local' || ((!has(self.spec.provider) || self.spec.provider == '') && (!has(self.spec.driver) || self.spec.driver == '') && (!has(self.spec.parameters) || self.spec.parameters.size() == 0) && (!has(self.spec.secretRef) || !has(self.spec.secretRef.name) || self.spec.secretRef.name == ''))`,
-			"local is the built-in class (the host's own disk): its object sets only spec.reclaimPolicy (no provider, driver, parameters or secretRef)"},
+			"local is the built-in class (the host's own disk): its object sets only spec.reclaimPolicy and spec.allowVolumeExpansion (no provider, driver, parameters or secretRef)"},
 		{`self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') && self.metadata.name.size() <= 63`, "a StorageClass's name is lower-case letters, digits and -, at most 63 (volumes name it)"},
 		{`self.metadata.name == 'local' || (has(self.spec.provider) && self.spec.provider.matches('^[a-z][a-z0-9-]{0,30}$'))`, "spec.provider is a Provider's name"},
 		{`self.metadata.name == 'local' || (has(self.spec.driver) && self.spec.driver.matches('^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'))`, "spec.driver is a storage driver its provider serves (kvo get provider NAME lists them)"},

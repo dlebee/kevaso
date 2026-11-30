@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -87,6 +88,7 @@ func (a *Agent) runLocalVolumes(ctx context.Context) {
 		}
 		a.deleteVolumes(ctx)
 		a.wipeGoneVolumes(ctx)
+		a.growLocalVolumes(ctx)
 		said = a.reportLocalVolumes(ctx, said)
 	}
 }
@@ -123,7 +125,17 @@ func (a *Agent) reportLocalVolumes(ctx context.Context, said string) string {
 	slices.Sort(all)
 	all = slices.Compact(all)
 	kept, _, _ := a.watermark().state()
-	now := kept.History + "\n" + strings.Join(all, ",")
+	sizes := map[string]string{}
+	a.localSizes.Range(func(k, v any) bool {
+		if slices.Contains(all, k.(string)) {
+			sizes[k.(string)] = strconv.FormatInt(v.(int64), 10)
+		}
+		return true
+	})
+	if len(sizes) == 0 {
+		sizes = nil
+	}
+	now := kept.History + "\n" + strings.Join(all, ",") + "\n" + fmt.Sprint(sizes)
 	if now == said {
 		return said
 	}
@@ -131,7 +143,7 @@ func (a *Agent) reportLocalVolumes(ctx context.Context, said string) string {
 	if err := a.Client.Get(ctx, "Host", "", a.HostName, &h); err != nil {
 		return said
 	}
-	h.Status.LocalVolumes = &v1.HostLocalVolumes{History: kept.History, Held: all}
+	h.Status.LocalVolumes = &v1.HostLocalVolumes{History: kept.History, Held: all, Sizes: sizes}
 	if err := a.Client.UpdateStatus(ctx, &h); err != nil {
 		return said
 	}
@@ -310,6 +322,121 @@ func (a *Agent) wipeGoneVolumes(ctx context.Context) {
 				a.log("known local Volumes %s: %v", k.path, err)
 			}
 			k.mu.Unlock()
+		}
+	}
+}
+
+// claimVolume is the Volume bound to claim ns/name (nil: none, or more than one).
+func (a *Agent) claimVolume(ns, claim string) *v1.StorageVolume {
+	if a.volumes == nil {
+		return nil
+	}
+	var found *v1.StorageVolume
+	for _, o := range a.volumes.List() {
+		x := o.(*v1.StorageVolume)
+		if r := x.Spec.ClaimRef; r != nil && r.Namespace == ns && r.Name == claim {
+			if found != nil {
+				return nil
+			}
+			found = x
+		}
+	}
+	return found
+}
+
+// growFilesystem grows the ext4 this host made on a provider volume's device, mounted here, to the
+// size its Volume's provider grew it to (status.nodeExpansion), once the kernel sees the device at
+// that size (a SCSI device is asked to rescan), and says so on the silo (filesystemSize): the
+// control plane then has the Volume, and its claim, at the new capacity.
+func (a *Agent) growFilesystem(ctx context.Context, s *v1.Silo, v v1.Volume, vs v1.VolumeStatus) error {
+	if v.Claim == "" || a.Host == nil {
+		return nil
+	}
+	vol := a.claimVolume(s.Namespace, v.Claim)
+	if vol == nil || vol.Status.NodeExpansion == "" || vs.FilesystemSize == vol.Status.NodeExpansion {
+		return nil
+	}
+	want, err := v1.ParseBytes(vol.Status.NodeExpansion)
+	if err != nil {
+		return err
+	}
+	if out, _, _ := a.run(ctx, "blkid", "-p", "-o", "value", "-s", "TYPE", vs.Device); strings.TrimSpace(out) != "ext4" {
+		return fmt.Errorf("%s isn't the ext4 this host made (%q): not growing it", vs.Device, strings.TrimSpace(out))
+	}
+	size := func() int64 {
+		out, _, err := a.run(ctx, "blockdev", "--getsize64", vs.Device)
+		if err != nil {
+			return 0
+		}
+		n, _ := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+		return n
+	}
+	if size() < want { // the kernel may not have seen the provider's grow yet
+		_, _, _ = a.run(ctx, "sh", "-c", `d=$(basename "$(readlink -f "$1")"); [ -w /sys/class/block/$d/device/rescan ] && echo 1 > /sys/class/block/$d/device/rescan; true`, "rescan", vs.Device)
+		if size() < want {
+			return fmt.Errorf("%s isn't %s yet as this host sees it (waiting for the device to grow)", vs.Device, vol.Status.NodeExpansion)
+		}
+	}
+	if _, _, err := a.run(ctx, "resize2fs", vs.Device); err != nil {
+		return err
+	}
+	a.log("grew the filesystem of volume %s of %s/%s to %s (%s)", v.Name, s.Namespace, s.Name, vol.Status.NodeExpansion, vs.Device)
+	grown, name := vol.Status.NodeExpansion, v.Name
+	return a.setStatus(ctx, s, func(st *v1.SiloStatus) {
+		for i := range st.Volumes {
+			if st.Volumes[i].Name == name {
+				st.Volumes[i].FilesystemSize = grown
+			}
+		}
+	})
+}
+
+// growLocalVolumes grows the local Volumes on this host whose spec.size went past what they have
+// (their claim grew, its class allowing it): each runtime holding one grows it, and the size the
+// silo using it can use is listed on the Host (status.localVolumes.sizes), which completes the
+// grow (VolumeData). A size not usable yet (a VM's guest grows its filesystem at its next boot) is
+// listed as it is, and grown again on the next look.
+func (a *Agent) growLocalVolumes(ctx context.Context) {
+	if a.volumes == nil {
+		return
+	}
+	var grow []*v1.StorageVolume
+	for _, o := range a.volumes.List() {
+		vol := o.(*v1.StorageVolume)
+		if vol.Spec.Class == v1.VolumeLocal && vol.Status.Host == a.HostName && vol.DeletionTimestamp == nil &&
+			v1.VolumeCapacity(vol) != vol.Spec.Size {
+			grow = append(grow, vol)
+		}
+	}
+	if len(grow) == 0 {
+		return
+	}
+	held, ok := a.heldLocal(ctx)
+	if !ok {
+		return
+	}
+	for name, ids := range held {
+		g, can := a.Runtimes[name].(kri.LocalVolumeGrower)
+		for _, vol := range grow {
+			if !slices.Contains(ids, vol.Name) {
+				continue
+			}
+			want, err := v1.ParseBytes(vol.Spec.Size)
+			if err != nil {
+				continue
+			}
+			if !can {
+				a.log("Volume %s: %s can't grow a local volume", vol.Name, name)
+				continue
+			}
+			usable, err := g.GrowLocalVolume(ctx, vol.Name, want)
+			if err != nil {
+				a.log("growing Volume %s on %s to %s: %v", vol.Name, name, vol.Spec.Size, err)
+				continue
+			}
+			if was, _ := a.localSizes.Swap(vol.Name, usable); was != usable {
+				a.log("Volume %s on %s: grown to %s; its silo can use %d bytes now", vol.Name, name, vol.Spec.Size, usable)
+			}
 		}
 	}
 }

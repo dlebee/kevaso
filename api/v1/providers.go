@@ -142,6 +142,9 @@ type StorageClassSpec struct {
 	// bucket); Retain, the default, keeps it there. It is about declared volumes only: a silo's
 	// own root disk is ephemeral and always goes with the silo.
 	ReclaimPolicy string `json:"reclaimPolicy,omitempty"`
+	// AllowVolumeExpansion lets a claim on this class ask for more: its spec.size may go up (never
+	// down), and its Volume is grown (KSI ExpandVolume; a local one by its host). Default false.
+	AllowVolumeExpansion bool `json:"allowVolumeExpansion,omitempty"`
 }
 
 // Reclaim policies (StorageClassSpec.ReclaimPolicy).

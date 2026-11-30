@@ -247,6 +247,16 @@ func openShellPolicyProblems(o *v1.OpenShellPolicy) []string {
 	return errs
 }
 
+// grows says a size stays or grows (was to now, both as ParseBytes reads them).
+func grows(was, now string) bool {
+	if was == now {
+		return true
+	}
+	a, err1 := v1.ParseBytes(was)
+	b, err2 := v1.ParseBytes(now)
+	return err1 == nil && err2 == nil && b > a
+}
+
 // transition checks what may change on an update: a VMImage's versions are immutable once added
 // (an instance on v1 must always run the same thing), though old ones may be dropped.
 func transition(old, next meta.Object) []string {
@@ -257,13 +267,22 @@ func transition(old, next meta.Object) []string {
 	if o, ok := old.(*v1.StorageClass); ok {
 		errs = append(errs, storageClassTransition(o, next.(*v1.StorageClass))...)
 	}
-	if o, ok := old.(*v1.VolumeClaim); ok && o.Spec != next.(*v1.VolumeClaim).Spec {
-		errs = append(errs, "a VolumeClaim's spec can't change: make another claim (its class, size and the Volume it names are what it was bound by)")
+	if o, ok := old.(*v1.VolumeClaim); ok {
+		n := next.(*v1.VolumeClaim)
+		was, now := o.Spec, n.Spec
+		now.Size = was.Size
+		if was != now {
+			errs = append(errs, "a VolumeClaim's class and the Volume it names can't change: make another claim")
+		} else if !grows(o.Spec.Size, n.Spec.Size) {
+			errs = append(errs, fmt.Sprintf("a VolumeClaim's size can only grow (%s to %s): a Volume never shrinks", o.Spec.Size, n.Spec.Size))
+		}
 	}
 	if o, ok := old.(*v1.StorageVolume); ok {
 		n := next.(*v1.StorageVolume)
-		if o.Spec.Class != n.Spec.Class || o.Spec.Size != n.Spec.Size {
-			errs = append(errs, "a Volume's class and size can't change: they are its data's")
+		if o.Spec.Class != n.Spec.Class {
+			errs = append(errs, "a Volume's class can't change: it is its data's")
+		} else if !grows(o.Spec.Size, n.Spec.Size) {
+			errs = append(errs, fmt.Sprintf("a Volume's size can only grow (%s to %s)", o.Spec.Size, n.Spec.Size))
 		}
 	}
 	if o, ok := old.(*v1.IPSet); ok {

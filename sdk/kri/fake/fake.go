@@ -101,6 +101,18 @@ func (r *Runtime) ListLocalVolumes(context.Context) ([]string, error) {
 	return out, nil
 }
 
+// GrowLocalVolume implements kri.LocalVolumeGrower: the fake's volumes have no size; it records
+// the call.
+func (r *Runtime) GrowLocalVolume(_ context.Context, id string, sizeBytes int64) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.Calls = append(r.Calls, fmt.Sprintf("grow-volume %s %d", id, sizeBytes))
+	if !r.local[id] {
+		return 0, fmt.Errorf("local volume %s: %w", id, kri.ErrNotFound)
+	}
+	return sizeBytes, nil
+}
+
 // DeleteLocalVolume implements kri.LocalVolumes: refused while a silo here has it.
 func (r *Runtime) DeleteLocalVolume(_ context.Context, id string) error {
 	r.mu.Lock()
@@ -366,6 +378,7 @@ func lastField(s string) string {
 }
 
 var (
-	_ kri.Runtime      = (*Runtime)(nil)
-	_ kri.LocalVolumes = (*Runtime)(nil)
+	_ kri.Runtime           = (*Runtime)(nil)
+	_ kri.LocalVolumes      = (*Runtime)(nil)
+	_ kri.LocalVolumeGrower = (*Runtime)(nil)
 )

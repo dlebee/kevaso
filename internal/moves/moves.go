@@ -377,8 +377,8 @@ func HostWrite(old, next v1.SiloStatus, host string) error {
 			// K-037: the handle, class, region, device, size and message are the control plane's
 			// (its volumes controller acts on them: attach, detach, delete; the agent formats and
 			// mounts the device). A host that rewrote them would point those at another volume.
-			return fmt.Errorf("%w: volume %s: only whether it is mounted is the host's to write", ErrHostWrite, o.Name)
-		case n.Mounted != o.Mounted && o.AttachedTo != host:
+			return fmt.Errorf("%w: volume %s: only whether it is mounted, and the size its filesystem was grown to, are the host's to write", ErrHostWrite, o.Name)
+		case (n.Mounted != o.Mounted || n.FilesystemSize != o.FilesystemSize) && o.AttachedTo != host:
 			to := o.AttachedTo
 			if to == "" {
 				to = "no host"
@@ -534,7 +534,7 @@ func KeepHostConditions(old v1.SiloStatus, next *v1.SiloStatus) []string {
 
 // sameButMounted reports whether two volume statuses differ at most in mounted.
 func sameButMounted(a, b v1.VolumeStatus) bool {
-	a.Mounted = b.Mounted
+	a.Mounted, a.FilesystemSize = b.Mounted, b.FilesystemSize
 	return a == b
 }
 

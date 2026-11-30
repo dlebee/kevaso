@@ -119,6 +119,9 @@ func (s *Server) admitBuiltin(ctx context.Context, t target, old, obj meta.Objec
 	if err := s.fillClaims(ctx, obj); err != nil { // before the rules: they see each claim volume's class
 		return nil, err
 	}
+	if err := s.claimGrowth(ctx, old, obj); err != nil {
+		return nil, err
+	}
 	set, err := s.policySet(ctx)
 	if err != nil {
 		return nil, err

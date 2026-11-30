@@ -93,7 +93,7 @@ func TestLocalVolumesAreListedAndDeletedWithTheirVolume(t *testing.T) {
 	if want := []string{"vol-kept", "vol-other", "vol-used"}; !slices.Equal(held, want) {
 		t.Fatalf("held %v after the deletes, want %v", held, want)
 	}
-	if said := g.a.reportLocalVolumes(g.ctx, "\x00"); !strings.HasSuffix(said, "\nvol-kept,vol-other,vol-used") {
+	if said := g.a.reportLocalVolumes(g.ctx, "\x00"); !strings.Contains(said, "\nvol-kept,vol-other,vol-used\n") {
 		t.Fatalf("reported %q", said)
 	}
 	var h v1.Host
@@ -153,5 +153,37 @@ func TestAReturningHostWipesTheDataOfAGoneVolumeOnly(t *testing.T) {
 	held, _ := rt.ListLocalVolumes(g.ctx)
 	if want := []string{"vol-never", "vol-older", "vol-there", "vol-uncached"}; !slices.Equal(held, want) {
 		t.Fatalf("held %v, want %v (only the gone Volume's data wiped)", held, want)
+	}
+}
+
+// A local Volume on this host whose spec.size went past its capacity (its claim grew) is grown by
+// the runtime holding it, and the size its silo can use is listed on the Host; another host's, or
+// one not asked to grow, is left alone.
+func TestALocalVolumeIsGrownByItsHost(t *testing.T) {
+	rt := fake.New()
+	g := newGuardRig(t, rt, nil)
+	if err := g.c.Create(g.ctx, &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"}, ObjectMeta: meta.ObjectMeta{Name: "hv1"},
+		Spec: v1.HostSpec{InternalIP: "10.0.0.1", Components: v1.HostComponents{Worker: &v1.WorkerSpec{}}}}); err != nil {
+		t.Fatal(err)
+	}
+	rt.HoldLocal("vol-grow", "vol-same", "vol-there")
+	grown := func(v *v1.StorageVolume) { v.Spec.Size, v.Status.Capacity = "3Gi", "1Gi" }
+	seedVolumes(g,
+		localVol("vol-grow", "dev", "a", "hv1", grown),
+		localVol("vol-same", "dev", "b", "hv1", nil),
+		localVol("vol-there", "dev", "c", "hv2", grown),
+	)
+	rt.Calls = nil
+	g.a.growLocalVolumes(g.ctx)
+	if want := []string{"grow-volume vol-grow 3221225472"}; !slices.Equal(rt.Calls, want) {
+		t.Fatalf("calls %v, want %v", rt.Calls, want)
+	}
+	g.a.reportLocalVolumes(g.ctx, "\x00")
+	var h v1.Host
+	if err := g.c.Get(g.ctx, "Host", "", "hv1", &h); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.Status.LocalVolumes; r == nil || len(r.Sizes) != 1 || r.Sizes["vol-grow"] != "3221225472" {
+		t.Fatalf("Host status: %+v", r)
 	}
 }

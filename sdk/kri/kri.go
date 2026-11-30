@@ -138,6 +138,14 @@ type GuestHostKeySetter interface {
 	SetGuestHostKey(ctx context.Context, id ID, pub string) error
 }
 
+// LocalVolumeGrower is a LocalVolumes runtime that grows a local Volume's storage to at least
+// sizeBytes (its claim grew), never shrinking it. usable is what the silo using it can use now: the
+// new size, or, where the silo's own system must grow its filesystem and only does so at its next
+// boot (a VM's guest), the size it had when it last started.
+type LocalVolumeGrower interface {
+	GrowLocalVolume(ctx context.Context, id string, sizeBytes int64) (usable int64, err error)
+}
+
 // HostStorage is a runtime that can say whether a copy holds a disk of its own on this host (a
 // root logical volume; local Volumes are not the copy's: LocalVolumes).
 type HostStorage interface {
