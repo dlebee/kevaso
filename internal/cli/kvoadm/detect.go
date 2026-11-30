@@ -101,14 +101,14 @@ type EmptyDisk struct{ Device, Size string }
 
 // StorageChoice is where a worker's silo disks go.
 type StorageChoice struct {
-	Needed      bool        // a microVM runtime is among the chosen ones
-	VolumeGroup bool        // the machine has a 'kevaso' volume group already: nothing to set up
+	Needed      bool // a microVM runtime is among the chosen ones
+	VolumeGroup bool // the machine has a 'kevaso' volume group already: nothing to set up
 	// LoopFile is the size of Kevaso's storage file (LoopPath) when the machine has one: the volume
 	// group it holds is attached again at each start only while the unit names it (--loop-storage).
 	LoopFile string
-	Disks       []EmptyDisk // empty disks found
-	Device      string      // proposed in a terminal: the first empty disk
-	LoopSize    string      // a file of this size at the default path: what's used with no terminal, or no disk
+	Disks    []EmptyDisk // empty disks found
+	Device   string      // proposed in a terminal: the first empty disk
+	LoopSize string      // a file of this size at the default path: what's used with no terminal, or no disk
 }
 
 // LoopPath is where a worker's storage file goes when it has no disk of its own.
