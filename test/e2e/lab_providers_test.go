@@ -178,6 +178,7 @@ metadata: { name: `+labJFSClass+` }
 spec:
   provider: `+labJFSProvider+`
   driver: juicefs
+  reclaimPolicy: Delete   # the test deletes the silo and checks its volume goes (the default, Retain, keeps it)
   parameters:
     metadataURL: postgres://kjfs@`+priv+`:5432/kjfs
     storage: s3

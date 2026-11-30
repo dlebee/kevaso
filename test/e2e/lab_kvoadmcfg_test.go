@@ -82,12 +82,12 @@ func TestLabKvoadmClusterFolder(t *testing.T) {
 	if out := run("host", "ssh", "w1"); !strings.HasPrefix(out, "1.") || !strings.Contains(out, "this machine (local.yaml)") {
 		t.Fatalf("w1's list:\n%s", out)
 	}
-	out := run("host", "kept", "w1")
+	out := run("host", "reconnect", "w1")
 	if !strings.Contains(out, "reached at "+t1.String()) || !strings.Contains(out, "expected "+kc.HostKey("w1")) {
 		t.Fatalf("w1 through its list (the dead address and w2 skipped):\n%s", out)
 	}
 	t.Logf("step 3: w1 reached at its third address; the first refused, the second is w2 (its host key isn't w1's)")
-	if out := run("host", "reconnect", "w1"); !strings.Contains(out, "reports to") {
+	if !strings.Contains(out, "reports to") {
 		t.Fatalf("reconnect by name:\n%s", out)
 	}
 	run("host", "ssh", "w1", "remove", dead, w2)

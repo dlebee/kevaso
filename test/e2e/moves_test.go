@@ -12,6 +12,7 @@ import (
 	"kevaso.com/core/builtin/kri/container"
 	"kevaso.com/core/internal/cli/kvo"
 	"kevaso.com/core/internal/cli/kvoadm"
+	siloctl "kevaso.com/core/internal/controllers/silo"
 	"kevaso.com/core/internal/fence"
 	"kevaso.com/core/sdk/kri"
 	"kevaso.com/core/testbed"
@@ -20,9 +21,11 @@ import (
 // TestMoves is design §0.3 on two real workers: a docker silo with no local volume moves with
 // kvo move silo NAME --to OTHER (the old host stops it first, then the new one starts it, and
 // status.movingFrom clears); a cloud-hypervisor silo, on its host's local disk, is refused as
-// pinned; and when a worker is lost, a silo that opted in (onControlPlaneLoss: Stop, onHostLoss:
-// Recreate) comes up on the other one, only after the lost host has stopped its copy, so two never
-// run (§0.7: no other silo restarts elsewhere by itself).
+// pinned; and when a worker loses the control plane, a silo that opted in (onControlPlaneLoss:
+// Stop, onHostLoss: Recreate) is stopped there and started nowhere else by itself: it starts there
+// again when the worker is back, unless a person moved it meanwhile with --confirm-fenced, and
+// then the returning worker deletes its copy (§0.7, the owner's "restart if the silo hasn't
+// moved"; a worker that comes back is a bonus). Two copies never run.
 //
 //	w1  control plane + worker with KVM (cloud-hypervisor) and docker
 //	w2  worker with docker
@@ -97,7 +100,6 @@ spec:
 	}
 	// watchHandoff follows a silo's container on both hosts until it runs on to, and fails if it
 	// ever runs on both at once.
-	var lastStop time.Time // when watchHandoff last saw the old copy stop
 	watchHandoff := func(what, name, from, to string, within time.Duration) {
 		t.Helper()
 		deadline := time.Now().Add(within)
@@ -110,7 +112,6 @@ spec:
 			}
 			if f != "running" && stoppedAt.IsZero() {
 				stoppedAt = time.Now()
-				lastStop = stoppedAt
 				t.Logf("%s: stopped on %s (%s)", what, from, f)
 			}
 			if g == "running" {
@@ -182,52 +183,75 @@ spec:
 	}
 	name := mainOf(st)
 
-	// 3a. w2's agent is alive but cut off from the control plane: it stops the copy (the silo asked
-	// for it: onControlPlaneLoss: Stop, after 30s) before the control plane, past after and the
-	// margin (silo.StopMargin) on its own count, starts one on w1 (§0.7).
-	if out, err := r.sh("w2", fmt.Sprintf(`nft -f - <<'NFT'
+	// Step 3 is §0.7 with the owner's "restart if the silo hasn't moved": w2 stops its copy once
+	// it has been without the control plane for the silo's after; the control plane starts nothing
+	// elsewhere by itself (Rule 1), however long w2 is gone; when w2 is back it starts the silo
+	// there again, unless a person moved it meanwhile (kvo move --confirm-fenced), and then it
+	// removes its copy.
+	cutoff := fmt.Sprintf(`nft -f - <<'NFT'
 table inet cutoff {
   chain out { type filter hook output priority filter; policy accept; ip daddr %[1]s drop; }
   chain in { type filter hook input priority filter; policy accept; ip saddr %[1]s drop; }
 }
-NFT`, w1IP)); err != nil {
-		t.Fatalf("cutting w2 off: %v %s", err, out)
-	}
-	cut := time.Now()
-	watchHandoff("w2 cut off: stateless", name, "w2", "w1", 4*time.Minute)
-	t.Logf("recreated on w1 %s after w2 was cut off", time.Since(cut).Round(time.Second))
-	// The agent's own fence says "no contact with the control plane for over 30s: stopping
-	// mv/stateless (onControlPlaneLoss: Stop, after 30s)" (internal/agent/fencing.go); "fence:"
-	// lines are only its faults.
-	j, _ := r.sh("w2", "journalctl -u kevasod --no-pager | grep 'no contact with the control plane' | tail -3")
-	expect(t, "w2's agent says it stopped it", j, "stopping mv/stateless (onControlPlaneLoss: Stop, after 30s)")
-	r.eventually("stateless runs on w1", 2*time.Minute, func() (bool, string) {
+NFT`, w1IP)
+	reconnect := "nft delete table inet cutoff"
+	conditionSays := func(want string) (bool, string) {
 		s := r.silo("mv", "stateless")
-		return s.Status.Host == "w1" && s.Status.Phase == "Running", s.Status.Host + " " + s.Status.Phase
-	})
-	// Back in touch, w2 removes its old copy (the silo is w1's now).
-	if out, err := r.sh("w2", "nft delete table inet cutoff"); err != nil {
-		t.Fatalf("reconnecting w2: %v %s", err, out)
-	}
-	r.eventually("w2, back, removes its old copy", 3*time.Minute, func() (bool, string) {
-		s := state("w2", name)
-		return s == "absent", s
-	})
-	r.eventually("w2 is Ready again", 3*time.Minute, func() (bool, string) {
-		out, _ := r.kvo("", "get", "hosts")
-		for _, l := range strings.Split(out, "\n") {
-			if f := strings.Fields(l); len(f) > 1 && f[0] == "w2" {
-				return strings.Contains(l, "Ready") && !strings.Contains(l, "NotReady") && !strings.Contains(l, "Lost"), l
+		for _, c := range s.Status.Conditions {
+			if c.Type == "HostUnreachable" {
+				return strings.Contains(c.Message, want), s.Status.Host + " " + s.Status.Phase + ": " + c.Message
 			}
 		}
-		return false, out
-	})
-
-	// 3b–3d: w2's kevasod is gone, not just cut off. Its fence (kevaso-fence.service, a unit of
-	// its own) stops the opted-in silo after its after; the control plane recreates it on w1 after
-	// after plus the margin, on its own count; never two copies. A quick restart stops nothing.
-	if out, _ := r.sh("w2", "systemctl is-active kevaso-fence.service"); strings.TrimSpace(out) != "active" {
-		t.Fatalf("w2's fence isn't running: %q", out)
+		return false, s.Status.Host + " " + s.Status.Phase + ": no HostUnreachable"
+	}
+	// stopsThere: w2's copy stops (within its after and the fence's check, when bounded: counted
+	// from the last heartbeat, which can be one period old), nothing runs on w1 meanwhile nor for
+	// after plus the margin and more once it stopped, and the silo stays w2's, waiting.
+	stopsThere := func(what string, at time.Time, bounded bool) {
+		t.Helper()
+		var stopped time.Time
+		hold := stopAfter + siloctl.StopMargin(stopAfter) + 30*time.Second
+		for end := at.Add(4 * time.Minute); time.Now().Before(end); time.Sleep(time.Second) {
+			if state("w1", name) == "running" {
+				t.Fatalf("%s: a copy runs on w1: the control plane started it elsewhere by itself", what)
+			}
+			st := state("w2", name)
+			if st == "running" {
+				if !stopped.IsZero() {
+					t.Fatalf("%s: w2's copy runs again while w2 is still without the control plane", what)
+				}
+				continue
+			}
+			if stopped.IsZero() {
+				stopped = time.Now()
+				t.Logf("%s: stopped on w2 (%s) %s after", what, st, stopped.Sub(at).Round(time.Second))
+				if most := fence.WorstStopped(stopAfter); bounded && stopped.Sub(at) > most {
+					t.Errorf("%s: the copy stopped %s after, past its after and the fence's check (%s)", what, stopped.Sub(at).Round(time.Second), most)
+				}
+			}
+			if time.Since(stopped) > hold {
+				break
+			}
+		}
+		if stopped.IsZero() {
+			t.Fatalf("%s: w2's copy never stopped (%s)\n%s", what, state("w2", name), r.journal("w2", 40))
+		}
+		t.Logf("%s: nothing ran on w1 for %s after it stopped on w2", what, hold)
+		r.eventually(what+": the silo waits for w2", time.Minute, func() (bool, string) {
+			return conditionSays("when w2 is back it starts there again, unless it was moved meanwhile")
+		})
+	}
+	// backOnW2: w2, back, starts the silo there again; never a copy on w1.
+	backOnW2 := func(what string) {
+		t.Helper()
+		r.eventually(what+": w2, back, runs it again", 4*time.Minute, func() (bool, string) {
+			if state("w1", name) == "running" {
+				t.Fatalf("%s: a copy runs on w1", what)
+			}
+			s := r.silo("mv", "stateless")
+			st := state("w2", name)
+			return st == "running" && s.Status.Host == "w2" && s.Status.Phase == "Running", st + " " + s.Status.Host + " " + s.Status.Phase
+		})
 	}
 	w2Ready := func(what string) {
 		t.Helper()
@@ -244,6 +268,9 @@ NFT`, w1IP)); err != nil {
 	toW2 := func(what string) {
 		t.Helper()
 		w2Ready(what)
+		if s := r.silo("mv", "stateless"); s.Status.Host == "w2" && s.Status.Phase == "Running" {
+			return
+		}
 		r.must(kvo.Run, "", "move", "silo", "stateless", "-n", "mv", "--to", "w2", "--recreate")
 		watchHandoff(what, name, "w1", "w2", 3*time.Minute)
 		r.eventually(what+": on w2", 2*time.Minute, func() (bool, string) {
@@ -251,46 +278,73 @@ NFT`, w1IP)); err != nil {
 			return s.Status.Host == "w2" && s.Status.MovingFrom == "" && s.Status.Phase == "Running", s.Status.Host + " " + s.Status.Phase
 		})
 	}
+	sh2 := func(cmd string) {
+		t.Helper()
+		if out, err := r.sh("w2", cmd); err != nil {
+			t.Fatalf("on w2: %s: %v %s", cmd, err, out)
+		}
+	}
+
+	// 3a. w2's agent is alive but cut off from the control plane: it stops the copy itself, and
+	// starts it again once it is back.
+	sh2(cutoff)
+	stopsThere("w2 cut off", time.Now(), false)
+	j, _ := r.sh("w2", "journalctl -u kevasod --no-pager | grep 'no contact with the control plane' | tail -3")
+	expect(t, "w2's agent says it stopped it", j, "stopping mv/stateless (onControlPlaneLoss: Stop, after 30s)")
+	sh2(reconnect)
+	backOnW2("w2 reconnected")
+
+	// 3b. Cut off again, and a person, knowing w2's copy is off, moves the silo to w1
+	// (--confirm-fenced, a fresh copy for onHostLoss: Recreate). Back, w2 finds the silo placed on
+	// w1 and deletes its copy, its own disk with it, as a kubelet would (the owner: what a worker
+	// ran is assumed lost once the store has it elsewhere). Never two copies.
+	toW2("moved by a person: stateless back to w2")
+	sh2(cutoff)
+	stopsThere("w2 cut off again", time.Now(), false)
+	out = r.must(kvo.Run, "", "move", "silo", "stateless", "-n", "mv", "--to", "w1", "--confirm-fenced", "--recreate")
+	t.Logf("kvo move --confirm-fenced: %s", firstLine(out))
+	r.eventually("moved by a person: stateless runs on w1", 3*time.Minute, func() (bool, string) {
+		s := r.silo("mv", "stateless")
+		return s.Status.Host == "w1" && s.Status.Phase == "Running" && state("w1", name) == "running", s.Status.Host + " " + s.Status.Phase + " " + state("w1", name)
+	})
+	sh2(reconnect)
+	r.eventually("w2, back, deletes its copy (the silo is w1's now)", 3*time.Minute, func() (bool, string) {
+		st := state("w2", name)
+		if st == "running" {
+			t.Fatalf("w2, back, started its copy of a silo moved to w1: two copies")
+		}
+		return st == "absent", st
+	})
+	j, _ = r.sh("w2", "journalctl -u kevasod --no-pager --since '-5min' | grep 'removing mv/stateless' | tail -2")
+	expect(t, "w2 says why it deleted its copy", j, `placed on "w1" now`)
+	if s := r.silo("mv", "stateless"); s.Status.Host != "w1" || state("w1", name) != "running" {
+		t.Errorf("after w2 came back: on %s (%s), w1's copy %s", s.Status.Host, s.Status.Phase, state("w1", name))
+	}
+	w2Ready("w2 back after the move")
+
+	// 3c–3d: w2's kevasod is gone, not just cut off. Its fence (kevaso-fence.service, a unit of
+	// its own) stops the opted-in silo after its after; nothing starts on w1; when kevasod is back
+	// it starts the silo on w2 again.
+	if out, _ := r.sh("w2", "systemctl is-active kevaso-fence.service"); strings.TrimSpace(out) != "active" {
+		t.Fatalf("w2's fence isn't running: %q", out)
+	}
 	gone := func(what, how, back string) {
 		t.Helper()
 		toW2(what + ": stateless back to w2")
-		if out, err := r.sh("w2", how); err != nil {
-			t.Fatalf("%s: %v %s", how, err, out)
-		}
-		at := time.Now()
-		lastStop = time.Time{}
-		watchHandoff(what+": stateless", name, "w2", "w1", 4*time.Minute)
-		if !lastStop.IsZero() {
-			// Counted from the last heartbeat, which can be one period old when kevasod goes; a
-			// fence kills (no grace): still before the control plane starts it elsewhere.
-			if d, most := lastStop.Sub(at), fence.WorstStopped(stopAfter); d > most {
-				t.Errorf("%s: the old copy stopped %s after, past its after and the fence's check (%s)", what, d.Round(time.Second), most)
-			} else {
-				t.Logf("%s: the old copy stopped %s after (after %s, at most %s)", what, d.Round(time.Second), stopAfter, most)
-			}
-		}
-		t.Logf("%s: recreated on w1 %s after", what, time.Since(at).Round(time.Second))
+		sh2(how)
+		stopsThere(what, time.Now(), true)
 		fenced, _ := r.sh("w2", "journalctl -u kevaso-fence --no-pager --since '-5min' | grep 'fence: stopped' | tail -2")
 		expect(t, what+": w2's fence stopped it", fenced, "fence: stopped mv/stateless (onControlPlaneLoss: Stop, after 30s)")
-		r.eventually(what+": stateless runs on w1", 2*time.Minute, func() (bool, string) {
-			s := r.silo("mv", "stateless")
-			return s.Status.Host == "w1" && s.Status.Phase == "Running", s.Status.Host + " " + s.Status.Phase
-		})
-		if out, err := r.sh("w2", back); err != nil {
-			t.Fatalf("%s: %v %s", back, err, out)
-		}
-		r.eventually(what+": w2's kevasod, back, removes its old copy", 3*time.Minute, func() (bool, string) {
-			s := state("w2", name)
-			return s == "absent", s
-		})
+		sh2(back)
+		backOnW2(what + ": kevasod back")
 	}
-	// 3b. systemctl stop.
+	// 3c. systemctl stop.
 	gone("kevasod stopped", "systemctl stop kevasod", "systemctl start kevasod")
-	// 3c. kill -9, and it stays dead (a crash systemd can't restart: Restart=no for this test).
+	// 3d. kill -9, and it stays dead (a crash systemd can't restart: Restart=no for this test).
 	gone("kevasod killed", "mkdir -p /run/systemd/system/kevasod.service.d && printf '[Service]\\nRestart=no\\n' > /run/systemd/system/kevasod.service.d/e2e-norestart.conf && "+
 		"systemctl daemon-reload && kill -9 $(systemctl show -p MainPID --value kevasod) && sleep 2 && ! systemctl is-active --quiet kevasod",
 		"rm /run/systemd/system/kevasod.service.d/e2e-norestart.conf && systemctl daemon-reload && systemctl start kevasod")
-	// 3d. A quick restart stops nothing: the silo keeps running on w2 throughout.
+	// 3e. A quick restart stops nothing: the silo keeps running on w2 throughout.
 	toW2("restart")
 	if out, err := r.sh("w2", "systemctl restart kevasod"); err != nil {
 		t.Fatalf("restart: %v %s", err, out)
