@@ -465,7 +465,7 @@ func TestResetRunsThePlanThenTheChecklist(t *testing.T) {
 	}
 	cmds, _, _ := m.seen()
 	all := strings.Join(cmds, "\n")
-	for _, want := range []string{" purge -y -qq docker.io", "nft delete table inet kevaso", "ip_forward=0"} {
+	for _, want := range []string{"p='docker.io'", " purge -y -qq $p", "nft delete table inet kevaso", "ip_forward=0"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the reset never ran %q", want)
 		}

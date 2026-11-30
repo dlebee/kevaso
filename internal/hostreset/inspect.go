@@ -260,6 +260,7 @@ func Decide(in Inspection, f Flags) (Decision, error) {
 				d.NotOurs = append(d.NotOurs, p)
 			}
 		}
+		d.Plan.PurgeRecorded = true // a cut-off install, recorded at the reset, goes too
 		d.Plan.Tables = ExtraTables(r.State, in.Now)
 		d.Plan.IPForward, d.Plan.IPForward6 = r.IPForward, r.IPForward6
 		d.Plan.DockerOurs = slices.Contains(d.Plan.Purge, "docker.io")
