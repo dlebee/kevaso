@@ -153,13 +153,9 @@ func loginCmd(ctx context.Context, path string, cfg kvoconfig.Config, o opts, st
 	if kept == "" {
 		kept = server
 	}
-	open := Browser
-	if o.noBrowser {
-		open = func(string) error { return nil }
-	}
 	tok, err := login.Login(ctx, server, caPEM, login.Options{
-		Open: open,
-		Say:  func(f string, a ...any) { _, _ = fmt.Fprintf(stderr, f+"\n", a...) },
+		Open: Browser, NoBrowser: o.noBrowser,
+		Say: func(f string, a ...any) { _, _ = fmt.Fprintf(stderr, f+"\n", a...) },
 	})
 	if err != nil {
 		return err
