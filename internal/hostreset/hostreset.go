@@ -544,8 +544,10 @@ rm -f `+StorageImage)
 		}
 	}
 	if len(ok) > 0 {
-		add("purge "+strings.Join(ok, " "), "DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq "+strings.Join(ok, " ")+
-			" && DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y -qq")
+		// Wait for the dpkg lock as the install does: apt-daily or unattended-upgrades holding it
+		// for a minute made the purge fail at once and left the packages behind.
+		apt := "DEBIAN_FRONTEND=noninteractive apt-get -o " + hostpkg.LockTimeout
+		add("purge "+strings.Join(ok, " "), apt+" purge -y -qq "+strings.Join(ok, " ")+" && "+apt+" autoremove --purge -y -qq")
 	}
 
 	// 6. Docker's configuration, files, the tests' /etc/hosts lines, users.
