@@ -502,7 +502,9 @@ func (c *Volumes) provision(ctx context.Context, s *v1.Silo, p *plugins.Plugin, 
 		if err != nil { // admission refuses these; a claim from before it waits, saying why
 			return ksi.VolumeStatus{}, err.Error(), nil
 		}
-		id, label = vol.Name, l
+		// UID/NAME, as providers take a volume's ID (the claim's: stable, and the Volume keeps the
+		// handle it gives, whatever claim holds it later).
+		id, label = cl.UID+"/"+cl.Name, l
 	} else {
 		l, err := VolumeLabel(s, spec.Name)
 		if err != nil { // admission refuses these; a silo from before it waits, saying why

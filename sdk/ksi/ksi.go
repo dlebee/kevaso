@@ -51,7 +51,7 @@ const (
 // Volume is a volume for one silo's volume.
 type Volume struct {
 	Class      string            `json:"class"`
-	ID         string            `json:"id"`   // stable: the silo's UID and the volume's name
+	ID         string            `json:"id"`   // stable, UID/NAME: a claim's UID and name, or a silo's UID and its own disk's volume name
 	Name       string            `json:"name"` // a label for humans (provider side)
 	SizeBytes  int64             `json:"sizeBytes"`
 	Region     string            `json:"region"` // where to create it (the silo's host's)

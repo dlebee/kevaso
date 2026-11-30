@@ -198,7 +198,7 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 			vols := o.Spec.Volumes
 			tables = append(tables, func() {
 				_, _ = fmt.Fprintln(tw, "Volumes:")
-				_, _ = fmt.Fprintln(tw, "  NAME	CLASS	SIZE	MOUNT	WHERE	STATE")
+				_, _ = fmt.Fprintln(tw, "  NAME	CLAIM	CLASS	SIZE	MOUNT	WHERE	STATE")
 				for _, v := range vols {
 					class := v.Class
 					if class == "" {
@@ -222,7 +222,7 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 							state = vs.Message
 						}
 					}
-					_, _ = fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", v.Name, class, size, v.MountPath, where, state)
+					_, _ = fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\n", v.Name, dash(v.Claim), class, size, v.MountPath, where, state)
 				}
 			})
 		}

@@ -190,6 +190,11 @@ spec:
 	// A silo writing to its volume.
 	labNamespace(t, ctx, admin, labJFSNS)
 	labKvo(t, ctx, `apiVersion: kevaso/v1
+kind: VolumeClaim
+metadata: { name: data, namespace: `+labJFSNS+` }
+spec: { class: `+labJFSClass+`, size: 2Gi }
+---
+apiVersion: kevaso/v1
 kind: Silo
 metadata: { name: `+labJFSSilo+`, namespace: `+labJFSNS+` }
 spec:
@@ -200,11 +205,13 @@ spec:
   resources: { cpu: 1, memory: 256Mi }
   availability: { onHostLoss: Recreate }
   volumes:
-    - { name: data, class: `+labJFSClass+`, size: 2Gi, mountPath: /data }
+    - { name: data, claim: data, mountPath: /data }
 `, "apply", "--context", admin, "-f", "-")
 	s := labWaitRunning(t, ctx, admin, labJFSNS, labJFSSilo, 10*time.Minute)
 	first := s.Status.Host
-	if len(s.Status.Volumes) != 1 || s.Status.Volumes[0].Handle != "volumes/"+s.UID+"/data" || s.Status.Volumes[0].AttachedTo != first || !s.Status.Volumes[0].Mounted {
+	// The claim's Volume's handle: volumes/CLAIM-UID/CLAIM (the provider makes it from the ID).
+	if len(s.Status.Volumes) != 1 || !strings.HasPrefix(s.Status.Volumes[0].Handle, "volumes/") || !strings.HasSuffix(s.Status.Volumes[0].Handle, "/data") ||
+		s.Status.Volumes[0].Claim != "data" || s.Status.Volumes[0].AttachedTo != first || !s.Status.Volumes[0].Mounted {
 		t.Fatalf("the silo's volume: %+v", s.Status.Volumes)
 	}
 	vs, _ := json.Marshal(s.Status.Volumes)
@@ -236,10 +243,13 @@ spec:
 		t.Fatalf("%s still mounts it after the move: %q", first, mnt)
 	}
 
-	// Deleted with the silo: its folder in the file system goes too.
+	// The silo deleted, then its claim: the claim's Volume goes, and its folder in the file system
+	// (the class's reclaimPolicy: Delete).
 	labKvo(t, ctx, "", "delete", "--context", admin, "silo", labJFSSilo, "-n", labJFSNS)
 	labWaitDeleted(t, ctx, admin, "silo", labJFSNS, labJFSSilo)
-	t.Log("deleting the silo deleted its volume")
+	labKvo(t, ctx, "", "delete", "--context", admin, "volumeclaim", "data", "-n", labJFSNS)
+	labWaitDeleted(t, ctx, admin, "volumeclaim", labJFSNS, "data")
+	t.Log("deleting the silo, then its claim, deleted its volume")
 
 	// The Provider deleted: its units go from the workers.
 	labKvo(t, ctx, "", "delete", "--context", admin, "storageclass", labJFSClass)
