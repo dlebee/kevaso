@@ -6121,5 +6121,53 @@
    "./internal/cli/kvo"
   ],
   "protects": "a host's kevaso.com/zone and kevaso.com/provider follow its zone and its provider"
+ },
+ {
+  "id": "G-950",
+  "guard": "kevasod refuses a provider side whose binary isn't the Provider's sha256",
+  "file": "internal/supervisor/supervisor.go",
+  "find": "if got := hex.EncodeToString(h.Sum(nil)); got != src.SHA256 {",
+  "replace": "if got := hex.EncodeToString(h.Sum(nil)); false {",
+  "mutation": "any binary is run, whatever its sha256",
+  "packages": [
+   "./internal/supervisor"
+  ],
+  "protects": "a Provider runs only the binary its sha256 names"
+ },
+ {
+  "id": "G-951",
+  "guard": "a provider's node side never gets the Provider's secret",
+  "file": "internal/supervisor/unit.go",
+  "find": "if side == v1.SideNode && len(secretKeys) > 0 {",
+  "replace": "if false {",
+  "mutation": "the node side's unit loads the Provider's secret",
+  "packages": [
+   "./internal/supervisor"
+  ],
+  "protects": "the Provider's secret reaches its controller side only"
+ },
+ {
+  "id": "G-952",
+  "guard": "a worker reads a kevaso-system secret only when a StorageClass or a Provider placed on it names it",
+  "file": "internal/apiserver/auth.go",
+  "find": "if s.providerSecret(ctx, id.Name, t.name) {",
+  "replace": "if true {",
+  "mutation": "a worker reads any secret of kevaso-system",
+  "packages": [
+   "./internal/apiserver"
+  ],
+  "protects": "workers never read kevaso-system's other secrets"
+ },
+ {
+  "id": "G-953",
+  "guard": "the leader's relay reaches a provider's controller socket only, by a provider's name",
+  "file": "internal/agent/driver_relay.go",
+  "find": "if !relayProvider.MatchString(provider) {",
+  "replace": "if false {",
+  "mutation": "the relay joins any path the stream names",
+  "packages": [
+   "./internal/agent"
+  ],
+  "protects": "a tunnel stream reaches nothing but a controller side's socket"
  }
 ]
