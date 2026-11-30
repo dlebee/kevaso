@@ -2116,7 +2116,7 @@
   "guard": "a volume is mounted only under its Provider's device prefixes",
   "file": "internal/agent/volumes.go",
   "find": "if err := ksi.DeviceUnder(dev, prefixes); err != nil {\n\t\treturn fmt.Errorf(\"not mounting %s: %w\", dev, err)\n\t}",
-  "replace": "if false {\n\t\treturn fmt.Errorf(\"not mounting %s: %w\", dev, err)\n\t}",
+  "replace": "if err := ksi.DeviceUnder(dev, prefixes); false {\n\t\treturn fmt.Errorf(\"not mounting %s: %w\", dev, err)\n\t}",
   "mutation": "provider prefix not checked",
   "packages": [
    "./internal/agent"
