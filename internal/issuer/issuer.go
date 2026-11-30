@@ -87,7 +87,11 @@ type tokenClaims struct {
 	Groups []string `json:"groups,omitempty"`
 	SID    string   `json:"sid,omitempty"`    // a person's session
 	SAUID  string   `json:"sa_uid,omitempty"` // a service account's UID: deleting it revokes
-	Nonce  string   `json:"nonce,omitempty"`
+	// Silo binds a service account's token to the silo it was made for (NAME/UID, in the
+	// account's namespace): it stops working when that silo is deleted, or no longer runs as the
+	// account.
+	Silo  string `json:"silo,omitempty"`
+	Nonce string `json:"nonce,omitempty"`
 }
 
 // ServiceAccountToken signs a token for namespace/name, valid for d or until the account is
@@ -106,6 +110,48 @@ func (i *Issuer) ServiceAccountToken(ctx context.Context, namespace, name string
 		SAUID:  uid,
 	})
 	return tok, exp, err
+}
+
+// SiloToken signs a token for the service account namespace/name, bound to the silo (in that
+// namespace) that runs as it, valid for d: it stops working when the silo is deleted (or deleted
+// and re-made) or no longer names the account, as well as when the account goes.
+func (i *Issuer) SiloToken(ctx context.Context, namespace, name, silo, siloUID string, d time.Duration) (string, time.Time, error) {
+	uid, err := i.serviceAccountUID(ctx, namespace, name)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	now := i.Clock.Now()
+	exp := now.Add(d)
+	tok, err := i.sign(tokenClaims{
+		Claims: jwt.Claims{Issuer: i.URL, Subject: "system:serviceaccount:" + namespace + ":" + name, Audience: jwt.Audience{Audience},
+			IssuedAt: jwt.NewNumericDate(now), NotBefore: jwt.NewNumericDate(now.Add(-time.Minute)), Expiry: jwt.NewNumericDate(exp), ID: random(8)},
+		Groups: []string{"system:serviceaccounts", "system:serviceaccounts:" + namespace},
+		SAUID:  uid,
+		Silo:   silo + "/" + siloUID,
+	})
+	return tok, exp, err
+}
+
+// siloRunsAs reports whether the silo (NAME/UID, in namespace) is there, with that UID, not being
+// deleted, and still runs as the service account.
+func (i *Issuer) siloRunsAs(ctx context.Context, namespace, account, bound string) bool {
+	name, uid, ok := strings.Cut(bound, "/")
+	if !ok {
+		return false
+	}
+	var s struct {
+		Metadata struct {
+			UID               string  `json:"uid"`
+			DeletionTimestamp *string `json:"deletionTimestamp"`
+		} `json:"metadata"`
+		Spec struct {
+			ServiceAccount string `json:"serviceAccount"`
+		} `json:"spec"`
+	}
+	if _, err := getJSON(ctx, i.Store, store.Key{Kind: "Silo", Namespace: namespace, Name: name}, &s); err != nil {
+		return false
+	}
+	return s.Metadata.UID == uid && s.Metadata.DeletionTimestamp == nil && s.Spec.ServiceAccount == account
 }
 
 func (i *Issuer) serviceAccountUID(ctx context.Context, namespace, name string) (string, error) {
@@ -347,6 +393,9 @@ func (i *Issuer) Verify(ctx context.Context, raw string) (Claims, error) {
 	if ns, name, ok := strings.Cut(strings.TrimPrefix(c.Subject, "system:serviceaccount:"), ":"); ok && strings.HasPrefix(c.Subject, "system:serviceaccount:") {
 		if uid, err := i.serviceAccountUID(ctx, ns, name); err != nil || c.SAUID == "" || uid != c.SAUID {
 			return Claims{}, errors.New("service account no longer exists")
+		}
+		if c.Silo != "" && !i.siloRunsAs(ctx, ns, name, c.Silo) {
+			return Claims{}, errors.New("the silo this token was made for is gone, or no longer runs as " + name)
 		}
 		return Claims{User: c.Subject, Groups: c.Groups}, nil
 	}

@@ -85,6 +85,9 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 		})
 	case *v1.Silo:
 		kv(0, "Runtime", o.Spec.Runtime)
+		if o.Spec.ServiceAccount != "" {
+			kv(0, "Runs as", "service account "+o.Spec.ServiceAccount+" (its token at "+v1.ServiceAccountDir+"/token, the API at "+v1.SiloAPIServer()+")")
+		}
 		img := dash(o.Spec.From())
 		if im := o.Status.Image; im != nil {
 			if im.Ref != "" && im.Ref != o.Spec.From() {

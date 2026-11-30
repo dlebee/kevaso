@@ -156,6 +156,9 @@ var builtinRules = map[string][]Rule{
 		{`!has(self.spec.networkPolicies) || self.spec.networkPolicies.all(p, !has(p.binaries) || (p.binaries.size() >= 1 && p.binaries.size() <= 16 && p.binaries.all(b, has(b.path) && b.path != '')))`,
 			"binaries, when set, are 1 to 16 paths"},
 	},
+	"LeaderLease": {
+		{`self.spec.leaseDurationSeconds >= 1 && self.spec.leaseDurationSeconds <= 3600`, "spec.leaseDurationSeconds is from 1 to 3600"},
+	},
 	"IngressClass": {
 		{`has(self.spec.controller.driver) && self.spec.controller.driver != ''`, "spec.controller.driver names the proxy's driver (nginx, caddy, kong…)"},
 		{`has(self.spec.controller.namespace) && self.spec.controller.namespace != '' && (has(self.spec.controller.silo) && self.spec.controller.silo != '' ? 1 : 0) + (has(self.spec.controller.siloSet) && self.spec.controller.siloSet != '' ? 1 : 0) == 1`,

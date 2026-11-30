@@ -302,6 +302,8 @@ Grant spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/run/s/a:b"}]
   Grant g: secret k: path "/run/s/a:b" must be under /run/ (tmpfs: a secret file never reaches the silo's disk), a clean path of letters, digits, . _ - and /
 Grant spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/etc/k"}]
   Grant g: secret k: path "/etc/k" must be under /run/ (tmpfs: a secret file never reaches the silo's disk), a clean path of letters, digits, . _ - and /
+LeaderLease spec.leaseDurationSeconds=0
+  LeaderLease ctl: spec.leaseDurationSeconds is from 1 to 3600
 IngressClass spec.controller.driver=""
   IngressClass public: spec.controller.driver names the proxy's driver (nginx, caddy, kong…)
 IngressClass spec.controller.siloSet="ingress"

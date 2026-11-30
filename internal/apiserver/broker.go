@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"kevaso.com/core/api/client"
 	v1 "kevaso.com/core/api/v1"
@@ -208,10 +209,18 @@ func (s *Server) broker(ctx context.Context, host string, req client.AgentBroker
 				secrets.Clear(data)
 			}
 		}
-		if op.Op == client.OpDeliveryValues {
-			return client.BrokerResponse{Deliveries: out}, fmt.Sprintf("%d file/env deliveries, with values, for the host to write", len(out)), true
+		ids, why, err := s.identityDeliveries(ctx, call.silo, op.Op == client.OpDeliveryValues)
+		if err != nil {
+			return fail("its service account's token", err)
 		}
-		return client.BrokerResponse{Deliveries: out}, fmt.Sprintf("%d file/env deliveries", len(out)), true
+		out = append(out, ids...)
+		if why != "" {
+			why = "; " + why
+		}
+		if op.Op == client.OpDeliveryValues {
+			return client.BrokerResponse{Deliveries: out}, fmt.Sprintf("%d file/env deliveries, with values, for the host to write%s", len(out), why), true
+		}
+		return client.BrokerResponse{Deliveries: out}, fmt.Sprintf("%d file/env deliveries%s", len(out), why), true
 	case client.OpAskInject:
 		return s.askInject(ctx, call, op)
 	case client.OpPullCredential:
@@ -401,4 +410,50 @@ func contains(l []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// identityDeliveries are the files of a silo's identity for the cluster API, when it runs as a
+// service account (v1.ServiceAccountDir): a token bound to the silo, the CA, its namespace and the
+// API's address from inside it. Their version turns every v1.ServiceAccountRenew, so the host writes
+// a new token well before the one it has (v1.ServiceAccountTTL) runs out. why says why there are
+// none (no such account yet: the silo runs without an identity until there is).
+func (s *Server) identityDeliveries(ctx context.Context, silo *v1.Silo, values bool) ([]client.Delivery, string, error) {
+	sa := silo.Spec.ServiceAccount
+	if sa == "" || s.auth == nil || s.auth.Issuer == nil {
+		return nil, "", nil
+	}
+	if _, err := s.store.Get(ctx, store.Key{Kind: "ServiceAccount", Namespace: silo.Namespace, Name: sa}); errors.Is(err, store.ErrNotFound) {
+		return nil, "service account " + sa + " doesn't exist yet: no identity delivered", nil
+	} else if err != nil {
+		return nil, "", err
+	}
+	version := s.clock.Now().Unix() / int64(v1.ServiceAccountRenew/time.Second)
+	files := []struct {
+		key   string
+		value func() ([]byte, error)
+	}{
+		{"token", func() ([]byte, error) {
+			tok, _, err := s.auth.Issuer.SiloToken(ctx, silo.Namespace, sa, silo.Name, silo.UID, v1.ServiceAccountTTL)
+			return []byte(tok), err
+		}},
+		{"ca.crt", func() ([]byte, error) { return append([]byte(nil), s.auth.CA.PEM...), nil }},
+		{"namespace", func() ([]byte, error) { return []byte(silo.Namespace), nil }},
+		{"server", func() ([]byte, error) { return []byte(v1.SiloAPIServer()), nil }},
+	}
+	var out []client.Delivery
+	for _, f := range files {
+		d := client.Delivery{Name: v1.ServiceAccountDelivery, Key: f.key, Mode: v1.DeliverFile, Path: v1.ServiceAccountDir + "/" + f.key, Version: version}
+		if values {
+			v, err := f.value()
+			if err != nil {
+				for _, o := range out {
+					clear(o.Value)
+				}
+				return nil, "", err
+			}
+			d.Value = v
+		}
+		out = append(out, d)
+	}
+	return out, "", nil
 }

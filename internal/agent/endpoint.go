@@ -68,6 +68,12 @@ type Endpoint struct {
 	// for a silo: its answers (a secret, a signature, a port lease) could be of a state from before
 	// a grant was revoked.
 	Held func() bool
+	// API passes a silo's own requests on to the cluster API (v1.SiloAPIPath): a client with no
+	// certificate of the host's (client.Anonymous), so a request carries the silo's token and
+	// nothing else. APIFor says which silos may use it: those that run as a service account. Nil:
+	// no route.
+	API    *client.Client
+	APIFor func(kri.ID) bool
 
 	mu       sync.Mutex
 	byAddr   map[netip.Addr]kri.ID
@@ -181,6 +187,10 @@ func (e *Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case !slices.Contains(hosts, r.Host):
 		endpointFail(w, http.StatusForbidden, "Host must be "+v1.EndpointAddress)
+		return
+	}
+	if r.URL.Path == v1.SiloAPIPath || strings.HasPrefix(r.URL.Path, v1.SiloAPIPath+"/") {
+		e.serveAPI(w, r, id)
 		return
 	}
 	op, name, key, method, ok := endpointRoute(r.URL.Path)
@@ -459,4 +469,81 @@ func Affected(silos []*v1.Silo, grants []*v1.Grant, kind, namespace, name string
 		}
 	}
 	return out
+}
+
+// apiPaths are the API's routes a silo may reach through its endpoint: the API itself and who it
+// is. Never /admin, /enroll, /renew, /agent or the rest of what hosts and people use.
+var apiPaths = []string{"/apis/", "/auth/whoami", "/auth/can-i"}
+
+// endpointMaxAPIBody bounds a request body passed on to the API.
+const endpointMaxAPIBody = 4 << 20
+
+// serveAPI passes a silo's request on to the cluster API: only for a silo that runs as a service
+// account, with its own bearer token, and nothing of the host's. A watch streams for as long as it
+// lasts (no write deadline).
+func (e *Endpoint) serveAPI(w http.ResponseWriter, r *http.Request, id kri.ID) {
+	if e.API == nil {
+		endpointFail(w, http.StatusNotFound, "this host passes nothing on to the cluster API")
+		return
+	}
+	if e.APIFor != nil && !e.APIFor(id) {
+		endpointFail(w, http.StatusForbidden, "this silo doesn't run as a service account (spec.serviceAccount): it has no identity for the cluster API")
+		return
+	}
+	auth := r.Header.Get("Authorization")
+	if !strings.HasPrefix(auth, "Bearer ") {
+		endpointFail(w, http.StatusUnauthorized, "send the silo's token: Authorization: Bearer $(cat "+v1.ServiceAccountDir+"/token)")
+		return
+	}
+	path := strings.TrimPrefix(r.URL.Path, v1.SiloAPIPath)
+	allowed := false
+	for _, p := range apiPaths {
+		allowed = allowed || path == strings.TrimSuffix(p, "/") || strings.HasPrefix(path, p)
+	}
+	if !allowed {
+		endpointFail(w, http.StatusNotFound, "no such route through the endpoint: "+r.URL.Path+" (the cluster API is under "+v1.SiloAPIPath+"/apis/)")
+		return
+	}
+	target := e.API.BaseURL + path
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	out, err := http.NewRequestWithContext(r.Context(), r.Method, target, http.MaxBytesReader(w, r.Body, endpointMaxAPIBody))
+	if err != nil {
+		endpointFail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	for _, h := range []string{"Authorization", "Content-Type", "Accept"} {
+		if v := r.Header.Get(h); v != "" {
+			out.Header.Set(h, v)
+		}
+	}
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
+	resp, err := e.API.HTTP.Do(out)
+	if err != nil {
+		e.log("endpoint %s/%s: the API: %v", id.Namespace, id.Name, err)
+		endpointFail(w, http.StatusBadGateway, "the cluster API can't be reached; try again")
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	for _, h := range []string{"Content-Type", "Cache-Control", "Warning", "Retry-After"} {
+		for _, v := range resp.Header.Values(h) {
+			w.Header().Add(h, v)
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	buf := make([]byte, 32<<10)
+	for {
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return
+			}
+			_ = rc.Flush()
+		}
+		if rerr != nil {
+			return
+		}
+	}
 }

@@ -788,6 +788,8 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 		head = append(head, "STATUS")
 	case "Secret":
 		head = append(head, "TYPE", "VERSION", "UPDATED", "READABLE")
+	case "LeaderLease":
+		head = append(head, "HOLDER", "RENEWED", "TRANSITIONS")
 	case "Grant":
 		head = append(head, "EGRESS", "SECRETS")
 	case "OpenShellPolicy":
@@ -875,6 +877,12 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 			row = append(row, typ, ver, updated, readable)
 		case *v1.OpenShellPolicy:
 			row = append(row, fmt.Sprint(len(o.Spec.NetworkPolicies)))
+		case *v1.LeaderLease:
+			renewed := "-"
+			if o.Spec.RenewTime != nil {
+				renewed = since(*o.Spec.RenewTime) + " ago"
+			}
+			row = append(row, dash(o.Spec.Holder), renewed, fmt.Sprint(o.Spec.Transitions))
 		case *v1.Grant:
 			var eg, secs []string
 			for _, e := range o.Spec.Egress {

@@ -37,6 +37,7 @@ var base = map[string]string{
 	"IPSet":              `{"metadata":{"name":"ips","namespace":"d"},"spec":{"type":"Static","members":[{"ip":"a"},{"hostAddress":"b"}]}}`,
 	"Host":               `{"metadata":{"name":"h"},"spec":{"internalIP":"10.0.0.5","components":{"worker":{}}}}`,
 	"Namespace":          `{"metadata":{"name":"d"}}`,
+	"LeaderLease":        `{"metadata":{"name":"ctl","namespace":"d"},"spec":{"leaseDurationSeconds":15}}`,
 }
 
 // refusal is one rule broken: set (path=JSON; path! deletes) applied to the kind's base object.
@@ -207,6 +208,7 @@ var refusals = []refusal{
 	{"Grant", []string{`spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/run/s/a:b"}]`}, `secret k: path "/run/s/a:b" must be under /run/`},
 	{"Grant", []string{`spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/etc/k"}]`}, `secret k: path "/etc/k" must be under /run/`},
 	// IngressClass
+	{"LeaderLease", []string{`spec.leaseDurationSeconds=0`}, "spec.leaseDurationSeconds is from 1 to 3600"},
 	{"IngressClass", []string{`spec.controller.driver=""`}, "spec.controller.driver names the proxy's driver"},
 	{"IngressClass", []string{`spec.controller.siloSet="ingress"`}, "spec.controller needs its namespace and one of silo or siloSet"},
 	// Ingress
