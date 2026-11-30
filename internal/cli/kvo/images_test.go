@@ -11,7 +11,7 @@ import (
 // registry there (the API server still comes from $KVO_SERVER), the password comes from stdin only.
 func TestRegistrySecretFlags(t *testing.T) {
 	env := func(k string) string { return map[string]string{"KVO_SERVER": "http://127.0.0.1:7443"}[k] }
-	o, err := parse([]string{"secret", "ghcr-pull", "--type", "registry", "--server", "https://ghcr.io", "--username", "bot", "--from-file", "password=-", "--default-pull"}, env)
+	o, err := parse([]string{"secret", "ghcr-pull", "--type", "registry", "--server", "https://ghcr.io", "--username", "bot", "--from-file", "password=-"}, env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestRegistrySecretFlags(t *testing.T) {
 	if err := registrySecret(s, o.secret); err != nil {
 		t.Fatal(err)
 	}
-	if s.Spec.Server != "ghcr.io" || s.Spec.Username != "bot" || s.Labels[v1.LabelDefaultPull] != "true" {
+	if s.Spec.Server != "ghcr.io" || s.Spec.Username != "bot" || len(s.Labels) != 0 {
 		t.Fatalf("secret %+v %v", s.Spec, s.Labels)
 	}
 	for _, bad := range []secretOpts{

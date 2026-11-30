@@ -124,7 +124,7 @@ secrets:
   says so) until the grant names one the secret has.
 - **sign** (`operations.sign.keyRef`) names a signing key's secret, as before: no key (its one key,
   `private-key`, is never delivered).
-- **pulls** (`container.pull.secretRef`, the namespace's default) name a registry secret, as before: the
+- **pulls** (`container.pull.secrets`, then the service account's `imagePullSecrets`) name a registry secret, as before: the
   password is its key `password`.
 - **approvals** are per secret, as before; the request names the key asked for.
 

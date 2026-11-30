@@ -155,6 +155,7 @@ for a minute (`make fuzz`).
 
 CI does not pass `-short`, so these run in full on every push; `make test-short` is the quick local loop.
 
+- TestHeldLearnersJoinTogetherAndArePromotedOneAfterTheOther (internal/controlplane)
 - TestJoinedNodesTakeTheClusterTheyJoin (internal/controlplane)
 - TestLeaseRenewalRacesTheSweep (internal/apiserver)
 - TestLightNodeIsTheThirdVoteOfTwo (internal/controlplane)

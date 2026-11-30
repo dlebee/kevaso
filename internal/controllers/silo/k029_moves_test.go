@@ -59,7 +59,7 @@ func k029Classes() map[string]scheduler.Class {
 func dockerHost(n string) *v1.Host {
 	h := readyHost(n)
 	h.Spec.InternalIP = "10.0.0.1"
-	h.Spec.Components.Worker.Labels = map[string]string{"name": n}
+	h.Labels = map[string]string{"name": n}
 	h.Spec.Components.Worker.Runtimes = []v1.RuntimeSpec{{Name: "docker"}}
 	h.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}
 	h.Status.Provider = &v1.HostProvider{Name: "nb", ID: n, Region: "r"} // a balancer is its provider's machines'

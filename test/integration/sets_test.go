@@ -281,14 +281,20 @@ func TestSiloSetAndService(t *testing.T) {
 
 	// Scale in to one, with rpc-pool-1 protected: rpc-pool-0 and rpc-pool-2 go.
 	p := instances()[1]
-	p.Labels[v1.LabelProtected] = "true"
+	p.Spec.Protected = true // what kvo protect writes
 	if err := admin.Update(ctx, p); err != nil {
 		t.Fatal(err)
 	}
-	_ = admin.Get(ctx, "SiloSet", "web3", "rpc-pool", set)
-	set.Spec.Instances = 1
-	if err := admin.Update(ctx, set); err != nil {
-		t.Fatal(err)
+	for attempt := 0; ; attempt++ { // the set's controller writes its status meanwhile
+		_ = admin.Get(ctx, "SiloSet", "web3", "rpc-pool", set)
+		set.Spec.Instances = 1
+		err := admin.Update(ctx, set)
+		if err == nil {
+			break
+		}
+		if !client.IsConflict(err) || attempt > 10 {
+			t.Fatal(err)
+		}
 	}
 	eventually("only the protected one left", func() (bool, string) {
 		l := instances()

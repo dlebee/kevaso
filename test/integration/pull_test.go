@@ -130,7 +130,8 @@ func (p pulling) Pull(ctx context.Context, id kri.ID, image string, auth *kri.Re
 // Private registries end to end in one process (design §0.2): naming a pull secret needs use on
 // it; the credential reaches only the agent of the silo's host, for that silo's pull, through a
 // throwaway auth file that's gone after; another host and the silo itself never get it; a rotated
-// value is the next pull's; a namespace default applies by registry host; a refused pull is
+// value is the next pull's; a service account's imagePullSecrets apply by registry host, and a silo
+// naming no secret for its registry pulls without credentials; a refused pull is
 // ImagePullFailed with the registry's reason; OpenShell takes no credential.
 func TestPrivateRegistryPull(t *testing.T) {
 	c := newCluster(t)
@@ -147,34 +148,32 @@ func TestPrivateRegistryPull(t *testing.T) {
 	c.bind(t, "ed", "Role", "builder")
 	ada, ed := c.as(t, "ada"), c.as(t, "ed")
 
-	registry := func(name, server, value string, def bool) *v1.Secret {
+	registry := func(name, server, value string) *v1.Secret {
 		s := secretObj(name, nil, "")
 		s.Spec.Data = map[string][]byte{v1.PasswordKey: []byte(value)}
 		s.Spec.Type, s.Spec.Server, s.Spec.Username = v1.SecretRegistry, server, "bot"
-		if def {
-			s.Labels = map[string]string{v1.LabelDefaultPull: "true"}
-		}
 		return s
 	}
-	if err := ada.Create(ctx, registry("ghcr-pull", "ghcr.io", "tok-1", false)); err != nil {
+	if err := ada.Create(ctx, registry("ghcr-pull", "ghcr.io", "tok-1")); err != nil {
 		t.Fatal(err)
 	}
-	if err := ada.Create(ctx, registry("hub", "docker.io", "hub-tok", true)); err != nil {
+	if err := ada.Create(ctx, registry("hub", "docker.io", "hub-tok")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ada.Create(ctx, &v1.ServiceAccount{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "ServiceAccount"},
+		ObjectMeta: meta.ObjectMeta{Name: "puller", Namespace: "web3"}, ImagePullSecrets: []string{"hub"}}); err != nil {
 		t.Fatal(err)
 	}
 	var raw json.RawMessage
 	if err := ada.Call(ctx, http.MethodGet, "/apis/kevaso/v1/namespaces/web3/secrets/ghcr-pull/value", nil, &raw); status(err) != http.StatusForbidden {
 		t.Fatalf("a registry secret read back (it's write-only by default): %s %v", raw, err)
 	}
-	if err := ada.Create(ctx, registry("hub-2", "registry-1.docker.io", "x", true)); status(err) != http.StatusConflict {
-		t.Fatalf("a second default for docker.io: %v", err)
-	}
 	if err := ada.Create(ctx, grantObj("leak", v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "ghcr-pull", Key: v1.PasswordKey}}})); !client.IsInvalid(err) {
 		t.Fatalf("a grant handing a registry secret to a silo: %v", err)
 	}
 
 	api := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "api", Namespace: "web3"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ghcr.io/acme/api:v1", Pull: &v1.ImagePull{SecretRef: "ghcr-pull"}}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}}}
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ghcr.io/acme/api:v1", Pull: &v1.ImagePull{Secrets: []string{"ghcr-pull"}}}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}}}
 	if err := ed.Create(ctx, api); status(err) != http.StatusForbidden || !strings.Contains(err.Error(), "may not use secret ghcr-pull") {
 		t.Fatalf("naming a pull secret without use on it: %v", err)
 	}
@@ -187,10 +186,9 @@ func TestPrivateRegistryPull(t *testing.T) {
 		spec v1.SiloSpec
 		msg  string
 	}{
-		"openshell":  {v1.SiloSpec{Runtime: "openshell-container", Container: &v1.ContainerSource{Image: "ghcr.io/acme/api:v1", Pull: &v1.ImagePull{SecretRef: "ghcr-pull"}}}, "isn't available on openshell-container"},
-		"wrong host": {v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "quay.io/acme/api:v1", Pull: &v1.ImagePull{SecretRef: "ghcr-pull"}}}, "is for ghcr.io; the image is on quay.io"},
-		"a disk":     {v1.SiloSpec{Runtime: "cloud-hypervisor", Container: &v1.ContainerSource{Image: "ubuntu-24.04", Pull: &v1.ImagePull{SecretRef: "ghcr-pull"}}}, "runs a virtual machine"},
-		"missing":    {v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ghcr.io/acme/api:v1", Pull: &v1.ImagePull{SecretRef: "nope"}}}, `no secret "nope"`},
+		"openshell": {v1.SiloSpec{Runtime: "openshell-container", Container: &v1.ContainerSource{Image: "ghcr.io/acme/api:v1", Pull: &v1.ImagePull{Secrets: []string{"ghcr-pull"}}}}, "isn't available on openshell-container"},
+		"a disk":    {v1.SiloSpec{Runtime: "cloud-hypervisor", Container: &v1.ContainerSource{Image: "ubuntu-24.04", Pull: &v1.ImagePull{Secrets: []string{"ghcr-pull"}}}}, "runs a virtual machine"},
+		"missing":   {v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ghcr.io/acme/api:v1", Pull: &v1.ImagePull{Secrets: []string{"nope"}}}}, `no secret "nope"`},
 	} {
 		s := &v1.Silo{TypeMeta: api.TypeMeta, ObjectMeta: meta.ObjectMeta{Name: "bad", Namespace: "web3"}, Spec: bad.spec}
 		if err := ada.Create(ctx, s); !client.IsInvalid(err) || !strings.Contains(err.Error(), bad.msg) {
@@ -229,10 +227,12 @@ func TestPrivateRegistryPull(t *testing.T) {
 	}
 	place(api, "hv1")
 	web := &v1.Silo{TypeMeta: api.TypeMeta, ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "web3"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "nginx:1.27"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}}}
+		Spec: v1.SiloSpec{Runtime: "docker", ServiceAccount: "puller", Container: &v1.ContainerSource{Image: "nginx:1.27"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}}}
+	plain := &v1.Silo{TypeMeta: api.TypeMeta, ObjectMeta: meta.ObjectMeta{Name: "plain", Namespace: "web3"}, // names nothing: no credentials
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "busybox:1.36"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}}}
 	denied := &v1.Silo{TypeMeta: api.TypeMeta, ObjectMeta: meta.ObjectMeta{Name: "denied", Namespace: "web3"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ghcr.io/acme/denied:v1", Pull: &v1.ImagePull{SecretRef: "ghcr-pull"}}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}}}
-	for _, s := range []*v1.Silo{web, denied} {
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ghcr.io/acme/denied:v1", Pull: &v1.ImagePull{Secrets: []string{"ghcr-pull"}}}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}}}
+	for _, s := range []*v1.Silo{web, plain, denied} {
 		if err := ada.Create(ctx, s); err != nil {
 			t.Fatal(err)
 		}
@@ -279,10 +279,20 @@ func TestPrivateRegistryPull(t *testing.T) {
 	if p, ok := pullOf("ghcr.io/acme/api:v1"); !ok || p.auth != "bot:tok-1" || !strings.Contains(p.args, "--config "+container.PullDir+"/") || strings.Contains(p.args, "tok-1") {
 		t.Fatalf("api's pull: %+v", p)
 	}
-	wait("web pulled with the namespace's default for docker.io", func() (bool, string) {
+	wait("web pulled with its service account's secret for docker.io", func() (bool, string) {
 		p, ok := pullOf("nginx:1.27")
 		return ok && p.auth == "bot:hub-tok", p.args
 	})
+	wait("plain pulled without credentials", func() (bool, string) {
+		p, ok := pullOf("busybox:1.36")
+		return ok && p.auth == "" && !strings.Contains(p.args, "--config"), p.args
+	})
+	// A secret for another registry than the image's is accepted, and not used: no credentials.
+	other := &v1.Silo{TypeMeta: api.TypeMeta, ObjectMeta: meta.ObjectMeta{Name: "other", Namespace: "web3"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "quay.io/acme/api:v1", Pull: &v1.ImagePull{Secrets: []string{"ghcr-pull"}}}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}}}
+	if err := ada.Create(ctx, other); err != nil {
+		t.Fatalf("a pull secret for another registry: %v", err)
+	}
 	wait("denied: ImagePullFailed with the registry's reason", func() (bool, string) {
 		s := get(denied)
 		cd := meta.FindCondition(s.Status.Conditions, "Ready")

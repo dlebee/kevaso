@@ -21,8 +21,8 @@ import (
 
 // How kvoadm reaches a host over SSH. Each admin's cluster folder lists, per host, the addresses
 // to try in order (a LAN address, a Tailscale name, …): from the LAN the first answers, from
-// outside the next. The address kvoadm host add used is recorded first. The Host's
-// kevaso.com/ssh annotation (what host add used, kept on the cluster and in backups) comes last.
+// outside the next. The address kvoadm worker install used is recorded first. The Host's
+// kevaso.com/ssh annotation (what worker install used, kept on the cluster and in backups) comes last.
 // Whichever address answers, its SSH host key must be the one pinned for that host.
 //
 //	kvoadm host ssh NAME                     the addresses, in order

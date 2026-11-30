@@ -40,7 +40,7 @@ spec:
       image: docker.io/ethereum/client-go:v1.14.13   # a new reference here is a rollout
       command: [geth, --http, --http.addr, 0.0.0.0, --http.vhosts, "*", --syncmode, snap]
     placement:
-      hostSelector: { provider: linode }   # a label on your Linode workers (kvoadm host add … --label provider=linode)
+      hostSelector: { kevaso.com/provider: linode }   # Kevaso keeps this label on every host a provider made
     volumes: [{ name: chain, mountPath: /root/.ethereum, size: 100Gi }]
     probes:
       startup: { tcp: { port: rpc }, period: 5s, timeout: 10m }   # "it has come up"

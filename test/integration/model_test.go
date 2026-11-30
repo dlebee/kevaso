@@ -55,9 +55,9 @@ func newModelRig(t *testing.T) *modelRig {
 		{"lb-1", "192.168.130.5", "", "lb"},
 		{"lan-1", "192.168.1.20", "", "lan"},
 	} {
-		if err := r.admin.Create(ctx, &v1.Host{TypeMeta: tm("Host"), ObjectMeta: meta.ObjectMeta{Name: h.name},
+		if err := r.admin.Create(ctx, &v1.Host{TypeMeta: tm("Host"), ObjectMeta: meta.ObjectMeta{Name: h.name, Labels: map[string]string{"site": h.site}},
 			Spec: v1.HostSpec{InternalIP: h.internal, ExternalIP: h.external,
-				Components: v1.HostComponents{Worker: &v1.WorkerSpec{Labels: map[string]string{"site": h.site}, Runtimes: []v1.RuntimeSpec{{Name: "docker"}}}}}}); err != nil {
+				Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "docker"}}}}}}); err != nil {
 			t.Fatal(err)
 		}
 	}

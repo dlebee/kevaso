@@ -81,21 +81,19 @@ func privileges(obj meta.Object) string {
 		slices.Sort(g)
 		op := slices.Clone(o.Spec.OpenShellPolicies)
 		slices.Sort(op)
-		p += fmt.Sprint("|grants:", g, "|openshellPolicies:", op) + pullOf(o.Spec.Pull())
+		p += fmt.Sprint("|grants:", g, "|openshellPolicies:", op) + pullOf(o.Spec)
 	case *v1.SiloSet:
 		g := slices.Clone(o.Spec.Template.Grants)
 		slices.Sort(g)
 		op := slices.Clone(o.Spec.Template.OpenShellPolicies)
 		slices.Sort(op)
-		p += fmt.Sprint("|grants:", g, "|openshellPolicies:", op) + pullOf(o.Spec.Template.Pull())
+		p += fmt.Sprint("|grants:", g, "|openshellPolicies:", op) + pullOf(o.InstanceSpec())
 	case *v1.Grant:
 		p += "|uses:" + fmt.Sprint(grantUses(o))
 	case *v1.Ingress:
 		p += "|class:" + o.Spec.IngressClass
-	case *v1.Secret:
-		if o.DefaultPull() {
-			p += "|default-pull:" + o.Spec.Server
-		}
+	case *v1.ServiceAccount:
+		p += fmt.Sprint("|imagePullSecrets:", o.ImagePullSecrets)
 	}
 	return p + namedIPs(obj)
 }

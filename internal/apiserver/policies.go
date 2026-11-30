@@ -110,6 +110,9 @@ func (s *Server) admitBuiltin(ctx context.Context, t target, old, obj meta.Objec
 			return nil, errf(http.StatusUnprocessableEntity, "Invalid", "MutationPolicy %s: %v", o.Name, err)
 		}
 	}
+	if err := s.holdSystemLabels(ctx, labelsOf(old), obj); err != nil {
+		return nil, err
+	}
 	if t.status {
 		return s.admit(t.kind.Kind, obj)
 	}
@@ -126,6 +129,9 @@ func (s *Server) admitBuiltin(ctx context.Context, t target, old, obj meta.Objec
 	}
 	before := privileges(obj)
 	if obj, err = s.mutateBuiltin(ctx, t, req, old, obj); err != nil {
+		return nil, err
+	}
+	if err := s.holdSystemLabels(ctx, labelsOf(old), obj); err != nil { // a mutation policy is no way around it
 		return nil, err
 	}
 	if err := checkMutatedSecretValue(obj); err != nil {

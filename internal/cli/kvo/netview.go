@@ -28,6 +28,8 @@ type netEnv struct {
 	hosts    []*v1.Host
 	silos    []*v1.Silo
 	silosets []*v1.SiloSet
+	accounts []*v1.ServiceAccount // a silo's namespace's: its service account's pull secrets
+	secrets  []*v1.Secret         // a silo's namespace's (never values): which pull secret applies
 }
 
 func (e *netEnv) ip(ns, name string) *v1.IP {
@@ -131,6 +133,8 @@ func loadNetEnv(ctx context.Context, c *client.Client, obj meta.Object) *netEnv 
 	case *v1.Silo:
 		e.ips = listOf[*v1.IP](ctx, c, "IP", ns)
 		e.hosts = listOf[*v1.Host](ctx, c, "Host", "")
+		e.accounts = listOf[*v1.ServiceAccount](ctx, c, "ServiceAccount", ns)
+		e.secrets = listOf[*v1.Secret](ctx, c, "Secret", ns)
 	case *v1.SiloSet:
 		e.ipsets = listOf[*v1.IPSet](ctx, c, "IPSet", ns)
 	case *v1.IP:

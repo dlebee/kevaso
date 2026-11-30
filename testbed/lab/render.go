@@ -635,6 +635,62 @@ type PairEnv struct {
 	HostPorts  map[int]int // guest port → lab host port, one per PairDials
 }
 
+// BareEnv is the file a bare lab writes: the three cluster VMs with Kevaso not installed, each as
+// the --host value kvoadm system install takes (LAB_HOST_SYS, LAB_HOST_W1, LAB_HOST_W2), plus
+// where kvoadm keeps the cluster folder and the binaries built from this worktree.
+type BareEnv struct {
+	Name    string
+	Address string // the lab host's public address
+	KeyPath string
+	Dir     string // the lab's folder on this machine
+	APIPort int    // the published port of sys's API
+	Nodes   []BareNode
+}
+
+// BareNode is one VM of a bare lab.
+type BareNode struct {
+	Name       string
+	SSHPort    int
+	InternalIP string
+	HostKey    string
+}
+
+// HostArg is the node as a kvoadm --host value.
+func (e BareEnv) HostArg(n BareNode) string {
+	return fmt.Sprintf("%s=ubuntu@%s:%d,internal-ip=%s,host-key=%s", n.Name, e.Address, n.SSHPort, n.InternalIP, n.HostKey)
+}
+
+// BareEnvFile renders BareEnv as a shell script.
+func BareEnvFile(e BareEnv) (string, error) {
+	if err := ValidName(e.Name); err != nil {
+		return "", err
+	}
+	if e.Address == "" || e.KeyPath == "" || e.Dir == "" || e.APIPort < 1 || len(e.Nodes) == 0 {
+		return "", fmt.Errorf("bare env for %s: incomplete", e.Name)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# lab %s, bare: three VMs, Kevaso not installed. source this file, then e.g.\n", e.Name)
+	b.WriteString("#   kvoadm init --ssh-key \"$LAB_KEY\" --cluster \"$LAB_NAME\"\n")
+	b.WriteString("#   kvoadm system install --host \"$LAB_HOST_SYS\" --host \"$LAB_HOST_W1\" --host \"$LAB_HOST_W2,db-only\" --kevasod \"$LAB_KEVASOD\" --api-server \"$LAB_API\" --no-extra-hardening\n")
+	fmt.Fprintf(&b, "export LAB_NAME=%s\n", q(e.Name))
+	fmt.Fprintf(&b, "export LAB_DIR=%s\n", q(e.Dir))
+	fmt.Fprintf(&b, "export LAB_KEY=%s\n", q(e.KeyPath))
+	fmt.Fprintf(&b, "export LAB_KEVASOD=%s\n", q(e.Dir+"/bin/kevasod"))
+	fmt.Fprintf(&b, "export LAB_API=%s\n", q("https://"+e.Address+":"+strconv.Itoa(e.APIPort)))
+	for _, n := range e.Nodes {
+		if n.Name == "" || n.SSHPort < 1 || n.InternalIP == "" || n.HostKey == "" {
+			return "", fmt.Errorf("bare env for %s: node %q incomplete", e.Name, n.Name)
+		}
+		fmt.Fprintf(&b, "export LAB_HOST_%s=%s\n", strings.ToUpper(n.Name), q(e.HostArg(n)))
+	}
+	fmt.Fprintf(&b, "export PATH=%s:\"$PATH\"\n", q(e.Dir+"/bin"))
+	fmt.Fprintf(&b, "export KVOADM_HOME=%s\n", q(e.Dir+"/.kevaso"))
+	fmt.Fprintf(&b, "export KVO_CONFIG=%s\n", q(e.Dir+"/.kevaso/clusters/"+e.Name+"/kvo-admin.yaml"))
+	b.WriteString("export KVO_TOKEN_STORE=file\n")
+	b.WriteString("unset KVO_SERVER KVOADM_CLUSTER KVOADM_CLUSTER_DIR\n")
+	return b.String(), nil
+}
+
 // PairEnvFile renders PairEnv as a shell script.
 func PairEnvFile(e PairEnv) (string, error) {
 	if err := ValidName(e.Name); err != nil {

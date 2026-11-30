@@ -88,7 +88,7 @@ func TestMetalOpenShell(t *testing.T) {
 		} {
 			m := osSilo("refused", rt, c2.extra)
 			if what == "a registry pull" {
-				m = strings.Replace(m, "container: { image: ubuntu-24.04 }", "container: { image: registry.example/x:1, pull: { secretRef: regcred } }", 1)
+				m = strings.Replace(m, "container: { image: ubuntu-24.04 }", "container: { image: registry.example/x:1, pull: { secrets: [regcred] } }", 1)
 			}
 			out, code := c.kvo(m, "apply", "-f", "-")
 			if code == 0 {

@@ -66,8 +66,8 @@ Silo spec.panes={"maxPanes":1}
   Silo s: panes needs http.port (1 to 65535): where the silo answers its host's pane requests; without spec.panes there are none
 Silo spec.panes={"http":{"port":8080,"path":"/x?y"}}
   Silo s: panes.http.path: an absolute path (starting with /), no query, at most 200 characters
-Silo spec.container.pull={"secretRef":""}
-  Silo s: container.pull needs secretRef: a registry secret in the namespace
+Silo spec.container.pull={"secrets":[]}
+  Silo s: container.pull needs secrets: 1 to 16 registry secrets in the namespace, tried in order before the service account's
 Silo spec.placement={"spread":{"by":"rack","selector":{"a":"b"}}}
   Silo s: placement.spread needs by (host, zone or region) and a selector
 Silo spec.ports=[{"name":"Web","port":80}]
@@ -232,8 +232,6 @@ Secret spec.server="ghcr.io"
   Secret k: spec.server and spec.username are for type: registry
 Secret spec.type="registry" spec.server="ghcr.io" spec.username="bot" spec.allowedDelivery=["env"]
   Secret k: a registry secret is never delivered to a silo (only a host's agent gets it, for a pull) and isn't generated: drop allowedDelivery and generate
-Secret metadata.labels={"kevaso.com/default-pull":"true"}
-  Secret k: kevaso.com/default-pull: "true", on a registry secret only (it makes it the namespace's pull secret for its server)
 Secret spec.allowedDelivery=["email"]
   Secret k: spec.allowedDelivery: broker, inject, file, env or sign
 Secret spec.type="ed25519" spec.valueReadable=true

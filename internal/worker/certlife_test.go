@@ -94,7 +94,7 @@ func TestJoinReenrollsAnExpiredCertificate(t *testing.T) {
 	tokenFile := filepath.Join(dir, "join-token")
 	cfg := JoinConfig{HostName: "hv1", Server: ts.URL, CAFile: caFile, TokenFile: tokenFile, DataDir: data}
 	_, err = Join(ctx, cfg)
-	if err == nil || !strings.Contains(err.Error(), "expired") || !strings.Contains(err.Error(), pkiDir) || !strings.Contains(err.Error(), "kvoadm host add") {
+	if err == nil || !strings.Contains(err.Error(), "expired") || !strings.Contains(err.Error(), pkiDir) || !strings.Contains(err.Error(), "kvoadm worker install") {
 		t.Fatalf("expired, no token: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(pkiDir, "host.crt")); err != nil {

@@ -266,7 +266,7 @@ func filter(silo *v1.Silo, h *v1.Host, w *v1.WorkerSpec, u usage, needMem int64,
 	if z := silo.Spec.Placement.Zone; z != "" && h.Spec.Zone != z {
 		return fmt.Sprintf("in zone %s, not %s", dashed(h.Spec.Zone), z)
 	}
-	if miss, _ := selectorMiss(silo.Spec.Placement.HostSelector, w.Labels); miss != "" {
+	if miss, _ := selectorMiss(silo.Spec.Placement.HostSelector, v1.HostLabels(h)); miss != "" {
 		return selectorPrefix + miss
 	}
 	if untoleratedTaint(silo, w.Taints, v1.NoSchedule) {
@@ -341,8 +341,30 @@ func noWorkerLabelled(silo *v1.Silo, excluded map[string]string) string {
 	}
 	sel := silo.Spec.Placement.HostSelector
 	_, all := selectorMiss(sel, nil)
-	return fmt.Sprintf("no worker has the labels its hostSelector asks for (%s): %s. Label a worker (kvoadm host label HOST %s) or change spec.placement.hostSelector: it goes ahead once one matches",
-		SelectorLabels(sel), strings.Join(each, "; "), strings.Join(all, " "))
+	return fmt.Sprintf("no worker has the labels its hostSelector asks for (%s): %s. %s or change spec.placement.hostSelector: it goes ahead once one matches",
+		SelectorLabels(sel), strings.Join(each, "; "), LabelFix("HOST", all, "Label a worker"))
+}
+
+// LabelFix says how a worker gets the labels fix (KEY=VALUE each): kvo label for people's
+// labels; a kevaso.com/ one follows the host itself (its region or zone, set by kvoadm), so it
+// says that instead. verb starts the kvo label part ("Label a worker", "label it").
+func LabelFix(host string, fix []string, verb string) string {
+	var own, system []string
+	for _, kv := range fix {
+		if v1.IsSystemLabel(kv) {
+			system = append(system, kv)
+		} else {
+			own = append(own, kv)
+		}
+	}
+	var parts []string
+	if len(own) > 0 {
+		parts = append(parts, fmt.Sprintf("%s (kvo label host %s %s)", verb, host, strings.Join(own, " ")))
+	}
+	if len(system) > 0 {
+		parts = append(parts, fmt.Sprintf("%s follow the host itself (kvoadm sets its region and zone: kvoadm worker install --region, --zone)", strings.Join(system, ", ")))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // noWorkerWith is the reason when every one of the excluded hosts lacked the address a host port
