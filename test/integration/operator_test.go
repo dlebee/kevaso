@@ -55,7 +55,7 @@ func TestTheExampleOperatorRunsAsItsServiceAccount(t *testing.T) {
 	sa.Token = func(context.Context) (string, error) { return tok, nil }
 	ctx, cancel := context.WithCancel(c.ctx)
 	defer cancel()
-	go session.Lead(ctx, sa, "sessions-system", "sessions-controller-0", t.Logf)
+	go func() { _ = session.Lead(ctx, sa, "sessions-system", "sessions-controller-0", t.Logf) }()
 
 	ok(read("sample.yaml"), "apply", "-n", "dev", "-f", "-")
 	waitFor := func(what string, cond func(string) bool, args ...string) {
