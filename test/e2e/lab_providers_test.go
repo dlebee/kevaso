@@ -26,7 +26,7 @@ const (
 	labJFSNS       = "kjfs"
 	labJFSSilo     = "notes"
 	labJFSWeed     = "4.53"  // SeaweedFS, the bucket: checked against the digest GitHub publishes
-	labJFSVersion  = "1.3.0" // the juicefs command the provider runs, checked the same way
+	labJFSVersion  = "1.4.2" // the juicefs command the provider runs (what it is written for), checked the same way
 	labJFSSrcPort  = "8099"  // where the system node serves the provider's binary
 )
 
@@ -99,7 +99,7 @@ metadata: { name: ` + labJFSProvider + ` }
 spec:
   version: lab
   drivers: [ksi]
-  config: { juicefsBinary: /usr/local/bin/kvt-juicefs }
+  config: { juicefsBinary: /usr/local/bin/kvt-juicefs-` + labJFSVersion + ` }
   nodeSide:
     needs: { root: true, capabilities: [CAP_SYS_ADMIN], devices: [/dev/fuse], hostMounts: true }
     sources: [ { os: linux, arch: amd64, url: "` + src + `", sha256: "` + sha + `" } ]
@@ -280,10 +280,10 @@ echo "kvt-src never answered" >&2; exit 1
 `
 }
 
-// labJuiceFSCommand installs the juicefs command, pinned and checked, as /usr/local/bin/kvt-juicefs.
+// labJuiceFSCommand installs the juicefs command, pinned and checked, as /usr/local/bin/kvt-juicefs-VERSION.
 func labJuiceFSCommand() string {
 	return `set -eu
-[ -x /usr/local/bin/kvt-juicefs ] && exit 0
+[ -x /usr/local/bin/kvt-juicefs-` + labJFSVersion + ` ] && exit 0
 cd /tmp
 python3 - > jfs.sha <<'PY'
 import json, urllib.request
@@ -293,7 +293,7 @@ print(a["digest"].split(":", 1)[1] + "  jfs.tgz")
 PY
 curl -fsSL -o jfs.tgz https://github.com/juicedata/juicefs/releases/download/v` + labJFSVersion + `/juicefs-` + labJFSVersion + `-linux-amd64.tar.gz
 sha256sum -c jfs.sha >/dev/null
-tar -xzf jfs.tgz juicefs && install -m 0755 juicefs /usr/local/bin/kvt-juicefs && rm -f juicefs jfs.tgz jfs.sha
+tar -xzf jfs.tgz juicefs && install -m 0755 juicefs /usr/local/bin/kvt-juicefs-` + labJFSVersion + ` && rm -f juicefs jfs.tgz jfs.sha
 command -v fusermount3 >/dev/null || command -v fusermount >/dev/null || { apt-get update -q >/dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -y -q fuse3 >/dev/null; }
 `
 }
