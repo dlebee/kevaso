@@ -382,9 +382,16 @@ func Start(ctx context.Context, cfg Config) (*Running, error) {
 			wc.Watermark = wm // opened above, for the heartbeat too
 		}
 		wcl, closeWorker := workerClient(srv, st, wc.Watermark, cfg.HostName)
+		// Its silos' own requests (the endpoint's API route) go with their token alone: never
+		// through wcl, whose in-process connection is this host's identity.
+		siloAPI, closeSiloAPI := srv.InProcessAnonymous(func(h http.Handler) http.Handler { return withControlPlane(h, st, true) })
+		if wc.SiloAPI == nil {
+			wc.SiloAPI = siloAPI
+		}
 		go func() {
 			<-hbCtx.Done()
 			closeWorker()
+			closeSiloAPI()
 		}()
 		go worker.Run(hbCtx, wcl, wc, rts)
 	}
