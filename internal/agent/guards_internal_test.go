@@ -623,10 +623,10 @@ func TestACopyOfASiloHandedOverToAnotherHostIsRemovedFromThisHost(t *testing.T) 
 	}
 }
 
-// Placed elsewhere with no handoff from this host: nothing here says the other host has it
-// legitimately, so the copy is kept, stopped, never deleted (nothing is removed without a delete
-// or a handoff from here). A copy that is still running is stopped, and its disk stays.
-func TestARunningCopyPlacedElsewhereWithNoHandoffIsStoppedAndItsDiskKept(t *testing.T) {
+// Placed elsewhere with no handoff from this host (a person's kvo move --confirm-fenced while it
+// was cut off): the copy here is stopped and deleted, its own disk with it, as a kubelet would (the
+// owner: what a worker ran is assumed lost once the store has it elsewhere).
+func TestARunningCopyPlacedElsewhereWithNoHandoffIsStoppedAndDeleted(t *testing.T) {
 	g := newGuardRig(t, nil, nil)
 	s := g.create(guardSilo("web", nil), "hv1", "")
 	g.runtimeCopy(s, "")
@@ -639,24 +639,25 @@ func TestARunningCopyPlacedElsewhereWithNoHandoffIsStoppedAndItsDiskKept(t *test
 	if _, err := g.reconcile("web"); err != nil {
 		t.Fatal(err)
 	}
-	if got := g.calls("delete"); len(got) != 0 {
-		t.Fatalf("a copy placed elsewhere with no handoff was deleted: %v", g.rt.Calls)
+	if got := g.calls("stop"); len(got) == 0 {
+		t.Fatalf("the running copy was not stopped first: %v", g.rt.Calls)
 	}
-	if got := g.calls("stop"); len(got) != 1 {
-		t.Fatalf("the running copy was not stopped: %v", g.rt.Calls)
+	if got := g.calls("delete"); len(got) != 1 {
+		t.Fatalf("a copy placed elsewhere was not deleted: %v", g.rt.Calls)
 	}
-	st, err := g.rt.Status(g.ctx, idOf(s))
-	if err != nil || st.State != kri.Stopped {
-		t.Fatalf("kept copy: %+v %v", st, err)
-	}
-	if ids, _ := g.rt.List(g.ctx); len(ids) != 1 {
-		t.Fatalf("the disk is gone: %v", ids)
+	if ids, _ := g.rt.List(g.ctx); len(ids) != 0 {
+		t.Fatalf("the copy is still here: %v", ids)
 	}
 }
 
-func TestACopyOfASiloPlacedElsewhereWithoutAHandoffIsKept(t *testing.T) {
+// The same with a local volume, on a runtime that can't delete a silo without its local volumes
+// (no kri.VolumeKeeper): the copy is stopped and kept, so its local volume is (local volume data is
+// never this cleanup's to delete).
+func TestACopyPlacedElsewhereWithALocalVolumeOnARuntimeThatCantKeepItIsKept(t *testing.T) {
 	g := newGuardRig(t, nil, nil)
-	s := g.create(guardSilo("web", nil), "hv1", "")
+	s := g.create(guardSilo("web", func(s *v1.Silo) {
+		s.Spec.Volumes = []v1.Volume{{Name: "data", Class: v1.VolumeLocal, Size: "1Gi", MountPath: "/data"}}
+	}), "hv1", "")
 	g.runtimeCopy(s, kri.Stopped)
 	g.setPlacement(s, "hv2", "")
 	g.cacheIs(g.stored("web"))
@@ -665,10 +666,10 @@ func TestACopyOfASiloPlacedElsewhereWithoutAHandoffIsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := g.calls("delete"); len(got) != 0 {
-		t.Fatalf("a copy was deleted without a delete or a handoff from this host: %v", g.rt.Calls)
+		t.Fatalf("a copy holding a local volume was deleted: %v", g.rt.Calls)
 	}
 	if ids, _ := g.rt.List(g.ctx); len(ids) != 1 {
-		t.Fatalf("the copy is gone: %v", ids)
+		t.Fatalf("the copy, and so its local volume, is gone: %v", ids)
 	}
 }
 

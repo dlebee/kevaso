@@ -122,6 +122,9 @@ type Agent struct {
 	// Nodes are the plugins' node sides on this host (NAME/node.sock), which mount the volumes of
 	// mount-reach storage classes (juicefs) and hold their credentials; nil: none.
 	Nodes *plugins.Registry
+	// LocalReclaim is the local class's reclaimPolicy (its StorageClass object, if any): Retain
+	// keeps a deleted silo's local volumes on this host. Nil, or nothing known: Retain.
+	LocalReclaim func() string
 	// Probe looks at a mount-reach volume's folder; it's not answering while it hasn't returned
 	// (default: a lookup in it). Tests replace it.
 	Probe func(dir string) error
@@ -218,10 +221,6 @@ type Agent struct {
 	// map is empty (keepsKillFailed). killConfirmed: a kill this process has confirmed since.
 	fenceFaulted  sync.Map
 	killConfirmed sync.Map
-	// removeConfirmed: silo UID → kri.ID: a kept copy a person confirmed the removal of (K-068,
-	// keptcmd.go).
-	removeConfirmed sync.Map
-	keptWritten     atomic.Value // string: KeptFile as last written
 	applied         appliedLog   // the resets and images applied here (applied.go, K-110)
 	removed         atomic.Bool
 	removedOnce     sync.Once
@@ -1767,101 +1766,60 @@ func (a *Agent) removeEverywhere(ctx context.Context, k engine.Key, s *v1.Silo) 
 					}
 					if drop { // a kept copy of a disk that travelled
 						a.log("dropping %s on %s: it was kept here and its disk travels on %s, so this host starts from the silo's current state", id, rt.Info().Name, sharedClasses(s))
-						if err := a.forgetCopy(ctx, rt, id, s); err != nil {
+						if err := a.forgetCopy(ctx, rt, id, s, volumesGo); err != nil {
 							return err
 						}
 						continue
 					}
 				}
 				a.keptNoted.Delete(id.UID) // known and placed here (again): no longer a kept copy
-				a.dropRemovalConfirmation(id.UID)
 				continue
 			}
-			// Not in the API (or replaced by another of the same name) and no delete of it seen
-			// here: keep it, running, its disk and volumes untouched (design §0.7, K-004).
-			if s == nil || id.UID != s.UID {
-				if !a.seenHere(id.UID) && !a.removalConfirmed(id.UID) {
-					if _, again := a.abandoned.Load(id.UID); again {
-						if err := rt.Stop(ctx, id); err != nil && !errors.Is(err, kri.ErrNotFound) {
-							return err
-						}
-						a.abandoned.Delete(id.UID)
-					}
-					if _, logged := a.keptNoted.LoadOrStore(id.UID, keptCopy{runtime: rtName, id: id, name: keptName(id, rt.Info().Name)}); !logged {
-						a.log("keeping %s on %s: the control plane doesn't know it and no delete of it was seen here; it keeps running with its disk and volumes (nothing is removed without a delete)",
-							id, rt.Info().Name)
-					}
-					continue
-				}
-				a.keptNoted.Delete(id.UID)
-			}
-			// The same silo, placed elsewhere or being deleted as this host's cache has it. The
-			// copy here holds its disk (a microVM's Delete removes its root volume), so it goes
-			// only on proof read now: a delete the store holds, a delete seen here, or a handoff
-			// from this host. Anything else (a restart elsewhere, a restored or older store, a
-			// person's --confirm-fenced move) stops it and keeps it.
+			// Not placed here: placed elsewhere, being deleted, or gone. This copy goes, as a
+			// kubelet's does (the owner: a worker that comes back is a bonus, never planned on; what
+			// it ran is assumed lost once the store has it elsewhere or not at all, a restore's
+			// answer included). Only an answer this host trusts decides (mayRemove: a system node
+			// behind never deletes a live copy). Its own root disk goes with it; its local volumes
+			// stay unless its delete released them under a local class whose reclaimPolicy is Delete.
 			remove, why, err := a.mayRemove(ctx, id)
 			if err != nil {
 				return err
 			}
 			if !remove {
 				if why == "" {
-					a.keptNoted.Delete(id.UID) // placed here again: no longer a kept copy
-					continue                   // the reconcile goes on with it
-				}
-				drop, err := a.travelsWithoutLocalDisk(ctx, rt, id, s)
-				if err != nil {
-					return err
-				}
-				if drop {
-					a.log("dropping %s on %s: its disk travels on %s, so this host holds no disk of its own (%s)", id, rt.Info().Name, sharedClasses(s), why)
-					if err := a.forgetCopy(ctx, rt, id, s); err != nil {
-						return err
-					}
+					a.keptNoted.Delete(id.UID) // placed here again: the reconcile goes on with it
 					continue
 				}
+				// Not decided yet (a restore's freeze): stopped, kept as it is.
 				if err := rt.Stop(ctx, id); err != nil && !errors.Is(err, kri.ErrNotFound) {
 					return err
 				}
 				if _, logged := a.keptNoted.LoadOrStore(id.UID, keptCopy{runtime: rtName, id: id, name: keptName(id, rt.Info().Name+", stopped: "+why)}); !logged {
-					a.log("keeping %s on %s, stopped, with its disk and volumes: %s (nothing is removed without a delete or a handoff from here)", id, rt.Info().Name, why)
+					a.log("keeping %s on %s, stopped: %s", id, rt.Info().Name, why)
 				}
 				continue
 			}
-			a.keptNoted.Delete(id.UID)
-			// A handoff of a silo with volumes on this host's disks: deleting the copy would delete
-			// them (every runtime removes a silo's local volumes on Delete). A volume is kept data
-			// (design §0.3): admission never lets such a silo be recreated elsewhere, so this
-			// shouldn't happen; if it does, stop the copy and keep it.
-			if why == whyHandoff {
-				own, err := a.hostVolume(ctx, rt, id, s) // a handoff holds back a volume LV, not the root disk
-				if err != nil {
-					return err
-				}
-				if own { // a disk on this host stays until the silo is deleted
-					names := hostLocalVolumes(s)
-					what := "a disk of its own"
-					if len(names) > 0 {
-						what = "local volume(s) " + strings.Join(names, ", ")
+			fate := volumesStay // local volume data is never this cleanup's to delete
+			if why == whyDeleting || why == whyDeleteSeen {
+				fate = volumesByPolicy // its delete released them
+			}
+			if _, keeper := rt.(kri.VolumeKeeper); !keeper && a.keepsVolumes(fate) {
+				if own, err := a.hostVolume(ctx, rt, id, s); err != nil || own {
+					// A runtime that can't delete the silo without its local volumes: the copy stays,
+					// stopped, so the volumes do.
+					if err := rt.Stop(ctx, id); err != nil && !errors.Is(err, kri.ErrNotFound) {
+						return err
 					}
-					placed := ""
-					if s != nil {
-						placed = s.Status.Host
-					}
-					if _, seen := a.heldBack.LoadOrStore(id.UID, struct{}{}); !seen {
-						a.log("%s isn't placed here any more (host %q), but keeps %s here: stopped, not removed (delete the silo to remove them)",
-							id, placed, what)
-						if err := rt.Stop(ctx, id); err != nil && !errors.Is(err, kri.ErrNotFound) {
-							a.heldBack.Delete(id.UID)
-							return err
-						}
+					if _, logged := a.keptNoted.LoadOrStore(id.UID, keptCopy{runtime: rtName, id: id, name: keptName(id, rt.Info().Name+", stopped: its local volumes stay")}); !logged {
+						a.log("keeping %s on %s, stopped: %s, but %s can't delete it without its local volumes, which stay", id, rt.Info().Name, why, rt.Info().Name)
 					}
 					continue
 				}
 			}
+			a.keptNoted.Delete(id.UID)
 			a.heldBack.Delete(id.UID)
-			a.log("removing %s from %s", id, rt.Info().Name)
-			if err := a.forgetCopy(ctx, rt, id, s); err != nil {
+			a.log("removing %s from %s: %s", id, rt.Info().Name, why)
+			if err := a.forgetCopy(ctx, rt, id, s, fate); err != nil {
 				return err
 			}
 		}
@@ -1869,9 +1827,24 @@ func (a *Agent) removeEverywhere(ctx context.Context, k engine.Key, s *v1.Silo) 
 	return a.stopUnlisted(ctx, k, s, listed)
 }
 
+// volumeFate is what forgetCopy does with a copy's local volumes.
+type volumeFate int
+
+const (
+	volumesGo       volumeFate = iota // a copy that holds none of its own (a travelling disk, a kept copy dropped)
+	volumesByPolicy                   // its silo was deleted: the local class's reclaimPolicy
+	volumesStay                       // placed elsewhere, or gone without a delete seen: never deleted here
+)
+
+// keepsVolumes says whether fate keeps a copy's local volumes on this host.
+func (a *Agent) keepsVolumes(fate volumeFate) bool {
+	return fate == volumesStay || (fate == volumesByPolicy && a.localReclaim() == v1.ReclaimRetain)
+}
+
 // forgetCopy removes this host's runtime state for id and unmounts what this host mounted.
-// A root image on a travelling class is not this host's file: the runtime leaves it.
-func (a *Agent) forgetCopy(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1.Silo) error {
+// A root image on a travelling class is not this host's file: the runtime leaves it. Its own root
+// disk goes; its local volumes go or stay as fate says (kri.VolumeKeeper).
+func (a *Agent) forgetCopy(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1.Silo, fate volumeFate) error {
 	if err := rt.Stop(ctx, id); err != nil && !errors.Is(err, kri.ErrNotFound) {
 		return err
 	}
@@ -1887,17 +1860,46 @@ func (a *Agent) forgetCopy(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1
 	a.delivered.Delete(id.UID)
 	a.guestMounted.Delete(id.UID)
 	a.kept.Delete(id.UID)
-	if err := rt.Delete(ctx, id); err != nil {
+	del := rt.Delete
+	if keeper, ok := rt.(kri.VolumeKeeper); ok && a.keepsVolumes(fate) {
+		if own, err := a.hostVolume(ctx, rt, id, s); err != nil || own {
+			why := "it isn't placed here any more"
+			if fate == volumesByPolicy {
+				why = "the local class's reclaimPolicy is Retain"
+			}
+			a.log("%s: its local volumes stay on this host (%s); its own disk goes", id, why)
+		}
+		del = keeper.DeleteKeepingVolumes
+	}
+	if err := del(ctx, id); err != nil {
 		return err
 	}
 	a.forgetDelete(id.UID) // nothing of it left here
 	a.forgetApplied(id.UID)
 	a.forgetPlaced(id.UID)
-	a.removalDone(id.UID)
 	return nil
 }
 
 const whyHandoff = "handed off from here"
+
+// mayRemove's whys for a silo that was deleted (its volumes are released: forgetCopy), and for
+// one the store doesn't have, with no delete of it seen here (assumed lost: its local volumes stay).
+const (
+	whyDeleting   = "being deleted"
+	whyDeleteSeen = "its delete was seen here"
+	whyGone       = "the control plane doesn't have it"
+)
+
+// localReclaim is the local class's reclaimPolicy: Retain unless its object says Delete.
+func (a *Agent) localReclaim() string {
+	if a.LocalReclaim == nil {
+		return v1.ReclaimRetain
+	}
+	if p := a.LocalReclaim(); p == v1.ReclaimDelete {
+		return p
+	}
+	return v1.ReclaimRetain
+}
 
 // keptCopy is a copy kept here that the control plane doesn't know (keptNoted): the runtime that
 // holds it (its key in Runtimes), and how it is listed.
@@ -1918,55 +1920,44 @@ func keptName(id kri.ID, what string) string {
 	return id.String() + " uid " + uid + " (" + what + ")"
 }
 
-// mayRemove decides, on the stored silo read now, whether this host may remove its copy id (its
-// disk with it): yes for a delete the store holds or this host saw, or a handoff from this host
-// (why says which); no, with why, for anything else; no with why "" when the store places it here
-// again (the cache was behind).
+// mayRemove decides, on the stored silo read now, whether this host's copy id goes: yes, saying
+// why, when the store has it placed elsewhere, being deleted, or not at all (whyDeleteSeen when
+// this host saw its delete); no when the store places it here (the cache was behind). Only an
+// answer this host accepts decides (the watermark): a system node behind, whose stale answer
+// could say a live silo is gone, removes nothing. That is the one check: a restored or other
+// history's answer is acted on like any other (the copy is assumed lost), and what it holds of
+// local volumes stays (forgetCopy).
 func (a *Agent) mayRemove(ctx context.Context, id kri.ID) (remove bool, why string, err error) {
 	var cur v1.Silo
 	m := a.watermark().mark()
 	err = a.Client.Get(ctx, "Silo", id.Namespace, id.Name, &cur)
 	if err == nil || client.IsNotFound(err) {
-		// Only an answer this worker accepts, of the history it trusts now, is proof of anything
-		// here: a held answer (a system node behind), or one across a restore, removes nothing.
 		if !a.watermark().acceptedSince(m) {
-			return false, "", errors.New("the control plane's answer about " + id.String() + " can't be acted on (held, or another history): nothing removed")
+			return false, "", errors.New("the control plane's answer about " + id.String() + " can't be acted on (a system node behind it): nothing removed")
 		}
 	}
-	if a.removalConfirmed(id.UID) {
-		// K-068: a person confirmed its removal (kvoadm host kept --remove): that is the proof,
-		// unless the store places this very silo here (it isn't a kept copy then).
-		if err == nil && cur.UID == id.UID && cur.Status.Host == a.HostName && cur.DeletionTimestamp == nil {
-			a.dropRemovalConfirmation(id.UID)
-			return false, "", nil
-		}
-		if err != nil && !client.IsNotFound(err) {
-			return false, "", err
-		}
-		return true, "its removal was confirmed by a person (kvoadm host kept --remove)", nil
-	}
-	seen := a.seenHere(id.UID)
 	switch {
 	case client.IsNotFound(err) || err == nil && cur.UID != id.UID:
-		if seen {
-			return true, "its delete was seen here", nil
+		if a.seenHere(id.UID) {
+			return true, whyDeleteSeen, nil
 		}
-		return false, "the control plane doesn't know it and no delete of it was seen here", nil
+		return true, whyGone, nil
 	case err != nil:
 		return false, "", err
 	case cur.DeletionTimestamp != nil:
-		return true, "being deleted", nil
+		return true, whyDeleting, nil
 	case cur.Status.Host == a.HostName:
 		return false, "", nil
+	case a.restoreBlocksStart(&cur):
+		// A restored history that has this silo hasn't settled it (pending, frozen, or not yet
+		// marked): its placement isn't decided, and this copy may be the one it settles on
+		// (kvoadm restore settle). Removed once it settles elsewhere. (One the restored store
+		// doesn't have at all is assumed lost: above.)
+		return false, "a restored history hasn't settled it yet", nil
 	case cur.Status.MovingFrom == a.HostName:
-		if under := a.historyPlaced(id.UID); under != a.watermark().history() {
-			// K-112: this host ran it under another history than the one that hands it off now (a
-			// restore since): a handoff replayed from a backup, not an order. Stopped and kept.
-			return false, "handed off by a control plane of another history (" + a.watermark().history() + ") than the one it ran here under (" + under + "): a restore's replay, not an order", nil
-		}
 		return true, whyHandoff, nil
 	}
-	return false, fmt.Sprintf("placed on %q with no handoff from this host", cur.Status.Host), nil
+	return true, fmt.Sprintf("placed on %q now", cur.Status.Host), nil
 }
 
 // historyPlaced is the history under which this host last found the silo uid placed here, including
@@ -2024,41 +2015,6 @@ func (a *Agent) hostVolume(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1
 		return d.HasHostVolume(ctx, id)
 	}
 	return len(hostLocalVolumes(s)) > 0, nil
-}
-
-// copyOnHost reports whether deleting this copy removes a disk or volume on this host.
-// It is the same question as a drop: what the copy holds here, not only what the spec lists.
-// A runtime that cannot say is answered from the spec: a root disk that does not travel, or a
-// host-local volume.
-func (a *Agent) copyOnHost(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1.Silo) bool {
-	if d, ok := rt.(kri.HostStorage); ok { // the same question as a drop: what this host holds
-		own, err := d.HasHostStorage(ctx, id)
-		if err != nil { // a failed list is not nothing on this host
-			return true
-		}
-		return own
-	}
-	if s != nil {
-		if _, travels := v1.DiskVolume(s); !travels {
-			return true // the root disk is on this host
-		}
-	}
-	return len(hostLocalVolumes(s)) > 0
-}
-
-// keptClasses is what a kept-copy removal should say: the travelling classes, and whether
-// this host also holds a disk or volume of the copy.
-func (a *Agent) keptClasses(c keptCopy) (shared string, onHost bool) {
-	s := a.siloCached(c.id)
-	shared = sharedClasses(s)
-	if shared == "" {
-		return "", false
-	}
-	var rt kri.Runtime
-	if a.Runtimes != nil {
-		rt = a.Runtimes[c.runtime]
-	}
-	return shared, a.copyOnHost(context.Background(), rt, c.id, s)
 }
 
 // sharedClasses lists the storage classes of s's travelling disk and volumes, in spec order.

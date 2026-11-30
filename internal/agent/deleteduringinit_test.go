@@ -70,10 +70,10 @@ func (n noWatch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // The same, with the host's delete watch down: the start claim's renewal reading NotFound ends
 // the start (nothing of it runs on), but is not a delete seen here (review-batch4 claim 1: a
-// restore, or a system node behind, says the same of a silo nobody deleted). The copy is kept,
-// stopped, with its data, as for any delete this host didn't see (K-068). Last night's version
-// removed it.
-func TestANotFoundAtTheClaimsRenewalEndsTheStartAndKeepsTheCopy(t *testing.T) {
+// restore says the same of a silo nobody deleted). The copy is removed all the same, in an answer
+// this host trusts: the store doesn't have it, so it is assumed lost (its local volumes, had it
+// any, would stay). Nothing of the abandoned start runs again meanwhile.
+func TestANotFoundAtTheClaimsRenewalEndsTheStartAndRemovesTheCopy(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	srv, _ := apiserver.New(store.NewMemory(0), clock.Real{})
 	ts := httptest.NewServer(srv)
@@ -94,12 +94,12 @@ func TestANotFoundAtTheClaimsRenewalEndsTheStartAndKeepsTheCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	k.waitFor("the init step ended on hv1", func() bool { return !w.RunsOn(k.id.UID, "hv1") })
-	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		if !holds(t, rt, k.id.UID) {
-			t.Fatal("a NotFound alone removed the copy")
-		}
+	for end := time.Now().Add(10 * time.Second); holds(t, rt, k.id.UID); time.Sleep(20 * time.Millisecond) {
 		if w.RunsOn(k.id.UID, "hv1") {
 			t.Fatal("something of the abandoned start runs again")
+		}
+		if time.Now().After(end) {
+			t.Fatal("the copy the store doesn't have was never removed")
 		}
 	}
 }
@@ -175,8 +175,6 @@ func TestADeleteSeenBeforeARestartIsFinishedAfterIt(t *testing.T) {
 		b, _ := os.ReadFile(file)
 		return !strings.Contains(string(b), gone.UID)
 	})
-	time.Sleep(500 * time.Millisecond)
-	if !holds(t, rt, otherID.UID) {
-		t.Fatal("a silo whose delete no agent saw was removed with its data")
-	}
+	// Deleted while no agent watched: the store doesn't have it, so its copy goes too.
+	k.waitFor("the copy of the silo deleted while no agent watched removed", func() bool { return !holds(t, rt, otherID.UID) })
 }

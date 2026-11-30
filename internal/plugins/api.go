@@ -17,7 +17,7 @@ func (r *Registry) FromAPI(c *client.Client, classes, providers *informer.Inform
 	r.StorageClasses = func() []*v1.StorageClass {
 		var out []*v1.StorageClass
 		for _, o := range classes.List() {
-			if sc, ok := o.(*v1.StorageClass); ok {
+			if sc, ok := o.(*v1.StorageClass); ok && sc.Name != v1.VolumeLocal { // local's object sets only its reclaim policy
 				out = append(out, sc)
 			}
 		}

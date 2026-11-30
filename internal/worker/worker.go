@@ -406,7 +406,15 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 	for name, rt := range rts {
 		runtimes[name] = rt
 	}
-	a := &agent.Agent{Client: c, HostName: cfg.HostName, ProvidersDir: cfg.PluginsDir, Runtimes: runtimes, Clock: cfg.Clock, Log: cfg.Log, Nodes: nodes, Watermark: cfg.Watermark, Bound: bindings.Port,
+	localReclaim := func() string { // the local class's object, if any, sets its reclaim policy
+		if o, ok := storageClasses.Get("", v1.VolumeLocal); ok {
+			if sc, ok := o.(*v1.StorageClass); ok {
+				return sc.Reclaim()
+			}
+		}
+		return v1.ReclaimRetain
+	}
+	a := &agent.Agent{Client: c, HostName: cfg.HostName, LocalReclaim: localReclaim, ProvidersDir: cfg.PluginsDir, Runtimes: runtimes, Clock: cfg.Clock, Log: cfg.Log, Nodes: nodes, Watermark: cfg.Watermark, Bound: bindings.Port,
 		SiloAPI: cfg.SiloAPI,
 		Subnet6: func() string { v, _ := subnet6.Load().(string); return v },
 		RuntimeReady: func(name string) bool {

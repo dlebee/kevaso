@@ -820,6 +820,17 @@ func (r *Runtime) ResetGated(ctx context.Context, spec kri.Spec, gate func(conte
 
 // Delete implements kri.Runtime: the containers, volumes, veth and state.
 func (r *Runtime) Delete(ctx context.Context, id kri.ID) error {
+	return r.delete(ctx, id, false)
+}
+
+// DeleteKeepingVolumes implements kri.VolumeKeeper: Delete, but the silo's engine volumes (its
+// local volumes, kv-SHORT-NAME, labelled with its UID) stay (reclaimPolicy Retain). Its own files
+// (the container's writable layer) go: they are never kept.
+func (r *Runtime) DeleteKeepingVolumes(ctx context.Context, id kri.ID) error {
+	return r.delete(ctx, id, true)
+}
+
+func (r *Runtime) delete(ctx context.Context, id kri.ID, keepVolumes bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s, ok := r.load(id)
@@ -833,7 +844,7 @@ func (r *Runtime) Delete(ctx context.Context, id kri.ID) error {
 		}
 	}
 	for _, v := range s.Volumes {
-		if v.HostPath == "" {
+		if v.HostPath == "" && !keepVolumes {
 			_, _ = r.eng(ctx, nil, "volume", "rm", "-f", VolumeName(id, v.Name))
 		}
 	}

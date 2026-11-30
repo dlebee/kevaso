@@ -41,10 +41,10 @@ func (e *env) calls(op string) []string {
 	return out
 }
 
-// Review claim A: a silo the store places on another host, with no handoff from this host, is
-// stopped here and kept, its root disk with it: only a delete this host saw, or a handoff it took
-// part in, removes a silo's disk. (A microVM's Delete removes its root logical volume.)
-func TestASiloPlacedElsewhereWithoutAHandoffIsStoppedAndKept(t *testing.T) {
+// A silo the store places on another host, with no handoff from this host (a person's kvo move
+// --confirm-fenced), is stopped here and deleted, its root disk with it: a silo's own disk is
+// ephemeral, and what a worker ran is assumed lost once the store has it elsewhere (the owner).
+func TestASiloPlacedElsewhereWithoutAHandoffIsStoppedAndDeleted(t *testing.T) {
 	e := setup(t)
 	e.place(t, "db", "hv1", nil)
 	s := e.wait(t, "db", func(s *v1.Silo) bool { return s.Status.Phase == agent.PhaseRunning })
@@ -59,12 +59,13 @@ func TestASiloPlacedElsewhereWithoutAHandoffIsStoppedAndKept(t *testing.T) {
 			t.Fatal("still running here after it was placed on hv2")
 		}
 	}
-	time.Sleep(time.Second) // the agent's next looks
-	if d := e.calls("delete"); len(d) > 0 {
-		t.Fatalf("deleted (its root disk with it) though no delete was seen and no handoff from here released it: %v", e.rt.CallLog())
-	}
-	if st, _ := e.rt.Status(e.ctx, id); st.State == kri.Absent || st.State == kri.Running {
-		t.Fatalf("want stopped and kept, got %s", st.State)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if st, _ := e.rt.Status(e.ctx, id); st.State == kri.Absent && len(e.calls("delete")) > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("not deleted after it was placed on hv2: %v", e.rt.CallLog())
+		}
 	}
 }
 

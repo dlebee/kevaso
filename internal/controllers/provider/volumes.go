@@ -752,6 +752,11 @@ func (c *Volumes) remove(ctx context.Context, s *v1.Silo, vs v1.VolumeStatus) (v
 		}
 		vs.AttachedTo, vs.Device = "", ""
 	}
+	if c.Plugins.Reclaim(vs.Class) == v1.ReclaimRetain {
+		// Released, and its class keeps the data where it lives: detached, never deleted.
+		vs.Message = "retained at its provider (" + vs.Class + "'s reclaimPolicy is Retain)"
+		return vs, true, 0, nil
+	}
 	err := p.Conn.DeleteVolume(ctx, ksi.VolumeRef{Class: vs.Class, Handle: vs.Handle})
 	if errors.Is(err, driver.ErrInProgress) {
 		vs.Message = "deleting"

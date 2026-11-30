@@ -271,7 +271,6 @@ func TestSystemInstallNeedsTheFolderAndAKey(t *testing.T) {
 		{"reset", "root@203.0.113.9", "--yes"},
 		{"backup", "root@203.0.113.9", "--output", filepath.Join(home, "b")},
 		{"kms", "rotate", "root@203.0.113.9"},
-		{"host", "kept", "root@203.0.113.9"},
 		{"host", "trust-control-plane", "root@203.0.113.9"},
 		{"host", "enable-worker", "root@203.0.113.9"},
 	} {

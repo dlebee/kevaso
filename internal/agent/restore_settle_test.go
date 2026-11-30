@@ -54,7 +54,8 @@ func (h *holdStop) Stop(ctx context.Context, id kri.ID) error {
 func (h *holdStop) letGo() { h.let.Do(func() { close(h.release) }) }
 
 // A holder that is still running blocks the chosen host. When that copy stops, the silo
-// starts there. Nothing on the path deletes a disk.
+// starts there. Nothing deletes a disk while the other copy runs; once settled, the copy on the
+// host it didn't settle on is placed elsewhere and may go.
 func TestAHolderStillRunningBlocksTheStart(t *testing.T) {
 	w := newSettleWorld(t, true)
 	w.freeze()
@@ -84,15 +85,16 @@ func TestAHolderStillRunningBlocksTheStart(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	w.hold.letGo()
-	w.wait("hv1 stopped and kept", func() bool {
-		st := w.state(w.hv1rt)
-		return st != kri.Running && st != kri.Absent
-	})
+	w.wait("hv1 stopped", func() bool { return w.state(w.hv1rt) != kri.Running })
 	w.wait("settled and running on hv2", func() bool {
 		s := w.silo()
 		return s.Status.Restore != nil && s.Status.Restore.Phase == v1.RestoreSettled && s.Status.Host == "hv2" && w.state(w.hv2) == kri.Running
 	})
-	w.keptDisks()
+	// Settled on hv2: hv1's copy is placed elsewhere now, and may go (its own disk with it); hv2's
+	// copy and the volume stay.
+	if w.deleted(w.hv2) || !hasHandle(w.silo().Status.Volumes, "vol-1") {
+		t.Fatalf("hv2's copy or the volume was removed: hv2 %v volumes %+v", w.hv2.CallLog(), w.silo().Status.Volumes)
+	}
 }
 
 // A holder that was cut off after it reported keeps the silo from starting on the chosen

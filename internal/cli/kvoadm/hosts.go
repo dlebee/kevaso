@@ -443,8 +443,6 @@ func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer)
 		return hostReconnect(ctx, args[1:], stdin, out)
 	case "trust-control-plane":
 		return trustControlPlane(ctx, args[1:], stdin, out)
-	case "kept":
-		return hostKept(ctx, args[1:], stdin, out)
 	case "addresses":
 		return hostAddresses(ctx, args[1:], out)
 	case "ssh":
