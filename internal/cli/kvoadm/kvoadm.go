@@ -222,8 +222,8 @@ const usage = `usage:
                                                                    revoked) and a new signing key. Control plane down: name every machine
   kvoadm system install --host HOST [--host HOST]… --kevasod PATH [--api-server URL] [--cluster-dns NAME] [--dry-run]
                                                                    the cluster's control plane: 1 host, or 3 or more (2 are refused)
-  kvoadm system install --host HOST --kevasod PATH [--store sqlite|etcd] [--worker [--runtime NAME]…] [--restore BACKUP (--no-hosts-added | --host-added NAME)] [--replace-unit]
-                                                                   what one host alone also takes
+  kvoadm system install --host HOST --kevasod PATH [--store sqlite|etcd] [--worker [--runtime NAME]… [--loop-storage SIZE | --storage-device /dev/DISK]] [--restore BACKUP (--no-hosts-added | --host-added NAME)] [--replace-unit]
+                                                                   what one host alone also takes; what --worker's flags leave out is detected, as for worker install
   kvoadm system add --host HOST [--host HOST]… --kevasod PATH [--cluster-dns NAME] [--dry-run]
                                                                    more system nodes for the cluster (never from 1 voter to 2)
   kvoadm system add --host WORKER[,full|db-only][,api=URL] [--host …]…

@@ -508,6 +508,10 @@ func lookAll(ctx context.Context, hosts []*SystemHost, stdin io.Reader, out io.W
 		}
 		if !fit {
 			unfit = append(unfit, h.Name)
+		} else if h.Worker {
+			if err := planSystemWorker(h, facts, stdin, out); err != nil {
+				return fmt.Errorf("%s: %w", h.Name, err)
+			}
 		}
 		h.looked = true
 	}
@@ -519,6 +523,20 @@ func lookAll(ctx context.Context, hosts []*SystemHost, stdin io.Reader, out io.W
 	case dry:
 		return ErrDryRun
 	}
+	return nil
+}
+
+// planSystemWorker settles what --worker's flags left out on a host that is also to run silos, from
+// what's on it, as kvoadm worker install and host enable-worker do: the runtimes it can run, and
+// where silo disks go (a file at the default path, or an empty disk on a yes in a terminal). Without
+// it a one-host cluster on a machine with no volume group got a runtime stuck at Failed.
+func planSystemWorker(h *SystemHost, facts map[string]string, stdin io.Reader, out io.Writer) error {
+	plan := HostAddOptions{InitOptions: h.InitOptions, Runtimes: h.Runtimes, runtimesGiven: len(h.Runtimes) > 0}
+	plan.Name = h.Name
+	if _, err := planWorker(&plan, facts, false, stdin, out); err != nil {
+		return err
+	}
+	h.Runtimes, h.LoopStorage, h.StorageDevice = plan.Runtimes, plan.LoopStorage, plan.StorageDevice
 	return nil
 }
 

@@ -1,6 +1,7 @@
 package kvoadm
 
 import (
+	"bytes"
 	"context"
 	"path/filepath"
 	"strings"
@@ -233,5 +234,43 @@ func TestRemovedSystemNodeSpellings(t *testing.T) {
 	_, errs, code = runKvoadm("system", "install", "--kevasod", "/k", "--ssh-key", "/nonexistent", "--host", "a=203.0.113.1", "--host", "b=203.0.113.2")
 	if code == 0 || !strings.Contains(errs, "2 hosts (a, b) can't be a control plane") {
 		t.Fatalf("two hosts: %d %s", code, errs)
+	}
+}
+
+// system install --worker settles what its flags leave out from the machine, as worker install
+// does: on a machine with KVM and no volume group, silo disks go in a file, or cloud-hypervisor
+// installs and stays Failed ("volume group kevaso missing"). Found on a Lima VM, the local guide.
+func TestSystemInstallWorkerPlansStorage(t *testing.T) {
+	kvm := map[string]string{"os_id": "ubuntu", "kvm": "yes", "kernel": "6.8.0", "vg": "no", "disk_free_gib": "37"}
+	plan := func(args ...string) SystemHost {
+		t.Helper()
+		hosts, err := parseSystem(append([]string{"--host", "local=203.0.113.10", "--kevasod", "/k"}, args...), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := planSystemWorker(&hosts[0], kvm, strings.NewReader(""), &out); err != nil {
+			t.Fatal(err)
+		}
+		return hosts[0]
+	}
+	h := plan("--worker")
+	if strings.Join(h.Runtimes, ",") != "cloud-hypervisor" || h.LoopStorage != "27G" || h.StorageDevice != "" {
+		t.Fatalf("--worker alone: runtimes %v, loop %q, device %q", h.Runtimes, h.LoopStorage, h.StorageDevice)
+	}
+	if got := strings.Join(workerArgs(h.InitOptions), " "); got != "--worker --runtime cloud-hypervisor --loop-storage /var/lib/kevaso-storage.img --loop-size 27G" {
+		t.Fatalf("the unit's worker flags: %s", got)
+	}
+	// What the flags say is kept.
+	if h := plan("--worker", "--runtime", "docker"); strings.Join(h.Runtimes, ",") != "docker" || h.LoopStorage != "" {
+		t.Fatalf("--runtime docker: %v %q", h.Runtimes, h.LoopStorage)
+	}
+	if h := plan("--worker", "--loop-storage", "10G"); h.LoopStorage != "10G" {
+		t.Fatalf("--loop-storage 10G: %q", h.LoopStorage)
+	}
+	// A volume group already there: nothing to set up.
+	kvm["vg"] = "yes"
+	if h := plan("--worker"); h.LoopStorage != "" || h.StorageDevice != "" {
+		t.Fatalf("with a volume group: %q %q", h.LoopStorage, h.StorageDevice)
 	}
 }
