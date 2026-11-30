@@ -106,7 +106,7 @@ func TestProviderPlugin(t *testing.T) {
 		t.Fatalf("home has a provider label: %v", home.Labels)
 	}
 
-	for _, n := range []string{"kevaso-system", "payments"} {
+	for _, n := range []string{"payments"} { // kevaso-system: every cluster has it
 		if err := admin.Create(ctx, ns(n)); err != nil {
 			t.Fatal(err)
 		}

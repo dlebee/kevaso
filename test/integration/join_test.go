@@ -292,7 +292,7 @@ func TestDrainingAHost(t *testing.T) {
 	joinWorker(t, ctx, admin, server, cp.CA.PEM, dir, "w2", rt2)
 
 	out, errs, code := run(ctx, kvoadmCmd, "", "host", "drain", "w1")
-	if code != 0 || !strings.Contains(out, "demo/stateless: recreated elsewhere") || !strings.Contains(out, "demo/precious stays: onHostLoss Wait") {
+	if code != 0 || !strings.Contains(out, "demo/stateless: recreated elsewhere") || !strings.Contains(out, "demo/precious stays: onHostLoss isn't set, and its default, Wait, pins it to w1") {
 		t.Fatalf("drain: %d\n%s%s", code, out, errs)
 	}
 	waitSilo(t, ctx, admin, "stateless", func(s *v1.Silo) bool { return s.Status.Phase == "Running" && s.Status.Host == "w2" })

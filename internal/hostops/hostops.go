@@ -128,6 +128,20 @@ func DrainPlan(host string, silos []*v1.Silo) (move, stay []*v1.Silo) {
 	return move, stay
 }
 
+// StayReason says why drain leaves a silo on host: its onHostLoss policy (Wait, the default when
+// it isn't set, or one drain doesn't act on), and, for a VM, that its disk is local. A container
+// with no volumes has nothing on the host to keep; only the policy pins it. Pure.
+func StayReason(s *v1.Silo, host string) string {
+	r := "onHostLoss " + s.Policy() + " pins it to " + host
+	if s.Spec.Availability.OnHostLoss == "" {
+		r = "onHostLoss isn't set, and its default, " + v1.OnHostLossWait + ", pins it to " + host
+	}
+	if s.Spec.VM != nil {
+		r += " (its disk is local)"
+	}
+	return r
+}
+
 // DrainHandoffs are the silos on host that drain leaves alone because a handoff to it is under way
 // (K-070). Pure.
 func DrainHandoffs(host string, silos []*v1.Silo) []*v1.Silo {
@@ -217,7 +231,7 @@ func Drain(ctx context.Context, c *client.Client, name string, uncordon bool, ou
 		say("%s/%s: recreated elsewhere (onHostLoss: Recreate)", s.Namespace, s.Name)
 	}
 	for _, s := range stay {
-		say("%s/%s stays: onHostLoss %s pins it to %s (its disk is local). Delete it, or change its policy, to empty the host", s.Namespace, s.Name, s.Policy(), name)
+		say("%s/%s stays: %s. Delete it, or set onHostLoss: Recreate, to empty the host", s.Namespace, s.Name, StayReason(s, name))
 	}
 	if len(stay) == 0 {
 		say("%s is empty of silos once the moved ones are gone", name)

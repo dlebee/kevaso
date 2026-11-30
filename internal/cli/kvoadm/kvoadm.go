@@ -1044,6 +1044,7 @@ func bootstrap(ctx context.Context, o InitOptions, home string, stdin io.Reader,
 	if err := conn.PinSigningKey(ctx, signPub); err != nil {
 		return nil, err
 	}
+	conn.Progress = UploadProgress(say)
 	if err := conn.InstallBinary(ctx, "kevasod", bin, ed25519.Sign(signKey, bin)); err != nil {
 		return nil, err
 	}
@@ -1271,4 +1272,17 @@ func inClusterFolders(root, path string) bool {
 func inFolder(dir, path string) bool {
 	rel, err := filepath.Rel(dir, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// UploadProgress tells how a program's upload to a host is going, about every tenth of it: a 60 MB
+// kevasod takes minutes on a slow uplink, and nothing else is printed while it goes.
+func UploadProgress(say func(string, ...any)) func(name string, sent, total int64) {
+	const mb = 1 << 20
+	return func(name string, sent, total int64) {
+		if sent == total {
+			say("uploaded %s (%.1f MB): checking its signature on the host", name, float64(total)/mb)
+			return
+		}
+		say("uploading %s: %.1f of %.1f MB (%d%%)", name, float64(sent)/mb, float64(total)/mb, sent*100/total)
+	}
 }

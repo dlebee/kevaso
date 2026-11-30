@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -78,4 +79,49 @@ func TestTheExampleOperatorRunsAsItsServiceAccount(t *testing.T) {
 	}
 	ok("", "delete", "session", "fix-login-bug", "-n", "dev")
 	waitFor("its silos gone", func(o string) bool { return !strings.Contains(o, "fix-login-bug") }, "get", "silos", "-n", "dev")
+
+	// The README's removal, command by command as written after the session's delete: each one
+	// works in that order, and nothing of the operator is left.
+	cmds := readmeKvoCommands(t, read("README.md"))
+	at := slices.Index(cmds, "kvo delete session fix-login-bug -n dev")
+	if at < 0 {
+		t.Fatalf("README: no `kvo delete session fix-login-bug -n dev` in %q", cmds)
+	}
+	for _, line := range cmds[at+1:] {
+		if args := strings.Fields(line); args[2] == "namespace" {
+			// This cluster has no control plane to empty a namespace (the cascade): the API's
+			// delete is what refuses a namespace still named from outside, so it stands for the
+			// step, and the namespace is left Terminating.
+			if err := c.admin.DeleteNamespace(c.ctx, args[3], client.DeleteOptions{Cascade: true}); err != nil {
+				t.Fatalf("README's %q: %v", line, err)
+			}
+			continue
+		}
+		ok("", strings.Fields(line)[1:]...)
+	}
+	for _, args := range [][]string{{"get", "clusterrole", "sessions-controller"}, {"get", "clusterrolebinding", "sessions-controller"},
+		{"get", "kinddefinition", "sessions.example.dev"}, {"get", "kinddefinition", "sessiontemplates.example.dev"},
+		{"get", "validationpolicy", "sessions-not-in-system"}} {
+		if _, _, code := run(c.ctx, kvoCmd, "", args...); code == 0 {
+			t.Errorf("the README's removal leaves %s", strings.Join(args[1:], " "))
+		}
+	}
+}
+
+// readmeKvoCommands are the kvo commands of a README's bash blocks, in order.
+func readmeKvoCommands(t *testing.T, md string) []string {
+	t.Helper()
+	var out []string
+	in := false
+	for _, line := range strings.Split(md, "\n") {
+		switch {
+		case strings.HasPrefix(line, "```bash"):
+			in = true
+		case strings.HasPrefix(line, "```"):
+			in = false
+		case in && strings.HasPrefix(line, "kvo "):
+			out = append(out, strings.TrimSpace(line))
+		}
+	}
+	return out
 }

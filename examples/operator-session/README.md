@@ -55,15 +55,20 @@ kvo scale session fix-login-bug --replicas 2 -n dev
 kvo delete session fix-login-bug -n dev
 ```
 
-Then the operator itself: its namespace (the SiloSet, the service account, its Role and binding go
-with it), its cluster role and binding, its policy and its kinds.
-
 ```bash
-kvo delete namespace sessions-system --yes
+kvo delete sessiontemplate claude -n dev
 ```
+
+Then the operator itself: its cluster role binding first (a namespace that a binding outside it
+still names can't be deleted), then its namespace (the SiloSet, the service account, its Role and
+binding go with it), its cluster role, its policy and its kinds.
 
 ```bash
 kvo delete clusterrolebinding sessions-controller
+```
+
+```bash
+kvo delete namespace sessions-system --yes
 ```
 
 ```bash
