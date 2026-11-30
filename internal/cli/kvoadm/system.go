@@ -356,8 +356,8 @@ func systemInstall(ctx context.Context, hosts []SystemHost, stdin io.Reader, out
 		if i == 0 && firstDone {
 			continue
 		}
-		if i > 0 && memberOf(cluster, hosts[i].Name) != "" {
-			continue
+		if m := memberOf(cluster, hosts[i].Name); i > 0 && (m == "voter" || m == "learner") {
+			continue // joined already: nothing is installed on it
 		}
 		look = append(look, &hosts[i])
 	}
@@ -461,7 +461,7 @@ func lookAll(ctx context.Context, hosts []*SystemHost, stdin io.Reader, out io.W
 	for _, h := range hosts {
 		dry = dry || h.DryRun
 		if len(hosts) > 1 {
-			_, _ = fmt.Fprintf(out, "\n%s (%s, %s):", h.Name, net.JoinHostPort(h.Address, strconv.Itoa(h.SSHPort)), h.Role)
+			_, _ = fmt.Fprintf(out, "%s (%s, %s):", h.Name, net.JoinHostPort(h.Address, strconv.Itoa(h.SSHPort)), h.Role)
 		}
 		conn, _, err := dialHost(ctx, h.InitOptions, in, stdin, out)
 		if err != nil {
@@ -524,9 +524,7 @@ func systemAdd(ctx context.Context, hosts []SystemHost, stdin io.Reader, out io.
 			say("%s already votes in the store: nothing to do for it", h.Name)
 			existing = append(existing, h.Name)
 			continue
-		case "":
-			look = append(look, h)
-		case "declared":
+		case "", "declared": // a learner joined already: nothing is installed on it
 			look = append(look, h)
 		}
 		adding = append(adding, h.Name)
