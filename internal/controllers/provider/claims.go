@@ -68,7 +68,7 @@ func (c *Claims) Reconcile(ctx context.Context, k engine.Key) (engine.Result, er
 		return engine.Result{}, updateFinalizers(ctx, c.Client, &cl, "", FinalizerClaimInUse)
 	}
 	if cl.Status.Phase == v1.ClaimBound && cl.Status.Volume != "" {
-		if vol := c.volume(ctx, cl.Status.Volume); vol != nil && holds(vol, &cl) {
+		if vol := c.volume(ctx, cl.Status.Volume); vol != nil && holds(vol, &cl) && vol.Status.Phase != v1.VolumeLost {
 			return engine.Result{}, nil
 		}
 	}
@@ -92,6 +92,8 @@ func (c *Claims) Reconcile(ctx context.Context, k engine.Key) (engine.Result, er
 		if err := c.setVolumePhase(ctx, name, v1.VolumeBound, "made at its provider when a silo first uses it"); err != nil {
 			return engine.Result{}, err
 		}
+	case holds(vol, &cl) && vol.Status.Phase == v1.VolumeLost:
+		return engine.Result{}, c.setClaimStatus(ctx, &cl, v1.VolumeClaimStatus{Phase: v1.ClaimLost, Volume: name, Message: vol.Status.Message})
 	case holds(vol, &cl):
 	case vol.Spec.ClaimRef != nil:
 		return c.pending(ctx, &cl, fmt.Sprintf("Volume %s is bound to claim %s/%s", name, vol.Spec.ClaimRef.Namespace, vol.Spec.ClaimRef.Name))
@@ -99,6 +101,8 @@ func (c *Claims) Reconcile(ctx context.Context, k engine.Key) (engine.Result, er
 		return c.pending(ctx, &cl, fmt.Sprintf("Volume %s is %s, not Released", name, vol.Status.Phase))
 	case vol.Spec.Class != cl.Spec.Class:
 		return c.pending(ctx, &cl, fmt.Sprintf("Volume %s is on class %s, the claim on %s", name, vol.Spec.Class, cl.Spec.Class))
+	case c.unverified(ctx, vol):
+		return c.pending(ctx, &cl, "Volume "+name+" was restored and its provider hasn't confirmed its data yet")
 	default: // a Released Volume this claim names: taken, its data with it
 		vol.Spec.ClaimRef = &v1.ClaimRef{Namespace: cl.Namespace, Name: cl.Name, UID: cl.UID}
 		if err := c.Client.Update(ctx, vol); err != nil {
@@ -164,6 +168,15 @@ func (c *Claims) setClaimStatus(ctx context.Context, cl *v1.VolumeClaim, st v1.V
 
 func (c *Claims) setVolumePhase(ctx context.Context, name, phase, msg string) error {
 	return SetVolumeStatus(ctx, c.Client, name, func(st *v1.StorageVolumeStatus) { st.Phase, st.Message = phase, msg })
+}
+
+// unverified is Unverified with the restored history's gate, if there is one.
+func (c *Claims) unverified(ctx context.Context, vol *v1.StorageVolume) bool {
+	var g v1.RestoreGate
+	if err := c.Client.Get(ctx, "RestoreGate", "", v1.RestoreGateName, &g); err != nil {
+		return false
+	}
+	return Unverified(vol, &g)
 }
 
 func (c *Claims) volume(ctx context.Context, name string) *v1.StorageVolume {
@@ -264,8 +277,58 @@ func holds(vol *v1.StorageVolume, cl *v1.VolumeClaim) bool {
 type VolumeData struct {
 	Client  *client.Client
 	Claims  *informer.Informer
+	Volumes *informer.Informer // for Map: a restore's gate looks at every Volume again
 	Plugins *plugins.Registry
 	Poll    time.Duration
+}
+
+// Map implements engine.Mapper: a restored history (its gate) has every Volume checked.
+func (c *VolumeData) Map(changed engine.Key) []engine.Key {
+	if changed.Kind != "RestoreGate" || c.Volumes == nil {
+		return nil
+	}
+	var out []engine.Key
+	for _, o := range c.Volumes.List() {
+		out = append(out, engine.Key{Kind: "Volume", Name: o.(*v1.StorageVolume).Name})
+	}
+	return out
+}
+
+// Unverified reports whether vol, made before the restored history g began, still has to be
+// confirmed by its provider in that history (the owner: check restored volumes before binding).
+// A Volume with no data made yet has nothing to check.
+func Unverified(vol *v1.StorageVolume, g *v1.RestoreGate) bool {
+	if vol == nil || g == nil || g.Spec.History == "" || vol.Status.Handle == "" || vol.Status.Verified == g.Spec.History {
+		return false
+	}
+	return vol.CreationTimestamp == nil || vol.CreationTimestamp.Before(g.Spec.Started)
+}
+
+// verify asks vol's provider whether its data is there, once per restored history: there, the
+// Volume is what it was (Bound or Released); gone, it is Lost (its claim too); a provider that
+// can't say keeps it Unverified, asked again later.
+func (c *VolumeData) verify(ctx context.Context, vol *v1.StorageVolume, g *v1.RestoreGate, poll time.Duration) (engine.Result, error) {
+	set := func(phase, msg, verified string) error {
+		return SetVolumeStatus(ctx, c.Client, vol.Name, func(st *v1.StorageVolumeStatus) { st.Phase, st.Message, st.Verified = phase, msg, verified })
+	}
+	p, _, ok := c.Plugins.Storage(vol.Spec.Class)
+	if !ok {
+		return engine.Result{RequeueAfter: 30 * time.Second}, set(v1.VolumeUnverified, "restored: checking its data needs the provider serving "+vol.Spec.Class, "")
+	}
+	_, err := p.Conn.GetVolume(ctx, ksi.VolumeRef{Class: vol.Spec.Class, Handle: vol.Status.Handle})
+	switch {
+	case errors.Is(err, driver.ErrNotFound):
+		return engine.Result{}, set(v1.VolumeLost, "restored, and its provider says its data is gone (history "+g.Spec.History+")", g.Spec.History)
+	case errors.Is(err, driver.ErrUnsupported):
+		return engine.Result{RequeueAfter: time.Minute}, set(v1.VolumeUnverified, "restored: its provider can't say whether its data is there (no GetVolume): not bound until it can", "")
+	case err != nil:
+		return engine.Result{RequeueAfter: poll}, set(v1.VolumeUnverified, "restored: checking its data: "+err.Error(), "")
+	}
+	phase := v1.VolumeReleased
+	if vol.Spec.ClaimRef != nil {
+		phase = v1.VolumeBound
+	}
+	return engine.Result{}, set(phase, "restored; its provider confirmed its data", g.Spec.History)
 }
 
 // Name implements engine.Controller.
@@ -292,9 +355,20 @@ func (c *VolumeData) Reconcile(ctx context.Context, k engine.Key) (engine.Result
 			cs := &Claims{Client: c.Client}
 			return engine.Result{}, cs.releaseVolume(ctx, &vol)
 		}
-		return engine.Result{}, err
+		if err != nil {
+			return engine.Result{}, err
+		}
 	}
-	if vol.DeletionTimestamp == nil || !hasString(vol.Finalizers, FinalizerVolumeData) {
+	if vol.DeletionTimestamp == nil {
+		var g v1.RestoreGate
+		if err := c.Client.Get(ctx, "RestoreGate", "", v1.RestoreGateName, &g); err == nil && Unverified(&vol, &g) {
+			return c.verify(ctx, &vol, &g, poll)
+		} else if err != nil && !client.IsNotFound(err) {
+			return engine.Result{}, err
+		}
+		return engine.Result{}, nil
+	}
+	if !hasString(vol.Finalizers, FinalizerVolumeData) {
 		return engine.Result{}, nil
 	}
 	if vol.Status.Handle != "" {

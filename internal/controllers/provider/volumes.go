@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -491,9 +490,11 @@ func (c *Volumes) provision(ctx context.Context, s *v1.Silo, p *plugins.Plugin, 
 		if !holds(vol, &cl) {
 			return ksi.VolumeStatus{}, "Volume " + vol.Name + " isn't bound to claim " + spec.Claim, nil
 		}
-		switch vol.Status.Phase {
-		case v1.VolumeUnverified, v1.VolumeLost, v1.VolumeDeleting:
+		switch {
+		case vol.Status.Phase == v1.VolumeUnverified || vol.Status.Phase == v1.VolumeLost || vol.Status.Phase == v1.VolumeDeleting:
 			return ksi.VolumeStatus{}, "Volume " + vol.Name + " is " + vol.Status.Phase + ": " + vol.Status.Message, nil
+		case Unverified(vol, c.restoreGate()): // restored, not checked yet: its data may be gone
+			return ksi.VolumeStatus{}, "Volume " + vol.Name + " was restored and its provider hasn't confirmed its data yet", nil
 		}
 		if vol.Status.Handle != "" { // made already (by an earlier silo, or before a re-bind)
 			return ksi.VolumeStatus{Handle: vol.Status.Handle, Region: vol.Status.Region, SizeEnforced: true}, "", nil
@@ -627,37 +628,6 @@ func mountWait(s *v1.Silo, vs v1.VolumeStatus) string {
 		return "waiting for " + vs.AttachedTo + " to unmount it"
 	}
 	return vs.AttachedTo + " has let the silo go; its mount is still recorded"
-}
-
-
-func (c *Volumes) writeRecord(ctx context.Context, s *v1.Silo, vs v1.VolumeStatus) error {
-	key := recordKey(s, vs.Name)
-	o, err := c.Records.Get(ctx, key)
-	if errors.Is(err, store.ErrNotFound) {
-		data, merr := json.Marshal(recorded(vs))
-		if merr != nil {
-			return merr
-		}
-		_, err = c.Records.Create(ctx, key, data)
-		return err
-	}
-	if err != nil {
-		return err
-	}
-	r, err := decodeRecord(o)
-	if err != nil {
-		return err
-	}
-	r.VolumeStatus = recorded(vs)
-	data, err := json.Marshal(r)
-	if err != nil {
-		return err
-	}
-	if string(o.Data) == string(data) {
-		return nil
-	}
-	_, err = c.Records.Update(ctx, o.Key, data, o.Revision)
-	return err
 }
 
 // remove detaches a volume (once unmounted) and, for the silo's own root disk, deletes it; done

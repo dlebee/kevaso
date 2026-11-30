@@ -68,6 +68,10 @@ type StorageVolumeStatus struct {
 	Handle  string `json:"handle,omitempty"`
 	Region  string `json:"region,omitempty"`
 	Message string `json:"message,omitempty"`
+	// Verified is the restored history in which its provider last confirmed the data exists
+	// (KSI GetVolume). A Volume from before a restore is Unverified until then, and not bound,
+	// attached or re-bound meanwhile.
+	Verified string `json:"verified,omitempty"`
 }
 
 // A Volume's phases.

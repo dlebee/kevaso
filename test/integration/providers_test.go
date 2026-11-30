@@ -258,7 +258,7 @@ func TestProviderPlugin(t *testing.T) {
 	if !strings.Contains(volMsgs(held.Status.Volumes), "waiting for w1 to unmount it") {
 		t.Fatalf("while mounted: %s", volMsgs(held.Status.Volumes))
 	}
-	setMounted(false) // the agent removed the container and unmounted
+	setMounted(false)                                                               // the agent removed the container and unmounted
 	if err := admin.Delete(ctx, "VolumeClaim", "payments", "db-data"); err != nil { // its data goes with its claim (class: Delete)
 		t.Fatal(err)
 	}

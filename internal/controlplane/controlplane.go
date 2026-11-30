@@ -617,7 +617,7 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 		// VolumeClaims and Volumes (the owner's P2): binding, release, and a Volume's data deleted.
 		volumeClaims, volumeObjs := newInf("VolumeClaim"), newInf("Volume")
 		e.Register(&provider.Claims{Client: c, Claims: volumeClaims, Volumes: volumeObjs, Silos: silos, Plugins: reg}, engine.Options{Workers: 2})
-		e.Register(&provider.VolumeData{Client: c, Claims: volumeClaims, Plugins: reg}, engine.Options{Workers: 1})
+		e.Register(&provider.VolumeData{Client: c, Claims: volumeClaims, Volumes: volumeObjs, Plugins: reg}, engine.Options{Workers: 1})
 		volumeClaims.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "VolumeClaim", Namespace: k.Namespace, Name: k.Name}) })
 		volumeObjs.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "Volume", Name: k.Name}) })
 		go volumeClaims.Run(ctx)
