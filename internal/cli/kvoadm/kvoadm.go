@@ -232,8 +232,11 @@ const usage = `usage:
                                                                    what one host alone also takes
   kvoadm system add --host HOST [--host HOST]… --kevasod PATH [--cluster-dns NAME] [--dry-run]
                                                                    more system nodes for the cluster (never from 1 voter to 2)
-      HOST is [NAME=][USER@]ADDRESS[:PORT][,full|db-only][,internal-ip=IP][,external-ip=IP][,host-key=SHA256:…][,region=R][,zone=Z]
+  kvoadm system add --host WORKER[,full|db-only][,api=URL] [--host …]…
+                                                                   a host the cluster already has (a worker) becomes a system node too
+      HOST is [NAME=][USER@]ADDRESS[:PORT][,full|db-only][,api=URL][,internal-ip=IP][,external-ip=IP][,host-key=SHA256:…][,region=R][,zone=Z]
         full (the default) is a control plane: the API, the controllers and a vote in the store. db-only is a vote in the store and nothing else.
+        api=URL is where admins reach that host's API (it goes in kvoadm's and kvo's contexts); without it, the address the host reports.
         e.g. --host a=203.0.113.1 --host b=203.0.113.2 --host c=203.0.113.3,db-only
   kvoadm backup HOST|[USER@]ADDRESS --output FILE
   kvoadm host enable-worker HOST|[USER@]ADDRESS [--runtime NAME]… [--loop-storage SIZE | --storage-device /dev/DISK]
@@ -246,7 +249,7 @@ const usage = `usage:
                                                                    a machine that runs silos. It looks at the machine first and proposes the runtimes it can
                                                                    run and where silo disks go; in a terminal it asks for what the flags leave out, without
                                                                    one it takes what it proposes; it ends with the full command that asks nothing
-  kvoadm host install HOST control-plane [--db-only] | uninstall HOST control-plane | remove HOST | confirm-off NAME
+  kvoadm host uninstall HOST control-plane | remove HOST | confirm-off NAME
   kvoadm host list | drain NAME | uncordon NAME
   kvoadm host sync                                                 refresh the folder's hosts (cluster.yaml) from the cluster; it only writes the file
   kvoadm host label HOST [KEY=VALUE …] [KEY- …]                    a worker's labels (KEY- removes one; none: list them); silos choose workers by them (placement.hostSelector)

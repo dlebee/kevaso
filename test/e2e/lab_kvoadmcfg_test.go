@@ -126,17 +126,32 @@ func TestLabKvoadmClusterFolder(t *testing.T) {
 		t.Fatalf("users list:\n%s", out)
 	}
 
-	// 7. A system node: w1 gets the control plane through its list (sys's store is moved to etcd
-	// first, sys reached by name), and its API is added to cluster.yaml; then uninstalled.
-	if out := run("host", "install", "w1", "control-plane"); !strings.Contains(out, "moving it to etcd first") {
-		t.Fatalf("host install on a SQLite cluster didn't move the store first:\n%s", out)
+	// 7. System nodes from workers, by name: one alone is refused (one voter never becomes two);
+	// w1 and w2 together get the control plane (sys's store is moved to etcd first, sys reached by
+	// name), their APIs are added to cluster.yaml, and the inventory says they run silos too. Then
+	// both are uninstalled, and are workers again.
+	if o, code := labKvoadmCode(ctx, labDir, "system", "add", "--host", "w1"); code == 0 || !strings.Contains(o, "would leave the cluster with 2 voters (sys, w1)") {
+		t.Fatalf("system add of one worker: exit %d\n%s", code, o)
+	}
+	out = run("system", "add", "--host", "w1", "--host", "w2")
+	for _, want := range []string{"moving it to etcd first", "w1, a worker, registered as a system node too", "w1 promoted", "w2 promoted", "3 voter(s)"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("system add --host w1 --host w2: no %q in\n%s", want, out)
+		}
 	}
 	kc2, _ := admconfig.Load(root, lab)
-	if !strings.Contains(kc2.Server(), ",") {
-		t.Fatalf("w1's API not added to cluster.yaml's server list: %q", kc2.Server())
+	if strings.Count(kc2.Server(), ",") != 2 {
+		t.Fatalf("w1's and w2's APIs not added to cluster.yaml's server list: %q", kc2.Server())
 	}
+	if h := kc2.Shared.Hosts["w1"]; h.Role != admconfig.RoleFull || !h.Silos {
+		t.Fatalf("w1 in the inventory: %+v", h)
+	}
+	run("host", "uninstall", "w2", "control-plane")
 	run("host", "uninstall", "w1", "control-plane")
-	t.Logf("step 7: w1 a system node and back; cluster.yaml server list %s", kc2.Server())
+	if kc3, _ := admconfig.Load(root, lab); kc3.Shared.Hosts["w1"].Role != admconfig.RoleWorker {
+		t.Fatalf("w1 in the inventory after uninstall: %+v", kc3.Shared.Hosts["w1"])
+	}
+	t.Logf("step 7: w1 and w2 system nodes and back; cluster.yaml server list %s", kc2.Server())
 
 	// 8. w2 reset by name, then removed: it leaves cluster.yaml.
 	run("reset", "w2", "--yes", "--force")

@@ -389,25 +389,22 @@ func hostList(ctx context.Context, kctx string, out io.Writer) error {
 // hostCmd dispatches kvoadm worker install|list|… .
 func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("host needs install, uninstall, remove, confirm-off, enable-worker, reconnect, list, sync, label, drain, uncordon, addresses, ssh, trust-control-plane or kept")
+		return errors.New("host needs uninstall, remove, confirm-off, enable-worker, reconnect, list, sync, label, drain, uncordon, addresses, ssh, trust-control-plane or kept")
 	}
 	switch args[0] {
 	case "add":
 		return errors.New("kvoadm host add is gone: a worker is set up with kvoadm worker install --host [NAME=][USER@]ADDRESS --kevasod PATH, a system node with kvoadm system add --host [NAME=][USER@]ADDRESS[,db-only] --kevasod PATH")
 	case "enable-worker":
 		return enableWorker(ctx, args[1:], stdin, out)
-	case "install", "uninstall":
+	case "install":
+		return errors.New("kvoadm host install is gone: a worker becomes a system node with kvoadm system add --host HOST[,db-only] (the same shape checks as any system add)")
+	case "uninstall":
 		if len(args) < 3 || args[2] != "control-plane" {
-			return fmt.Errorf("host %s HOST control-plane [--db-only] (workers: kvoadm worker install / host enable-worker)", args[0])
+			return errors.New("host uninstall HOST control-plane [--cluster NAME]")
 		}
-		o, kctx := HostAddOptions{}, ""
+		kctx := ""
 		for i := 3; i < len(args); i++ {
 			switch {
-			case args[i] == "--db-only":
-				o.StateOnly = true
-			case args[i] == "--ssh-key" && i+1 < len(args):
-				o.SSHKey = args[i+1]
-				i++
 			case args[i] == "--cluster" && i+1 < len(args):
 				kctx = args[i+1]
 				i++
@@ -415,11 +412,7 @@ func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer)
 				return fmt.Errorf("unknown flag %s", args[i])
 			}
 		}
-		o.AdminCluster = kctx
-		if args[0] == "uninstall" {
-			return hostRemoveSystemNode(ctx, args[1], kctx, false, false, stdin, out)
-		}
-		return hostInstallControlPlane(ctx, args[1], o, stdin, out)
+		return hostRemoveSystemNode(ctx, args[1], kctx, false, false, stdin, out)
 	case "confirm-off":
 		return hostConfirmOff(ctx, args[1:], stdin, out)
 	case "remove":
