@@ -20,18 +20,21 @@ func TestVMVolumesAdmission(t *testing.T) {
 	c, ctx := setup(t)
 	s := newSilo("vm")
 	makeClaim(t, c, ctx, "dev", "vm-home", "juicefs")
-	s.Spec.Volumes = []v1.Volume{{Name: "data", MountPath: "/data", Size: "5Gi"}, {Name: "home", Claim: "vm-home", MountPath: "/home"}}
+	for _, n := range []string{"vm-data", "root-data", "os-data"} {
+		makeClaim(t, c, ctx, "dev", n, v1.VolumeLocal)
+	}
+	s.Spec.Volumes = []v1.Volume{{Name: "data", Claim: "vm-data", MountPath: "/data"}, {Name: "home", Claim: "vm-home", MountPath: "/home"}}
 	if err := c.Create(ctx, s); err != nil {
 		t.Fatalf("a VM with volumes: %v", err)
 	}
 	root := newSilo("root")
-	root.Spec.Volumes = []v1.Volume{{Name: "data", MountPath: "/", Size: "5Gi"}}
+	root.Spec.Volumes = []v1.Volume{{Name: "data", Claim: "root-data", MountPath: "/"}}
 	if err := c.Create(ctx, root); !client.IsInvalid(err) || !strings.Contains(err.Error(), "mountPath / is the VM's own disk") {
 		t.Fatalf("a volume over the root: %v", err)
 	}
 	oshell := newSilo("os")
 	oshell.Spec.Runtime, oshell.Spec.VM, oshell.Spec.Container = "openshell", nil, &v1.ContainerSource{Image: "ghcr.io/acme/agent:v1"}
-	oshell.Spec.Volumes = s.Spec.Volumes[:1]
+	oshell.Spec.Volumes = []v1.Volume{{Name: "data", Claim: "os-data", MountPath: "/data"}}
 	if err := c.Create(ctx, oshell); !client.IsInvalid(err) || !strings.Contains(err.Error(), "volumes on openshell come later") {
 		t.Fatalf("openshell with volumes: %v", err)
 	}

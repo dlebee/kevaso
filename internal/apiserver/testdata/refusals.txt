@@ -33,27 +33,25 @@ Silo spec.availability={"onControlPlaneLoss":"Stop","after":"10s"}
 Silo spec.availability={"onControlPlaneLoss":"Stop","after":"soon"}
   Silo s: availability.after "soon": want a duration from 30s to 24h0m0s (e.g. 2m)
 Silo spec.volumes=[{"name":"Data","mountPath":"/d"}]
-  Silo s: every volume needs a name (lower-case letters, digits, -), an absolute mountPath of letters, digits, . _ - and / (no . or .. part), and a class: local, or a plugin's (e.g. linode-block)
+  Silo s: every volume needs a name (lower-case letters, digits, -) and an absolute mountPath of letters, digits, . _ - and / (no . or .. part); every volume is a VolumeClaim's, local ones too: make the claim (kind VolumeClaim, spec: {class: local, size: 10Gi}), then name it here (claim: NAME)
 Silo spec.volumes=[{"name":"d","mountPath":"/d:rw,z"}]
-  Silo s: every volume needs a name (lower-case letters, digits, -), an absolute mountPath of letters, digits, . _ - and / (no . or .. part), and a class: local, or a plugin's (e.g. linode-block)
+  Silo s: every volume needs a name (lower-case letters, digits, -) and an absolute mountPath of letters, digits, . _ - and / (no . or .. part); every volume is a VolumeClaim's, local ones too: make the claim (kind VolumeClaim, spec: {class: local, size: 10Gi}), then name it here (claim: NAME)
 Silo spec.volumes=[{"name":"d","mountPath":"/a/../b"}]
-  Silo s: every volume needs a name (lower-case letters, digits, -), an absolute mountPath of letters, digits, . _ - and / (no . or .. part), and a class: local, or a plugin's (e.g. linode-block)
-Silo spec.volumes=[{"name":"d","class":"linode-block","mountPath":"/d"}]
-  Silo s: a volume on a plugin's storage class needs a size (e.g. 10Gi); a volume on a provider's storage class is a VolumeClaim's: make the claim, then name it here (claim: NAME)
+  Silo s: every volume needs a name (lower-case letters, digits, -) and an absolute mountPath of letters, digits, . _ - and / (no . or .. part); every volume is a VolumeClaim's, local ones too: make the claim (kind VolumeClaim, spec: {class: local, size: 10Gi}), then name it here (claim: NAME)
+Silo spec.volumes=[{"name":"d","mountPath":"/d"}]
+  Silo s: every volume is a VolumeClaim's, local ones too: make the claim (kind VolumeClaim, spec: {class: local, size: 10Gi}), then name it here (claim: NAME)
 Silo spec.volumes=[{"name":"d","mountPath":"/a"},{"name":"d","mountPath":"/b"}]
-  Silo s: volume names must be unique
-Silo spec.volumes=[{"name":"d","class":"linode-block","size":"1Gi","mountPath":"/d"}]
-  Silo s: a volume on a provider's storage class is a VolumeClaim's: make the claim, then name it here (claim: NAME)
-Silo spec.volumes=[{"name":"d","claim":"Bad","class":"shared","size":"1Gi","mountPath":"/d"}]
-  Silo s: a volume's claim is a VolumeClaim's name (lower-case letters, digits, -)
-SiloSet spec.volumeClaimTemplates=[{"name":"data","spec":{"class":"local","size":"1Gi"}}]
-  SiloSet set: every volumeClaimTemplate needs a name, a provider's class (not local) and a size, and names no Volume (each instance's claim gets its own)
+  Silo s: volume names must be unique; every volume is a VolumeClaim's, local ones too: make the claim (kind VolumeClaim, spec: {class: local, size: 10Gi}), then name it here (claim: NAME)
+Silo spec.volumes=[{"name":"d","claim":"Bad","mountPath":"/d"}]
+  Silo s: every volume is a VolumeClaim's, local ones too: make the claim (kind VolumeClaim, spec: {class: local, size: 10Gi}), then name it here (claim: NAME)
+SiloSet spec.volumeClaimTemplates=[{"name":"data","spec":{"class":"Bad","size":"1Gi"}}]
+  SiloSet set: every volumeClaimTemplate needs a name, a class (local, or a provider's) and a size, and names no Volume (each instance's claim gets its own)
 SiloSet spec.volumeClaimTemplates=[{"name":"data","spec":{"class":"shared","size":"1Gi"}},{"name":"data","spec":{"class":"shared","size":"1Gi"}}]
   SiloSet set: volumeClaimTemplate names must be unique
 VolumeClaim metadata.name="Data"
   VolumeClaim Data: a VolumeClaim's name is lower-case letters, digits and -, at most 63
-VolumeClaim spec.class="local"
-  VolumeClaim data: spec.class is a provider's StorageClass (local volumes are still written in the silo, with no claim)
+VolumeClaim spec.class="Bad"
+  VolumeClaim data: spec.class is a StorageClass: local (a host's own disk), or a provider's
 VolumeClaim spec.size=""
   VolumeClaim data: spec.size is needed (e.g. 10Gi)
 VolumeClaim spec.volume="Bad"

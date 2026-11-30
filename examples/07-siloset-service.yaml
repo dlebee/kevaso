@@ -17,7 +17,7 @@
 # drop the hostSelector and use the Service's default type, Internal: a virtual IP and the name
 # rpc.web3.kevaso, for the silos its instances' rpc port allows (allowFrom).
 #
-#   kvo scale siloset rpc-pool --instances 5      # more; fewer asks first (it deletes disks)
+#   kvo scale siloset rpc-pool --instances 5      # more; fewer asks first (its own disks go; its claims' data stays)
 #   kvo reset siloset rpc-pool --rolling          # every instance back onto its image, one at a time
 #   kvo protect silo rpc-pool-0                   # never removed by scale-in
 
@@ -33,6 +33,8 @@ spec:
   spread: host                    # instances on different hosts where possible
   upgradePolicy: Rolling          # a new reference resets instances onto it, one at a time (Manual: you choose when)
   update: { strategy: StartFirst } # start an extra instance first: never fewer than 3 ready
+  volumeClaimTemplates:           # each instance's own claim (chain-rpc-pool-0, …): its chain data outlives it
+    - { name: chain, spec: { class: local, size: 100Gi } }   # local: the host's own disk; the instance stays on that host
   template:
     labels: { app: rpc }
     runtime: docker               # Linode hosts have no KVM (research E030); cloud-hypervisor on KVM hosts
@@ -41,7 +43,7 @@ spec:
       command: [geth, --http, --http.addr, 0.0.0.0, --http.vhosts, "*", --syncmode, snap]
     placement:
       hostSelector: { kevaso.com/provider: linode }   # Kevaso keeps this label on every host a provider made
-    volumes: [{ name: chain, mountPath: /root/.ethereum, size: 100Gi }]
+    volumes: [{ name: chain, claim: chain, mountPath: /root/.ethereum }]
     probes:
       startup: { tcp: { port: rpc }, period: 5s, timeout: 10m }   # "it has come up"
       readiness:                  # "it can take work now"

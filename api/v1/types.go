@@ -177,6 +177,10 @@ type HostStatus struct {
 	// Copies is this host's inventory of the silos it holds, for the history it names. The
 	// control plane settles a restored history only from inventories that name that history.
 	Copies *HostCopies `json:"copies,omitempty"`
+	// LocalVolumes are the local Volumes whose data this host holds, as its agent last said (nil:
+	// not said yet): a Volume being deleted goes once its host no longer lists it, and a restored
+	// one is confirmed, or found lost, by its host's list in the restored history.
+	LocalVolumes *HostLocalVolumes `json:"localVolumes,omitempty"`
 }
 
 // ControlPlaneStatus is a system node's control-plane component as it reports itself (APIURL,
@@ -365,14 +369,14 @@ type UpdatePolicy struct {
 // volume, since a fresh copy elsewhere would leave it behind. Disposable data (a cache, scratch
 // space) lives on the silo's own disk instead; volumes on a class that travels follow the silo.
 //
-// A volume on a provider's class is a claim's (Claim: a VolumeClaim in the silo's namespace, made
-// first); the API server fills Class and Size from that claim on every write, so whatever reads a
-// silo sees them. Only class local is written inline (Class empty or local, with its Size).
+// Every volume is a claim's (Claim: a VolumeClaim in the silo's namespace, made first): its data
+// is the claim's Volume's, and outlives the silo. The API server fills Class and Size from the
+// claim on every write, so whatever reads a silo sees them.
 type Volume struct {
 	Name      string `json:"name"`
-	Claim     string `json:"claim,omitempty"` // a VolumeClaim in the silo's namespace
-	Class     string `json:"class,omitempty"` // default: local; from the claim when Claim is set
-	Size      string `json:"size,omitempty"`  // e.g. 10Gi (on container runtimes: not enforced yet); from the claim when Claim is set
+	Claim     string `json:"claim"`           // a VolumeClaim in the silo's namespace
+	Class     string `json:"class,omitempty"` // from the claim
+	Size      string `json:"size,omitempty"`  // from the claim (on container runtimes: not enforced yet)
 	MountPath string `json:"mountPath"`
 }
 
@@ -619,7 +623,7 @@ type VolumeStatus struct {
 	Class string `json:"class"`
 	// Claim is the VolumeClaim whose Volume this is (empty: the silo's own root disk on a plugin
 	// class). Its data is the Volume's: the silo only attaches and mounts it.
-	Claim      string `json:"claim,omitempty"`
+	Claim string `json:"claim,omitempty"`
 	Handle     string `json:"handle,omitempty"`     // the provider's ID
 	Region     string `json:"region,omitempty"`     // where it is: the silo stays in this region
 	AttachedTo string `json:"attachedTo,omitempty"` // the host it's attached to

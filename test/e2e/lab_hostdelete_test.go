@@ -47,7 +47,7 @@ func TestLabHostDelete(t *testing.T) {
 	p.kvoadm("host", "drain", metalHost)
 	t.Cleanup(func() { p.kvoadm("host", "uncordon", metalHost) })
 	c.apply(boxEcho(ns, "mover", 8080) + "  availability: { onHostLoss: Recreate }\n---\n" +
-		vmEcho(ns, "pin", 8080) + on(metalHost2) + "  volumes: [{ name: data, size: 1Gi, mountPath: /data }]\n")
+		localClaim(ns, "pin-data", "1Gi") + vmEcho(ns, "pin", 8080) + on(metalHost2) + "  volumes: [{ name: data, claim: pin-data, mountPath: /data }]\n")
 	for _, name := range []string{"mover", "pin"} {
 		c.eventually(name+" running on "+metalHost2, 5*time.Minute, func() (bool, string) {
 			s := c.silo(ns, name)

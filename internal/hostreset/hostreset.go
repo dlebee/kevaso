@@ -456,7 +456,7 @@ true`)
 	} else {
 		destroys("remove Kevaso's containers and volumes (by label)", `if command -v docker >/dev/null && systemctl is-active -q docker; then
   ids=$(docker ps -aq --filter label=kevaso.com/uid); [ -z "$ids" ] || docker rm -f $ids >/dev/null
-  vs=$(docker volume ls -q --filter label=kevaso.com/uid); [ -z "$vs" ] || docker volume rm -f $vs >/dev/null
+  vs=$(docker volume ls -q --filter label=kevaso.com/volume); [ -z "$vs" ] || docker volume rm -f $vs >/dev/null
 fi
 true`)
 	}
@@ -481,7 +481,7 @@ true`)
 	} else {
 		destroys("remove Kevaso's podman containers and volumes (by label)", `if command -v podman >/dev/null; then
   ids=$(podman ps -aq --filter label=kevaso.com/uid); [ -z "$ids" ] || podman rm -f -t 0 $ids >/dev/null
-  vs=$(podman volume ls -q --filter label=kevaso.com/uid); [ -z "$vs" ] || podman volume rm -f $vs >/dev/null
+  vs=$(podman volume ls -q --filter label=kevaso.com/volume); [ -z "$vs" ] || podman volume rm -f $vs >/dev/null
 fi
 true`)
 	}

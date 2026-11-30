@@ -31,12 +31,12 @@ import (
 )
 
 // A kept copy of a silo whose disk travels is dropped when the silo is placed elsewhere:
-// this host holds no disk of its own. A host-local volume is still kept.
+// this host holds no disk of its own (a local Volume is the Volume's, not the copy's).
 func TestATravellingDiskIsDroppedWhenTheSiloIsPlacedElsewhere(t *testing.T) {
 	g := newGuardRig(t, nil, func(a *Agent) {
 		a.Runtimes = map[string]kri.Runtime{"cloud-hypervisor": a.Runtimes["docker"]}
 	})
-	s := g.create(travellingSilo("web", ""), "hv2", "")
+	s := g.create(travellingSilo("web"), "hv2", "")
 	g.runtimeCopy(s, kri.Created)
 	g.cacheIs(g.stored("web"))
 	if _, err := g.reconcile("web"); err != nil {
@@ -50,8 +50,7 @@ func TestATravellingDiskIsDroppedWhenTheSiloIsPlacedElsewhere(t *testing.T) {
 	}
 }
 
-// diskRT is a runtime whose copy still holds a logical volume after that volume left the spec.
-// Delete is what would lvremove it.
+// diskRT is a runtime whose copy may hold a root logical volume. Delete is what would lvremove it.
 type diskRT struct {
 	*fake.Runtime
 	lv      string
@@ -68,14 +67,6 @@ func (d *diskRT) HasHostStorage(_ context.Context, id kri.ID) (bool, error) {
 	return d.lv != "", nil
 }
 
-// HasHostVolume is a volume LV (kv-<id>-<name>), not the root LV (kv-<id>).
-func (d *diskRT) HasHostVolume(context.Context, kri.ID) (bool, error) {
-	if d.err != nil {
-		return false, d.err
-	}
-	return strings.Count(d.lv, "-") >= 2, nil
-}
-
 func (d *diskRT) Delete(ctx context.Context, id kri.ID) error {
 	if d.lv != "" {
 		d.removed = append(d.removed, "lvremove "+d.lv)
@@ -83,8 +74,6 @@ func (d *diskRT) Delete(ctx context.Context, id kri.ID) error {
 	return d.Runtime.Delete(ctx, id)
 }
 
-// A local volume taken out of the spec is still on this host. Placing the silo elsewhere,
-// with no handoff, must not lvremove it, and the copy stays.
 // A travelling microVM placed on this host is not asked what its disks are. A list that
 // fails must not fail a healthy silo.
 func TestAPlacedTravellingSiloDoesNotListItsDisks(t *testing.T) {
@@ -94,7 +83,7 @@ func TestAPlacedTravellingSiloDoesNotListItsDisks(t *testing.T) {
 		a.Runtimes = map[string]kri.Runtime{"cloud-hypervisor": rt}
 	})
 	g.rt = inner
-	s := g.create(travellingSilo("web", ""), "hv1", "")
+	s := g.create(travellingSilo("web"), "hv1", "")
 	g.runtimeCopy(s, kri.Created)
 	g.cacheIs(g.stored("web"))
 	if err := g.a.removeEverywhere(g.ctx, engine.Key{Kind: "Silo", Namespace: "dev", Name: "web"}, g.stored("web")); err != nil {
@@ -115,7 +104,7 @@ func TestTravelsWithoutLocalDiskAsksAboutTheListedCopy(t *testing.T) {
 	g := newGuardRig(t, rt, func(a *Agent) {
 		a.Runtimes = map[string]kri.Runtime{"cloud-hypervisor": rt}
 	})
-	s := g.create(travellingSilo("web", ""), "hv2", "")
+	s := g.create(travellingSilo("web"), "hv2", "")
 	copyID := idOf(s)
 	copyID.UID = "older-copy"
 	drop, err := g.a.travelsWithoutLocalDisk(g.ctx, rt, copyID, s)
@@ -124,54 +113,6 @@ func TestTravelsWithoutLocalDiskAsksAboutTheListedCopy(t *testing.T) {
 	}
 	if rt.asked != copyID {
 		t.Fatalf("asked %v, want the listed copy %v", rt.asked, copyID)
-	}
-}
-
-func TestAVolumeTakenOutOfTheSpecIsKeptWhenTheCopyIsDropped(t *testing.T) {
-	inner := fake.New()
-	const lv = "kv-web-data"
-	rt := &diskRT{Runtime: inner, lv: lv}
-	g := newGuardRig(t, rt, func(a *Agent) {
-		a.Runtimes = map[string]kri.Runtime{"cloud-hypervisor": rt}
-	})
-	g.rt = inner
-	s := g.create(travellingSilo("web", ""), "hv2", "")
-	g.runtimeCopy(s, kri.Created)
-	g.cacheIs(g.stored("web"))
-	if _, err := g.reconcile("web"); err != nil {
-		t.Fatal(err)
-	}
-	if len(rt.removed) != 0 || len(g.calls("delete")) != 0 {
-		t.Fatalf("lvremove of %s, a volume taken out of the spec: %v calls %v", lv, rt.removed, g.rt.Calls)
-	}
-	if ids, _ := inner.List(g.ctx); len(ids) != 1 {
-		t.Fatalf("the copy was not kept: %v", ids)
-	}
-	if _, kept := g.a.keptNoted.Load(s.UID); !kept {
-		t.Fatal("the copy was not kept")
-	}
-}
-
-// The same volume, handed off: the copy stays and that LV is not removed.
-func TestAVolumeTakenOutOfTheSpecIsKeptWhenTheCopyIsHandedOff(t *testing.T) {
-	inner := fake.New()
-	const lv = "kv-web-data"
-	rt := &diskRT{Runtime: inner, lv: lv}
-	g := newGuardRig(t, rt, func(a *Agent) {
-		a.Runtimes = map[string]kri.Runtime{"cloud-hypervisor": rt}
-	})
-	g.rt = inner
-	s := g.create(travellingSilo("web", ""), "hv2", "hv1")
-	g.runtimeCopy(s, kri.Created)
-	g.cacheIs(g.stored("web"))
-	if _, err := g.reconcile("web"); err != nil {
-		t.Fatal(err)
-	}
-	if len(rt.removed) != 0 || len(g.calls("delete")) != 0 {
-		t.Fatalf("lvremove of %s, a volume taken out of the spec: %v calls %v", lv, rt.removed, g.rt.Calls)
-	}
-	if ids, _ := inner.List(g.ctx); len(ids) != 1 {
-		t.Fatalf("the copy was not kept: %v", ids)
 	}
 }
 
@@ -202,24 +143,6 @@ func TestARecreateHandoffOfAHostLocalRootRemovesTheCopy(t *testing.T) {
 	}
 }
 
-func TestATravellingDiskWithAHostLocalVolumeIsKept(t *testing.T) {
-	g := newGuardRig(t, nil, func(a *Agent) {
-		a.Runtimes = map[string]kri.Runtime{"cloud-hypervisor": a.Runtimes["docker"]}
-	})
-	s := g.create(travellingSilo("web", "data"), "hv2", "")
-	g.runtimeCopy(s, kri.Created)
-	g.cacheIs(g.stored("web"))
-	if _, err := g.reconcile("web"); err != nil {
-		t.Fatal(err)
-	}
-	if len(g.calls("delete")) != 0 {
-		t.Fatalf("deleted a copy that holds a host-local volume: %v", g.rt.Calls)
-	}
-	if _, kept := g.a.keptNoted.Load(s.UID); !kept {
-		t.Fatal("the copy was not kept")
-	}
-}
-
 // Coming back to a host that kept a travelling copy starts from the silo's current state,
 // trusting the guest host key the silo reports, not the copy that was left here.
 func TestAKeptTravellingCopyIsNotResumedWhenTheSiloReturns(t *testing.T) {
@@ -233,7 +156,7 @@ func TestAKeptTravellingCopyIsNotResumedWhenTheSiloReturns(t *testing.T) {
 		t.Fatal(err)
 	}
 	const reported = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIReportedGuestKey000000000"
-	s := g.create(travellingSilo("web", ""), "hv1", "")
+	s := g.create(travellingSilo("web"), "hv1", "")
 	st, err := share.EnsureVolume(g.ctx, ksi.Volume{Class: drivertest.ClassShare, ID: s.UID + "/disk.root"})
 	if err != nil {
 		t.Fatal(err)
@@ -297,54 +220,6 @@ func TestARunningSiloReportsTheGuestKeyItTrusts(t *testing.T) {
 	}
 }
 
-type adoptRT struct {
-	*fake.Runtime
-	adopted string
-}
-
-func (a *adoptRT) SetGuestHostKey(_ context.Context, _ kri.ID, pub string) error {
-	a.adopted = pub
-	return nil
-}
-
-// A travelling disk that also has a host-local volume stays (that volume is this host's),
-// and the key this host trusts becomes the one the silo reports.
-func TestAKeptLocalVolumeAdoptsTheReportedGuestKey(t *testing.T) {
-	inner := fake.New()
-	rt := &adoptRT{Runtime: inner}
-	share := drivertest.New()
-	reg := &plugins.Registry{}
-	g := newGuardRig(t, rt, func(a *Agent) {
-		a.Runtimes = map[string]kri.Runtime{"cloud-hypervisor": rt}
-		a.Nodes = reg
-	})
-	g.rt = inner
-	if err := reg.Add(g.ctx, plugins.Local("fake", "0.0.0", share.Node("hv1"))); err != nil {
-		t.Fatal(err)
-	}
-	const reported = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIReportedGuestKey000000000"
-	s := g.create(travellingSilo("web", "data"), "hv1", "")
-	st, err := share.EnsureVolume(g.ctx, ksi.Volume{Class: drivertest.ClassShare, ID: s.UID + "/disk.root"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	g.setGuestKey(s, reported, st.Handle)
-	s = g.stored("web")
-	g.runtimeCopy(s, kri.Stopped)
-	g.a.keptNoted.Store(s.UID, keptCopy{runtime: "cloud-hypervisor", id: idOf(s), name: "kept"})
-	g.a.nodeMounts.Store(g.a.VolumePath(s.UID, v1.RootDiskVolume), st.Handle)
-	g.cacheIs(s)
-	if _, err := g.reconcile("web"); err != nil {
-		t.Fatal(err)
-	}
-	if len(g.calls("delete")) != 0 {
-		t.Fatalf("deleted a copy that holds a host-local volume: %v", g.rt.Calls)
-	}
-	if rt.adopted != reported {
-		t.Fatalf("adopted %q, want %q", rt.adopted, reported)
-	}
-}
-
 // failOnceStatus refuses the first status PUT and lets the rest through.
 type failOnceStatus struct {
 	base http.RoundTripper
@@ -385,7 +260,7 @@ func TestAnAwayWriteClearsTheMountAndKeepsRouting(t *testing.T) {
 	if err := admin.Create(ctx, &v1.Namespace{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Namespace"}, ObjectMeta: meta.ObjectMeta{Name: "dev"}}); err != nil {
 		t.Fatal(err)
 	}
-	s := travellingSilo("web", "")
+	s := travellingSilo("web")
 	s.Spec.Ports = []v1.SiloPort{{Name: "web", Port: 8080}}
 	s.Spec.Services = []v1.SiloService{{RouteWhen: v1.RouteWhenRunning, Ports: []v1.ServicePort{{Port: "web"}}}}
 	s.Spec.Volumes = []v1.Volume{{Name: "home", Class: drivertest.ClassShare, Size: "5Gi", MountPath: "/home"}}
@@ -466,15 +341,12 @@ func hostLocalVM(name string) *v1.Silo {
 	})
 }
 
-func travellingSilo(name, localVolume string) *v1.Silo {
+func travellingSilo(name string) *v1.Silo {
 	return guardSilo(name, func(s *v1.Silo) {
 		s.Spec.Runtime = "cloud-hypervisor"
 		s.Spec.Container = nil
 		s.Spec.VM = &v1.VMSource{Image: "ubuntu-24.04"}
 		s.Spec.Disk = v1.Disk{Class: drivertest.ClassShare, Size: "20Gi"}
-		if localVolume != "" {
-			s.Spec.Volumes = []v1.Volume{{Name: localVolume, MountPath: "/data"}}
-		}
 	})
 }
 
@@ -495,6 +367,29 @@ func (g *guardRig) setGuestKey(s *v1.Silo, key, handle string) {
 		}
 		if !client.IsConflict(err) {
 			g.t.Fatal(err)
+		}
+	}
+}
+
+// A kept copy of a travelling silo placed here again is dropped when this host holds no disk of
+// its own for it, and kept when it holds a root LV here (that disk is this host's).
+func TestAKeptTravellingCopyIsDroppedOnlyWithoutARootLVHere(t *testing.T) {
+	for _, lv := range []string{"", "kv-web"} {
+		inner := fake.New()
+		rt := &diskRT{Runtime: inner, lv: lv}
+		g := newGuardRig(t, rt, func(a *Agent) {
+			a.Runtimes = map[string]kri.Runtime{"cloud-hypervisor": rt}
+		})
+		g.rt = inner
+		s := g.create(travellingSilo("web"), "hv1", "")
+		g.runtimeCopy(s, kri.Created)
+		g.a.keptNoted.Store(s.UID, keptCopy{runtime: "cloud-hypervisor", id: idOf(s), name: "kept"})
+		if err := g.a.removeEverywhere(g.ctx, engine.Key{Kind: "Silo", Namespace: "dev", Name: "web"}, g.stored("web")); err != nil {
+			t.Fatal(err)
+		}
+		ids, _ := inner.List(g.ctx)
+		if dropped := len(ids) == 0; dropped != (lv == "") {
+			t.Fatalf("root LV %q: dropped %v (removed %v)", lv, dropped, rt.removed)
 		}
 	}
 }

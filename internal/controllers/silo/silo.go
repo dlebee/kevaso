@@ -594,6 +594,10 @@ type Controller struct {
 	Networking scheduler.Reacher
 	IPSets     *informer.Informer // nil: none
 	SiloSets   *informer.Informer // nil: none
+	// VolumeClaims and Volumes say where a local claim's data is (it pins the silo there); nil:
+	// local claims aren't looked up.
+	VolumeClaims *informer.Informer
+	Volumes      *informer.Informer
 	// Claims make each node port and host port on a host one silo's, by the store (K-029).
 	Claims *claims.Claims
 	// Contacts are how long each host has been silent by this control plane's clock (the host
@@ -706,6 +710,9 @@ func (c *Controller) Reconcile(ctx context.Context, k engine.Key) (engine.Result
 		for _, o := range c.SiloSets.List() {
 			env.SiloSets = append(env.SiloSets, o.(*v1.SiloSet))
 		}
+	}
+	if c.VolumeClaims != nil && c.Volumes != nil {
+		env.LocalVolume = c.localVolume
 	}
 	now := c.Clock.Now().UTC().Truncate(time.Second)
 	st, changed, again, err := DecideIn(s, hosts, silos, now, env)
@@ -969,11 +976,35 @@ func merge(a, b scheduler.Claimed) scheduler.Claimed {
 	return out
 }
 
+// localVolume is scheduler.Env.LocalVolume: where a local claim's Volume's data is.
+func (c *Controller) localVolume(ns, claim string) (host, wait string) {
+	o, ok := c.VolumeClaims.Get(ns, claim)
+	if !ok {
+		return "", "claim " + claim + " isn't there"
+	}
+	cl := o.(*v1.VolumeClaim)
+	if cl.Status.Phase != v1.ClaimBound || cl.Status.Volume == "" {
+		why := "claim " + claim + " isn't bound yet"
+		if cl.Status.Message != "" {
+			why += " (" + cl.Status.Message + ")"
+		}
+		return "", why
+	}
+	vo, ok := c.Volumes.Get("", cl.Status.Volume)
+	if !ok {
+		return "", "claim " + claim + "'s Volume " + cl.Status.Volume + " isn't there yet"
+	}
+	return vo.(*v1.StorageVolume).Status.Host, ""
+}
+
 // Map implements engine.Mapper: a host change (new, Ready, labels, capacity, lost) or another
 // silo's change (freed capacity) may let pending silos fit now, and a host change concerns the
-// silos on it.
+// silos on it. A local claim bound, or its Volume's data placed, may let pending silos using it
+// fit now.
 func (c *Controller) Map(changed engine.Key) []engine.Key {
-	if changed.Kind != "Host" && changed.Kind != "Silo" && changed.Kind != "IP" && changed.Kind != "VMImage" {
+	switch changed.Kind {
+	case "Host", "Silo", "IP", "VMImage", "VolumeClaim", "Volume": // the last two: a local claim bound, or its data placed
+	default:
 		return nil
 	}
 	var keys []engine.Key

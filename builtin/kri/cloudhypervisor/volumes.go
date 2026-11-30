@@ -145,7 +145,7 @@ func LayoutFor(n Names, vols []kri.Volume, diskHostPath string) Layout {
 		k := volKey(n, v.Name)
 		if v.HostPath == "" {
 			l.Disks = append(l.Disks, VolumeDisk{Name: v.Name, MountPath: v.MountPath, SizeBytes: v.SizeBytes,
-				LV: n.LV + "-" + k, Serial: "kv" + k})
+				LV: LocalVolumeLV(v.ID), Serial: "kv" + k})
 			continue
 		}
 		l.Shares = append(l.Shares, Share{Name: v.Name, MountPath: v.MountPath, HostPath: v.HostPath, Tag: "kv" + k,
@@ -408,11 +408,76 @@ func sedQuote(s string) string {
 	return r.Replace(s)
 }
 
+// LocalVolumePrefix starts every local Volume's LV: kvl-VOLUME. A silo's own LVs are kv-SHORT.
+const LocalVolumePrefix = "kvl-"
+
+// LocalVolumeLV is a local Volume's LV in VG: named after the Volume, not a silo, so it outlives
+// every silo that uses it (kri.LocalVolumes).
+func LocalVolumeLV(id string) string { return LocalVolumePrefix + id }
+
+// validVolumeID: a Volume's name, as an LV's name takes it (lower-case letters, digits, -).
+func validVolumeID(id string) bool {
+	if id == "" || len(id) > 100 {
+		return false
+	}
+	for _, c := range id {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// ListLocalVolumes implements kri.LocalVolumes: the local Volumes whose LV is in VG.
+func (r *Runtime) ListLocalVolumes(ctx context.Context) ([]string, error) {
+	out, err := r.Host.Run(ctx, "lvs", "--noheadings", "-o", "lv_name", VG)
+	if err != nil { // a failed list is never "none held"
+		return nil, fmt.Errorf("logical volumes in %s could not be listed: %w", VG, err)
+	}
+	var ids []string
+	for _, f := range strings.Fields(string(out)) {
+		if id, ok := strings.CutPrefix(f, LocalVolumePrefix); ok && validVolumeID(id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+// DeleteLocalVolume implements kri.LocalVolumes: its LV goes, unless a silo of this runtime still
+// has it among its volumes.
+func (r *Runtime) DeleteLocalVolume(ctx context.Context, id string) error {
+	if !validVolumeID(id) {
+		return fmt.Errorf("local volume %q: not a Volume's name", id)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if bad := r.Unreadable(ctx); len(bad) > 0 { // a silo it can't read may use it
+		return fmt.Errorf("local volume %s: not deleted while a silo's state is unreadable (%s)", id, strings.Join(bad, ", "))
+	}
+	sts, err := r.states()
+	if err != nil {
+		return err
+	}
+	for _, st := range sts {
+		for _, v := range st.Volumes {
+			if v.HostPath == "" && v.ID == id {
+				return fmt.Errorf("local volume %s: silo %s still has it", id, st.ID)
+			}
+		}
+	}
+	lv := LocalVolumeLV(id)
+	present, err := r.lvExists(ctx, lv)
+	if err != nil || !present {
+		return err
+	}
+	return r.runPool(ctx, "lvremove", "-q", "-y", VG+"/"+lv)
+}
+
 // volumesKey is what a silo's volumes are as the VM sees them (sizes aside: a local disk keeps its size).
 func volumesKey(vols []kri.Volume) string {
 	parts := make([]string, 0, len(vols))
 	for _, v := range vols {
-		parts = append(parts, v.Name+"\x00"+v.MountPath+"\x00"+v.HostPath)
+		parts = append(parts, v.Name+"\x00"+v.MountPath+"\x00"+v.HostPath+"\x00"+v.ID)
 	}
 	slices.Sort(parts)
 	return strings.Join(parts, "\x01")
@@ -449,6 +514,9 @@ func (r *Runtime) lvExists(ctx context.Context, lv string) (bool, error) {
 func (r *Runtime) applyLayout(ctx context.Context, st State, old, l Layout) error {
 	n := NamesFor(st.ID)
 	for _, d := range l.Disks {
+		if id, _ := strings.CutPrefix(d.LV, LocalVolumePrefix); !validVolumeID(id) {
+			return fmt.Errorf("volume %s: no local Volume named for it (%q)", d.Name, id)
+		}
 		present, err := r.lvExists(ctx, d.LV)
 		if err != nil { // a failed lvs is not "no volume"
 			return fmt.Errorf("volume %s: %w", d.Name, err)

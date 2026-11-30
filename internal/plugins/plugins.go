@@ -74,6 +74,8 @@ type Registry struct {
 	// StorageClasses are the cluster's StorageClasses (a silo's volume names one); nil: a silo's
 	// class is the driver's own name (tests).
 	StorageClasses func() []*v1.StorageClass
+	// LocalClass is the local class's object, if any (it sets only its reclaimPolicy); nil: none.
+	LocalClass func() *v1.StorageClass
 	// Secret reads a Secret in kevaso-system that a StorageClass names (its keys and values), for
 	// the storage calls of that class; nil: none can be read.
 	Secret func(ctx context.Context, name string) (map[string][]byte, error)
@@ -579,6 +581,12 @@ func (r *Registry) Resolve(class string) (Driver, bool) {
 // Reclaim is class's reclaimPolicy, as its StorageClass says: Retain unless Delete (no object
 // found, or no lookup at all: Retain, the data is kept where it lives).
 func (r *Registry) Reclaim(class string) string {
+	if r != nil && class == v1.VolumeLocal && r.LocalClass != nil {
+		if sc := r.LocalClass(); sc != nil {
+			return sc.Reclaim()
+		}
+		return v1.ReclaimRetain
+	}
 	if r == nil || r.StorageClasses == nil {
 		return v1.ReclaimRetain
 	}

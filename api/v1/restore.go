@@ -17,6 +17,14 @@ type HostCopies struct {
 	Held     []HostHeldCopy `json:"held,omitempty"`
 }
 
+// HostLocalVolumes is a host's list of the local Volumes whose data it holds, written once every
+// runtime of it answered, under the history its agent trusts (a restored store's copy of an older
+// list says another history).
+type HostLocalVolumes struct {
+	History string   `json:"history,omitempty"`
+	Held    []string `json:"held,omitempty"`
+}
+
 // HostHeldCopy is one silo a host's runtime has, running or kept stopped.
 type HostHeldCopy struct {
 	Namespace string `json:"namespace,omitempty"`

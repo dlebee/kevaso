@@ -33,8 +33,8 @@ func (s *Server) checkVolumeLabels(ctx context.Context, t target, obj meta.Objec
 	var silo *v1.Silo
 	var prev *v1.Silo
 	switch o := obj.(type) {
-	case *v1.VolumeClaim: // its Volume's label: kvo-NAMESPACE-CLAIM
-		if s.stored(ctx, t) != nil {
+	case *v1.VolumeClaim: // its Volume's label at its provider: kvo-NAMESPACE-CLAIM
+		if s.stored(ctx, t) != nil || o.Spec.Class == v1.VolumeLocal {
 			return nil
 		}
 		return claimLabelProblem(t, o.Namespace, o.Name)
@@ -43,6 +43,9 @@ func (s *Server) checkVolumeLabels(ctx context.Context, t target, obj meta.Objec
 		prev, _ = s.stored(ctx, t).(*v1.Silo)
 	case *v1.SiloSet:
 		for _, ct := range o.Spec.VolumeClaimTemplates { // each instance's claim, the longest name it will have
+			if ct.Spec.Class == v1.VolumeLocal {
+				continue
+			}
 			if err := claimLabelProblem(t, o.Namespace, v1.InstanceClaim(ct.Name, v1.InstanceName(o.Name, o.Spec.Instances+o.Spec.Standby))); err != nil {
 				return err
 			}

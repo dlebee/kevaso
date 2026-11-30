@@ -49,7 +49,7 @@ func TestMetal2RestoreKeepsWhatItDoesntKnow(t *testing.T) {
 	t.Log(kvoadmRun("", append(append([]string{"backup"}, sshArgs...), "--output", file)...))
 
 	// After the backup: a microVM with a volume on machine 2.
-	c.apply(vmEcho(ns, "late", 8080) + on(metalHost2) + "  volumes: [{ name: data, size: 1Gi, mountPath: /data }]\n")
+	c.apply(localClaim(ns, "late-data", "1Gi") + vmEcho(ns, "late", 8080) + on(metalHost2) + "  volumes: [{ name: data, claim: late-data, mountPath: /data }]\n")
 	c.waitRunning(ns, 20*time.Minute, "late")
 	if out, code := c.in(ns, "late", "echo kept > /data/marker && sync"); code != 0 {
 		t.Fatalf("write: %d %s", code, out)

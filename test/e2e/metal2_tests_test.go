@@ -137,7 +137,7 @@ func TestMetal2Moves(t *testing.T) {
 	c := p.c1
 	ns := "moves2"
 	c.namespace(ns)
-	c.apply(boxEcho(ns, "web", 8080) + "  availability: { onHostLoss: Recreate }\n---\n" + vmEcho(ns, "db", 8080) + on(metalHost2) + "  volumes: [{ name: data, size: 1Gi, mountPath: /data }]\n")
+	c.apply(boxEcho(ns, "web", 8080) + "  availability: { onHostLoss: Recreate }\n---\n" + localClaim(ns, "db-data", "1Gi") + vmEcho(ns, "db", 8080) + on(metalHost2) + "  volumes: [{ name: data, claim: db-data, mountPath: /data }]\n")
 	c.waitRunning(ns, 20*time.Minute, "web", "db")
 	from := c.silo(ns, "web").Status.Host
 	to := map[string]string{metalHost: metalHost2, metalHost2: metalHost}[from]
@@ -167,7 +167,7 @@ func TestMetal2Moves(t *testing.T) {
 	} else {
 		t.Logf("a microVM with a local volume: %s", strings.TrimSpace(out))
 	}
-	out, code = c.kvo(boxEcho(ns, "mover", 8080)+"  availability: { onHostLoss: Move }\n  volumes: [{ name: data, size: 1Gi, mountPath: /data }]\n", "apply", "-f", "-")
+	out, code = c.kvo(localClaim(ns, "mover-data", "1Gi")+boxEcho(ns, "mover", 8080)+"  availability: { onHostLoss: Move }\n  volumes: [{ name: data, claim: mover-data, mountPath: /data }]\n", "apply", "-f", "-")
 	if code == 0 || !strings.Contains(out, "Move needs every disk and volume on a movable storage class") {
 		t.Errorf("onHostLoss: Move with a local volume: %q", out)
 	}
@@ -320,7 +320,7 @@ func TestMetal2HostLoss(t *testing.T) {
 	ns := "loss2"
 	c.namespace(ns)
 	c.apply(boxEcho(ns, "stay", 8080) + on(metalHost2) + "---\n" +
-		vmEcho(ns, "vm", 8080) + on(metalHost2) + "  volumes: [{ name: data, size: 1Gi, mountPath: /data }]\n---\n" +
+		localClaim(ns, "vm-data", "1Gi") + vmEcho(ns, "vm", 8080) + on(metalHost2) + "  volumes: [{ name: data, claim: vm-data, mountPath: /data }]\n---\n" +
 		boxEcho(ns, "moves", 8080) + "  availability: { onHostLoss: Recreate }\n")
 	c.waitRunning(ns, 20*time.Minute, "stay", "vm", "moves")
 	if s := c.silo(ns, "moves"); s.Status.Host != metalHost2 {
@@ -531,7 +531,7 @@ func TestMetal2KeptWhenMissing(t *testing.T) {
 	if p.m1Worker {
 		place = on(metalHost2)
 	}
-	c.apply(vmEcho(ns, "db", 8080) + place + "  volumes: [{ name: data, size: 1Gi, mountPath: /data }]\n")
+	c.apply(localClaim(ns, "db-data", "1Gi") + vmEcho(ns, "db", 8080) + place + "  volumes: [{ name: data, claim: db-data, mountPath: /data }]\n")
 	c.waitRunning(ns, 20*time.Minute, "db")
 	s := c.silo(ns, "db")
 	n := cloudhypervisor.NamesFor(kri.ID{Namespace: s.Namespace, Name: s.Name, UID: s.UID})

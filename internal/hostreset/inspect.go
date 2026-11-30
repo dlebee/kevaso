@@ -50,10 +50,10 @@ echo '== lvs'
 lvs --noheadings -o lv_name,lv_size --units g ` + VG + ` 2>/dev/null | awk '$1 != "silos" {print $1, $2}'
 echo '== engvols'
 if command -v docker >/dev/null && systemctl is-active -q docker; then
-  docker volume ls -q --filter label=kevaso.com/uid || echo unreadable
+  docker volume ls -q --filter label=kevaso.com/volume || echo unreadable
 fi
 if command -v podman >/dev/null; then
-  podman volume ls -q --filter label=kevaso.com/uid || echo unreadable
+  podman volume ls -q --filter label=kevaso.com/volume || echo unreadable
 fi
 # What the inspection attached, it detaches (K-078): a kevasod started next must find its pool on
 # a writable device.
@@ -108,8 +108,8 @@ type Inspection struct {
 	Silos           []string // "vm UNIT", "container NS/NAME" or "openshell NS/NAME"
 	PVs             []PV     // the volume group's physical volumes (none: no volume group)
 	Volumes         []string // its logical volumes but the thin pool, "NAME SIZE"
-	// EngineVolumes are docker and podman volumes labelled kevaso.com/uid. EngineVolumesUnknown
-	// means a list failed: they may be there.
+	// EngineVolumes are docker and podman volumes labelled kevaso.com/volume (local Volumes'
+	// data). EngineVolumesUnknown means a list failed: they may be there.
 	EngineVolumes        []string
 	EngineVolumesUnknown bool
 	// StorageFile is Kevaso's loop file when it exists ("PATH SIZE"), attached or not.
@@ -305,8 +305,9 @@ func Decide(in Inspection, f Flags) (Decision, error) {
 	// K-114: volumes on Kevaso's own storage with no silo here are no silo's that --force was
 	// given for: kept copies, a disk left by a silo deleted elsewhere, or a volume group that
 	// couldn't be read. They go only when the person says so.
-	// Labelled docker and podman volumes with no silo here are the same leftover (a kept copy's
-	// volume, or one whose list could not be read). They go only with --wipe-storage.
+	// Labelled docker and podman volumes with no silo here are local Volumes' data (kept past
+	// their silos, as all local data is), or a list that could not be read. They go only with
+	// --wipe-storage.
 	if len(in.Silos) == 0 && !f.WipeStorage && (len(in.EngineVolumes) > 0 || in.EngineVolumesUnknown) {
 		what := strings.Join(in.EngineVolumes, ", ")
 		if in.EngineVolumesUnknown {
@@ -315,7 +316,7 @@ func Decide(in Inspection, f Flags) (Decision, error) {
 				what = strings.Join(in.EngineVolumes, ", ") + ", and others that could not be listed"
 			}
 		}
-		return Decision{}, fmt.Errorf("%w: %s, with no silo on this host using them (a kept copy's). Reset with --wipe-storage to remove them with the rest",
+		return Decision{}, fmt.Errorf("%w: %s, with no silo on this host using them (local Volumes' data, kept past their silos). Reset with --wipe-storage to remove them with the rest",
 			ErrStrayVolumes, what)
 	}
 	strayLoop := len(in.Silos) == 0 && !f.WipeStorage && !vgBefore &&

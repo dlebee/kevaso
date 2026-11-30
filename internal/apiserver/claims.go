@@ -22,7 +22,7 @@ func (s *Server) fillClaims(ctx context.Context, obj meta.Object) error {
 		for i := range o.Spec.Volumes {
 			v := &o.Spec.Volumes[i]
 			if v.Claim == "" {
-				continue
+				return errf(http.StatusUnprocessableEntity, "Invalid", "Silo %s: volume %s names no claim: every volume is a VolumeClaim's (make one, then name it: claim: NAME)", o.Name, v.Name)
 			}
 			c, err := s.claim(ctx, o.Namespace, v.Claim)
 			if err != nil {
@@ -46,7 +46,7 @@ func (s *Server) fillClaims(ctx context.Context, obj meta.Object) error {
 		for i := range o.Spec.Template.Volumes {
 			v := &o.Spec.Template.Volumes[i]
 			if v.Claim == "" {
-				continue
+				return errf(http.StatusUnprocessableEntity, "Invalid", "SiloSet %s: volume %s names no claim: every volume is one of spec.volumeClaimTemplates (each instance gets its own claim from it)", o.Name, v.Name)
 			}
 			spec, ok := tpl[v.Claim]
 			if !ok {

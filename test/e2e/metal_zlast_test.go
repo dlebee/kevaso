@@ -125,7 +125,7 @@ func TestMetalReboot(t *testing.T) {
 		return fmt.Sprintf("  ports: [{ name: web, port: %d }]\n  services:\n    - type: HostPort\n      ports: [{ port: web }]\n", p)
 	}
 	c.apply(boxEcho(ns, "stay", 18140) + port(18140) + "---\n" + boxEcho(ns, "moves", 8080) + "  availability: { onHostLoss: Recreate }\n---\n" +
-		vmEcho(ns, "vm", 18141) + port(18141) + "  volumes: [{ name: data, size: 1Gi, mountPath: /data }]\n")
+		localClaim(ns, "vm-data", "1Gi") + vmEcho(ns, "vm", 18141) + port(18141) + "  volumes: [{ name: data, claim: vm-data, mountPath: /data }]\n")
 	c.waitRunning(ns, 20*time.Minute, "stay", "moves", "vm")
 	marker := randomValue(t, "boot-")
 	if out, code := c.in(ns, "vm", "echo "+marker+" > /data/marker && sync"); code != 0 {

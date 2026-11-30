@@ -13,7 +13,7 @@ import (
 func vmVolumes() []kri.Volume {
 	return []kri.Volume{
 		{Name: "home", MountPath: "/home/me", HostPath: "/var/lib/kevaso/volumes/uid-web/home", SizeBytes: 5 << 30},
-		{Name: "cache", MountPath: "/var/cache/app", SizeBytes: 2 << 30},
+		{Name: "cache", MountPath: "/var/cache/app", SizeBytes: 2 << 30, ID: "vol-cache"},
 	}
 }
 
@@ -24,7 +24,7 @@ func TestLayoutAndVMMArgs(t *testing.T) {
 		t.Fatalf("layout: %+v", l)
 	}
 	d, s := l.Disks[0], l.Shares[0]
-	if d.Name != "cache" || !strings.HasPrefix(d.LV, n.LV+"-") || len(d.Serial) > 20 || d.Serial == "" {
+	if d.Name != "cache" || d.LV != LocalVolumeLV("vol-cache") || len(d.Serial) > 20 || d.Serial == "" {
 		t.Fatalf("disk: %+v", d)
 	}
 	if s.Name != "home" || len(s.Tag) > 36 || !strings.HasPrefix(s.Socket, n.Dir+"/vfs/") || !strings.HasPrefix(s.Unit, unitPrefix+n.Short+"-fs-") {
@@ -33,8 +33,8 @@ func TestLayoutAndVMMArgs(t *testing.T) {
 	if again := LayoutFor(n, []kri.Volume{vmVolumes()[1], vmVolumes()[0]}, ""); !slices.Equal(again.Disks, l.Disks) || !slices.Equal(again.Shares, l.Shares) {
 		t.Fatal("the layout depends on the volumes' order")
 	}
-	if other := LayoutFor(NamesFor(id("db")), vmVolumes(), ""); other.Shares[0].Tag == s.Tag || other.Disks[0].LV == d.LV {
-		t.Fatal("two silos' volumes share names")
+	if other := LayoutFor(NamesFor(id("db")), vmVolumes(), ""); other.Shares[0].Tag == s.Tag {
+		t.Fatal("two silos' shares share names")
 	}
 	args := strings.Join(VMMArgs(n, l, 4096), " ")
 	for _, want := range []string{

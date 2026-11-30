@@ -247,7 +247,7 @@ func TestMetal2VolumeDroppedFromSpec(t *testing.T) {
 	c := p.c1
 	ns := "dropvol2"
 	c.namespace(ns)
-	c.apply(vmEcho(ns, "vm", 8080) + "  volumes: [{ name: data, size: 1Gi, mountPath: /data }]\n")
+	c.apply(localClaim(ns, "vm-data", "1Gi") + vmEcho(ns, "vm", 8080) + "  volumes: [{ name: data, claim: vm-data, mountPath: /data }]\n")
 	c.waitRunning(ns, 20*time.Minute, "vm")
 	if out, code := c.in(ns, "vm", "echo kept > /data/marker && sync"); code != 0 {
 		t.Fatalf("write: %d %s", code, out)

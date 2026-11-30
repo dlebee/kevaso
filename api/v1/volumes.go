@@ -64,9 +64,12 @@ type ClaimRef struct {
 
 // StorageVolumeStatus is where its data is and what state it is in.
 type StorageVolumeStatus struct {
-	Phase   string `json:"phase,omitempty"` // Pending | Bound | Released | Unverified | Lost | Deleting
-	Handle  string `json:"handle,omitempty"`
-	Region  string `json:"region,omitempty"`
+	Phase  string `json:"phase,omitempty"` // Pending | Bound | Released | Unverified | Lost | Deleting
+	Handle string `json:"handle,omitempty"`
+	Region string `json:"region,omitempty"`
+	// Host is where a local Volume's data is (class local: a host's own disk), set when the first
+	// silo using its claim is placed there; every later silo naming the claim is placed there too.
+	Host    string `json:"host,omitempty"`
 	Message string `json:"message,omitempty"`
 	// Verified is the restored history in which its provider last confirmed the data exists
 	// (KSI GetVolume). A Volume from before a restore is Unverified until then, and not bound,

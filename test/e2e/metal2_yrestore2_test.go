@@ -85,7 +85,7 @@ func TestMetal2RestoreDuringStart(t *testing.T) {
 	ns := "restorestart2"
 	c.namespace(ns)
 	r.backup()
-	c.apply(vmEcho(ns, "vm", 8080) + on(metalHost2) + "  volumes: [{ name: data, size: 1Gi, mountPath: /data }]\n" +
+	c.apply(localClaim(ns, "vm-data", "1Gi") + vmEcho(ns, "vm", 8080) + on(metalHost2) + "  volumes: [{ name: data, claim: vm-data, mountPath: /data }]\n" +
 		"  init: { steps: [{ name: slow, run: \"sleep 900\" }] }\n")
 	c.eventually("its microVM runs, the silo still starting", 15*time.Minute, func() (bool, string) {
 		s := c.silo(ns, "vm")
