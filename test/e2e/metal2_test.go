@@ -39,7 +39,7 @@ type metalPair struct {
 	m1Worker bool // machine 1 runs silos too (ensureTwoWorkers)
 	bin      string
 	// recoveryKey is what kvoadm system install printed for the cluster (in memory only, never logged):
-	// TestMetal2RestoreKeepsWhatItDoesntKnow restores with it. Empty on a reused cluster.
+	// The restore tests (TestMetal2Restore…) restore with it. Empty on a reused cluster.
 	recoveryKey string
 	// apiPort is the port the Mac and the tests dial for machine 1's API. A pair lab sets
 	// KEVASO_METAL_API_PORT to its slot port; a real pair leaves it unset and listens on 6443.
@@ -276,9 +276,13 @@ func kvoOut(ctx context.Context, args ...string) (string, int) {
 	return o.String(), code
 }
 
-// waitRuntimes waits until a host's runtimes are Ready.
+// waitRuntimes waits until a host's runtimes are Ready. A runtime that failed to install is
+// waited through: kevasod tries it again every minute (a download cut short: GitHub's release
+// CDN answered "618 jwt:expired" twice running on the pair lab). The last failure is named if the
+// deadline passes.
 func waitRuntimes(ctx context.Context, host string, runtimes ...string) error {
 	deadline := time.Now().Add(20 * time.Minute)
+	failed := ""
 	for {
 		var h v1.Host
 		out, code := kvoOut(ctx, "get", "host", host, "-o", "json")
@@ -289,7 +293,7 @@ func waitRuntimes(ctx context.Context, host string, runtimes ...string) error {
 				case "Ready":
 					ready++
 				case "Failed":
-					return fmt.Errorf("%s: runtime %s failed: %s", host, rt, st.Message)
+					failed = fmt.Sprintf("; runtime %s failed (kevasod tries again every minute): %s", rt, st.Message)
 				}
 			}
 			if ready == len(runtimes) && hostIs(h, "Ready") {
@@ -297,7 +301,7 @@ func waitRuntimes(ctx context.Context, host string, runtimes ...string) error {
 			}
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s's runtimes %v never got Ready: %s", host, runtimes, out)
+			return fmt.Errorf("%s's runtimes %v never got Ready%s: %s", host, runtimes, failed, out)
 		}
 		time.Sleep(10 * time.Second)
 	}

@@ -101,8 +101,8 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestMetal2Worker | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2HeldServesLastState | test/e2e/metal2_yheld_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2ResetBackupRestoreWipesOnce | test/e2e/metal2_yrestore2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
-| TestMetal2RestoreDuringStart | test/e2e/metal2_yrestore2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
-| TestMetal2RestoreKeepsWhatItDoesntKnow | test/e2e/metal2_yrestore_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
+| TestMetal2RestoreDeletesACopyPlacedElsewhere | test/e2e/metal2_yrestore2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
+| TestMetal2RestoreDeletesWhatItDoesntKnow | test/e2e/metal2_yrestore_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2Disk | test/e2e/metal2_zdisk_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2DiskReset | test/e2e/metal2_zdisk_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetalRestartDuringRootDiskCreate | test/e2e/metal_b4_test.go | one bare-metal machine (test/e2e/METAL.md) | skips |

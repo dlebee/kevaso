@@ -302,31 +302,34 @@ func Decide(in Inspection, f Flags) (Decision, error) {
 	}
 
 	vgBefore := in.Record != nil && in.Record.VGBefore
-	// K-114: volumes on Kevaso's own storage with no silo here are no silo's that --force was
-	// given for: kept copies, a disk left by a silo deleted elsewhere, or a volume group that
-	// couldn't be read. They go only when the person says so.
-	// Labelled docker and podman volumes with no silo here are the same leftover (a kept copy's
-	// volume, or one whose list could not be read). They go only with --wipe-storage.
-	if len(in.Silos) == 0 && !f.WipeStorage && (len(in.EngineVolumes) > 0 || in.EngineVolumesUnknown) {
-		what := strings.Join(in.EngineVolumes, ", ")
-		if in.EngineVolumesUnknown {
-			what = "labelled docker or podman volumes that could not be listed"
-			if len(in.EngineVolumes) > 0 {
-				what = strings.Join(in.EngineVolumes, ", ") + ", and others that could not be listed"
+	// K-114: volumes with no silo here: a deleted silo's local volumes, kept under its class's
+	// reclaimPolicy Retain (the default), or those of a copy that went (moved, or unknown to a
+	// restore); a volume group that couldn't be read; labelled docker and podman volumes, or their
+	// list unreadable. They go only when the person says so (--wipe-storage), and the refusal names
+	// every one, on the engine and on Kevaso's storage file.
+	if len(in.Silos) == 0 && !f.WipeStorage {
+		var stray []string
+		if len(in.EngineVolumes) > 0 || in.EngineVolumesUnknown {
+			what := strings.Join(in.EngineVolumes, ", ")
+			if in.EngineVolumesUnknown {
+				what = "labelled docker or podman volumes that could not be listed"
+				if len(in.EngineVolumes) > 0 {
+					what = strings.Join(in.EngineVolumes, ", ") + ", and others that could not be listed"
+				}
 			}
+			stray = append(stray, what+" (docker or podman)")
 		}
-		return Decision{}, fmt.Errorf("%w: %s, with no silo on this host using them (a kept copy's). Reset with --wipe-storage to remove them with the rest",
-			ErrStrayVolumes, what)
-	}
-	strayLoop := len(in.Silos) == 0 && !f.WipeStorage && !vgBefore &&
-		(len(in.PVs) == 0 && in.StorageFile != "" || in.OnLoopFile() && len(in.Volumes) > 0)
-	if strayLoop {
-		what := strings.Join(in.Volumes, ", ")
-		if len(in.PVs) == 0 {
-			what = "whatever is in " + in.StorageFile + " (its volume group couldn't be read)"
+		if !vgBefore && (len(in.PVs) == 0 && in.StorageFile != "" || in.OnLoopFile() && len(in.Volumes) > 0) {
+			what := strings.Join(in.Volumes, ", ") + " (on Kevaso's storage file; lvs " + VG + ")"
+			if len(in.PVs) == 0 {
+				what = "whatever is in " + in.StorageFile + " (its volume group couldn't be read)"
+			}
+			stray = append(stray, what)
 		}
-		return Decision{}, fmt.Errorf("%w: %s, on Kevaso's storage file, with no silo on this host using them (a kept copy's, or a deleted silo's disk). Look at them first (lvs %s); reset with --wipe-storage to remove them with the rest",
-			ErrStrayVolumes, what, VG)
+		if len(stray) > 0 {
+			return Decision{}, fmt.Errorf("%w: %s, with no silo on this host using them (a deleted silo's local volumes kept under reclaimPolicy Retain, or a copy's that went). Look at them first; reset with --wipe-storage to remove them with the rest",
+				ErrStrayVolumes, strings.Join(stray, "; "))
+		}
 	}
 	switch {
 	case len(in.PVs) == 0 && in.StorageFile != "":

@@ -5,7 +5,6 @@ package e2e
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -54,78 +53,98 @@ func (r *restorer) backup() {
 	r.t.Log(r.kvoadm("", append(append([]string{"backup"}, r.ssh...), "--output", r.file)...))
 }
 
-// restore resets machine 1 and restores it from the backup; machine 2 Ready again after.
-func (r *restorer) restore() {
+// restore resets machine 1 and restores it from the backup as the system node only; machine 2
+// Ready again after.
+func (r *restorer) restore() { r.restoreAs(false) }
+
+// restoreAs is restore; worker: machine 1 comes back a worker too (cloud-hypervisor and docker on
+// a fresh storage file): the restored state may place silos there again.
+func (r *restorer) restoreAs(worker bool) {
 	r.t.Helper()
 	cfg := r.p.m1.cfg
 	_ = r.p.m1.d.Close()
 	r.t.Log(r.kvoadm("", append(append([]string{"reset"}, r.ssh...), "--force", "--yes", "--wipe-storage")...))
-	out := r.kvoadm(r.p.recoveryKey+"\n", systemInstall(append(r.ssh, "--kevasod", r.p.bin, "--no-extra-hardening", "--restore", r.file, "--no-hosts-added",
-		"--api-server", metalAPIServerFor(cfg.ExternalIP, cfg.Address, r.p.apiPort), "--external-ip", cfg.ExternalIP)...)...)
+	args := append(r.ssh, "--kevasod", r.p.bin, "--no-extra-hardening", "--restore", r.file, "--no-hosts-added",
+		"--api-server", metalAPIServerFor(cfg.ExternalIP, cfg.Address, r.p.apiPort), "--external-ip", cfg.ExternalIP)
+	if worker {
+		args = append(args, "--worker", "--runtime", "cloud-hypervisor", "--runtime", "docker", "--loop-storage", metalLoop)
+	}
+	out := r.kvoadm(r.p.recoveryKey+"\n", systemInstall(args...)...)
 	r.t.Logf("kvoadm system install --restore:\n%s", out)
 	r.p.mu.Lock()
-	r.p.m1Worker = false
+	r.p.m1Worker = worker
 	r.p.mu.Unlock()
 	c := r.p.c1
 	c.eventually(metalHost2+" is Ready with the restored control plane", 10*time.Minute, func() (bool, string) { return c.hostReady(metalHost2) })
+	if worker {
+		if err := waitRuntimes(c.ctx, metalHost, "cloud-hypervisor", "docker"); err != nil {
+			r.t.Fatal(err)
+		}
+	}
 }
 
-// TestMetal2RestoreDuringStart is the restore-during-start case: a backup, then a microVM with a
-// volume placed on machine 2 and still starting (a slow init step) when machine 1's control plane
-// is restored from that backup. On machine 2 its root disk and volume stay, and the restored
-// control plane's Host lists it in KeptSilos with its UID. Then restored a second time from the
-// same backup: the same.
+// TestMetal2RestoreDeletesACopyPlacedElsewhere is a restore under the owner's rule (as
+// Kubernetes: the restored state is the desired state): a microVM on machine 1 at the backup, then
+// moved to machine 2 (onHostLoss: Recreate, kvo move --recreate), a file written there. Machine 1
+// is restored from the backup as a worker again, its storage wiped. The restored state places the
+// silo on machine 1, so machine 1 runs it, from its image (the file isn't there), and machine 2
+// deletes its copy, root disk included, and lists nothing kept. Nothing waits for a person.
+// (A local volume can't move, so it has none; TestMetal2RestoreDeletesWhatItDoesntKnow shows a
+// deleted copy's local volume staying.)
 //
 // Listens on nothing outside.
-func TestMetal2RestoreDuringStart(t *testing.T) {
+func TestMetal2RestoreDeletesACopyPlacedElsewhere(t *testing.T) {
 	p := metal2(t)
 	r := newRestorer(t, p)
 	p.ensureTwoWorkers()
 	c := p.c1
-	ns := "restorestart2"
+	ns := "restoreplace2"
 	c.namespace(ns)
+	vm := vmEcho(ns, "vm", 8080) + "  availability: { onHostLoss: Recreate }\n" // kvo move --recreate needs it
+	c.apply(vm + on(metalHost))
+	c.waitRunning(ns, 20*time.Minute, "vm")
 	r.backup()
-	c.apply(vmEcho(ns, "vm", 8080) + on(metalHost2) + "  volumes: [{ name: data, size: 1Gi, mountPath: /data }]\n" +
-		"  init: { steps: [{ name: slow, run: \"sleep 900\" }] }\n")
-	c.eventually("its microVM runs, the silo still starting", 15*time.Minute, func() (bool, string) {
+
+	// After the backup: moved to machine 2 (a fresh copy there), a file on its disk.
+	c.apply(vm) // no host selector: machine 2 may hold it
+	c.must("", "move", "silo", "vm", "-n", ns, "--to", metalHost2, "--recreate")
+	c.eventually("it runs on machine 2", 15*time.Minute, func() (bool, string) {
 		s := c.silo(ns, "vm")
-		if s.Status.Phase == "Running" {
-			t.Fatal("it ran before the restore: the init step didn't hold it")
-		}
-		if s.UID == "" {
-			return false, "no uid"
-		}
-		n := cloudhypervisor.NamesFor(kri.ID{Namespace: ns, Name: "vm", UID: s.UID})
-		out := strings.TrimSpace(p.c2.mustSh("systemctl is-active " + n.Unit + " || true"))
-		return out == "active" && claimTime(s) != "", out + " claim " + claimTime(s)
+		return s.Status.Host == metalHost2 && s.Status.Phase == "Running", s.Status.Host + " " + s.Status.Phase
 	})
-	s := c.silo(ns, "vm")
-	uid := s.UID
+	if out, code := c.in(ns, "vm", "echo moved > /root/marker && sync"); code != 0 {
+		t.Fatalf("write: %d %s", code, out)
+	}
+	uid := c.silo(ns, "vm").UID
 	n := cloudhypervisor.NamesFor(kri.ID{Namespace: ns, Name: "vm", UID: uid})
-	t.Cleanup(func() { // the copy is kept on purpose: removed by hand, as the runtime's Delete would
-		_, _ = p.c2.sh("systemctl stop " + n.Unit + " 2>/dev/null; rm -f /etc/systemd/system/" + n.Unit + "; systemctl daemon-reload; " +
-			"ip link del " + n.Tap + " 2>/dev/null; for lv in $(lvs --noheadings -o lv_name kevaso | grep " + n.LV + "); do lvremove -q -y kevaso/$lv; done; rm -rf " + n.Dir + "; true")
+	if lv := strings.TrimSpace(p.c2.mustSh("lvs --noheadings -o lv_name kevaso/" + n.LV + " 2>/dev/null || true")); lv == "" {
+		t.Fatalf("machine 2 has no root disk %s for it", n.LV)
+	}
+
+	r.restoreAs(true)
+	c.eventually("the restored state runs it on machine 1", 15*time.Minute, func() (bool, string) {
+		s := c.silo(ns, "vm")
+		return s.UID == uid && s.Status.Host == metalHost && s.Status.Phase == "Running", s.Status.Host + " " + s.Status.Phase
 	})
-	lvs := func() string {
-		return strings.TrimSpace(p.c2.mustSh("lvs --noheadings -o lv_name kevaso | tr -d ' ' | grep '^" + n.LV + "' | sort | tr '\\n' ' '"))
+	c.eventually("machine 2 deletes its copy, root disk included", 5*time.Minute, func() (bool, string) {
+		active := strings.TrimSpace(p.c2.mustSh("systemctl is-active " + n.Unit + " 2>/dev/null || true"))
+		file := strings.TrimSpace(p.c2.mustSh("ls /etc/systemd/system/" + n.Unit + " 2>/dev/null || true"))
+		lv := strings.TrimSpace(p.c2.mustSh("lvs --noheadings -o lv_name kevaso/" + n.LV + " 2>/dev/null || true"))
+		return active != "active" && file == "" && lv == "", "unit " + active + " " + file + "; root disk " + lv
+	})
+	got, _ := c.in(ns, "vm", "cat /root/marker 2>&1 || true")
+	if strings.Contains(got, "moved") {
+		t.Errorf("machine 1's copy has machine 2's file: %q (it starts from its image)", got)
 	}
-	before := lvs()
-	t.Logf("starting on machine 2 (claim %s), its LVs: %s", claimTime(s), before)
-	for i := 1; i <= 2; i++ {
-		r.restore()
-		if o, code := c.kvo("", "get", "silo", "vm", "-n", ns); code == 0 {
-			t.Fatalf("restore %d: the restored state knows the silo made after the backup: %s", i, o)
-		}
-		c.eventually(fmt.Sprintf("restore %d: KeptSilos names it with its UID", i), 5*time.Minute, func() (bool, string) {
-			k := meta.FindCondition(c.hostNamed(metalHost2).Status.Conditions, agent.ConditionKeptSilos)
-			return k != nil && k.Status == meta.ConditionTrue && strings.Contains(k.Message, ns+"/vm") && strings.Contains(k.Message, uid[:8]), fmt.Sprint(k)
-		})
-		if now := lvs(); now != before {
-			t.Errorf("restore %d: its LVs were %q, now %q (root disk and volume must stay)", i, before, now)
-		}
-		t.Logf("restore %d: unit %s; KeptSilos: %s", i, p.c2.mustSh("systemctl is-active "+n.Unit+" || true"),
-			meta.FindCondition(c.hostNamed(metalHost2).Status.Conditions, agent.ConditionKeptSilos).Message)
+	if k := meta.FindCondition(c.hostNamed(metalHost2).Status.Conditions, agent.ConditionKeptSilos); k != nil && strings.Contains(k.Message, ns+"/vm") {
+		t.Errorf("machine 2 lists it as kept: %s", k.Message)
 	}
+	st := r.kvoadm("", "restore", "status")
+	t.Logf("restore status:\n%s", st)
+	if !strings.Contains(st, "history") {
+		t.Errorf("restore status names no history:\n%s", st)
+	}
+	c.must("", "delete", "silo", "vm", "-n", ns)
 }
 
 // TestMetal2ResetBackupRestoreWipesOnce is K-110 (b0b95a4): a microVM on machine 2 with a file
