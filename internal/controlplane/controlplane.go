@@ -520,7 +520,7 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 	// How long each host has been silent, on this leader's clock, from its own start (K-014).
 	contacts := hostcontroller.NewContacts(cfg.Clock.Now())
 	gates := newInf("RestoreGate")
-	storageClasses, providers := newInf("StorageClass"), newInf("Provider")
+	storageClasses, providers, daemons := newInf("StorageClass"), newInf("Provider"), newInf("HostDaemon")
 	ipSets := newInf("IPSet")
 	sc := &silocontroller.Controller{Client: c, Silos: silos, Hosts: hosts, IPs: ipInf, Images: images, Gates: gates, Clock: cfg.Clock, Claims: uniq, Contacts: contacts,
 		IPSets: ipSets, SiloSets: sets}
@@ -619,8 +619,17 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 		e.Register(&provider.IngressDNS{Client: c, Ingresses: ingresses, Classes: classes, Plugins: reg, Cluster: cfg.ClusterName, Clock: cfg.Clock}, engine.Options{Workers: 1})
 		classes.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "IngressClass", Name: k.Name}) })
 		// Which controller side the registry uses, in each Provider's status (active).
-		e.Register(&provider.ActiveSides{Client: c, Providers: providers, Plugins: reg, Host: cfg.HostName}, engine.Options{Workers: 1})
+		e.Register(&provider.HostDaemons{Client: c, Providers: providers, Daemons: daemons, Hosts: hosts, Plugins: reg, Host: cfg.HostName}, engine.Options{Workers: 1})
 		providers.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "Provider", Name: k.Name}) })
+		daemons.AddHandler(func(k informer.Key) { // a HostDaemon's Provider looks again
+			name := k.Name
+			if o, ok := daemons.Get("", k.Name); ok {
+				name = o.(*v1.HostDaemon).Spec.Provider
+			} else if i := strings.IndexByte(name, '.'); i > 0 {
+				name = name[:i]
+			}
+			e.Changed(engine.Key{Kind: "Provider", Name: name})
+		})
 		// A plugin came or went: everything that may use it looks again.
 		dnsKick := make(chan struct{}, 1)
 		kickDNS := func() {
@@ -668,6 +677,7 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 	go ipSets.Run(ctx)
 	go storageClasses.Run(ctx)
 	go providers.Run(ctx)
+	go daemons.Run(ctx)
 	e.WaitFor(caches...)
 	e.OnWait = func(kinds []string) { cfg.Log("controllers wait for their caches: %s", strings.Join(kinds, ", ")) }
 	e.Run(ctx)

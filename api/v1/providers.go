@@ -6,7 +6,7 @@ import "kevaso.com/core/api/meta"
 // drivers someone else ships, applied by a cluster admin. It says where each side's binary is (per
 // OS and CPU, with its sha256), which drivers it brings, and its config and secret. kevasod on every
 // matching host fetches the side, checks its sha256, runs it as a hardened systemd unit and
-// registers what it serves (GetInfo); each host says how that went in the Provider's status. Core
+// registers what it serves (GetInfo); each host says how that went in a HostDaemon of its own. Core
 // never runs provider code in its own process.
 
 // Provider is a provider's drivers. Cluster-scoped; only cluster admins may write one.
@@ -37,6 +37,9 @@ type ProviderSpec struct {
 
 // ProviderSide is one side's binary, where it runs and what it may do.
 type ProviderSide struct {
+	// Runtime is what the side runs in, required: process (a hardened systemd unit) or openshell
+	// (an OpenShell sandbox on the host, so what it does is audited).
+	Runtime string `json:"runtime"`
 	// HostSelector picks the hosts by label; empty: every host (node side), or the placement's.
 	HostSelector map[string]string `json:"hostSelector,omitempty"`
 	Sources      []ProviderSource  `json:"sources"`
@@ -91,34 +94,23 @@ type ProviderNeeds struct {
 
 // ProviderStatus is how each host's sides are doing.
 type ProviderStatus struct {
-	Hosts []ProviderHostStatus `json:"hosts,omitempty"`
+	// The summary the control plane keeps from the Provider's HostDaemons (one per side per host,
+	// where the details are): how many of each side run, and the host whose controller side the
+	// leader uses.
+	Nodes       ProviderSideCount `json:"nodes,omitempty"`
+	Controllers ProviderSideCount `json:"controllers,omitempty"`
+	ActiveHost  string            `json:"activeHost,omitempty"`
 	// DNS are the DNS provider names its registered controller side serves (KDI), as an
 	// IngressClass's spec.dns.provider names them. The control plane writes it; a Provider an
 	// IngressClass publishes through can't be deleted.
 	DNS []string `json:"dns,omitempty"`
 }
 
-// ProviderHostStatus is one host's side of a Provider.
-type ProviderHostStatus struct {
-	Host string `json:"host"`
-	Side string `json:"side"` // node | controller
-	// Phase is Fetching, Refused (sha256 or OS/CPU), Starting, Registered or Failed; Message says why.
-	Phase   string `json:"phase"`
-	Message string `json:"message,omitempty"`
-	// Drivers are the interfaces that registered there, with the version picked (ksi v1).
-	Drivers map[string]string `json:"drivers,omitempty"`
-	// Active is set on the controller side the leader uses (the others are standbys).
-	Active bool `json:"active,omitempty"`
+// ProviderSideCount is how many hosts run a side (Running), of how many should (Total).
+type ProviderSideCount struct {
+	Running int `json:"running"`
+	Total   int `json:"total"`
 }
-
-// The phases of a Provider's side on a host.
-const (
-	ProviderFetching   = "Fetching"
-	ProviderRefused    = "Refused"
-	ProviderStarting   = "Starting"
-	ProviderRegistered = "Registered"
-	ProviderFailed     = "Failed"
-)
 
 // The sides.
 const (

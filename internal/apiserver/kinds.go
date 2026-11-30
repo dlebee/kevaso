@@ -501,8 +501,15 @@ func (s *Server) admitDefined(ctx context.Context, t target, old, u *v1.Unstruct
 
 var subdomainRE = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
 
-// validateObjectName: names are DNS labels, but a KindDefinition's is PLURAL.GROUP.
+// validateObjectName: names are DNS labels, but a KindDefinition's is PLURAL.GROUP and a
+// HostDaemon's PROVIDER.SIDE.HOST.
 func validateObjectName(k v1.KindInfo, name string) error {
+	if k.Kind == "HostDaemon" {
+		if len(name) == 0 || len(name) > 253 || !subdomainRE.MatchString(name) || strings.Count(name, ".") < 2 {
+			return fmt.Errorf("name %q: a HostDaemon is named PROVIDER.SIDE.HOST (juicefs.node.w1)", name)
+		}
+		return nil
+	}
 	if k.Kind == "KindDefinition" {
 		if len(name) == 0 || len(name) > 253 || !subdomainRE.MatchString(name) {
 			return fmt.Errorf("name %q: a KindDefinition is named PLURAL.GROUP (databases.acme.dev)", name)

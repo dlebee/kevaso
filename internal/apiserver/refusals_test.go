@@ -39,7 +39,7 @@ var base = map[string]string{
 	"Namespace":          `{"metadata":{"name":"d"}}`,
 	"LeaderLease":        `{"metadata":{"name":"ctl","namespace":"d"},"spec":{"leaseDurationSeconds":15}}`,
 	"StorageClass":       `{"metadata":{"name":"shared"},"spec":{"provider":"juicefs","driver":"juicefs","secretRef":{"name":"juicefs-store"}}}`,
-	"Provider":           `{"metadata":{"name":"juicefs"},"spec":{"version":"1.0.0","drivers":["ksi"],"nodeSide":{"sources":[{"os":"linux","arch":"amd64","url":"https://example.com/n","sha256":"abababababababababababababababababababababababababababababababab"}]}}}`,
+	"Provider":           `{"metadata":{"name":"juicefs"},"spec":{"version":"1.0.0","drivers":["ksi"],"nodeSide":{"runtime":"process","sources":[{"os":"linux","arch":"amd64","url":"https://example.com/n","sha256":"abababababababababababababababababababababababababababababababab"}]}}}`,
 }
 
 // refusal is one rule broken: set (path=JSON; path! deletes) applied to the kind's base object.
@@ -219,14 +219,15 @@ var refusals = []refusal{
 	// Provider
 	{"Provider", []string{`metadata.name="9juice"`}, "a Provider's name is a lower-case letter"},
 	{"Provider", []string{`spec.version=""`}, "spec.version is needed"},
+	{"Provider", []string{`spec.nodeSide.runtime="docker"`}, "each side needs its runtime"},
 	{"Provider", []string{`spec.drivers=["csi"]`}, "spec.drivers lists the interfaces it brings"},
 	{"Provider", []string{`spec.nodeSide!`}, "a Provider has a node side, a controller side, or both"},
 	{"Provider", []string{`spec.secretRef={"name":"Bad"}`}, "spec.secretRef.name is a Secret's name in kevaso-system"},
-	{"Provider", []string{`spec.nodeSide={"sources":[{"os":"linux","arch":"amd64","url":"https://example.com/n","sha256":"abc"}]}`}, "each side has sources, one per OS"},
-	{"Provider", []string{`spec.controllerSide={"placement":{"on":"anywhere"},"sources":[{"os":"linux","arch":"amd64","url":"https://example.com/c","sha256":"abababababababababababababababababababababababababababababababab"}]}`}, "controllerSide.placement.on is workers"},
+	{"Provider", []string{`spec.nodeSide={"runtime":"process","sources":[{"os":"linux","arch":"amd64","url":"https://example.com/n","sha256":"abc"}]}`}, "each side has sources, one per OS"},
+	{"Provider", []string{`spec.controllerSide={"runtime":"process","placement":{"on":"anywhere"},"sources":[{"os":"linux","arch":"amd64","url":"https://example.com/c","sha256":"abababababababababababababababababababababababababababababababab"}]}`}, "controllerSide.placement.on is workers"},
 	{"Provider", []string{`spec.devicePrefixes=["/dev/sd"]`}, "spec.devicePrefixes:"},
-	{"Provider", []string{`spec.nodeSide={"needs":{"hostMounts":true},"sources":[{"os":"linux","arch":"amd64","url":"https://example.com/n","sha256":"abababababababababababababababababababababababababababababababab"}]}`}, "nodeSide.needs: hostMounts needs root"},
-	{"Provider", []string{`spec.nodeSide={"sources":[{"os":"linux","arch":"amd64","url":"ftp://example.com/n","sha256":"abababababababababababababababababababababababababababababababab"}]}`}, "nodeSide.sources[linux/amd64].url"},
+	{"Provider", []string{`spec.nodeSide={"runtime":"process","needs":{"hostMounts":true},"sources":[{"os":"linux","arch":"amd64","url":"https://example.com/n","sha256":"abababababababababababababababababababababababababababababababab"}]}`}, "nodeSide.needs: hostMounts needs root"},
+	{"Provider", []string{`spec.nodeSide={"runtime":"process","sources":[{"os":"linux","arch":"amd64","url":"ftp://example.com/n","sha256":"abababababababababababababababababababababababababababababababab"}]}`}, "nodeSide.sources[linux/amd64].url"},
 	// IngressClass
 	{"LeaderLease", []string{`spec.leaseDurationSeconds=0`}, "spec.leaseDurationSeconds is from 1 to 3600"},
 	{"IngressClass", []string{`spec.controller.driver=""`}, "spec.controller.driver names the proxy's driver"},

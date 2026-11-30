@@ -378,13 +378,16 @@ func hostAuthorize(id pki.Identity, r *http.Request, t target) bool {
 			// to a silo on this host (authorizeRequest, which can see the stored objects).
 			return workerReadableKind(t.kind.Kind)
 		}
+		if t.kind.Kind == "HostDaemon" && (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete) {
+			return true // its own host's only, and never the active flag (create, update, delete check)
+		}
 		if r.Method != http.MethodPut || !t.status {
 			return false
 		}
-		// Its own Host's status; a Silo's status only if the silo is placed on it, an
-		// IngressClass's only for the controller silos on it, and a Provider's only its own
-		// entries (checked in update, which has the stored object).
-		return (t.kind.Kind == "Host" && t.name == id.Name) || t.kind.Kind == "Silo" || t.kind.Kind == "IngressClass" || t.kind.Kind == "Provider"
+		// Its own Host's status; a Silo's status only if the silo is placed on it, and an
+		// IngressClass's only for the controller silos on it (checked in update, which has the
+		// stored object).
+		return (t.kind.Kind == "Host" && t.name == id.Name) || t.kind.Kind == "Silo" || t.kind.Kind == "IngressClass"
 	}
 	return false
 }

@@ -130,46 +130,6 @@ func selects(sel, labels map[string]string) bool {
 	return true
 }
 
-// providerStatusWrite says why a host may not write this Provider status, or "": a host writes only
-// its own entries (its sides' phases), and keeps everyone else's as they are.
-func providerStatusWrite(old, next v1.ProviderStatus, host string) string {
-	theirs := func(st v1.ProviderStatus) []v1.ProviderHostStatus {
-		var out []v1.ProviderHostStatus
-		for _, h := range st.Hosts {
-			if h.Host != host {
-				out = append(out, h)
-			}
-		}
-		return out
-	}
-	if strings.Join(old.DNS, ",") != strings.Join(next.DNS, ",") {
-		return "a host can't change the DNS names a Provider serves: the control plane writes them"
-	}
-	a, b := theirs(old), theirs(next)
-	if len(a) != len(b) {
-		return "a host writes its own entries of a Provider's status only"
-	}
-	for i := range a {
-		if fmt.Sprint(a[i]) != fmt.Sprint(b[i]) {
-			return "a host writes its own entries of a Provider's status only (" + strings.TrimSpace(a[i].Host) + "'s changed)"
-		}
-	}
-	// Active is the control plane's: a host's write may carry it as it read it (or clear it, when
-	// its side is no longer Registered), never set it.
-	wasActive := map[string]bool{}
-	for _, h := range old.Hosts {
-		if h.Host == host && h.Active {
-			wasActive[h.Side] = true
-		}
-	}
-	for _, h := range next.Hosts {
-		if h.Host == host && h.Active && !wasActive[h.Side] {
-			return "a host can't mark its own controller side active: the control plane picks it"
-		}
-	}
-	return ""
-}
-
 // checkDeleteInUse refuses deleting a Provider a StorageClass names, and a StorageClass a silo's
 // volume is on: their volumes would be left with nothing to reach them.
 func (s *Server) checkDeleteInUse(ctx context.Context, obj meta.Object) error {

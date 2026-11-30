@@ -824,6 +824,10 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 		head = append(head, leaseHead...)
 	case "Pane":
 		head = append(head, "SILO", "PANE", "KIND", "STATE", "UPDATED")
+	case "HostDaemon":
+		head = append(head, "PROVIDER", "SIDE", "HOST", "RUNTIME", "VERSION", "STATE", "ACTIVE", "LAST START")
+	case "Provider":
+		head = append(head, "VERSION", "NODES", "CONTROLLERS", "ACTIVE")
 	}
 	head = append(head, "AGE")
 	_, _ = fmt.Fprintln(tw, strings.Join(head, "\t"))
@@ -887,6 +891,21 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 			row = append(row, typ, ver, updated, readable)
 		case *v1.OpenShellPolicy:
 			row = append(row, fmt.Sprint(len(o.Spec.NetworkPolicies)))
+		case *v1.HostDaemon:
+			active, started := "-", "-"
+			if o.Spec.Side == v1.SideController {
+				active = "no"
+				if o.Status.Active {
+					active = "yes"
+				}
+			}
+			if o.Status.LastStart != nil {
+				started = since(*o.Status.LastStart) + " ago"
+			}
+			row = append(row, o.Spec.Provider, o.Spec.Side, o.Spec.Host, dash(o.Spec.Runtime), dash(o.Spec.Version), dash(o.Status.State), active, started)
+		case *v1.Provider:
+			count := func(c v1.ProviderSideCount) string { return fmt.Sprintf("%d/%d", c.Running, c.Total) }
+			row = append(row, dash(o.Spec.Version), count(o.Status.Nodes), count(o.Status.Controllers), dash(o.Status.ActiveHost))
 		case *v1.LeaderLease:
 			renewed := "-"
 			if o.Spec.RenewTime != nil {

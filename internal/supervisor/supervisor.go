@@ -70,7 +70,8 @@ type Supervisor struct {
 	Log       func(string, ...any)
 
 	mu        sync.Mutex
-	installed map[string]string // unit name → the state it was started with
+	installed map[string]string    // unit name → the state it was started with
+	started   map[string]time.Time // unit name → when this process last (re)started it
 	kick      chan struct{}
 }
 
@@ -119,23 +120,23 @@ func (s *Supervisor) Run(ctx context.Context) {
 // Reconcile looks once.
 func (s *Supervisor) Reconcile(ctx context.Context) {
 	want := map[string]bool{}
+	daemons := map[string]*v1.HostDaemon{}
 	for _, o := range s.Providers.List() {
 		p, ok := o.(*v1.Provider)
 		if !ok {
 			continue
 		}
-		var mine []v1.ProviderHostStatus
 		for _, side := range []string{v1.SideNode, v1.SideController} {
 			if !s.wants(p, side) {
 				continue
 			}
 			want[UnitName(p.Name, side)] = true
-			st := s.ensure(ctx, p, side)
-			mine = append(mine, st)
+			hd := s.ensure(ctx, p, side)
+			daemons[hd.Name] = hd
 		}
-		s.report(ctx, p, mine)
 	}
 	s.removeUnwanted(ctx, want)
+	s.publish(ctx, daemons)
 }
 
 // wants reports whether this host runs p's side.
@@ -230,12 +231,13 @@ func selects(sel, labels map[string]string) bool {
 	return true
 }
 
-// ensure runs p's side here, and says how it is.
-func (s *Supervisor) ensure(ctx context.Context, p *v1.Provider, side string) v1.ProviderHostStatus {
-	st := v1.ProviderHostStatus{Host: s.Host, Side: side}
-	fail := func(phase, f string, a ...any) v1.ProviderHostStatus {
-		st.Phase, st.Message = phase, fmt.Sprintf(f, a...)
-		return st
+// ensure runs p's side here, and says how it is: its HostDaemon as this host writes it.
+func (s *Supervisor) ensure(ctx context.Context, p *v1.Provider, side string) *v1.HostDaemon {
+	hd := NewHostDaemon(p, side, s.Host)
+	st := &hd.Status
+	fail := func(state, reason, f string, a ...any) *v1.HostDaemon {
+		st.State, st.Reason, st.Message = state, reason, fmt.Sprintf(f, a...)
+		return hd
 	}
 	goos, arch := s.OS, s.Arch
 	if goos == "" {
@@ -243,25 +245,30 @@ func (s *Supervisor) ensure(ctx context.Context, p *v1.Provider, side string) v1
 	}
 	src, ok := p.Side(side).Source(goos, arch)
 	if !ok {
-		return fail(v1.ProviderRefused, "no %s side for %s/%s in its sources", side, goos, arch)
+		return fail(v1.HostDaemonRefused, "NoSource", "no %s side for %s/%s in its sources", side, goos, arch)
+	}
+	hd.Spec.SHA256, hd.Spec.Source = src.SHA256, src.URL
+	if rt := p.Side(side).Runtime; rt != v1.RuntimeProcess {
+		return fail(v1.HostDaemonRefused, "Runtime", "%s", runtimeRefusal(rt))
 	}
 	bin := Binary(p.Name, side, src.SHA256)
 	if err := s.fetch(ctx, src, s.path(bin)); err != nil {
 		var bad *shaMismatch
 		if errors.As(err, &bad) {
-			return fail(v1.ProviderRefused, "%v", err)
+			return fail(v1.HostDaemonRefused, "ShaMismatch", "%v", err)
 		}
-		return fail(v1.ProviderFetching, "%v", err)
+		return fail(v1.HostDaemonFetching, "FetchFailed", "%v", err)
 	}
+	st.ObservedSHA256 = src.SHA256 // fetch checked it: the file is named by it
 	cfg, err := json.Marshal(p.Spec.Config)
 	if err != nil {
-		return fail(v1.ProviderFailed, "config: %v", err)
+		return fail(v1.HostDaemonFailed, "Config", "config: %v", err)
 	}
 	if p.Spec.Config == nil {
 		cfg = []byte("{}")
 	}
 	if err := writeFile(s.path(ConfigFile(p.Name)), cfg, 0o600); err != nil {
-		return fail(v1.ProviderFailed, "config: %v", err)
+		return fail(v1.HostDaemonFailed, "Config", "config: %v", err)
 	}
 	var keys []string
 	sum := sha256.New()
@@ -269,10 +276,10 @@ func (s *Supervisor) ensure(ctx context.Context, p *v1.Provider, side string) v1
 	if side == v1.SideController && p.Spec.SecretRef != nil && p.Spec.SecretRef.Name != "" {
 		data, err := s.secret(ctx, p.Spec.SecretRef.Name)
 		if err != nil {
-			return fail(v1.ProviderFailed, "secret %s: %v", p.Spec.SecretRef.Name, err)
+			return fail(v1.HostDaemonFailed, "Secret", "secret %s: %v", p.Spec.SecretRef.Name, err)
 		}
 		if keys, err = s.writeSecret(p.Name, data, sum); err != nil {
-			return fail(v1.ProviderFailed, "secret %s: %v", p.Spec.SecretRef.Name, err)
+			return fail(v1.HostDaemonFailed, "Secret", "secret %s: %v", p.Spec.SecretRef.Name, err)
 		}
 	}
 	for _, w := range p.Side(side).Needs.WritePaths {
@@ -280,12 +287,12 @@ func (s *Supervisor) ensure(ctx context.Context, p *v1.Provider, side string) v1
 			continue // systemd makes those itself
 		}
 		if err := writeFolder(s.path(w)); err != nil {
-			return fail(v1.ProviderFailed, "write path: %v", err)
+			return fail(v1.HostDaemonFailed, "WritePath", "write path: %v", err)
 		}
 	}
 	unit, err := Unit(p, side, bin, keys)
 	if err != nil {
-		return fail(v1.ProviderRefused, "%v", err)
+		return fail(v1.HostDaemonRefused, "Needs", "%v", err)
 	}
 	sum.Write([]byte(unit))
 	state := hex.EncodeToString(sum.Sum(nil))
@@ -302,34 +309,69 @@ func (s *Supervisor) ensure(ctx context.Context, p *v1.Provider, side string) v1
 		old, _ := os.ReadFile(s.path(filepath.Join(UnitDir, name)))
 		if !bytes.Equal(old, []byte(body)) {
 			if err := writeFile(s.path(filepath.Join(UnitDir, name)), []byte(body), 0o644); err != nil {
-				return fail(v1.ProviderFailed, "unit: %v", err)
+				return fail(v1.HostDaemonFailed, "UnitFailed", "unit: %v", err)
 			}
 			if err := s.systemctl(ctx, "daemon-reload"); err != nil {
-				return fail(v1.ProviderFailed, "%v", err)
+				return fail(v1.HostDaemonFailed, "UnitFailed", "%v", err)
 			}
 			if err := s.systemctl(ctx, "enable", name); err != nil {
-				return fail(v1.ProviderFailed, "%v", err)
+				return fail(v1.HostDaemonFailed, "UnitFailed", "%v", err)
 			}
 			if err := s.systemctl(ctx, "restart", name); err != nil {
-				return fail(v1.ProviderFailed, "%v", err)
+				return fail(v1.HostDaemonFailed, "UnitFailed", "%v", err)
 			}
 			s.logf("provider %s %s: %s side started (%s)", p.Name, p.Spec.Version, side, src.URL)
+			s.mu.Lock()
+			if s.started == nil {
+				s.started = map[string]time.Time{}
+			}
+			s.started[name] = time.Now().UTC().Truncate(time.Second)
+			s.mu.Unlock()
 		}
 		s.mu.Lock()
 		s.installed[name] = state
 		s.mu.Unlock()
 	}
+	s.mu.Lock()
+	if t, ok := s.started[name]; ok {
+		st.LastStart = &t
+	}
+	s.mu.Unlock()
 	if s.Registered != nil {
 		if d := s.Registered(p.Name, side); len(d) > 0 {
-			st.Phase, st.Drivers = v1.ProviderRegistered, d
-			return st
+			st.State, st.Drivers = v1.HostDaemonRunning, d
+			return hd
 		}
 	}
-	st.Phase = v1.ProviderStarting
+	st.State, st.Reason = v1.HostDaemonStarting, "NotRegistered"
+	st.Message = "started: its interfaces haven't registered yet"
 	if side == v1.SideController && p.Spec.ControllerSide.PlacedOn() == v1.PlacementWorkers {
-		st.Message = "running: the leader registers it through this host's tunnel"
+		st.Message = "started: the leader registers it through this host's tunnel"
 	}
-	return st
+	return hd
+}
+
+// runtimeRefusal says why a side can't run in runtime rt on this kevasod (only process does).
+func runtimeRefusal(rt string) string {
+	if rt == v1.RuntimeOpenShell {
+		return "runtime openshell isn't supported yet: an OpenShell sandbox can't serve the unix socket kevasod dials " +
+			"(it forwards TCP only), has no /dev/fuse or mount rights and shares no mount with the host, and keeps its " +
+			"audit log in memory or a tmpfs. Use runtime: process"
+	}
+	return fmt.Sprintf("runtime %q: provider sides run as %s (or, later, %s)", rt, v1.RuntimeProcess, v1.RuntimeOpenShell)
+}
+
+// NewHostDaemon is the HostDaemon of p's side on host, with its spec and labels and owned by p.
+func NewHostDaemon(p *v1.Provider, side, host string) *v1.HostDaemon {
+	hd := &v1.HostDaemon{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "HostDaemon"},
+		ObjectMeta: meta.ObjectMeta{Name: v1.HostDaemonName(p.Name, side, host),
+			OwnerReferences: []meta.OwnerReference{{APIVersion: v1.APIVersion, Kind: "Provider", Name: p.Name, UID: p.UID, Controller: true}}},
+		Spec: v1.HostDaemonSpec{Provider: p.Name, Side: side, Host: host, Version: p.Spec.Version}}
+	hd.Labels = v1.HostDaemonLabels(hd)
+	if sd := p.Side(side); sd != nil {
+		hd.Spec.Runtime = sd.Runtime
+	}
+	return hd
 }
 
 // shaMismatch: the source isn't the binary the Provider names.
@@ -514,48 +556,64 @@ func (s *Supervisor) systemctl(ctx context.Context, args ...string) error {
 	return nil
 }
 
-// report writes this host's entries of p's status when they changed: its sides' entries, and none
-// for a side it no longer runs.
-func (s *Supervisor) report(ctx context.Context, p *v1.Provider, mine []v1.ProviderHostStatus) {
-	if s.unchanged(p, mine) {
-		return // writing it again would wake every host's supervisor, which would look again
-	}
+// publish makes this host's HostDaemons say what it runs: it creates and updates those of want
+// (each only when it changed: a write wakes every watcher), keeping the active flag the leader
+// wrote, and deletes the ones of sides it no longer runs.
+func (s *Supervisor) publish(ctx context.Context, want map[string]*v1.HostDaemon) {
 	if s.Client == nil {
 		return
 	}
-	for attempt := 0; attempt < 3; attempt++ {
-		var fresh v1.Provider
-		if err := s.Client.Get(ctx, "Provider", "", p.Name, &fresh); err != nil {
-			s.logf("provider %s status: %v", p.Name, err)
-			return
+	list, err := s.Client.List(ctx, "HostDaemon", "")
+	if err != nil {
+		s.logf("host daemons: %v", err)
+		return
+	}
+	have := map[string]*v1.HostDaemon{}
+	for _, raw := range list.Items {
+		var hd v1.HostDaemon
+		if json.Unmarshal(raw, &hd) == nil && hd.Spec.Host == s.Host {
+			have[hd.Name] = &hd
 		}
-		var hosts []v1.ProviderHostStatus
-		active := map[string]bool{}
-		for _, h := range fresh.Status.Hosts {
-			if h.Host != s.Host {
-				hosts = append(hosts, h)
-			} else if h.Active {
-				active[h.Side] = true
+	}
+	for name, w := range want {
+		cur, ok := have[name]
+		switch {
+		case !ok:
+			st := w.Status
+			if err := s.Client.Create(ctx, w); err != nil && !client.IsAlreadyExists(err) {
+				s.logf("host daemon %s: %v", name, err)
+				continue
+			}
+			w.Status = st
+			if err := s.Client.UpdateStatus(ctx, w); err != nil {
+				s.logf("host daemon %s: status: %v", name, err)
+			}
+			continue
+		case !reflect.DeepEqual(cur.Spec, w.Spec) || !reflect.DeepEqual(cur.Labels, w.Labels) || !reflect.DeepEqual(cur.OwnerReferences, w.OwnerReferences):
+			cur.Spec, cur.Labels, cur.OwnerReferences = w.Spec, w.Labels, w.OwnerReferences
+			if err := s.Client.Update(ctx, cur); err != nil {
+				s.logf("host daemon %s: %v", name, err)
+				continue
 			}
 		}
-		for _, m := range mine {
-			m.Active = active[m.Side] && m.Phase == v1.ProviderRegistered
-			hosts = append(hosts, m)
+		next := w.Status
+		next.Active = cur.Status.Active // the leader's
+		if next.LastStart == nil {
+			next.LastStart = cur.Status.LastStart // started before this kevasod did
 		}
-		sort.Slice(hosts, func(i, j int) bool {
-			if hosts[i].Host != hosts[j].Host {
-				return hosts[i].Host < hosts[j].Host
+		if SameStatus(cur.Status, next) {
+			continue // writing it again would wake every watcher, which would look again
+		}
+		cur.Status = next
+		if err := s.Client.UpdateStatus(ctx, cur); err != nil && !client.IsConflict(err) {
+			s.logf("host daemon %s: status: %v", name, err)
+		}
+	}
+	for name := range have {
+		if _, ok := want[name]; !ok {
+			if err := s.Client.Delete(ctx, "HostDaemon", "", name); err != nil && !client.IsNotFound(err) {
+				s.logf("host daemon %s: %v", name, err)
 			}
-			return hosts[i].Side < hosts[j].Side
-		})
-		fresh.Status.Hosts = hosts
-		err := s.Client.UpdateStatus(ctx, &fresh)
-		if err == nil {
-			return
-		}
-		if !client.IsConflict(err) {
-			s.logf("provider %s status: %v", p.Name, err)
-			return
 		}
 	}
 }
@@ -602,33 +660,13 @@ func writeFolder(p string) error {
 	return os.MkdirAll(p, 0o700)
 }
 
-// Same reports whether two lists of a host's entries say the same (nil and empty alike).
-func Same(a, b []v1.ProviderHostStatus) bool {
-	if len(a) != len(b) {
-		return false
+// SameStatus reports whether two HostDaemon statuses say the same (nil and empty alike).
+func SameStatus(a, b v1.HostDaemonStatus) bool {
+	if len(a.Drivers) == 0 && len(b.Drivers) == 0 {
+		a.Drivers, b.Drivers = nil, nil
 	}
-	for i := range a {
-		x, y := a[i], b[i]
-		if len(x.Drivers) == 0 && len(y.Drivers) == 0 {
-			x.Drivers, y.Drivers = nil, nil
-		}
-		if !reflect.DeepEqual(x, y) {
-			return false
-		}
+	if a.LastStart != nil && b.LastStart != nil && a.LastStart.Equal(*b.LastStart) {
+		a.LastStart = b.LastStart
 	}
-	return true
-}
-
-// unchanged reports whether p's status already has mine as this host's entries.
-func (s *Supervisor) unchanged(p *v1.Provider, mine []v1.ProviderHostStatus) bool {
-	mine = append([]v1.ProviderHostStatus(nil), mine...)
-	sort.Slice(mine, func(i, j int) bool { return mine[i].Side < mine[j].Side }) // as the status keeps them
-	var cur []v1.ProviderHostStatus
-	for _, h := range p.Status.Hosts {
-		if h.Host == s.Host {
-			h.Active = false // the control plane's, not ours to compare
-			cur = append(cur, h)
-		}
-	}
-	return Same(cur, mine)
+	return reflect.DeepEqual(a, b)
 }

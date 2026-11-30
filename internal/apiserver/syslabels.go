@@ -48,6 +48,23 @@ func (s *Server) holdSystemLabels(ctx context.Context, stored map[string]string,
 	if isHost {
 		derived = v1.HostSystemLabels(h)
 	}
+	if hd, ok := obj.(*v1.HostDaemon); ok {
+		// A HostDaemon's kevaso.com/ labels are its spec's (provider, side, host), whoever writes
+		// it (its host does): set from it, and never another value.
+		want := v1.HostDaemonLabels(hd)
+		for k, v := range m.Labels {
+			if v1.IsSystemLabel(k) && want[k] != v {
+				return errf(http.StatusUnprocessableEntity, "Invalid", "%s %s: metadata.labels: %s=%s: a host daemon's kevaso.com/ labels are its provider, side and host", kind, m.Name, k, v)
+			}
+		}
+		if m.Labels == nil {
+			m.Labels = map[string]string{}
+		}
+		for k, v := range want {
+			m.Labels[k] = v
+		}
+		return nil
+	}
 	id, _ := IdentityFrom(ctx)
 	writer := s.auth == nil || systemLabelWriter(id) // no authentication (kevasod dev): no identities to tell apart
 	for k, v := range m.Labels {

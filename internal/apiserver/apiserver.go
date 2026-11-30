@@ -280,6 +280,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, errf(http.StatusMethodNotAllowed, "MethodNotAllowed", "approvals are made by the broker when a silo asks; answer one with kvo approve or kvo deny"))
 	case t.kind.Kind == "Lease" && (r.Method == http.MethodPost || r.Method == http.MethodPut) && !internal(ctx):
 		writeErr(w, errf(http.StatusMethodNotAllowed, "MethodNotAllowed", "leases are made when a silo or a person asks; use kvo open / kvo close"))
+	case t.kind.Kind == "HostDaemon" && r.Method != http.MethodGet && !internal(ctx) && !isHost(ctx):
+		writeErr(w, errf(http.StatusMethodNotAllowed, "MethodNotAllowed", "host daemons are kevasod's record of the provider sides each host runs: they follow their Provider (kvo apply or delete the Provider), and nobody writes them through the API"))
 	case t.kind.Kind == "Pane" && (r.Method == http.MethodPost || r.Method == http.MethodPut) && !internal(ctx):
 		writeErr(w, errf(http.StatusMethodNotAllowed, "MethodNotAllowed", "panes are reported by their silo (spec.panes); they can't be written through the API"))
 	case t.value:
@@ -610,6 +612,11 @@ func (s *Server) create(ctx context.Context, t target, obj meta.Object) (store.O
 	om.UID, om.CreationTimestamp, om.DeletionTimestamp = newUID(), &now, nil
 	om.Generation = 1
 	dropCallerStatus(obj) // K-125: a create stores no status; only /status sets it
+	if id, ok := workerHostDaemon(ctx); ok && t.kind.Kind == "HostDaemon" {
+		if err := hostDaemonWrite(id, nil, obj.(*v1.HostDaemon)); err != nil {
+			return store.Object{}, err
+		}
+	}
 	if t.kind.Kind == "Namespace" {
 		obj.(*v1.Namespace).Status.Phase = "Active"
 	}
@@ -761,9 +768,9 @@ func (s *Server) update(ctx context.Context, t target, obj meta.Object) (store.O
 			return store.Object{}, err
 		}
 	}
-	if id, ok := IdentityFrom(ctx); ok && id.Type == "host" && id.Role == "worker" && t.kind.Kind == "Provider" {
-		if why := providerStatusWrite(old.(*v1.Provider).Status, obj.(*v1.Provider).Status, id.Name); why != "" {
-			return store.Object{}, errf(http.StatusForbidden, "Forbidden", "%s: %s", id, why)
+	if id, ok := workerHostDaemon(ctx); ok && t.kind.Kind == "HostDaemon" {
+		if err := hostDaemonWrite(id, old.(*v1.HostDaemon), obj.(*v1.HostDaemon)); err != nil {
+			return store.Object{}, err
 		}
 	}
 	if id, ok := IdentityFrom(ctx); ok && id.Type == "host" && id.Role == "worker" && t.kind.Kind == "IngressClass" {
@@ -957,6 +964,12 @@ func (s *Server) delete(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if err := checkDeleteIP(obj); err != nil {
 			writeErr(w, err)
 			return
+		}
+		if id, ok := workerHostDaemon(ctx); ok && t.kind.Kind == "HostDaemon" {
+			if err := hostDaemonWrite(id, obj.(*v1.HostDaemon), nil); err != nil {
+				writeErr(w, err)
+				return
+			}
 		}
 		if err := s.checkDeleteInUse(ctx, obj); err != nil {
 			writeErr(w, err)

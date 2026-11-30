@@ -173,6 +173,8 @@ var builtinRules = map[string][]Rule{
 		{`has(self.spec.version) && self.spec.version != ''`, "spec.version is needed (the provider's version)"},
 		{`has(self.spec.drivers) && self.spec.drivers.size() > 0 && self.spec.drivers.all(d, d in ['khi', 'ksi', 'klbi', 'kai', 'kdi'])`, "spec.drivers lists the interfaces it brings: khi, ksi, klbi, kai, kdi"},
 		{`has(self.spec.nodeSide) || has(self.spec.controllerSide)`, "a Provider has a node side, a controller side, or both"},
+		{`(!has(self.spec.nodeSide) || (has(self.spec.nodeSide.runtime) && self.spec.nodeSide.runtime in ['process', 'openshell'])) && (!has(self.spec.controllerSide) || (has(self.spec.controllerSide.runtime) && self.spec.controllerSide.runtime in ['process', 'openshell']))`,
+			"each side needs its runtime: process (a hardened systemd unit) or openshell (an OpenShell sandbox)"},
 		{`!has(self.spec.secretRef) || self.spec.secretRef.name.matches('^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$')`, "spec.secretRef.name is a Secret's name in kevaso-system"},
 		{`(!has(self.spec.nodeSide) || (has(self.spec.nodeSide.sources) && self.spec.nodeSide.sources.size() > 0 && self.spec.nodeSide.sources.all(x, x.os in ['linux', 'darwin'] && x.arch in ['amd64', 'arm64'] && x.sha256.matches('^[0-9a-f]{64}$')))) && (!has(self.spec.controllerSide) || (has(self.spec.controllerSide.sources) && self.spec.controllerSide.sources.size() > 0 && self.spec.controllerSide.sources.all(x, x.os in ['linux', 'darwin'] && x.arch in ['amd64', 'arm64'] && x.sha256.matches('^[0-9a-f]{64}$'))))`,
 			"each side has sources, one per OS (linux, darwin) and CPU (amd64, arm64), each with the binary's url and sha256 (64 hex digits)"},

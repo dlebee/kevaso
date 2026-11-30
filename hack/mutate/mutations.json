@@ -5972,5 +5972,41 @@
    "./internal/controllers/provider"
   ],
   "protects": "reclaimPolicy Retain keeps the data"
+ },
+ {
+  "id": "G-959",
+  "guard": "a host writes its own host's HostDaemons only",
+  "file": "internal/apiserver/hostdaemons.go",
+  "find": "if hd != nil && hd.Spec.Host != id.Name {",
+  "replace": "if false {",
+  "mutation": "a host writes another host's HostDaemons",
+  "packages": [
+   "./internal/apiserver"
+  ],
+  "protects": "one host can't misreport another's provider sides"
+ },
+ {
+  "id": "G-960",
+  "guard": "a host can't mark its own provider side active",
+  "file": "internal/apiserver/hostdaemons.go",
+  "find": "if next.Status.Active != was {",
+  "replace": "if next.Status.Active != was && false {",
+  "mutation": "a host marks its own side active",
+  "packages": [
+   "./internal/apiserver"
+  ],
+  "protects": "only the leader says which controller copy it uses"
+ },
+ {
+  "id": "G-961",
+  "guard": "nobody but Kevaso writes HostDaemons",
+  "file": "internal/apiserver/apiserver.go",
+  "find": "case t.kind.Kind == \"HostDaemon\" && r.Method != http.MethodGet && !internal(ctx) && !isHost(ctx):",
+  "replace": "case false:",
+  "mutation": "a person writes HostDaemons",
+  "packages": [
+   "./internal/apiserver"
+  ],
+  "protects": "a HostDaemon is only ever what a host really runs"
  }
 ]

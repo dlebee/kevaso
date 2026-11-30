@@ -88,6 +88,8 @@ func semantic(obj meta.Object) []string {
 		}
 	case *v1.Provider:
 		errs = append(errs, providerProblems(o)...)
+	case *v1.HostDaemon:
+		errs = append(errs, hostDaemonProblems(o)...)
 	case *v1.IngressClass:
 		seen := map[string]bool{}
 		for _, a := range o.Spec.Hosts {

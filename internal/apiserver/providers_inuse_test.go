@@ -15,7 +15,7 @@ func TestProvidersAndClassesInUseAreNotDeleted(t *testing.T) {
 	sha := strings.Repeat("ab", 32)
 	p := &v1.Provider{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Provider"}, ObjectMeta: meta.ObjectMeta{Name: "juicefs"},
 		Spec: v1.ProviderSpec{Version: "1", Drivers: []string{"ksi"},
-			NodeSide: &v1.ProviderSide{Sources: []v1.ProviderSource{{OS: "linux", Arch: "amd64", URL: "https://example.com/n", SHA256: sha}}}}}
+			NodeSide: &v1.ProviderSide{Runtime: v1.RuntimeProcess, Sources: []v1.ProviderSource{{OS: "linux", Arch: "amd64", URL: "https://example.com/n", SHA256: sha}}}}}
 	sc := &v1.StorageClass{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "StorageClass"}, ObjectMeta: meta.ObjectMeta{Name: "shared"},
 		Spec: v1.StorageClassSpec{Provider: "juicefs", Driver: "juicefs"}}
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "notes", Namespace: "dev"},
@@ -51,7 +51,7 @@ func TestAProviderWithBalancersAddressesOrDNSIsNotDeleted(t *testing.T) {
 	sha := strings.Repeat("ab", 32)
 	p := &v1.Provider{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Provider"}, ObjectMeta: meta.ObjectMeta{Name: "acme"},
 		Spec: v1.ProviderSpec{Version: "1", Drivers: []string{"klbi", "kai", "kdi"},
-			ControllerSide: &v1.ProviderSide{Sources: []v1.ProviderSource{{OS: "linux", Arch: "amd64", URL: "https://example.com/c", SHA256: sha}}}}}
+			ControllerSide: &v1.ProviderSide{Runtime: v1.RuntimeProcess, Sources: []v1.ProviderSource{{OS: "linux", Arch: "amd64", URL: "https://example.com/c", SHA256: sha}}}}}
 	if err := c.Create(ctx, p); err != nil {
 		t.Fatal(err)
 	}

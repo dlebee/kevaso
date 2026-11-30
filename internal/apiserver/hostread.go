@@ -35,6 +35,8 @@ func workerReadScope(kind string) workerScope {
 		return workerCluster
 	case "Grant", "Secret", "Lease", "Ingress", "OpenShellPolicy": // a worker reads an OpenShellPolicy only when a silo on it names it
 		return workerRelated
+	case "HostDaemon": // its own host's only
+		return workerRelated
 	default:
 		return workerNone
 	}
@@ -119,6 +121,8 @@ func (s *Server) relations(ctx context.Context, host, kind, namespace string) (m
 		return s.leaseRelations(ctx, host, namespace)
 	case "Ingress":
 		return s.ingressRelations(ctx, host, namespace)
+	case "HostDaemon":
+		return s.daemonRelations(ctx, host)
 	default:
 		return nil, fmt.Errorf("a worker has no related read of %s", kind)
 	}

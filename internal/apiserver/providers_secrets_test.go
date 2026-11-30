@@ -27,7 +27,7 @@ func TestAWorkerReadsOnlyTheSecretsAClassOrProviderNames(t *testing.T) {
 	sha := strings.Repeat("ab", 32)
 	if err := e.admin.Create(e.ctx, &v1.Provider{TypeMeta: tmeta("Provider"), ObjectMeta: meta.ObjectMeta{Name: "acme"},
 		Spec: v1.ProviderSpec{Version: "1", Drivers: []string{"ksi"}, SecretRef: &v1.ClassSecretRef{Name: "provider-keys"},
-			ControllerSide: &v1.ProviderSide{Sources: []v1.ProviderSource{{OS: "linux", Arch: "amd64", URL: "https://example.com/c", SHA256: sha}}}}}); err != nil {
+			ControllerSide: &v1.ProviderSide{Runtime: v1.RuntimeProcess, Sources: []v1.ProviderSource{{OS: "linux", Arch: "amd64", URL: "https://example.com/c", SHA256: sha}}}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.admin.Create(e.ctx, &v1.StorageClass{TypeMeta: tmeta("StorageClass"), ObjectMeta: meta.ObjectMeta{Name: "shared"},

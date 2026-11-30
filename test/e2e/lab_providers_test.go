@@ -101,9 +101,11 @@ spec:
   drivers: [ksi]
   config: { juicefsBinary: /usr/local/bin/kvt-juicefs-` + labJFSVersion + ` }
   nodeSide:
+    runtime: process
     needs: { root: true, capabilities: [CAP_SYS_ADMIN], devices: [/dev/fuse], hostMounts: true }
     sources: [ { os: linux, arch: amd64, url: "` + src + `", sha256: "` + sha + `" } ]
   controllerSide:
+    runtime: process
     placement: { on: workers }
     needs: { root: true, capabilities: [CAP_SYS_ADMIN], devices: [/dev/fuse], writePaths: [/var/lib/kevaso-provider-juicefs] }
     sources: [ { os: linux, arch: amd64, url: "` + src + `", sha256: "` + sha + `" } ]
@@ -111,40 +113,45 @@ spec:
 	}
 	labKvo(t, ctx, provider(strings.Repeat("0", 64)), "apply", "--context", admin, "-f", "-")
 	labEventually(t, "the wrong sha256 refused", 5*time.Minute, func() (bool, string) {
-		p, raw := labGetProvider(ctx, admin)
-		for _, h := range p.Status.Hosts {
-			if h.Phase == v1.ProviderRefused && strings.Contains(h.Message, "but the Provider says") {
+		ds, raw := labGetDaemons(ctx, admin)
+		for _, d := range ds {
+			if d.Status.State == v1.HostDaemonRefused && d.Status.Reason == "ShaMismatch" && strings.Contains(d.Status.Message, "but the Provider says") {
 				return true, raw
 			}
 		}
 		return false, raw
 	})
-	t.Log("a Provider whose sha256 isn't its binary's: Refused, and its status says why")
+	t.Log("a Provider whose sha256 isn't its binary's: its HostDaemons are Refused (ShaMismatch), saying why")
 
 	// The right one: both workers run the node side, one of them the controller side.
-	// The workers write the Provider's status as they go: an apply between kvo's read and its
-	// write is a conflict, applied again.
+	// The control plane writes the Provider's summary as the sides come up: an apply between
+	// kvo's read and its write is a conflict, applied again.
 	labEventually(t, "the right sha256 applied", 2*time.Minute, func() (bool, string) {
 		out, code := labKvoCode(ctx, provider(sha), "apply", "--context", admin, "-f", "-")
 		return code == 0, out
 	})
 	labEventually(t, "the provider's sides registered", 10*time.Minute, func() (bool, string) {
-		p, raw := labGetProvider(ctx, admin)
-		node, ctl := map[string]bool{}, 0
-		for _, h := range p.Status.Hosts {
-			if h.Phase != v1.ProviderRegistered {
+		ds, raw := labGetDaemons(ctx, admin)
+		node, ctl, active := map[string]bool{}, 0, 0
+		for _, d := range ds {
+			if d.Status.State != v1.HostDaemonRunning || d.Spec.SHA256 != sha || d.Spec.Runtime != v1.RuntimeProcess {
 				continue
 			}
-			switch h.Side {
+			switch d.Spec.Side {
 			case v1.SideNode:
-				node[h.Host] = h.Drivers["ksi.node"] == "v1"
+				node[d.Spec.Host] = d.Status.Drivers["ksi.node"] == "v1"
 			case v1.SideController:
-				if h.Drivers["ksi"] == "v1" {
+				if d.Status.Drivers["ksi"] == "v1" {
 					ctl++
+				}
+				if d.Status.Active {
+					active++
 				}
 			}
 		}
-		return node["w1"] && node["w2"] && ctl == 1, raw
+		p, _ := labGetProvider(ctx, admin)
+		sum := p.Status.Nodes == v1.ProviderSideCount{Running: 2, Total: 2} && p.Status.Controllers == v1.ProviderSideCount{Running: 1, Total: 1} && p.Status.ActiveHost != ""
+		return node["w1"] && node["w2"] && ctl == 1 && active == 1 && sum, raw
 	})
 	for _, w := range []string{"w1", "w2"} {
 		labEventually(t, w+" mounts the driver", 5*time.Minute, func() (bool, string) {
@@ -156,9 +163,8 @@ spec:
 			return slices.Contains(h.Status.MountDrivers, labJFSProvider+"/juicefs"), strings.Join(h.Status.MountDrivers, ",")
 		})
 	}
-	p, _ := labGetProvider(ctx, admin)
-	pj, _ := json.MarshalIndent(p.Status, "", "  ")
-	t.Logf("Provider %s registered:\n%s", labJFSProvider, pj)
+	t.Logf("Provider %s registered; kvo get hostdaemons:\n%s", labJFSProvider, labKvo(t, ctx, "", "get", "--context", admin, "hostdaemons"))
+	t.Logf("kvo get providers:\n%s", labKvo(t, ctx, "", "get", "--context", admin, "providers"))
 
 	// The class and its secret, with kvo, as a cluster admin.
 	dir := t.TempDir()
@@ -248,7 +254,11 @@ spec:
 		out := labDial(t, ctx, labGetHost(t, ctx, admin, second), key).must("ls /etc/systemd/system/ | grep kevaso-provider- || true")
 		return strings.TrimSpace(out) == "", out
 	})
-	t.Log("deleting the Provider removed its units")
+	labEventually(t, "the provider's HostDaemons gone", 5*time.Minute, func() (bool, string) {
+		ds, raw := labGetDaemons(ctx, admin)
+		return len(ds) == 0, raw
+	})
+	t.Log("deleting the Provider removed its units and its HostDaemons")
 }
 
 // labGetProvider is the lab's juicefs Provider, and its JSON.
@@ -260,6 +270,21 @@ func labGetProvider(ctx context.Context, admin string) (v1.Provider, string) {
 	}
 	b, _ := json.Marshal(p.Status)
 	return p, string(b)
+}
+
+// labGetDaemons are the lab's juicefs HostDaemons, and their JSON.
+func labGetDaemons(ctx context.Context, admin string) ([]v1.HostDaemon, string) {
+	out, code := labKvoCode(ctx, "", "get", "--context", admin, "hostdaemons", "-o", "json")
+	var all, ds []v1.HostDaemon
+	if code != 0 || json.Unmarshal([]byte(out), &all) != nil {
+		return nil, out
+	}
+	for _, d := range all {
+		if d.Spec.Provider == labJFSProvider {
+			ds = append(ds, d)
+		}
+	}
+	return ds, out
 }
 
 // labServeSource serves stdin (the provider's binary) over HTTP on the system node's private

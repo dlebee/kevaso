@@ -33,7 +33,7 @@ func TestProviderDNSWritesWhatTheSideServes(t *testing.T) {
 	c := client.New(ts.URL)
 	p := &v1.Provider{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Provider"}, ObjectMeta: meta.ObjectMeta{Name: "fake"},
 		Spec: v1.ProviderSpec{Version: "1", Drivers: []string{"kdi"},
-			ControllerSide: &v1.ProviderSide{Sources: []v1.ProviderSource{{OS: "linux", Arch: "amd64", URL: "https://example.com/c", SHA256: strings.Repeat("ab", 32)}}}}}
+			ControllerSide: &v1.ProviderSide{Runtime: v1.RuntimeProcess, Sources: []v1.ProviderSource{{OS: "linux", Arch: "amd64", URL: "https://example.com/c", SHA256: strings.Repeat("ab", 32)}}}}}
 	if err := c.Create(ctx, p); err != nil {
 		t.Fatal(err)
 	}

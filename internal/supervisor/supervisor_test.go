@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"kevaso.com/core/api/informer"
 	"kevaso.com/core/api/meta"
@@ -24,10 +25,10 @@ func juicefs() *v1.Provider {
 	p := &v1.Provider{Spec: v1.ProviderSpec{Version: "1.3.0", Drivers: []string{"ksi"},
 		Config:    map[string]string{"cacheDir": "/var/cache/kevaso-provider-juicefs"},
 		SecretRef: &v1.ClassSecretRef{Name: "juicefs-provider"},
-		NodeSide: &v1.ProviderSide{
+		NodeSide: &v1.ProviderSide{Runtime: v1.RuntimeProcess,
 			Needs:   v1.ProviderNeeds{Root: true, Capabilities: []string{"CAP_SYS_ADMIN"}, Devices: []string{"/dev/fuse"}, HostMounts: true},
 			Sources: []v1.ProviderSource{{OS: "linux", Arch: "amd64", URL: "http://src/node", SHA256: sum(bin)}}},
-		ControllerSide: &v1.ProviderSide{
+		ControllerSide: &v1.ProviderSide{Runtime: v1.RuntimeProcess,
 			Sources: []v1.ProviderSource{{OS: "linux", Arch: "amd64", URL: "http://src/controller", SHA256: sum(bin)}}},
 	}}
 	p.Kind, p.Name = "Provider", "juicefs"
@@ -154,7 +155,7 @@ func TestReconcileRunsTheSidesThisHostIsPickedFor(t *testing.T) {
 	p := juicefs()
 	s, fh, _ := supervisor(t, "w1", p, worker("w1"), worker("w2"))
 	for _, side := range []string{v1.SideNode, v1.SideController} {
-		if st := s.ensure(context.Background(), p, side); st.Phase != v1.ProviderStarting {
+		if st := s.ensure(context.Background(), p, side); st.Status.State != v1.HostDaemonStarting {
 			t.Fatalf("%s: %+v", side, st)
 		}
 	}
@@ -214,7 +215,7 @@ func TestABinaryWithAnotherSHA256IsRefused(t *testing.T) {
 	s, fh, _ := supervisor(t, "w1", p, worker("w1"))
 	fh.sources["http://src/node"] = []byte("something else")
 	st := s.ensure(context.Background(), p, v1.SideNode)
-	if st.Phase != v1.ProviderRefused || !strings.Contains(st.Message, "but the Provider says "+sum(bin)) {
+	if st.Status.State != v1.HostDaemonRefused || !strings.Contains(st.Status.Message, "but the Provider says "+sum(bin)) {
 		t.Fatalf("status %+v", st)
 	}
 	if _, err := os.Stat(s.path(Binary("juicefs", "node", sum(bin)))); err == nil {
@@ -224,7 +225,7 @@ func TestABinaryWithAnotherSHA256IsRefused(t *testing.T) {
 		t.Fatalf("started anyway:\n%s", fh.log())
 	}
 	p.Spec.NodeSide.Sources[0].OS = "darwin"
-	if st := s.ensure(context.Background(), p, v1.SideNode); st.Phase != v1.ProviderRefused || !strings.Contains(st.Message, "no node side for linux/amd64") {
+	if st := s.ensure(context.Background(), p, v1.SideNode); st.Status.State != v1.HostDaemonRefused || !strings.Contains(st.Status.Message, "no node side for linux/amd64") {
 		t.Fatalf("no source for this host: %+v", st)
 	}
 }
@@ -268,24 +269,33 @@ func TestControllerHostsArePickedTheSameEverywhere(t *testing.T) {
 	}
 }
 
-// A host's entries, as the status keeps them (by side) and as it works them out (node first),
-// are the same: it must not write them again, or every host would look again, and write again.
-func TestTheSameEntriesAreNotWrittenAgain(t *testing.T) {
-	mine := []v1.ProviderHostStatus{{Host: "w1", Side: v1.SideNode, Phase: v1.ProviderRefused, Message: "x"},
-		{Host: "w1", Side: v1.SideController, Phase: v1.ProviderRefused, Message: "x"}}
+// A host's HostDaemon status read back from the API (empty drivers, a time decoded again) is the
+// same as the one it works out: it must not write it again, or every watcher would look again.
+func TestTheSameStatusIsNotWrittenAgain(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	again := now.Add(0)
+	a := v1.HostDaemonStatus{State: v1.HostDaemonRunning, Drivers: map[string]string{}, LastStart: &now}
+	b := v1.HostDaemonStatus{State: v1.HostDaemonRunning, LastStart: &again}
+	if !SameStatus(a, b) {
+		t.Fatal("the same status read back is a change")
+	}
+	b.Reason = "NotRegistered"
+	if SameStatus(a, b) {
+		t.Fatal("a new reason is no change")
+	}
+}
+
+// Another runtime than process is refused on this kevasod, saying so in the HostDaemon.
+func TestAnotherRuntimeIsRefused(t *testing.T) {
 	p := juicefs()
-	p.Status.Hosts = []v1.ProviderHostStatus{
-		{Host: "w1", Side: v1.SideController, Phase: v1.ProviderRefused, Message: "x", Drivers: map[string]string{}},
-		{Host: "w1", Side: v1.SideNode, Phase: v1.ProviderRefused, Message: "x"},
-		{Host: "w2", Side: v1.SideNode, Phase: v1.ProviderStarting}}
-	s := &Supervisor{Host: "w1"}
-	if !s.unchanged(p, mine) {
-		t.Fatal("the same entries in another order are a change")
+	p.Spec.NodeSide.Runtime = v1.RuntimeOpenShell
+	s, fh, _ := supervisor(t, "w1", p, worker("w1"))
+	hd := s.ensure(context.Background(), p, v1.SideNode)
+	if hd.Status.State != v1.HostDaemonRefused || hd.Status.Reason != "Runtime" || hd.Spec.Runtime != v1.RuntimeOpenShell ||
+		!strings.Contains(hd.Status.Message, "unix socket") || !strings.Contains(hd.Status.Message, "/dev/fuse") {
+		t.Fatalf("%+v", hd)
 	}
-	if s.unchanged(p, mine[:1]) {
-		t.Fatal("a side gone is no change")
-	}
-	if Same(mine[:1], mine[1:]) {
-		t.Fatal("different sides are the same")
+	if strings.Contains(fh.log(), "restart") {
+		t.Fatalf("started anyway:\n%s", fh.log())
 	}
 }

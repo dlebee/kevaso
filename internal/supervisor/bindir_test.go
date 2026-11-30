@@ -27,7 +27,7 @@ func TestASideThatIsntRootCanReachItsBinary(t *testing.T) {
 	if err := os.MkdirAll(s.path(filepath.Join(BinDir, p.Name)), 0o700); err != nil { // made before, root's alone
 		t.Fatal(err)
 	}
-	if st := s.ensure(context.Background(), p, v1.SideNode); st.Phase != v1.ProviderStarting {
+	if st := s.ensure(context.Background(), p, v1.SideNode); st.Status.State != v1.HostDaemonStarting {
 		t.Fatalf("node side: %+v", st)
 	}
 	bin := s.path(Binary(p.Name, v1.SideNode, sum(bin)))

@@ -83,6 +83,47 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 				_, _ = fmt.Fprintln(tw, l)
 			}
 		})
+	case *v1.HostDaemon:
+		kv(0, "Provider", o.Spec.Provider+" "+dash(o.Spec.Version)+" (deleting it deletes this)")
+		kv(0, "Side", o.Spec.Side)
+		kv(0, "Host", o.Spec.Host)
+		kv(0, "Runtime", dash(o.Spec.Runtime))
+		kv(0, "Source", dash(o.Spec.Source))
+		kv(0, "SHA256", dash(o.Spec.SHA256))
+		kv(0, "State", dash(o.Status.State))
+		if o.Status.Reason != "" || o.Status.Message != "" {
+			kv(0, "Reason", dash(o.Status.Reason)+": "+dash(o.Status.Message))
+		}
+		if o.Spec.Side == v1.SideController {
+			act := "no: a standby (the leader uses another copy, or none yet)"
+			if o.Status.Active {
+				act = "yes: the leader uses this copy"
+			}
+			kv(0, "Active", act)
+		}
+		if len(o.Status.Drivers) > 0 {
+			kv(0, "Drivers", pairs(o.Status.Drivers))
+		}
+		if o.Status.ObservedSHA256 != "" && o.Status.ObservedSHA256 != o.Spec.SHA256 {
+			kv(0, "Running", o.Status.ObservedSHA256+" (not the spec's yet)")
+		}
+		if o.Status.LastStart != nil {
+			kv(0, "Last start", fmt.Sprintf("%s (%s ago)", o.Status.LastStart.Local().Format("2006-01-02 15:04:05"), since(*o.Status.LastStart)))
+		}
+	case *v1.Provider:
+		kv(0, "Version", dash(o.Spec.Version))
+		kv(0, "Drivers", dash(strings.Join(o.Spec.Drivers, ", ")))
+		for _, side := range []string{v1.SideNode, v1.SideController} {
+			if sd := o.Side(side); sd != nil {
+				kv(0, strings.ToUpper(side[:1])+side[1:]+" side", dash(sd.Runtime))
+			}
+		}
+		kv(0, "Nodes", fmt.Sprintf("%d/%d running", o.Status.Nodes.Running, o.Status.Nodes.Total))
+		kv(0, "Controllers", fmt.Sprintf("%d/%d running, active on %s", o.Status.Controllers.Running, o.Status.Controllers.Total, dash(o.Status.ActiveHost)))
+		if len(o.Status.DNS) > 0 {
+			kv(0, "DNS", strings.Join(o.Status.DNS, ", "))
+		}
+		kv(0, "Per host", "kvo get hostdaemons (named "+o.Name+".SIDE.HOST)")
 	case *v1.Silo:
 		kv(0, "Runtime", o.Spec.Runtime)
 		img := dash(o.Spec.From())
