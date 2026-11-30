@@ -128,6 +128,7 @@ func TestVMLeases(t *testing.T) {
 	r.must(kvoadm.Run, "", systemInstall(append(r.sshArgs("metal"),
 		"--name", "metal-1", "--cluster", "e2e", "--api-server", "https://127.0.0.1:6443", "--internal-ip", metalIP, "--worker",
 		"--runtime", "cloud-hypervisor", "--loop-storage", "20G")...)...)
+	useAdminKvo(t, "e2e") // kvo's own context is a plain user; these steps are an admin's
 	b64 := base64.StdEncoding.EncodeToString([]byte(bannerPy))
 	silo := func(name, lease string, web, debug int) string {
 		return fmt.Sprintf(`---

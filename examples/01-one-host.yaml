@@ -2,7 +2,7 @@
 #
 #   kvoadm init                                                  # the cluster folder, with your SSH key
 #   kvoadm system install --host USER@ADDRESS --kevasod PATH --name hv1 --worker   # sets up the host: control plane + worker
-#   kvo apply -f examples/01-one-host.yaml         # the namespace and the silo
+#   kvoadm kvo apply -f examples/01-one-host.yaml  # the namespace and the silo (a namespace is the admin's)
 #
 # The full example in the design adds a private service and named ports (M6).
 
@@ -27,4 +27,4 @@ spec:
         run: |
           import platform; print("kernel", platform.release())
       - name: gateway
-        run: ping -c1 -W2 10.64.0.1
+        run: ping -c1 -W2 "$(ip -4 route show default | awk '{print $3; exit}')"   # the host's bridge, 10.64.N.1
