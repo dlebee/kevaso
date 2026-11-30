@@ -236,10 +236,18 @@ func ingressInstall(ctx context.Context, c *client.Client, args []string, stdout
 		return err
 	}
 	nsObj := &v1.Namespace{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Namespace"}, ObjectMeta: meta.ObjectMeta{Name: "kevaso-system"}}
+	asked := siloWhere(silo)
+	siloThere := false
 	for _, obj := range []meta.Object{nsObj, silo, class} {
 		if err := c.Create(ctx, obj); err != nil && !client.IsAlreadyExists(err) {
 			return fmt.Errorf("%s %s: %w", obj.GetTypeMeta().Kind, obj.GetObjectMeta().Name, err)
 		} else if client.IsAlreadyExists(err) {
+			if _, ok := obj.(*v1.Namespace); ok {
+				continue // the system's own namespace: every cluster has it
+			}
+			if _, ok := obj.(*v1.Silo); ok {
+				siloThere = true
+			}
 			if _, ok := obj.(*v1.IngressClass); ok && len(o.Hosts) > 0 {
 				_, _ = fmt.Fprintf(stdout, "→ IngressClass %s is already there: left as it is. Add a host with: kvo ingress assign %s --host NAME=%s\n",
 					obj.GetObjectMeta().Name, obj.GetObjectMeta().Name, o.Hosts[0].Namespaces[0])
@@ -250,9 +258,19 @@ func ingressInstall(ctx context.Context, c *client.Client, args []string, stdout
 		}
 		_, _ = fmt.Fprintf(stdout, "→ %s %s\n", obj.GetTypeMeta().Kind, obj.GetObjectMeta().Name)
 	}
-	where := "on its host's " + o.HostPort + " IP"
-	if o.Provider != "" {
-		where = "behind a " + o.Provider + " address"
+	where := asked
+	if siloThere {
+		// The silo that serves the class is the one already there, not the one asked for: say
+		// what it does, and how to change it when that isn't what this run asked.
+		var cur v1.Silo
+		if err := c.Get(ctx, "Silo", silo.Namespace, silo.Name, &cur); err != nil {
+			return fmt.Errorf("Silo %s/%s: %w", silo.Namespace, silo.Name, err)
+		}
+		silo, where = &cur, siloWhere(&cur)
+		if where != asked {
+			_, _ = fmt.Fprintf(stdout, "→ Silo %s/%s is %s, not %s as asked: install doesn't change it. Change it with kvo edit silo %s -n %s, or delete it and install again\n",
+				silo.Namespace, silo.Name, where, asked, silo.Name, silo.Namespace)
+		}
 	}
 	_, _ = fmt.Fprintf(stdout, "Ingress class %s: %s (%s) in silo kevaso-system/%s, %s. Kevaso writes its config from outside;\n",
 		class.Name, o.Driver, silo.Spec.From(), silo.Name, where)
@@ -262,6 +280,25 @@ func ingressInstall(ctx context.Context, c *client.Client, args []string, stdout
 		_, _ = fmt.Fprintf(stdout, "(NAME may be a suffix *.example.com), or set IngressClass.spec.hosts.\n")
 	}
 	return nil
+}
+
+// siloWhere says where an ingress silo is reached, from its first service: a host port on its
+// worker's external or internal IP, a named IP, or a provider's load balancer.
+func siloWhere(s *v1.Silo) string {
+	for _, svc := range s.Spec.Services {
+		switch {
+		case svc.LoadBalancer != nil:
+			return "behind a " + svc.LoadBalancer.Provider + " address"
+		case svc.HostPort != nil && svc.HostPort.IP != "":
+			return "on IP " + svc.HostPort.IP
+		case svc.HostPort != nil:
+			if svc.HostPort.Worker == "" {
+				return "on its host's IP"
+			}
+			return "on its host's " + svc.HostPort.Worker + " IP"
+		}
+	}
+	return "with no service"
 }
 
 const ingressAssignUsage = "kvo ingress assign CLASS --host NAME=NAMESPACE[,NAMESPACE]…"

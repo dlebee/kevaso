@@ -346,6 +346,7 @@ func (d *sshDriver) Install(ctx context.Context, name string) error {
 		return fmt.Errorf("no --kevasod for %s (%s)", name, k)
 	}
 	// Verified on the host first, then run there (kevasod version) before it replaces anything.
+	conn.Progress = UploadProgress(func(f string, a ...any) { _, _ = fmt.Fprintf(d.out, "→ %s: "+f+"\n", append([]any{name}, a...)...) })
 	ran, err := conn.InstallBinaryChecked(ctx, "kevasod", b.data, b.sig, "version")
 	if err != nil {
 		return err

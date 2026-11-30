@@ -20,7 +20,7 @@ import (
 func TestSystemNamespaceIsHiddenFromEveryoneButAdmins(t *testing.T) {
 	c := newCluster(t)
 	sys := v1.SystemNamespace
-	for _, n := range []string{sys, "web3"} {
+	for _, n := range []string{"web3"} { // sys: every cluster has it
 		if err := c.admin.Create(c.ctx, ns(n)); err != nil {
 			t.Fatal(err)
 		}

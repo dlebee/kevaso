@@ -59,7 +59,7 @@ func TestCertificatesInAControlPlane(t *testing.T) {
 	}
 	admin := client.NewUnix(filepath.Join(dir, "a.sock"))
 	tm := func(k string) meta.TypeMeta { return meta.TypeMeta{APIVersion: v1.APIVersion, Kind: k} }
-	for _, n := range []string{"kevaso-system", "payments"} {
+	for _, n := range []string{"payments"} { // kevaso-system: every cluster has it
 		if err := admin.Create(ctx, ns(n)); err != nil {
 			t.Fatal(err)
 		}

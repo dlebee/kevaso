@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"time"
@@ -54,6 +55,9 @@ type Conn struct {
 	// Sudo runs every command through `sudo -n` (logged in as a user with passwordless sudo, e.g.
 	// a cloud image's default user, instead of root).
 	Sudo bool
+	// Progress, when set, hears how InstallBinary's upload of the program is going (a 60 MB
+	// kevasod takes minutes on a slow uplink): bytes sent of total, every tenth and at the end.
+	Progress func(name string, sent, total int64)
 }
 
 // ErrHostKey: the host key wasn't the pinned one, or wasn't confirmed.
@@ -171,13 +175,21 @@ func (c *Conn) Listen(network, addr string) (net.Listener, error) { return c.c.L
 
 // Run runs a shell command on the host, with stdin, and returns its combined output.
 func (c *Conn) Run(ctx context.Context, cmd string, stdin []byte) ([]byte, error) {
+	var r io.Reader
+	if stdin != nil {
+		r = bytes.NewReader(stdin)
+	}
+	return c.run(ctx, cmd, r)
+}
+
+func (c *Conn) run(ctx context.Context, cmd string, stdin io.Reader) ([]byte, error) {
 	s, err := c.c.NewSession()
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = s.Close() }()
 	if stdin != nil {
-		s.Stdin = bytes.NewReader(stdin)
+		s.Stdin = stdin
 	}
 	type result struct {
 		out []byte
@@ -216,10 +228,43 @@ func Quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + 
 
 // Upload writes data to path on the host (atomically, via a temp file), with mode.
 func (c *Conn) Upload(ctx context.Context, path string, data []byte, mode uint32) error {
+	return c.upload(ctx, path, bytes.NewReader(data), mode)
+}
+
+func (c *Conn) upload(ctx context.Context, path string, data io.Reader, mode uint32) error {
 	tmp := path + ".kvo-tmp"
 	cmd := fmt.Sprintf("umask 077 && cat > %s && chmod %04o %s && mv -f %s %s", Quote(tmp), mode, Quote(tmp), Quote(tmp), Quote(path))
-	_, err := c.Run(ctx, cmd, data)
+	_, err := c.run(ctx, cmd, data)
 	return err
+}
+
+// ProgressReader reads data and tells progress how much of it has been read: about every tenth of
+// it, and once at the end.
+type ProgressReader struct {
+	r                 io.Reader
+	sent, next, total int64
+	progress          func(sent, total int64)
+}
+
+// NewProgressReader reads data, telling progress as it goes.
+func NewProgressReader(data []byte, progress func(sent, total int64)) *ProgressReader {
+	t := int64(len(data))
+	return &ProgressReader{r: bytes.NewReader(data), total: t, next: min(max(t/10, 1), t), progress: progress}
+}
+
+func (p *ProgressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 {
+		p.sent += int64(n)
+		if p.sent >= p.next {
+			p.progress(p.sent, p.total)
+			p.next = p.sent + max(p.total/10, 1)
+			if p.sent < p.total {
+				p.next = min(p.next, p.total)
+			}
+		}
+	}
+	return n, err
 }
 
 // SSHDDropIn makes root key-only (E016).
@@ -291,7 +336,11 @@ func (c *Conn) InstallBinaryChecked(ctx context.Context, name string, data, sig 
 	if _, err := c.Run(ctx, "mkdir -p "+StagingDir+" && chmod 0700 "+StagingDir, nil); err != nil {
 		return "", err
 	}
-	if err := c.Upload(ctx, staged, data, 0o600); err != nil {
+	var prog io.Reader = bytes.NewReader(data)
+	if c.Progress != nil {
+		prog = NewProgressReader(data, func(sent, total int64) { c.Progress(name, sent, total) })
+	}
+	if err := c.upload(ctx, staged, prog, 0o600); err != nil {
 		return "", err
 	}
 	if err := c.Upload(ctx, staged+".sig", sig, 0o600); err != nil {

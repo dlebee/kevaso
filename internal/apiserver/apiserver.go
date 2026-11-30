@@ -1111,11 +1111,13 @@ func setField(obj meta.Object, name string, val any) {
 	}
 }
 
-// ensureBuiltins creates the built-in roles and the cluster-admins binding if they're missing.
-// (Changing them is allowed; deleting one brings it back on the next start.)
+// ensureBuiltins creates the built-in roles, the cluster-admins binding and the protected namespace
+// kevaso-system (v1.SystemNamespace: the system owns it, so a fresh cluster has it before anyone
+// puts a provider's secret there) if they're missing. (Changing them is allowed; deleting one
+// brings it back on the next start.)
 func (s *Server) ensureBuiltins(ctx context.Context) error {
 	ctx = context.WithValue(ctx, identityKey, Component) // the server's own write (kevaso.com/builtin)
-	var objs []meta.Object
+	objs := []meta.Object{&v1.Namespace{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Namespace"}, ObjectMeta: meta.ObjectMeta{Name: v1.SystemNamespace}}}
 	for _, r := range rbac.BuiltinRoles() {
 		objs = append(objs, r)
 	}
