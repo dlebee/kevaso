@@ -20,7 +20,7 @@ import (
 	"kevaso.com/core/internal/sshboot"
 )
 
-// HostAddOptions are kvoadm host add's flags, on top of init's SSH ones.
+// HostAddOptions are kvoadm worker install's flags, on top of init's SSH ones.
 type HostAddOptions struct {
 	InitOptions
 	Labels       map[string]string
@@ -57,8 +57,8 @@ func parseHostAdd(args []string) (HostAddOptions, error) {
 				err = errors.New("--install worker or --install control-plane")
 			}
 			o.Install = v
-		case "--state-only":
-			o.StateOnly = true
+		case "--state-only", "--db-only":
+			return o, errors.New(a + " isn't a worker's flag: a db-only system node is added with kvoadm system add --host [NAME=][USER@]ADDRESS,db-only")
 		case "--cluster-dns":
 			o.ClusterDNS, err = val()
 		case "--label":
@@ -107,9 +107,6 @@ func parseHostAdd(args []string) (HostAddOptions, error) {
 		o.Runtimes = []string{"cloud-hypervisor"} // a Mac's default (tart) is set once the machine is read
 	case len(o.Runtimes) == 1 && o.Runtimes[0] == "none":
 		o.Runtimes = nil // a worker with no runtime yet (e.g. a box without KVM, for now)
-	}
-	if o.StateOnly && o.Install != "control-plane" {
-		return o, errors.New("--state-only goes with --install control-plane")
 	}
 	return o, nil
 }
@@ -217,18 +214,33 @@ func hostAdd(ctx context.Context, o HostAddOptions, stdin io.Reader, out io.Writ
 	if hosts, err := listHosts(ctx, c); err == nil {
 		noteUnlisted(kc, hosts, out)
 	}
-	facts, err := lookFirst(ctx, o.InitOptions, stdin, out)
+	look := o.InitOptions
+	look.DryRun = false // a dry run shows what would be installed too, then stops
+	facts, err := lookFirst(ctx, look, stdin, out)
 	if err != nil {
 		return err
 	}
 	mac := facts["os_id"] == "macos"
 	if mac {
+		given := o
 		if !o.runtimesGiven {
-			o.Runtimes = []string{"tart"}
+			given.Runtimes = nil
 		}
-		if bad := macRefusals(o); len(bad) > 0 {
+		if bad := macRefusals(given); len(bad) > 0 {
 			return fmt.Errorf("not on a Mac: %s", strings.Join(bad, "; "))
 		}
+	}
+	// What the flags left out, from what's on the machine: asked in a terminal, proposed otherwise.
+	ask := stdin
+	if o.DryRun {
+		ask = strings.NewReader("")
+	}
+	if _, err := planWorker(&o, facts, true, ask, out); err != nil {
+		return err
+	}
+	say("the same, with no question: %s", WorkerCommand(o))
+	if o.DryRun {
+		return ErrDryRun
 	}
 	o.looked = true
 	ca := kc.CAPEM()
@@ -346,40 +358,27 @@ func hostList(ctx context.Context, kctx string, out io.Writer) error {
 	return hostops.PrintList(all, out)
 }
 
-// hostCmd dispatches kvoadm host add|list|… .
+// hostCmd dispatches kvoadm worker install|list|… .
 func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("host needs add, install, uninstall, remove, confirm-off, enable-worker, reconnect, list, sync, drain, uncordon, addresses, ssh, trust-control-plane or kept")
+		return errors.New("host needs uninstall, remove, confirm-off, enable-worker, reconnect, list, sync, drain, uncordon, addresses, ssh, trust-control-plane, kept or pin-signing-key")
 	}
 	switch args[0] {
 	case "add":
-		o, err := parseHostAdd(args[1:])
-		if err != nil {
-			return err
-		}
-		add := hostAdd
-		if o.Install == "control-plane" {
-			add = hostAddSystemNode
-		}
-		if err := add(ctx, o, stdin, out); !errors.Is(err, ErrDryRun) {
-			return err
-		}
-		_, _ = fmt.Fprintln(out, "Dry run: nothing was changed.")
-		return nil
+		return errors.New("kvoadm host add is gone: a worker is set up with kvoadm worker install --host [NAME=][USER@]ADDRESS --kevasod PATH, a system node with kvoadm system add --host [NAME=][USER@]ADDRESS[,db-only] --kevasod PATH")
 	case "enable-worker":
 		return enableWorker(ctx, args[1:], stdin, out)
-	case "install", "uninstall":
+	case "pin-signing-key":
+		return pinSigningKeyCmd(ctx, args[1:], stdin, out)
+	case "install":
+		return errors.New("kvoadm host install is gone: a worker becomes a system node with kvoadm system add --host HOST[,db-only] (the same shape checks as any system add)")
+	case "uninstall":
 		if len(args) < 3 || args[2] != "control-plane" {
-			return fmt.Errorf("host %s HOST control-plane [--state-only] (workers: kvoadm host add / enable-worker)", args[0])
+			return errors.New("host uninstall HOST control-plane [--cluster NAME]")
 		}
-		o, kctx := HostAddOptions{}, ""
+		kctx := ""
 		for i := 3; i < len(args); i++ {
 			switch {
-			case args[i] == "--state-only":
-				o.StateOnly = true
-			case args[i] == "--ssh-key" && i+1 < len(args):
-				o.SSHKey = args[i+1]
-				i++
 			case args[i] == "--cluster" && i+1 < len(args):
 				kctx = args[i+1]
 				i++
@@ -387,11 +386,7 @@ func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer)
 				return fmt.Errorf("unknown flag %s", args[i])
 			}
 		}
-		o.AdminCluster = kctx
-		if args[0] == "uninstall" {
-			return hostRemoveSystemNode(ctx, args[1], kctx, false, false, stdin, out)
-		}
-		return hostInstallControlPlane(ctx, args[1], o, stdin, out)
+		return hostRemoveSystemNode(ctx, args[1], kctx, false, false, stdin, out)
 	case "confirm-off":
 		return hostConfirmOff(ctx, args[1:], stdin, out)
 	case "remove":

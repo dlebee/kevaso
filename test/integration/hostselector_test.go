@@ -92,7 +92,7 @@ func TestHostSelector(t *testing.T) {
 		t.Fatal(err)
 	}
 	const zoneWaiting = "no worker has the labels its hostSelector asks for (kevaso.com/zone=b): ext-1 lacks kevaso.com/zone=b; lan-1 lacks kevaso.com/zone=b; lb-1 lacks kevaso.com/zone=b. " +
-		"kevaso.com/zone=b follow the host itself (kvoadm sets its region and zone: kvoadm host add --region, --zone) or change spec.placement.hostSelector: it goes ahead once one matches"
+		"kevaso.com/zone=b follow the host itself (kvoadm sets its region and zone: kvoadm worker install --region, --zone) or change spec.placement.hostSelector: it goes ahead once one matches"
 	r.eventually("zoned waits for a worker in zone b", func() (bool, string) {
 		c := meta.FindCondition(r.silo("zoned").Status.Conditions, "Scheduled")
 		return c != nil && c.Message == zoneWaiting, fmt.Sprintf("%+v", c)

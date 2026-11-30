@@ -20,7 +20,7 @@ import (
 	"kevaso.com/core/internal/sshboot"
 )
 
-// Annotations kvoadm host add leaves on a worker's Host: how kvoadm reaches the machine over SSH.
+// Annotations kvoadm worker install leaves on a worker's Host: how kvoadm reaches the machine over SSH.
 // They're in the store, so a backup carries them, and kvoadm system install --restore can reconnect each
 // worker to the restored control plane without asking.
 const (
@@ -53,7 +53,7 @@ func RepointWorkerUnit(unit, server string) (string, bool, error) {
 		}
 		return "", false, errors.New("the worker's unit has no --server")
 	}
-	return "", false, errors.New("no kevasod ExecStart in the unit: is this a Kevaso worker (kvoadm host add)?")
+	return "", false, errors.New("no kevasod ExecStart in the unit: is this a Kevaso worker (kvoadm worker install)?")
 }
 
 // unitFlag is a flag's value in a kevasod ExecStart line ("" if absent). Pure.
@@ -195,7 +195,7 @@ func hostReconnect(ctx context.Context, args []string, stdin io.Reader, out io.W
 			return err
 		}
 	} else {
-		if o.HostKey == "" { // the key kvoadm host add saw, if it recorded this machine
+		if o.HostKey == "" { // the key kvoadm worker install saw, if it recorded this machine
 			o.HostKey = recordedHostKey(ctx, c, o)
 		}
 		if name, err = reconnect(ctx, o, server, c, stdin, out); err != nil {
@@ -312,15 +312,6 @@ func reconnectWorkers(ctx context.Context, o InitOptions, kc *admconfig.Config, 
 func firstLine(s string) string {
 	l, _, _ := strings.Cut(s, "\n")
 	return l
-}
-
-// sshAddress is the address kvoadm reaches a host at over SSH: the one the operator typed when
-// adding it (its kevaso.com/ssh annotation), else where other hosts reach it.
-func sshAddress(h *v1.Host) string {
-	if _, addr, _, ok := sshTarget(h); ok {
-		return addr
-	}
-	return h.Reach()
 }
 
 // hostNamed finds the Host the target names, when it is a host's name (no user, no port) rather

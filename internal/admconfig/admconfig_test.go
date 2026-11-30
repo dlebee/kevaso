@@ -143,7 +143,7 @@ func TestSharedFileRefusesSecrets(t *testing.T) {
 func TestAddressesLocalThenShared(t *testing.T) {
 	c := New(t.TempDir(), "home")
 	_, _ = c.AddAddresses("h", false, "192.168.1.50")
-	c.RecordHost("h", "root@100.64.0.9", "SHA256:x") // what host add used goes first in the team's list
+	c.RecordHost("h", "root@100.64.0.9", "SHA256:x") // what worker install used goes first in the team's list
 	_, _ = c.AddAddresses("h", false, "192.168.1.50", "h.ts.net")
 	_, _ = c.AddAddresses("h", true, "root@10.0.0.7", "h.ts.net")
 	if got := c.Addresses("h"); !reflect.DeepEqual(got, []string{"root@10.0.0.7", "h.ts.net", "root@100.64.0.9", "192.168.1.50"}) {
@@ -205,7 +205,7 @@ func TestParseAddress(t *testing.T) {
 	}
 }
 
-// Two kvoadm runs at once (host add of two workers) each keep the other's change.
+// Two kvoadm runs at once (worker install of two workers) each keep the other's change.
 func TestUpdatesAtOnceKeepEachOther(t *testing.T) {
 	root := t.TempDir()
 	if err := New(root, "c").Save(); err != nil {

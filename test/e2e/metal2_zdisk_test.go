@@ -3,7 +3,7 @@
 package e2e
 
 // Machine 2's spare disk (KEVASO_METAL2_SPARE_DISK): its worker's volume group is made there
-// (kvoadm host add --storage-device). This file sorts last of the two-machine tests: the reset
+// (kvoadm worker install --storage-device). This file sorts last of the two-machine tests: the reset
 // test takes machine 2 out of the cluster.
 
 import (

@@ -17,6 +17,7 @@ import (
 	"kevaso.com/core/api/client"
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
+	"kevaso.com/core/internal/admconfig"
 	"kevaso.com/core/internal/moves"
 )
 
@@ -38,18 +39,15 @@ func List(ctx context.Context, c *client.Client) ([]v1.Host, error) {
 }
 
 // PrintList prints hosts as host list shows them: both IPs, region and zone, the labels people
-// set (the kevaso.com/ ones repeat the name, region and zone), components and status.
+// set (the kevaso.com/ ones repeat the name, region and zone), role and status.
 func PrintList(hosts []v1.Host, out io.Writer) error {
 	tw := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "NAME\tINTERNAL IP\tEXTERNAL IP\tREGION\tZONE\tLABELS\tCOMPONENTS\tSTATUS")
+	_, _ = fmt.Fprintln(tw, "NAME\tINTERNAL IP\tEXTERNAL IP\tREGION\tZONE\tLABELS\tROLE\tSTATUS")
 	for i := range hosts {
 		h := &hosts[i]
-		var comps []string
-		if h.Spec.Components.ControlPlane != nil {
-			comps = append(comps, "control-plane")
-		}
-		if h.Spec.Components.Worker != nil {
-			comps = append(comps, "worker")
+		role := RoleText(Role(h))
+		if cp := h.Status.ControlPlane; cp != nil && cp.Member == "learner" {
+			role += " (a learner: no vote yet)"
 		}
 		st := "NotReady"
 		if c := meta.FindCondition(h.Status.Conditions, "Ready"); c != nil {
@@ -62,9 +60,35 @@ func PrintList(hosts []v1.Host, out io.Writer) error {
 			st += " · cordoned"
 		}
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", h.Name, dashOr(h.Internal()), dashOr(h.External()), dashOr(h.Spec.Region),
-			dashOr(h.Spec.Zone), dashOr(LabelList(v1.UserLabels(h.Labels))), strings.Join(comps, ", "), st)
+			dashOr(h.Spec.Zone), dashOr(LabelList(v1.UserLabels(h.Labels))), role, st)
 	}
 	return tw.Flush()
+}
+
+// Role is a Host's role as the cluster folder names it, and whether a full control plane also
+// runs silos. Pure.
+func Role(h *v1.Host) (role string, silos bool) {
+	cp, w := h.Spec.Components.ControlPlane, h.Spec.Components.Worker
+	switch {
+	case cp != nil && cp.StateOnly:
+		return admconfig.RoleDBOnly, false
+	case cp != nil:
+		return admconfig.RoleFull, w != nil
+	case w != nil:
+		return admconfig.RoleWorker, false
+	}
+	return "", false
+}
+
+// RoleText is a role as people read it.
+func RoleText(role string, silos bool) string {
+	switch {
+	case role == "":
+		return "no role"
+	case silos:
+		return role + ", runs silos"
+	}
+	return role
 }
 
 // LabelList is labels as K=V, sorted, comma-separated ("" for none).

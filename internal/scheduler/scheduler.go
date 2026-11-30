@@ -351,7 +351,7 @@ func LabelFix(host string, fix []string, verb string) string {
 		parts = append(parts, fmt.Sprintf("%s (kvo label host %s %s)", verb, host, strings.Join(own, " ")))
 	}
 	if len(system) > 0 {
-		parts = append(parts, fmt.Sprintf("%s follow the host itself (kvoadm sets its region and zone: kvoadm host add --region, --zone)", strings.Join(system, ", ")))
+		parts = append(parts, fmt.Sprintf("%s follow the host itself (kvoadm sets its region and zone: kvoadm worker install --region, --zone)", strings.Join(system, ", ")))
 	}
 	return strings.Join(parts, "; ")
 }

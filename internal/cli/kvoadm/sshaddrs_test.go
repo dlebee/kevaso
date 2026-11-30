@@ -287,9 +287,9 @@ func TestTakeClusterForAddressCommands(t *testing.T) {
 		t.Fatal("--cluster with no value")
 	}
 	for args, want := range map[string]bool{
-		"reset h": true, "backup h": true, "kms rotate h": true, "plugin install h": true, "store migrate h": true,
+		"reset h": true, "backup h": true, "kms rotate h": true, "plugin install h": true, "system install": true, "system add": true,
 		"host kept h": true, "host trust-control-plane h": true, "host enable-worker h": true,
-		"init h": false, "host add h": false, "host list": false, "upgrade": false, "users resign h": false,
+		"init h": false, "worker install h": false, "host list": false, "upgrade": false, "users resign h": false,
 	} {
 		if got := addressCommand(strings.Fields(args)); got != want {
 			t.Fatalf("%s: %v", args, got)
@@ -297,7 +297,7 @@ func TestTakeClusterForAddressCommands(t *testing.T) {
 	}
 }
 
-// host add takes its SSH key from the cluster folder: no --ssh-key needed, and --ssh-key with no
+// worker install takes its SSH key from the cluster folder: no --ssh-key needed, and --ssh-key with no
 // --password is still fine.
 func TestHostAddParsesWithoutACredential(t *testing.T) {
 	if _, err := parseHostAdd([]string{"root@10.0.0.9", "--kevasod", "/k", "--name", "w9"}); err != nil {

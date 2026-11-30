@@ -21,8 +21,9 @@ import (
 //	kvoadm users invite NAME [--group G]… [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--ttl 15m] [--cluster NAME]
 //	kvoadm users list
 //	kvoadm users disable NAME
-//	kvoadm users resign [USER@]ADDRESS --name USER [--kvo] [--cluster NAME]
-//	  (the admin certificate in the cluster folder; --kvo: kvo's plain user certificate)
+//	kvoadm users resign [USER@]ADDRESS --name USER [--kvo | --revoke-older] [--cluster NAME]
+//	  (the admin certificate in the cluster folder; --kvo: kvo's plain user certificate;
+//	  --revoke-older: every older certificate of USER, admin or kvo's, is refused from then on)
 func usersCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
 		return errors.New("users needs invite, list, disable or resign")
@@ -93,12 +94,14 @@ func usersCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Wri
 // The key is made here. The control plane only sees the request.
 func usersResign(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
 	var name, kctx string
-	var forKvo bool
+	var forKvo, revokeOlder bool
 	var rest []string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--kvo":
 			forKvo = true
+		case "--revoke-older":
+			revokeOlder = true
 		case "--name":
 			if i+1 >= len(args) {
 				return errors.New("--name needs a value")
@@ -117,6 +120,9 @@ func usersResign(ctx context.Context, args []string, stdin io.Reader, stdout io.
 	}
 	if name == "" {
 		return errors.New("users resign needs --name USER")
+	}
+	if forKvo && revokeOlder {
+		return errors.New("--revoke-older replaces the admin certificate; it doesn't go with --kvo")
 	}
 	o, err := parseTarget(rest)
 	if err != nil {
@@ -170,7 +176,7 @@ func usersResign(ctx context.Context, args []string, stdin io.Reader, stdout io.
 		_, _ = fmt.Fprintf(stdout, "kvo certificate for %s written to context %s\n", name, kc.Cluster())
 		return nil
 	}
-	keyPEM, certPEM, _, err := signUserOverSSH(ctx, conn, name)
+	keyPEM, certPEM, _, err := signUserOverSSHOpts(ctx, conn, name, "", revokeOlder)
 	if err != nil {
 		return err
 	}
@@ -195,6 +201,9 @@ func usersResign(ctx context.Context, args []string, stdin io.Reader, stdout io.
 		return err
 	}
 	_, _ = fmt.Fprintf(stdout, "certificate for %s written to cluster %s (%s)\n", name, kc.Cluster(), kc.Folder())
+	if revokeOlder {
+		_, _ = fmt.Fprintf(stdout, "every older certificate of %s, admin or kvo's, is refused from now on (kvo's new one: kvoadm users resign %s --name %s --kvo)\n", name, o.Address, name)
+	}
 	return nil
 }
 

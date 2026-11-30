@@ -760,7 +760,7 @@ func sealedData(ctx context.Context, st store.Store) string {
 
 // systemWorkerSpec is the worker component a system node with a worker declares on its own Host
 // (nil: no worker). Its worker writes as its host, which may write only status (as a worker-only
-// host's does: there kvoadm host add declares the component), so this node's control plane
+// host's does: there kvoadm worker install declares the component), so this node's control plane
 // declares it, as worker.updateHost would: the same runtimes and gateway scope (its labels go on
 // the Host itself: worker.AddLabels).
 func systemWorkerSpec(w *worker.Config) *v1.WorkerSpec {

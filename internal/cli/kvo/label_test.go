@@ -116,7 +116,7 @@ func TestParseLabels(t *testing.T) {
 		"=true":                `key ""`,
 		"a=b=c":                `a has the value "b=c"`,
 		"gpu=true gpu-":        "label gpu is both set and removed",
-		"kevaso.com/zone=b":    "kevaso.com/zone is Kevaso's own label: only kvoadm and Kevaso's controllers set kevaso.com/ labels, and it follows the host's zone, which kvoadm sets (kvoadm host add --zone). Use a key of your own instead (e.g. zone=…)",
+		"kevaso.com/zone=b":    "kevaso.com/zone is Kevaso's own label: only kvoadm and Kevaso's controllers set kevaso.com/ labels, and it follows the host's zone, which kvoadm sets (kvoadm worker install --zone). Use a key of your own instead (e.g. zone=…)",
 		"kevaso.com/hostname-": "kevaso.com/hostname is Kevaso's own label",
 		"kevaso.com/builtin=x": "only kvoadm and Kevaso's controllers set kevaso.com/ labels, and Kevaso's controllers set it",
 	} {
@@ -283,7 +283,7 @@ func TestHostSystemLabelsOnEveryWritePath(t *testing.T) {
 	}
 	// kvo apply changing one: refused, with where it comes from.
 	err := apply(r.bob, "  labels: {kevaso.com/zone: c}\n")
-	if !client.IsInvalid(err) || !strings.Contains(err.Error(), "metadata.labels: kevaso.com/zone=c, but the host says b: kevaso.com/zone is Kevaso's own label: only kvoadm and Kevaso's controllers set kevaso.com/ labels, and it follows the host's zone, which kvoadm sets (kvoadm host add --zone)") {
+	if !client.IsInvalid(err) || !strings.Contains(err.Error(), "metadata.labels: kevaso.com/zone=c, but the host says b: kevaso.com/zone is Kevaso's own label: only kvoadm and Kevaso's controllers set kevaso.com/ labels, and it follows the host's zone, which kvoadm sets (kvoadm worker install --zone)") {
 		t.Fatalf("apply kevaso.com/zone: c: %v", err)
 	}
 	// One the API doesn't derive: a kvo cluster admin is refused, the admin certificate isn't.

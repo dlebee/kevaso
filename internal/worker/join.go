@@ -20,7 +20,7 @@ import (
 	"kevaso.com/core/internal/version"
 )
 
-// JoinConfig is a worker-only host joining a cluster (kvoadm host add sets these files up).
+// JoinConfig is a worker-only host joining a cluster (kvoadm worker install sets these files up).
 type JoinConfig struct {
 	HostName  string
 	Server    string // the control plane's API, e.g. https://203.0.113.10:6443; several, comma-separated, fail over
@@ -34,7 +34,7 @@ type JoinConfig struct {
 // reuses the certificate. A stored certificate the control plane refuses because this host was
 // removed is enrolled again when a join token is present: the old pki directory is moved aside
 // to a dated name and is not deleted. Without a token, the error names that directory and
-// kvoadm host add.
+// kvoadm worker install.
 func Join(ctx context.Context, cfg JoinConfig) (*client.Client, error) {
 	ca, err := os.ReadFile(cfg.CAFile)
 	if err != nil {
@@ -47,7 +47,7 @@ func Join(ctx context.Context, cfg JoinConfig) (*client.Client, error) {
 	switch {
 	case loadErr == nil && certificateExpired(cert, time.Now()): // an expired certificate is not reused
 		if _, err := os.Stat(cfg.TokenFile); err != nil {
-			return nil, fmt.Errorf("host %s certificate in %s has expired. Join again with kvoadm host add", cfg.HostName, dir)
+			return nil, fmt.Errorf("host %s certificate in %s has expired. Join again with kvoadm worker install", cfg.HostName, dir)
 		}
 		if err := movePKIAside(dir, "expired"); err != nil { // never deleted: the old key stays under a dated name
 			return nil, fmt.Errorf("moving %s aside: %w", dir, err)
@@ -62,7 +62,7 @@ func Join(ctx context.Context, cfg JoinConfig) (*client.Client, error) {
 			return c, nil
 		}
 		if _, err := os.Stat(cfg.TokenFile); err != nil {
-			return nil, fmt.Errorf("host %s was removed from the cluster; its certificate in %s is refused. Move %s aside and join again with kvoadm host add", cfg.HostName, dir, dir)
+			return nil, fmt.Errorf("host %s was removed from the cluster; its certificate in %s is refused. Move %s aside and join again with kvoadm worker install", cfg.HostName, dir, dir)
 		}
 		if err := movePKIAside(dir, "removed"); err != nil { // never deleted: the old key stays under a dated name
 			return nil, fmt.Errorf("moving %s aside: %w", dir, err)
@@ -308,5 +308,5 @@ func Heartbeat(ctx context.Context, c *client.Client, host string, every time.Du
 	}
 }
 
-// ErrNoHost: kvoadm host add creates the Host before the worker starts.
-var ErrNoHost = errors.New("this host isn't registered (kvoadm host add creates it)")
+// ErrNoHost: kvoadm worker install creates the Host before the worker starts.
+var ErrNoHost = errors.New("this host isn't registered (kvoadm worker install creates it)")

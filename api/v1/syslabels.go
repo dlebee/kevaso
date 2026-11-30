@@ -114,9 +114,9 @@ func SystemLabelRefusal(key string) string {
 	case LabelHostname:
 		from = "it is the host's name"
 	case LabelRegion:
-		from = "it follows the host's region, which kvoadm sets (kvoadm host add --region)"
+		from = "it follows the host's region, which kvoadm sets (kvoadm worker install --region)"
 	case LabelZone:
-		from = "it follows the host's zone, which kvoadm sets (kvoadm host add --zone)"
+		from = "it follows the host's zone, which kvoadm sets (kvoadm worker install --zone)"
 	case LabelProvider:
 		from = "it is the provider that made the host"
 	}

@@ -125,6 +125,7 @@ func Start(ctx context.Context, c Config) (*Server, error) {
 	cfg.InitialClusterToken = "kevaso"
 	cfg.UnsafeNoFsync = c.UnsafeNoFsync
 	cfg.StrictReconfigCheck = true // etcd refuses a member change that would lose quorum
+	cfg.MaxLearners = MaxLearners  // several hosts join as learners before any is promoted
 	cfg.ListenClientUrls = []url.URL{{Scheme: "https", Host: c.ClientListen}}
 	cfg.AdvertiseClientUrls = cfg.ListenClientUrls
 	peer := unlistenedPeer

@@ -2672,7 +2672,7 @@
   "id": "G-482",
   "guard": "a removed host without a token is told how to join again",
   "file": "internal/worker/join.go",
-  "find": "return nil, fmt.Errorf(\"host %s was removed from the cluster; its certificate in %s is refused. Move %s aside and join again with kvoadm host add\", cfg.HostName, dir, dir)",
+  "find": "return nil, fmt.Errorf(\"host %s was removed from the cluster; its certificate in %s is refused. Move %s aside and join again with kvoadm worker install\", cfg.HostName, dir, dir)",
   "replace": "return c, nil",
   "mutation": "a removed certificate with no token is reused",
   "packages": [

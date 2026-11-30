@@ -5,8 +5,8 @@ import (
 	"net/http"
 )
 
-// PathSystemNodeJoin is where a new system node joins the store (kvoadm host add --install
-// control-plane gave it a one-time token with the role "system-node").
+// PathSystemNodeJoin is where a new system node joins the store (kvoadm system install or
+// system add gave it a one-time token with the role "system-node").
 const PathSystemNodeJoin = "/join/system-node"
 
 // SystemNodeJoinRequest is a new system node asking to join. Recipient is the public half of a

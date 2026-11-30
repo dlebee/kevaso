@@ -250,15 +250,14 @@ func setUpPair() (p *metalPair, skip string, err error) {
 	// A real pair's worker dials the context server, https://external:6443. A pair lab's
 	// context server is the lab host's slot port, which m2 cannot route. m2 dials m1's
 	// external address on 6443, on the external bridge.
-	add := append(append(append([]string{"host", "add"}, ssh(cfg2)...), "--name", metalHost2, "--install", "worker",
-		"--runtime", "cloud-hypervisor", "--runtime", "docker", "--external-ip", cfg2.ExternalIP), storage...)
+	add := append(append(append([]string{"worker", "install", "--host"}, ssh(cfg2)...), "--name", metalHost2, "--runtime", "cloud-hypervisor", "--runtime", "docker", "--external-ip", cfg2.ExternalIP), storage...)
 	if p.apiPort != "6443" {
 		add = append(add, "--server", metalAPIServer(cfg1.ExternalIP, "6443"))
 	}
 	if err := run(add...); err != nil {
 		return nil, "", err
 	}
-	say("kvoadm host add: %s, a worker", metalHost2)
+	say("kvoadm worker install: %s, a worker", metalHost2)
 	if err := waitRuntimes(ctx, metalHost2, "cloud-hypervisor", "docker"); err != nil {
 		return nil, "", err
 	}

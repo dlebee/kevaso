@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// kvoadm host add --label: checked like kvo label, a kevaso.com/ key refused (Kevaso keeps those
+// kvoadm worker install --label (parsed as the old host add was): checked like kvo label, a kevaso.com/ key refused (Kevaso keeps those
 // from the host: its name, --region, --zone).
 func TestHostAddLabelIsChecked(t *testing.T) {
 	add := func(label string) (HostAddOptions, error) {
