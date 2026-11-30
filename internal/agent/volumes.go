@@ -141,7 +141,7 @@ func (a *Agent) mountByNode(ctx context.Context, s *v1.Silo, n ksi.Node, vs v1.V
 		return "", false, m, nil
 	}
 	m := a.nodeMount(s.UID, vs)
-	if done, _ := a.nodeMounts.Load(m.Path); done != m.Handle || !vs.Mounted || !a.mountedAt(ctx, m.Path) {
+	if done, _ := a.nodeMounts.Load(m.Path); done != m.Handle || !vs.Mounted || !a.nodeMounted(ctx, m.Path) {
 		if ok, why, err := a.mayMountHere(ctx, s, vs); err != nil || !ok {
 			return "", false, why, err
 		}
@@ -328,6 +328,52 @@ func (a *Agent) unmountVolumes(ctx context.Context, uid string, s *v1.Silo) erro
 // mountedAt reports whether something is mounted at dir (true when this host can't say): what this
 // run mounted can go behind its back (a node side or its FUSE daemon restarted), and a silo started
 // on the plain folder writes onto the host's root disk.
+// nodeMounted says whether a node side's mount is still at dir, from the mount table: never by
+// looking at dir. A mount-reach volume whose backend is down (a JuiceFS mount without its metadata
+// database) makes every look at it wait as long as the backend does, mountpoint's stat too, and
+// with it the reconcile that says so on the silo (VolumesResponding). A host whose table can't be
+// read is asked with mountpoint.
+func (a *Agent) nodeMounted(ctx context.Context, dir string) bool {
+	if a.Host == nil {
+		return true
+	}
+	if table, err := a.Host.ReadFile("/proc/self/mountinfo"); err == nil {
+		return inMountTable(table, dir)
+	}
+	return a.mountedAt(ctx, dir)
+}
+
+// inMountTable reports whether dir is a mount point in a /proc/PID/mountinfo table (its fifth
+// field, with spaces, tabs, newlines and backslashes written as octal escapes).
+func inMountTable(table []byte, dir string) bool {
+	dir = path.Clean(dir)
+	for _, line := range strings.Split(string(table), "\n") {
+		f := strings.Fields(line)
+		if len(f) > 4 && unescapeMount(f[4]) == dir {
+			return true
+		}
+	}
+	return false
+}
+
+func unescapeMount(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) {
+			if n, err := strconv.ParseUint(s[i+1:i+4], 8, 8); err == nil {
+				b.WriteByte(byte(n))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
 func (a *Agent) mountedAt(ctx context.Context, dir string) bool {
 	if a.Host == nil {
 		return true
