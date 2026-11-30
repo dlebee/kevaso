@@ -33,6 +33,7 @@ systemctl is-active --quiet kevasod 2>/dev/null && echo kevasod=running || echo 
 (ss -ltnH 2>/dev/null | awk '{print $4}' | grep -q ':6443$') && echo port_6443=taken || echo port_6443=free
 echo "docker_version=$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
 (vgs --noheadings -o vg_name 2>/dev/null | grep -qw kevaso) && echo vg=yes || echo vg=no
+[ -f /var/lib/kevaso-storage.img ] && echo "loop_file=$(du --apparent-size -BG /var/lib/kevaso-storage.img 2>/dev/null | cut -f1)"
 echo "empty_disks=$(lsblk -dnpo NAME,TYPE,RO,SIZE 2>/dev/null | awk '$2=="disk" && $3=="0" {print $1 ":" $4}' | while IFS=: read -r d size; do
   [ "$(lsblk -n "$d" 2>/dev/null | wc -l)" = 1 ] && [ -z "$(lsblk -dno FSTYPE,MOUNTPOINT "$d" 2>/dev/null | tr -d ' \n')" ] && [ -z "$(wipefs -n "$d" 2>/dev/null)" ] && printf '%s:%s,' "$d" "$size"
 done)"

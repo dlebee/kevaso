@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -109,6 +110,28 @@ func parseHostAdd(args []string) (HostAddOptions, error) {
 		o.Runtimes = nil // a worker with no runtime yet (e.g. a box without KVM, for now)
 	}
 	return o, nil
+}
+
+// updateWorkerRuntimes sets an existing Host's worker runtimes, retrying on a conflict (its
+// kevasod writes the Host's status as it goes).
+func updateWorkerRuntimes(ctx context.Context, c *client.Client, name string, runtimes []v1.RuntimeSpec) error {
+	for try := 0; ; try++ {
+		var h v1.Host
+		if err := c.Get(ctx, "Host", "", name, &h); err != nil {
+			return err
+		}
+		if h.Spec.Components.Worker == nil {
+			h.Spec.Components.Worker = &v1.WorkerSpec{}
+		}
+		if reflect.DeepEqual(h.Spec.Components.Worker.Runtimes, runtimes) {
+			return nil
+		}
+		h.Spec.Components.Worker.Runtimes = runtimes
+		err := c.Update(ctx, &h)
+		if err == nil || !client.IsConflict(err) || try >= 4 {
+			return err
+		}
+	}
 }
 
 // WorkerUnit is the systemd unit of a worker-only host.
@@ -259,7 +282,14 @@ func hostAdd(ctx context.Context, o HostAddOptions, stdin io.Reader, out io.Writ
 	h := &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"}, ObjectMeta: meta.ObjectMeta{Name: o.Name, Labels: o.Labels},
 		Spec: v1.HostSpec{InternalIP: o.InternalIP, ExternalIP: o.ExternalIP, Region: o.Region, Zone: o.Zone, Network: v1.HostNetwork{BehindNAT: o.BehindNAT},
 			Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: runtimes}}}}
-	if err := c.Create(ctx, h); err != nil && !client.IsAlreadyExists(err) {
+	switch err := c.Create(ctx, h); {
+	case client.IsAlreadyExists(err):
+		// Run again (a runtime added, say): the Host's runtimes are this run's, as its unit's are.
+		// Its labels, addresses and the rest stay as the cluster has them.
+		if err := updateWorkerRuntimes(ctx, c, o.Name, runtimes); err != nil {
+			return fmt.Errorf("register host %s: %w", o.Name, err)
+		}
+	case err != nil:
 		return fmt.Errorf("register host %s: %w", o.Name, err)
 	}
 	say("host %s registered (worker; region %s)", o.Name, dashOr(o.Region))
