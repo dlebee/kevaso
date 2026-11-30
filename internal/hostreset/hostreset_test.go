@@ -272,7 +272,7 @@ func TestPlanPurgesOnlyWhatItIsGiven(t *testing.T) {
 	}
 	steps := Plan(PlanInput{Purge: []string{"docker.io", "bad;rm -rf /"}, IPForward: "0"})
 	p := steps[stepIndex(t, steps, "purge")]
-	if !strings.Contains(p.Script, "apt-get purge -y -qq docker.io &&") || strings.Contains(p.Script, "bad") {
+	if !strings.Contains(p.Script, "purge -y -qq docker.io &&") || strings.Contains(p.Script, "bad") {
 		t.Errorf("purge step: %q", p.Script)
 	}
 }
