@@ -14,13 +14,17 @@ func TestAVolumeClassCannotChangeInPlace(t *testing.T) {
 	db.Spec.Runtime = "docker"
 	db.Spec.VM = nil
 	db.Spec.Container = &v1.ContainerSource{Image: "nginx:1.27"}
-	db.Spec.Volumes = []v1.Volume{{Name: "data", Class: "juicefs", Size: "1Gi", MountPath: "/data"}}
+	makeClaim(t, c, ctx, "dev", "db-data", "juicefs")
+	db.Spec.Volumes = []v1.Volume{{Name: "data", Claim: "db-data", MountPath: "/data"}}
 	if err := c.Create(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	var cur v1.Silo
 	if err := c.Get(ctx, "Silo", "dev", "db", &cur); err != nil {
 		t.Fatal(err)
+	}
+	if v := cur.Spec.Volumes[0]; v.Class != "juicefs" || v.Size != "1Gi" {
+		t.Fatalf("the claim's class and size aren't filled in: %+v", v)
 	}
 	cur.Spec.Volumes[0].Class = "local"
 	if err := c.Update(ctx, &cur); !client.IsInvalid(err) {
@@ -81,8 +85,9 @@ func TestAVolumeClassCannotChangeInPlace(t *testing.T) {
 	set.Spec.Runtime = "docker"
 	set.Spec.VM = nil
 	set.Spec.Container = &v1.ContainerSource{Image: "nginx:1.27"}
-	set.Spec.Volumes = []v1.Volume{{Name: "data", Class: "juicefs", Size: "1Gi", MountPath: "/data"}}
-	ss := &v1.SiloSet{TypeMeta: set.TypeMeta, ObjectMeta: set.ObjectMeta, Spec: v1.SiloSetSpec{Instances: 1, Template: v1.SiloTemplate{SiloSpec: set.Spec}}}
+	set.Spec.Volumes = []v1.Volume{{Name: "data", Claim: "data", MountPath: "/data"}}
+	ss := &v1.SiloSet{TypeMeta: set.TypeMeta, ObjectMeta: set.ObjectMeta, Spec: v1.SiloSetSpec{Instances: 1, Template: v1.SiloTemplate{SiloSpec: set.Spec},
+		VolumeClaimTemplates: []v1.VolumeClaimTemplate{{Name: "data", Spec: v1.VolumeClaimSpec{Class: "juicefs", Size: "1Gi"}}}}}
 	ss.Kind = "SiloSet"
 	if err := c.Create(ctx, ss); err != nil {
 		t.Fatal(err)
@@ -106,7 +111,8 @@ func TestAKeptNameCannotComeBackUnderAnotherClass(t *testing.T) {
 	db.Spec.Runtime = "docker"
 	db.Spec.VM = nil
 	db.Spec.Container = &v1.ContainerSource{Image: "nginx:1.27"}
-	db.Spec.Volumes = []v1.Volume{{Name: "data", Class: "juicefs", Size: "1Gi", MountPath: "/data"}}
+	makeClaim(t, c, ctx, "dev", "db-data", "juicefs")
+	db.Spec.Volumes = []v1.Volume{{Name: "data", Claim: "db-data", MountPath: "/data"}}
 	if err := c.Create(ctx, db); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +138,7 @@ func TestAKeptNameCannotComeBackUnderAnotherClass(t *testing.T) {
 	if err := c.Update(ctx, &cur); !client.IsInvalid(err) || !strings.Contains(err.Error(), "class can't change") {
 		t.Fatalf("kept name under another class: %v", err)
 	}
-	cur.Spec.Volumes = []v1.Volume{{Name: "data", Class: "juicefs", Size: "1Gi", MountPath: "/data"}}
+	cur.Spec.Volumes = []v1.Volume{{Name: "data", Claim: "db-data", MountPath: "/data"}}
 	if err := c.Update(ctx, &cur); err != nil {
 		t.Fatalf("same class: %v", err)
 	}

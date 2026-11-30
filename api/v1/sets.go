@@ -185,7 +185,20 @@ type SiloSetSpec struct {
 	// where the template says own (hostPort: { own: true }, egress.source: { own: true }). Only
 	// when the template uses own.
 	IPs string `json:"ips,omitempty"`
+	// VolumeClaimTemplates make one VolumeClaim per instance (Kubernetes' volumeClaimTemplates):
+	// template NAME gives instance SILO the claim NAME-SILO, made before it starts, and a template
+	// volume whose claim is NAME uses it. Claims stay when instances or the set go.
+	VolumeClaimTemplates []VolumeClaimTemplate `json:"volumeClaimTemplates,omitempty"`
 }
+
+// VolumeClaimTemplate is a claim each instance gets its own copy of.
+type VolumeClaimTemplate struct {
+	Name string          `json:"name"`
+	Spec VolumeClaimSpec `json:"spec"`
+}
+
+// InstanceClaim is the claim template name gives instance silo: NAME-SILO.
+func InstanceClaim(template, silo string) string { return template + "-" + silo }
 
 // SiloTemplate is each instance's Silo spec, plus its labels.
 type SiloTemplate struct {
@@ -490,8 +503,39 @@ func (s *SiloSet) Instance(i int, standby bool) *Silo {
 		TypeMeta: meta.TypeMeta{APIVersion: APIVersion, Kind: "Silo"},
 		ObjectMeta: meta.ObjectMeta{Name: InstanceName(s.Name, i), Namespace: s.Namespace, Labels: labels,
 			OwnerReferences: []meta.OwnerReference{{APIVersion: APIVersion, Kind: "SiloSet", Name: s.Name, UID: s.UID, Controller: true}}},
-		Spec: instanceSpec(s.InstanceSpec(), InstanceName(s.Name, i)),
+		Spec: s.instanceVolumes(instanceSpec(s.InstanceSpec(), InstanceName(s.Name, i)), InstanceName(s.Name, i)),
 	}
+}
+
+// instanceVolumes points instance silo's volumes made from a claim template at its own claim
+// (TEMPLATE-SILO), on its own copy of the list.
+func (s *SiloSet) instanceVolumes(spec SiloSpec, silo string) SiloSpec {
+	if len(s.Spec.VolumeClaimTemplates) == 0 {
+		return spec
+	}
+	tpl := map[string]bool{}
+	for _, ct := range s.Spec.VolumeClaimTemplates {
+		tpl[ct.Name] = true
+	}
+	spec.Volumes = append([]Volume(nil), spec.Volumes...)
+	for i, v := range spec.Volumes {
+		if tpl[v.Claim] {
+			spec.Volumes[i].Claim = InstanceClaim(v.Claim, silo)
+		}
+	}
+	return spec
+}
+
+// InstanceClaims are the claims instance silo gets from the set's templates, as they should be
+// made: they belong to nobody (they stay when the instance or the set goes, as in Kubernetes).
+func (s *SiloSet) InstanceClaims(silo string) []*VolumeClaim {
+	var out []*VolumeClaim
+	for _, ct := range s.Spec.VolumeClaimTemplates {
+		out = append(out, &VolumeClaim{TypeMeta: meta.TypeMeta{APIVersion: APIVersion, Kind: "VolumeClaim"},
+			ObjectMeta: meta.ObjectMeta{Name: InstanceClaim(ct.Name, silo), Namespace: s.Namespace, Labels: map[string]string{LabelSiloSet: s.Name}},
+			Spec:       ct.Spec})
+	}
+	return out
 }
 
 func instanceSpec(spec SiloSpec, name string) SiloSpec {

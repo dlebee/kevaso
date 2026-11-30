@@ -33,10 +33,20 @@ func (s *Server) checkVolumeLabels(ctx context.Context, t target, obj meta.Objec
 	var silo *v1.Silo
 	var prev *v1.Silo
 	switch o := obj.(type) {
+	case *v1.VolumeClaim: // its Volume's label: kvo-NAMESPACE-CLAIM
+		if s.stored(ctx, t) != nil {
+			return nil
+		}
+		return claimLabelProblem(t, o.Namespace, o.Name)
 	case *v1.Silo:
 		silo = o
 		prev, _ = s.stored(ctx, t).(*v1.Silo)
 	case *v1.SiloSet:
+		for _, ct := range o.Spec.VolumeClaimTemplates { // each instance's claim, the longest name it will have
+			if err := claimLabelProblem(t, o.Namespace, v1.InstanceClaim(ct.Name, v1.InstanceName(o.Name, o.Spec.Instances+o.Spec.Standby))); err != nil {
+				return err
+			}
+		}
 		// The longest instance name it will have (-N with N up to instances plus standby).
 		silo = &v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: o.Namespace, Name: v1.InstanceName(o.Name, o.Spec.Instances+o.Spec.Standby)}, Spec: o.InstanceSpec()}
 		if p, ok := s.stored(ctx, t).(*v1.SiloSet); ok {
@@ -53,7 +63,7 @@ func (s *Server) checkVolumeLabels(ctx context.Context, t target, obj meta.Objec
 	}
 	var problems []string
 	for _, v := range v1.PluginVolumes(silo) {
-		if had[v.Name] {
+		if had[v.Name] || v.Claim != "" { // a claim's volume is labelled by its claim
 			continue
 		}
 		if uncut, cut := volumeLabelCut(silo.Namespace, silo.Name, v.Name); cut {
@@ -65,6 +75,17 @@ func (s *Server) checkVolumeLabels(ctx context.Context, t target, obj meta.Objec
 		return errf(http.StatusUnprocessableEntity, "Invalid", "%s %s: %s", t.kind.Kind, obj.GetObjectMeta().Name, strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// claimLabelProblem refuses a claim whose Volume's label (provider.ClaimLabel) would be cut.
+func claimLabelProblem(t target, ns, claim string) error {
+	_, err := provider.ClaimLabel(&v1.VolumeClaim{ObjectMeta: meta.ObjectMeta{Namespace: ns, Name: claim, UID: "uuuuuuuu"}})
+	if err == nil {
+		return nil
+	}
+	uncut := "kvo-" + ns + "-" + claim
+	return errf(http.StatusUnprocessableEntity, "Invalid", "%s: claim %s: the provider's label %s is %d characters and the label keeps %d, so volumes would share one: shorten the namespace's or the claim's name by %d",
+		t.kind.Kind, claim, uncut, len(uncut), maxLabelBody, len(uncut)-maxLabelBody)
 }
 
 // maxLabelBody is how much of kvo-NAMESPACE-SILO-VOLUME VolumeLabel keeps (its limit of 32

@@ -53,6 +53,8 @@ func init() {
 	register(KindInfo{Kind: "LeaderLease", Plural: "leaderleases", Scope: Namespaced, HasSpec: true, New: func() meta.Object { return &LeaderLease{} }})
 	register(KindInfo{Kind: "Provider", Plural: "providers", Scope: Cluster, HasSpec: true, New: func() meta.Object { return &Provider{} }})
 	register(KindInfo{Kind: "StorageClass", Plural: "storageclasses", ShortNames: []string{"sc"}, Scope: Cluster, HasSpec: true, New: func() meta.Object { return &StorageClass{} }})
+	register(KindInfo{Kind: "VolumeClaim", Plural: "volumeclaims", ShortNames: []string{"vc"}, Scope: Namespaced, HasSpec: true, New: func() meta.Object { return &VolumeClaim{} }})
+	register(KindInfo{Kind: "Volume", Plural: "volumes", ShortNames: []string{"vol"}, Scope: Cluster, HasSpec: true, New: func() meta.Object { return &StorageVolume{} }})
 	register(KindInfo{Kind: "RestoreGate", Plural: "restoregates", Scope: Cluster, HasSpec: true, New: func() meta.Object { return &RestoreGate{} }})
 }
 

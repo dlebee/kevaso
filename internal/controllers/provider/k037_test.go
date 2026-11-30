@@ -115,10 +115,74 @@ func (x *k037) get(name string) *v1.Silo {
 	return &s
 }
 
+// claims and volumeData are the controllers of the volume kinds (the owner's P2).
+func (x *k037) claims() *provider.Claims {
+	return &provider.Claims{Client: x.c, Claims: x.frozen("VolumeClaim"), Volumes: x.frozen("Volume"), Silos: x.frozen("Silo"), Plugins: x.reg, Poll: time.Millisecond}
+}
+
+func (x *k037) volumeData() *provider.VolumeData {
+	return &provider.VolumeData{Client: x.c, Plugins: x.reg, Poll: time.Millisecond}
+}
+
+// claim makes VolumeClaim d/name on class, and binds it (its Volume made, its data not yet).
+func (x *k037) claim(name, class string) *v1.VolumeClaim {
+	x.t.Helper()
+	x.must(x.c.Create(x.ctx, &v1.VolumeClaim{TypeMeta: tm037("VolumeClaim"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "d"},
+		Spec: v1.VolumeClaimSpec{Class: class, Size: "1Gi"}}))
+	x.reconcileClaim(name) // its finalizer
+	x.reconcileClaim(name) // bound
+	var cl v1.VolumeClaim
+	x.must(x.c.Get(x.ctx, "VolumeClaim", "d", name, &cl))
+	if cl.Status.Phase != v1.ClaimBound {
+		x.t.Fatalf("claim %s not bound: %+v", name, cl.Status)
+	}
+	return &cl
+}
+
+// claimNamed is VolumeClaim d/name as stored.
+func (x *k037) claimNamed(name string) *v1.VolumeClaim {
+	x.t.Helper()
+	var cl v1.VolumeClaim
+	x.must(x.c.Get(x.ctx, "VolumeClaim", "d", name, &cl))
+	return &cl
+}
+
+// reconcileVolumes runs the Volume controller on every Volume.
+func (x *k037) reconcileVolumes() {
+	x.t.Helper()
+	l, err := x.c.List(x.ctx, "Volume", "")
+	x.must(err)
+	for _, raw := range l.Items {
+		obj, _, err := v1.Decode(raw)
+		x.must(err)
+		if _, err := x.volumeData().Reconcile(x.ctx, engine.Key{Kind: "Volume", Name: obj.GetObjectMeta().Name}); err != nil {
+			x.t.Fatal(err)
+		}
+	}
+}
+
+func (x *k037) reconcileClaim(name string) {
+	x.t.Helper()
+	if _, err := x.claims().Reconcile(x.ctx, engine.Key{Kind: "VolumeClaim", Namespace: "d", Name: name}); err != nil {
+		x.t.Fatal(err)
+	}
+}
+
+// dataVolume is v on class in claim NAME-data (made here), as a silo names it.
+func (x *k037) dataVolume(silo, class string) v1.Volume {
+	x.t.Helper()
+	name := silo + "-data"
+	var cl v1.VolumeClaim
+	if err := x.c.Get(x.ctx, "VolumeClaim", "d", name, &cl); err != nil {
+		x.claim(name, class)
+	}
+	return v1.Volume{Name: "data", Claim: name, MountPath: "/data"}
+}
+
 func (x *k037) silo(name, host string) *v1.Silo {
 	s := &v1.Silo{TypeMeta: tm037("Silo"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "d"},
 		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
-			Volumes: []v1.Volume{{Name: "data", Class: drivertest.ClassBlock, Size: "1Gi", MountPath: "/data"}}}}
+			Volumes: []v1.Volume{x.dataVolume(name, drivertest.ClassBlock)}}}
 	x.must(x.c.Create(x.ctx, s))
 	s.Status.Host, s.Status.Phase = host, "Scheduled"
 	x.must(x.c.UpdateStatus(x.ctx, s))
@@ -166,7 +230,8 @@ func TestK037TheVolumesControllerActsOnlyOnWhatItRecorded(t *testing.T) {
 		t.Fatalf("status not put back: %+v, want %+v", got, mine)
 	}
 
-	// Rewritten again, then the silo is deleted: the volume deleted is its own.
+	// Rewritten again, then the silo is deleted: no plugin call names the rewritten handle, and
+	// its own volume, its claim's, stays (the claim outlives the silo).
 	s = x.get("db")
 	s.Status.Volumes[0].Handle = victim.Handle
 	x.must(x.c.UpdateStatus(x.ctx, s))
@@ -184,8 +249,8 @@ func TestK037TheVolumesControllerActsOnlyOnWhatItRecorded(t *testing.T) {
 	if _, ok := vols[victim.Handle]; !ok {
 		t.Fatalf("the other silo's volume %s was deleted", victim.Handle)
 	}
-	if _, ok := vols[mine.Handle]; ok {
-		t.Fatalf("its own volume %s is still there", mine.Handle)
+	if _, ok := vols[mine.Handle]; !ok {
+		t.Fatalf("its own volume %s, its claim's, was deleted with the silo", mine.Handle)
 	}
 	// Its records go with it.
 	recs, _, err := x.st.List(x.ctx, store.Selector{Kind: provider.VolumeRecordKind})
@@ -206,10 +271,10 @@ func TestK037AnUnrecordedHandleIsNotTrusted(t *testing.T) {
 	victim := other.Status.Volumes[0]
 	s := &v1.Silo{TypeMeta: tm037("Silo"), ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "d"},
 		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
-			Volumes: []v1.Volume{{Name: "data", Class: drivertest.ClassBlock, Size: "1Gi", MountPath: "/data"}}}}
+			Volumes: []v1.Volume{x.dataVolume("db", drivertest.ClassBlock)}}}
 	x.must(x.c.Create(x.ctx, s))
 	s.Status.Host, s.Status.Phase = "w1", "Scheduled"
-	s.Status.Volumes = []v1.VolumeStatus{{Name: "data", Class: drivertest.ClassBlock, Handle: victim.Handle, Region: "r", AttachedTo: "w1", Device: "/dev/sda1"}}
+	s.Status.Volumes = []v1.VolumeStatus{{Name: "data", Class: drivertest.ClassBlock, Claim: "db-data", Handle: victim.Handle, Region: "r", AttachedTo: "w1", Device: "/dev/sda1"}}
 	x.must(x.c.UpdateStatus(x.ctx, s))
 	mark := len(x.fake.CallLog())
 	x.reconcile("db")

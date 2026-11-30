@@ -19,7 +19,8 @@ import (
 func TestVMVolumesAdmission(t *testing.T) {
 	c, ctx := setup(t)
 	s := newSilo("vm")
-	s.Spec.Volumes = []v1.Volume{{Name: "data", MountPath: "/data", Size: "5Gi"}, {Name: "home", Class: "juicefs", Size: "5Gi", MountPath: "/home"}}
+	makeClaim(t, c, ctx, "dev", "vm-home", "juicefs")
+	s.Spec.Volumes = []v1.Volume{{Name: "data", MountPath: "/data", Size: "5Gi"}, {Name: "home", Claim: "vm-home", MountPath: "/home"}}
 	if err := c.Create(ctx, s); err != nil {
 		t.Fatalf("a VM with volumes: %v", err)
 	}

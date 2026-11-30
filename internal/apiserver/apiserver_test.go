@@ -34,6 +34,15 @@ func setup(t *testing.T) (*client.Client, context.Context) {
 	return c, ctx
 }
 
+// makeClaim makes VolumeClaim ns/name on class (a silo names it: spec.volumes[].claim).
+func makeClaim(t *testing.T, c *client.Client, ctx context.Context, ns, name, class string) {
+	t.Helper()
+	if err := c.Create(ctx, &v1.VolumeClaim{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "VolumeClaim"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: ns},
+		Spec: v1.VolumeClaimSpec{Class: class, Size: "1Gi"}}); err != nil {
+		t.Fatalf("claim %s: %v", name, err)
+	}
+}
+
 func newSilo(name string) *v1.Silo {
 	return &v1.Silo{
 		TypeMeta:   meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"},

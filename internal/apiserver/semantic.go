@@ -253,6 +253,15 @@ func transition(old, next meta.Object) []string {
 	if o, ok := old.(*v1.StorageClass); ok {
 		errs = append(errs, storageClassTransition(o, next.(*v1.StorageClass))...)
 	}
+	if o, ok := old.(*v1.VolumeClaim); ok && o.Spec != next.(*v1.VolumeClaim).Spec {
+		errs = append(errs, "a VolumeClaim's spec can't change: make another claim (its class, size and the Volume it names are what it was bound by)")
+	}
+	if o, ok := old.(*v1.StorageVolume); ok {
+		n := next.(*v1.StorageVolume)
+		if o.Spec.Class != n.Spec.Class || o.Spec.Size != n.Spec.Size {
+			errs = append(errs, "a Volume's class and size can't change: they are its data's")
+		}
+	}
 	if o, ok := old.(*v1.IPSet); ok {
 		errs = append(errs, ipSetTransition(o, next.(*v1.IPSet))...)
 	}
