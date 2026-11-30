@@ -1,8 +1,8 @@
 package ingress
 
 import (
-	kicdrivers "kevaso.com/core/builtin/kic"
-	"kevaso.com/core/sdk/kic"
+	kicdrivers "kevaso.com/core/builtin/kii"
+	"kevaso.com/core/sdk/kii"
 )
 
-func builtins() kic.Registry { return kicdrivers.Builtin() }
+func builtins() kii.Registry { return kicdrivers.Builtin() }

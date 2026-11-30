@@ -18,15 +18,15 @@ import (
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/pki"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kcc"
+	"kevaso.com/core/sdk/kci"
 )
 
 type countIssue struct {
-	kcc.CertController
+	kci.CertController
 	n atomic.Int32
 }
 
-func (c *countIssue) Issue(ctx context.Context, r kcc.Request) ([][]byte, error) {
+func (c *countIssue) Issue(ctx context.Context, r kci.Request) ([][]byte, error) {
 	c.n.Add(1)
 	return c.CertController.Issue(ctx, r)
 }
@@ -92,7 +92,7 @@ func TestAnUnassignedHostIsNotIssued(t *testing.T) {
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
-	ctrl := &Controller{Client: c, Store: st, Clock: clock.Real{}, Certificates: certs, CertControllers: kcc.Registry{IssuerInternal: cc}}
+	ctrl := &Controller{Client: c, Store: st, Clock: clock.Real{}, Certificates: certs, CertControllers: kci.Registry{IssuerInternal: cc}}
 	if _, err := ctrl.Reconcile(ctx, engine.Key{Kind: "Certificate", Namespace: "shop", Name: "site"}); err != nil {
 		t.Fatal(err)
 	}

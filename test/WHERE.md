@@ -145,7 +145,7 @@ for a minute (`make fuzz`).
 - FuzzEndpointRequest (internal/agent)
 - FuzzParseImageRef (api/v1)
 - FuzzRedeem (internal/jointoken)
-- FuzzRenderNoInjection (builtin/kic)
+- FuzzRenderNoInjection (builtin/kii)
 - FuzzRulesTakeAnyEntry (builtin/kni)
 - FuzzUnpackTarGz (internal/kvoplugin)
 - FuzzVerifyIndex (internal/kvoplugin)

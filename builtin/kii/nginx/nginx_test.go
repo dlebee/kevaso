@@ -8,27 +8,27 @@ import (
 	"strings"
 	"testing"
 
-	"kevaso.com/core/sdk/kic"
-	"kevaso.com/core/sdk/kic/kictest"
+	"kevaso.com/core/sdk/kii"
+	"kevaso.com/core/sdk/kii/kiitest"
 )
 
 var good = map[string]string{"proxy-body-size": "10m", "proxy-read-timeout": "1h", "buffering": "false"}
 
-func TestConformance(t *testing.T) { kictest.Conformance(t, Driver{}, good) }
+func TestConformance(t *testing.T) { kiitest.Conformance(t, Driver{}, good) }
 
 // The whole nginx.conf for the sample: the redirect, SNI per host, path prefixes, WebSocket
 // upgrade, the challenge path, timeouts and the client address headers.
 func TestGolden(t *testing.T) {
-	p, err := Driver{}.Render(kictest.Sample(good))
+	p, err := Driver{}.Render(kiitest.Sample(good))
 	if err != nil {
 		t.Fatal(err)
 	}
-	kictest.Golden(t, "nginx.conf", p.Config.Data)
+	kiitest.Golden(t, "nginx.conf", p.Config.Data)
 	if len(p.Files) != 1 || !strings.HasPrefix(p.Files[0].Path, CertDir+"/") || p.Files[0].Mode != 0o600 || !p.Files[0].Secret ||
-		string(p.Files[0].Data) != kictest.Chain+"\n"+kictest.Key {
+		string(p.Files[0].Data) != kiitest.Chain+"\n"+kiitest.Key {
 		t.Fatalf("files %+v", p.Files)
 	}
-	if !slices.Equal(p.Check, []string{"nginx", "-t", "-q", "-c", kic.ConfigToken}) || !slices.Equal(p.Reload.Exec, []string{"nginx", "-s", "reload"}) {
+	if !slices.Equal(p.Check, []string{"nginx", "-t", "-q", "-c", kii.ConfigToken}) || !slices.Equal(p.Reload.Exec, []string{"nginx", "-s", "reload"}) {
 		t.Fatalf("check %v, reload %v", p.Check, p.Reload)
 	}
 	cfg := string(p.Config.Data)
@@ -51,9 +51,9 @@ func TestGolden(t *testing.T) {
 }
 
 func TestOptions(t *testing.T) {
-	s := kictest.Sample(nil)
+	s := kiitest.Sample(nil)
 	s.Options = map[string]string{"worker-connections": "4096", "http2": "true", "user": "www-data"}
-	if err := kic.Validate(Driver{}, s); err != nil {
+	if err := kii.Validate(Driver{}, s); err != nil {
 		t.Fatal(err)
 	}
 	p, _ := Driver{}.Render(s)
@@ -63,13 +63,13 @@ func TestOptions(t *testing.T) {
 		}
 	}
 	s.Options = map[string]string{"http2": "yes"}
-	if err := kic.Validate(Driver{}, s); err == nil {
+	if err := kii.Validate(Driver{}, s); err == nil {
 		t.Error("http2: yes accepted")
 	}
 }
 
 func TestSSLRedirectOff(t *testing.T) {
-	p, _ := Driver{}.Render(kictest.Sample(map[string]string{"ssl-redirect": "false"}))
+	p, _ := Driver{}.Render(kiitest.Sample(map[string]string{"ssl-redirect": "false"}))
 	plain := strings.Split(string(p.Config.Data), "server_name api.example.com;")[1] // the port 80 server
 	plain, _, _ = strings.Cut(plain, "server {")
 	if strings.Contains(plain, "return 308") || !strings.Contains(plain, "proxy_pass http://10.64.0.4:8080;") {
@@ -79,7 +79,7 @@ func TestSSLRedirectOff(t *testing.T) {
 
 // nginx -t names the line it stopped at: the Ingress whose section holds it is blamed.
 func TestBlame(t *testing.T) {
-	p, _ := Driver{}.Render(kictest.Sample(good))
+	p, _ := Driver{}.Render(kiitest.Sample(good))
 	lines := strings.Split(string(p.Config.Data), "\n")
 	n := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "proxy_pass http://10.64.0.6:3000;") }) + 1
 	out := "nginx: [emerg] host not found in upstream \"x\" in " + ConfigPath + ":" + strconv.Itoa(n) + "\nnginx: configuration file " + ConfigPath + " test failed"
@@ -98,14 +98,14 @@ func TestNginxAcceptsIt(t *testing.T) {
 	if err != nil {
 		t.Skip("nginx isn't on this machine")
 	}
-	s := kictest.Real(t, good)
+	s := kiitest.Real(t, good)
 	s.Options = map[string]string{"pid": "/tmp/kvo-nginx-test.pid"}
 	p, err := Driver{}.Render(s)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	cfg := kictest.Materialize(t, p, dir, "/var/log/nginx", "/tmp/kvo-nginx-test.pid")
+	cfg := kiitest.Materialize(t, p, dir, "/var/log/nginx", "/tmp/kvo-nginx-test.pid")
 	// nginx -t opens its listening sockets, and a test doesn't run as root: move 80 and 443 up.
 	b, err := os.ReadFile(cfg)
 	if err != nil {
@@ -141,7 +141,7 @@ func TestPIDIsTheStockImages(t *testing.T) {
 	if info.Image != "docker.io/library/nginx:1.27" || DefaultPID != "/run/nginx.pid" {
 		t.Fatalf("image %s, pid %s: check the image's own nginx.conf (pid line) and keep them the same", info.Image, DefaultPID)
 	}
-	plan, err := Driver{}.Render(kic.State{Class: "public"})
+	plan, err := Driver{}.Render(kii.State{Class: "public"})
 	if err != nil {
 		t.Fatal(err)
 	}

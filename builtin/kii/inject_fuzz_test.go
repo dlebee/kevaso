@@ -1,4 +1,4 @@
-package kic
+package kii
 
 import (
 	"encoding/json"
@@ -7,18 +7,18 @@ import (
 	"strings"
 	"testing"
 
-	"kevaso.com/core/sdk/kic"
+	"kevaso.com/core/sdk/kii"
 )
 
 // FuzzRenderNoInjection: everything an Ingress's author (hosts, paths, annotations), an
 // IngressClass's (options) or an ACME server (challenge tokens and key authorizations) controls
-// goes into a proxy's configuration. For every built-in driver: whatever passes kic.Validate,
+// goes into a proxy's configuration. For every built-in driver: whatever passes kii.Validate,
 // as the agent checks before rendering, renders a configuration where no value breaks out of its
 // directive: every line is one directive (or a block's opening or end, or a comment), its name one
 // the driver writes, nginx's ending in one ;, no comment started mid-line, quotes balanced, and
 // Kong's JSON valid with exactly the services and routes asked for.
 //
-//	go test ./builtin/kic -run '^$' -fuzz FuzzRenderNoInjection -fuzztime 60s
+//	go test ./builtin/kii -run '^$' -fuzz FuzzRenderNoInjection -fuzztime 60s
 func FuzzRenderNoInjection(f *testing.F) {
 	for _, s := range [][]string{
 		{"app.example.com", "/", "10.64.2.7", "16m", "30s", "true", "tok_1", "tok_1.abc", "shop/web", "public"},
@@ -46,15 +46,15 @@ func FuzzRenderNoInjection(f *testing.F) {
 		if n := len(info.Options); n > 0 {
 			opts[info.Options[int(which/5)%n].Name] = opt1
 		}
-		s := kic.State{Class: class, Options: opts,
-			Routes: []kic.Route{
-				{Ingress: ingress, Host: host, Path: path, Backend: kic.Backend{Address: addr, Port: 8080}, TLS: which&1 == 0, Annotations: ann},
-				{Ingress: ingress, Host: host, Path: "/", Backend: kic.Backend{Address: "10.64.2.8", Port: 80}},
+		s := kii.State{Class: class, Options: opts,
+			Routes: []kii.Route{
+				{Ingress: ingress, Host: host, Path: path, Backend: kii.Backend{Address: addr, Port: 8080}, TLS: which&1 == 0, Annotations: ann},
+				{Ingress: ingress, Host: host, Path: "/", Backend: kii.Backend{Address: "10.64.2.8", Port: 80}},
 			},
-			Certificates: []kic.Certificate{{Name: "shop/web-tls", Ingress: ingress, Hosts: []string{host}, Chain: []byte("CHAIN"), Key: []byte("KEY")}},
-			Challenges:   []kic.Challenge{{Token: token, KeyAuthorization: ka}},
+			Certificates: []kii.Certificate{{Name: "shop/web-tls", Ingress: ingress, Hosts: []string{host}, Chain: []byte("CHAIN"), Key: []byte("KEY")}},
+			Challenges:   []kii.Challenge{{Token: token, KeyAuthorization: ka}},
 		}
-		if kic.Validate(d, s) != nil {
+		if kii.Validate(d, s) != nil {
 			return
 		}
 		p, err := d.Render(s)

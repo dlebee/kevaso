@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"kevaso.com/core/sdk/kcc"
+	"kevaso.com/core/sdk/kci"
 )
 
 func script(t *testing.T, body string) string {
@@ -55,17 +55,17 @@ echo "issuing" >&2
 cat `+pemFile+"\n")
 	var stderr bytes.Buffer
 	c := &CertController{Name: "fake", Program: prog, Stderr: &stderr}
-	got, err := c.Issue(context.Background(), kcc.Request{Issuer: "x", Hosts: hosts, CSR: csr})
+	got, err := c.Issue(context.Background(), kci.Request{Issuer: "x", Hosts: hosts, CSR: csr})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != len(chain) || !bytes.Equal(got[0], chain[0]) || !strings.Contains(stderr.String(), "issuing") {
 		t.Fatalf("chain of %d, stderr %q", len(got), stderr.String())
 	}
-	if _, err := (&CertController{Name: "bad", Program: script(t, "echo nothing\n"), Stderr: &stderr}).Issue(context.Background(), kcc.Request{CSR: csr}); err == nil {
+	if _, err := (&CertController{Name: "bad", Program: script(t, "echo nothing\n"), Stderr: &stderr}).Issue(context.Background(), kci.Request{CSR: csr}); err == nil {
 		t.Error("a program printing no certificate succeeded")
 	}
-	if _, err := (&CertController{Name: "slow", Program: script(t, "sleep 5\n"), Timeout: 100 * time.Millisecond, Stderr: &stderr}).Issue(context.Background(), kcc.Request{CSR: csr}); err == nil || !strings.Contains(err.Error(), "timed out") {
+	if _, err := (&CertController{Name: "slow", Program: script(t, "sleep 5\n"), Timeout: 100 * time.Millisecond, Stderr: &stderr}).Issue(context.Background(), kci.Request{CSR: csr}); err == nil || !strings.Contains(err.Error(), "timed out") {
 		t.Errorf("slow program: %v", err)
 	}
 }

@@ -2,7 +2,7 @@
 // so an existing tool (certbot, lego, a script against your DNS host's API) plugs into Kevaso
 // without Kevaso knowing it. The operator registers them when starting the control plane:
 //
-//	kevasod control-plane --cert-controller certbot=/etc/kevaso/kcc/certbot-issue
+//	kevasod control-plane --cert-controller certbot=/etc/kevaso/kci/certbot-issue
 //	kevasod control-plane --dns-provider cloudflare=/etc/kevaso/dns/cloudflare
 //
 // Issuers only name them: nothing in the API can make the control plane run a command.
@@ -31,7 +31,7 @@ import (
 	"strings"
 	"time"
 
-	"kevaso.com/core/sdk/kcc"
+	"kevaso.com/core/sdk/kci"
 )
 
 // CertController is a program that issues certificates.
@@ -50,13 +50,13 @@ type Request struct {
 	CSR    string          `json:"csr"` // PEM
 }
 
-// Info implements kcc.CertController.
-func (c *CertController) Info() kcc.Info {
-	return kcc.Info{Name: c.Name, Description: "the program " + c.Program}
+// Info implements kci.CertController.
+func (c *CertController) Info() kci.Info {
+	return kci.Info{Name: c.Name, Description: "the program " + c.Program}
 }
 
-// Issue implements kcc.CertController.
-func (c *CertController) Issue(ctx context.Context, r kcc.Request) ([][]byte, error) {
+// Issue implements kci.CertController.
+func (c *CertController) Issue(ctx context.Context, r kci.Request) ([][]byte, error) {
 	in, _ := json.Marshal(Request{Issuer: r.Issuer, Config: r.Config, Hosts: r.Hosts,
 		CSR: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: r.CSR}))})
 	out, err := run(ctx, c.Timeout, 10*time.Minute, c.Stderr, bytes.NewReader(in), c.Program, "issue")
@@ -134,4 +134,4 @@ func ParseRegistration(s string) (name, program string, err error) {
 	return name, program, nil
 }
 
-var _ kcc.CertController = (*CertController)(nil)
+var _ kci.CertController = (*CertController)(nil)

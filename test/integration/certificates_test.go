@@ -16,17 +16,17 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/controlplane"
 	"kevaso.com/core/internal/pki"
-	"kevaso.com/core/sdk/kcc"
+	"kevaso.com/core/sdk/kci"
 )
 
 // signing is a cert-controller registered on the control plane, like a wrapped tool would be.
 type signing struct {
 	ca  *pki.CA
-	got chan kcc.Request
+	got chan kci.Request
 }
 
-func (s *signing) Info() kcc.Info { return kcc.Info{Name: "signing", Description: "test"} }
-func (s *signing) Issue(_ context.Context, r kcc.Request) ([][]byte, error) {
+func (s *signing) Info() kci.Info { return kci.Info{Name: "signing", Description: "test"} }
+func (s *signing) Issue(_ context.Context, r kci.Request) ([][]byte, error) {
 	s.got <- r
 	return s.ca.SignServerCSR(r.CSR, r.Hosts, time.Now(), 30*24*time.Hour)
 }
@@ -34,8 +34,8 @@ func (s *signing) Issue(_ context.Context, r kcc.Request) ([][]byte, error) {
 // failing is a cert-controller whose CA is down.
 type failing struct{ calls atomic.Int32 }
 
-func (f *failing) Info() kcc.Info { return kcc.Info{Name: "failing"} }
-func (f *failing) Issue(context.Context, kcc.Request) ([][]byte, error) {
+func (f *failing) Info() kci.Info { return kci.Info{Name: "failing"} }
+func (f *failing) Issue(context.Context, kci.Request) ([][]byte, error) {
 	f.calls.Add(1)
 	return nil, errors.New("the CA is down")
 }
@@ -49,11 +49,11 @@ func TestCertificatesInAControlPlane(t *testing.T) {
 	dir, _ := os.MkdirTemp("/tmp", "kvc")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	other, _ := pki.NewCA("other", time.Now())
-	sg := &signing{ca: other, got: make(chan kcc.Request, 4)}
+	sg := &signing{ca: other, got: make(chan kci.Request, 4)}
 	fl := &failing{}
 	cp, err := controlplane.Start(ctx, controlplane.Config{Create: true, ClusterName: "it", HostName: "cp-1", InternalIP: "127.0.0.1",
 		DataDir: filepath.Join(dir, "cp"), Listen: "127.0.0.1:0", AdminSocket: filepath.Join(dir, "a.sock"), Heartbeat: 100 * time.Millisecond,
-		CertControllers: kcc.Registry{"signing": sg, "failing": fl}})
+		CertControllers: kci.Registry{"signing": sg, "failing": fl}})
 	if err != nil {
 		t.Fatal(err)
 	}

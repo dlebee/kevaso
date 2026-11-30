@@ -9,18 +9,18 @@ import (
 	"strings"
 	"testing"
 
-	"kevaso.com/core/sdk/kic"
-	"kevaso.com/core/sdk/kic/kictest"
+	"kevaso.com/core/sdk/kii"
+	"kevaso.com/core/sdk/kii/kiitest"
 )
 
 var good = map[string]string{"read-timeout": "5m", "strip-path": "true"}
 
-func TestConformance(t *testing.T) { kictest.Conformance(t, Driver{}, good) }
+func TestConformance(t *testing.T) { kiitest.Conformance(t, Driver{}, good) }
 
 // Kong's shape is an admin-API call: no files, no separate check, no reload command. The call is
 // all three (Kong refuses a bad configuration and keeps what it had).
 func TestGolden(t *testing.T) {
-	p, err := Driver{}.Render(kictest.Sample(good))
+	p, err := Driver{}.Render(kiitest.Sample(good))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestGolden(t *testing.T) {
 	if c.Port != 8001 || c.Method != "POST" || c.Path != "/config" || c.ContentType != "application/json" {
 		t.Fatalf("call %+v", c)
 	}
-	kictest.Golden(t, "kong.json", c.Body)
+	kiitest.Golden(t, "kong.json", c.Body)
 	var d declarative
 	if err := json.Unmarshal(c.Body, &d); err != nil {
 		t.Fatal(err)
@@ -43,11 +43,11 @@ func TestGolden(t *testing.T) {
 	if len(d.Routes) != 2 || d.Routes[0].Plugins[0].Name != "request-termination" || len(d.Certificates) != 1 || d.Certificates[0].SNIs[0].Name != "api.example.com" {
 		t.Fatalf("routes %+v, certificates %d", d.Routes, len(d.Certificates))
 	}
-	p2, _ := Driver{}.Render(kictest.Sample(map[string]string{}))
+	p2, _ := Driver{}.Render(kiitest.Sample(map[string]string{}))
 	if p2.Hash() == p.Hash() {
 		t.Error("annotations didn't change the plan")
 	}
-	o := kictest.Sample(nil)
+	o := kiitest.Sample(nil)
 	o.Options = map[string]string{"admin-port": "9001"}
 	if p3, _ := (Driver{}).Render(o); p3.Reload.Call.Port != 9001 {
 		t.Error("admin-port")
@@ -55,7 +55,7 @@ func TestGolden(t *testing.T) {
 }
 
 func TestBlame(t *testing.T) {
-	p, _ := Driver{}.Render(kictest.Sample(good))
+	p, _ := Driver{}.Render(kiitest.Sample(good))
 	out := `{"code":14,"name":"invalid declarative configuration","flattened_errors":[{"entity_name":"shop.plain.3","entity_type":"service","errors":[{"type":"field","field":"url","message":"invalid"}]}]}`
 	if got := (Driver{}).Blame(p, out); !slices.Equal(got, []string{"shop/plain"}) {
 		t.Fatalf("blamed %v", got)
@@ -67,7 +67,7 @@ func TestKongAcceptsIt(t *testing.T) {
 	if err != nil {
 		t.Skip("kong isn't on this machine")
 	}
-	p, err := Driver{}.Render(kictest.Real(t, good))
+	p, err := Driver{}.Render(kiitest.Real(t, good))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestKongAcceptsIt(t *testing.T) {
 // K-089: Kong's GET /status says which declarative config it runs; all zeros is none.
 func TestFingerprint(t *testing.T) {
 	d := Driver{}
-	p, _ := d.Render(kictest.Sample(good))
+	p, _ := d.Render(kiitest.Sample(good))
 	if c := d.Running(p); c.Method != "GET" || c.Path != "/status" || c.Port != p.Reload.Call.Port {
 		t.Fatalf("%+v", c)
 	}
@@ -109,7 +109,7 @@ func TestFingerprint(t *testing.T) {
 // K-085: an ACME answer is also routed for every host that has a route of its own, which Kong
 // would otherwise rank above a route with a path only.
 func TestChallengesOnRoutedHosts(t *testing.T) {
-	p, err := Driver{}.Render(kictest.Sample(good))
+	p, err := Driver{}.Render(kiitest.Sample(good))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestChallengesOnRoutedHosts(t *testing.T) {
 			hosted = &d.Routes[i]
 		}
 	}
-	if hosted == nil || !slices.Equal(hosted.Hosts, []string{"api.example.com", "pending.example.com", "plain.example.com"}) || hosted.Paths[0] != kic.ChallengePrefix+"tok-123_abc" {
+	if hosted == nil || !slices.Equal(hosted.Hosts, []string{"api.example.com", "pending.example.com", "plain.example.com"}) || hosted.Paths[0] != kii.ChallengePrefix+"tok-123_abc" {
 		t.Fatalf("no ACME route for the routed hosts: %+v", d.Routes)
 	}
 }

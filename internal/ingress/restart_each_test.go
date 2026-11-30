@@ -10,15 +10,15 @@ import (
 	"time"
 
 	"kevaso.com/core/internal/ingress"
-	"kevaso.com/core/sdk/kic"
+	"kevaso.com/core/sdk/kii"
 )
 
 // K-063: the per-Ingress apply (design §0.8) after an agent restart. A restarted agent has no
 // memory: nil lastGood, "" for the plan in effect, an empty Memory. The proxy silo keeps its files.
 
 // many is n Ingresses shop/iNN, each on its own host; those in bad are poisoned.
-func many(n int, bad ...int) []kic.Route {
-	var routes []kic.Route
+func many(n int, bad ...int) []kii.Route {
+	var routes []kii.Route
 	for i := 0; i < n; i++ {
 		h := fmt.Sprintf("h%02d.example.com", i)
 		if slices.Contains(bad, i) {
@@ -31,7 +31,7 @@ func many(n int, bad ...int) []kic.Route {
 
 // settle runs passes of the same desired state (each one using the last one's result, as the
 // agent does) until nothing changes, at most n.
-func settle(t *testing.T, r *rig, w ingress.Desired, m *ingress.Memory, good *kic.State, last string, n int) (ingress.EachResult, *kic.State, string) {
+func settle(t *testing.T, r *rig, w ingress.Desired, m *ingress.Memory, good *kii.State, last string, n int) (ingress.EachResult, *kii.State, string) {
 	t.Helper()
 	var res ingress.EachResult
 	for i := 0; i < n; i++ {
@@ -172,7 +172,7 @@ func pairRig(blame bool) *rig {
 // recordPath is where the rig's driver keeps its record in the silo.
 func recordPath(t *testing.T, r *rig) string {
 	t.Helper()
-	p, err := r.driver.Render(kic.State{Class: "public"})
+	p, err := r.driver.Render(kii.State{Class: "public"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +361,7 @@ func okCall(r *rig) ingress.Caller {
 	if r.call == nil {
 		return nil
 	}
-	return func(_ context.Context, c kic.Call) (int, string, error) {
+	return func(_ context.Context, c kii.Call) (int, string, error) {
 		if c.Method == "GET" && c.Path == "/status" {
 			return 200, kongStatus(r.live), nil
 		}
@@ -390,7 +390,7 @@ func TestK063AServedIngressIsNeverRemovedOnTheProxysWord(t *testing.T) {
 				}
 				r.px.Check = sick
 				if r.call != nil {
-					r.call = func(_ context.Context, c kic.Call) (int, string, error) {
+					r.call = func(_ context.Context, c kii.Call) (int, string, error) {
 						if c.Method == "GET" && c.Path == "/status" {
 							return 200, kongStatus(r.live), nil
 						}

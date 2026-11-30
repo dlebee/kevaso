@@ -26,7 +26,7 @@ import (
 
 	xacme "golang.org/x/crypto/acme"
 
-	"kevaso.com/core/sdk/kcc"
+	"kevaso.com/core/sdk/kci"
 )
 
 // Config is an Issuer's acme settings.
@@ -109,9 +109,9 @@ type Controller struct {
 	Pickup time.Duration
 }
 
-// Info implements kcc.CertController.
-func (c *Controller) Info() kcc.Info {
-	return kcc.Info{Name: "acme", Description: "an ACME server (Let's Encrypt or your own), with http01 and dns01 solvers"}
+// Info implements kci.CertController.
+func (c *Controller) Info() kci.Info {
+	return kci.Info{Name: "acme", Description: "an ACME server (Let's Encrypt or your own), with http01 and dns01 solvers"}
 }
 
 const accountKey = "account-key"
@@ -179,9 +179,9 @@ func (c *Controller) client(ctx context.Context, issuer string, cfg Config) (*xa
 	return cl, nil
 }
 
-// Issue implements kcc.CertController: an order, a challenge per host answered by a solver, then
+// Issue implements kci.CertController: an order, a challenge per host answered by a solver, then
 // the CSR.
-func (c *Controller) Issue(ctx context.Context, r kcc.Request) ([][]byte, error) {
+func (c *Controller) Issue(ctx context.Context, r kci.Request) ([][]byte, error) {
 	var cfg Config
 	if err := json.Unmarshal(r.Config, &cfg); err != nil || cfg.Server == "" {
 		return nil, fmt.Errorf("acme: the issuer needs a server (directory URL): %v", err)
@@ -358,4 +358,4 @@ func Pick(solvers []SolverConfig, host string) (SolverConfig, bool) {
 	return best, found
 }
 
-var _ kcc.CertController = (*Controller)(nil)
+var _ kci.CertController = (*Controller)(nil)

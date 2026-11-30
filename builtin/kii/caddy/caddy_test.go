@@ -7,24 +7,24 @@ import (
 	"strings"
 	"testing"
 
-	"kevaso.com/core/sdk/kic"
-	"kevaso.com/core/sdk/kic/kictest"
+	"kevaso.com/core/sdk/kii"
+	"kevaso.com/core/sdk/kii/kiitest"
 )
 
 var good = map[string]string{"flush-interval": "-1", "dial-timeout": "2s"}
 
-func TestConformance(t *testing.T) { kictest.Conformance(t, Driver{}, good) }
+func TestConformance(t *testing.T) { kiitest.Conformance(t, Driver{}, good) }
 
 func TestGolden(t *testing.T) {
-	p, err := Driver{}.Render(kictest.Sample(good))
+	p, err := Driver{}.Render(kiitest.Sample(good))
 	if err != nil {
 		t.Fatal(err)
 	}
-	kictest.Golden(t, "Caddyfile", p.Config.Data)
+	kiitest.Golden(t, "Caddyfile", p.Config.Data)
 	if len(p.Files) != 1 || !strings.HasPrefix(p.Files[0].Path, CertDir+"/") || !p.Files[0].Secret {
 		t.Fatalf("files %+v", p.Files)
 	}
-	if !slices.Contains(p.Check, kic.ConfigToken) || p.Reload.Exec[0] != "caddy" || p.Reload.Exec[1] != "reload" {
+	if !slices.Contains(p.Check, kii.ConfigToken) || p.Reload.Exec[0] != "caddy" || p.Reload.Exec[1] != "reload" {
 		t.Fatalf("check %v, reload %v", p.Check, p.Reload)
 	}
 	cfg := string(p.Config.Data)
@@ -40,7 +40,7 @@ func TestGolden(t *testing.T) {
 }
 
 func TestBlame(t *testing.T) {
-	p, _ := Driver{}.Render(kictest.Sample(good))
+	p, _ := Driver{}.Render(kiitest.Sample(good))
 	lines := strings.Split(string(p.Config.Data), "\n")
 	n := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "reverse_proxy 10.64.0.6:3000") }) + 1
 	out := "Error: adapting config using caddyfile: parsing caddyfile tokens for 'reverse_proxy': wrong argument count, at " + ConfigPath + ".next:" + strconv.Itoa(n)
@@ -54,11 +54,11 @@ func TestCaddyAcceptsIt(t *testing.T) {
 	if err != nil {
 		t.Skip("caddy isn't on this machine")
 	}
-	p, err := Driver{}.Render(kictest.Real(t, good))
+	p, err := Driver{}.Render(kiitest.Real(t, good))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := kictest.Materialize(t, p, t.TempDir())
+	cfg := kiitest.Materialize(t, p, t.TempDir())
 	if out, err := exec.Command(bin, "validate", "--config", cfg, "--adapter", "caddyfile").CombinedOutput(); err != nil {
 		t.Fatalf("caddy validate: %v\n%s", err, out)
 	}

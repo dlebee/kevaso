@@ -1,4 +1,4 @@
-// Package kcc is the cert-controller interface: how Kevaso gets a certificate, from anywhere, behind
+// Package kci is the cert-controller interface: how Kevaso gets a certificate, from anywhere, behind
 // one small interface (next to the runtime, network and KMS interfaces).
 //
 // Kevaso keeps the lifecycle: which certificates must exist, when to issue and renew them, and where
@@ -8,7 +8,7 @@
 // only the CSR, so a cert-controller never sees a certificate's key.
 //
 // An Issuer names its cert-controller (spec.controller) and gives it its settings (spec.config).
-package kcc
+package kci
 
 import (
 	"context"
@@ -45,5 +45,5 @@ func (r Registry) Get(name string) (CertController, error) {
 	if c, ok := r[name]; ok {
 		return c, nil
 	}
-	return nil, errors.New("kcc: no cert-controller named " + name)
+	return nil, errors.New("kci: no cert-controller named " + name)
 }

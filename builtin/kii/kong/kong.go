@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"kevaso.com/core/sdk/kic"
+	"kevaso.com/core/sdk/kii"
 )
 
 // RecordPath is where the agent keeps its record of what it applied: in Kong's prefix, which the
@@ -21,24 +21,24 @@ const RecordPath = "/usr/local/kong/kevaso-ingress.json"
 // Driver is the Kong driver.
 type Driver struct{}
 
-var options = []kic.Knob{
-	{Name: "admin-port", Help: "where Kong's admin API listens in the silo (KONG_ADMIN_LISTEN; 8001)", Valid: kic.Count},
-	{Name: "connect-timeout", Help: "to a backend (5s)", Valid: kic.Duration},
-	{Name: "read-timeout", Help: "between two reads from a backend (60s)", Valid: kic.Duration},
-	{Name: "write-timeout", Help: "between two writes to a backend (60s)", Valid: kic.Duration},
+var options = []kii.Knob{
+	{Name: "admin-port", Help: "where Kong's admin API listens in the silo (KONG_ADMIN_LISTEN; 8001)", Valid: kii.Count},
+	{Name: "connect-timeout", Help: "to a backend (5s)", Valid: kii.Duration},
+	{Name: "read-timeout", Help: "between two reads from a backend (60s)", Valid: kii.Duration},
+	{Name: "write-timeout", Help: "between two writes to a backend (60s)", Valid: kii.Duration},
 }
 
-var annotations = []kic.Knob{
-	{Name: "connect-timeout", Valid: kic.Duration},
-	{Name: "read-timeout", Valid: kic.Duration},
-	{Name: "write-timeout", Valid: kic.Duration},
-	{Name: "strip-path", Help: "true: drop the matched path prefix before passing the request on", Valid: kic.Bool},
-	{Name: "ssl-redirect", Help: "false: also serve these routes on plain HTTP instead of redirecting", Valid: kic.Bool},
+var annotations = []kii.Knob{
+	{Name: "connect-timeout", Valid: kii.Duration},
+	{Name: "read-timeout", Valid: kii.Duration},
+	{Name: "write-timeout", Valid: kii.Duration},
+	{Name: "strip-path", Help: "true: drop the matched path prefix before passing the request on", Valid: kii.Bool},
+	{Name: "ssl-redirect", Help: "false: also serve these routes on plain HTTP instead of redirecting", Valid: kii.Bool},
 }
 
-// Info implements kic.Driver.
-func (Driver) Info() kic.Info {
-	return kic.Info{Name: "kong", Description: "stock Kong, DB-less: the declarative config through POST /config", Image: "docker.io/library/kong:3.7",
+// Info implements kii.Driver.
+func (Driver) Info() kii.Info {
+	return kii.Info{Name: "kong", Description: "stock Kong, DB-less: the declarative config through POST /config", Image: "docker.io/library/kong:3.7",
 		Ports: []int{8000, 8443}, Options: options, Annotations: annotations}
 }
 
@@ -96,14 +96,14 @@ func ms(v, def string) int64 {
 }
 
 // Name is a route's service name in Kong: its Ingress and its place in the State.
-func Name(r kic.Route, i int) string {
+func Name(r kii.Route, i int) string {
 	return strings.ReplaceAll(r.Ingress, "/", ".") + "." + strconv.Itoa(i)
 }
 
-// Render implements kic.Driver.
-func (Driver) Render(s kic.State) (kic.Plan, error) {
-	if err := kic.CheckState(s); err != nil {
-		return kic.Plan{}, err
+// Render implements kii.Driver.
+func (Driver) Render(s kii.State) (kii.Plan, error) {
+	if err := kii.CheckState(s); err != nil {
+		return kii.Plan{}, err
 	}
 	d := declarative{FormatVersion: "3.0"}
 	for i, r := range s.Routes {
@@ -129,12 +129,12 @@ func (Driver) Render(s kic.State) (kic.Plan, error) {
 	// ACME answers: Kong ranks a route with hosts above one with paths only, so a host's own "/"
 	// route would answer its challenge (K-085). Each answer is also a route with every routed
 	// host (its longer path wins among those), besides the one for any other host.
-	hosts, _ := kic.Hosts(s.Routes)
+	hosts, _ := kii.Hosts(s.Routes)
 	for _, c := range s.Challenges {
 		answer := []plugin{{Name: "request-termination", Config: map[string]any{"status_code": 200, "content_type": "text/plain", "body": c.KeyAuthorization}}}
-		d.Routes = append(d.Routes, route{Name: "acme." + c.Token, Paths: []string{kic.ChallengePrefix + c.Token}, Protocols: []string{"http"}, Plugins: answer})
+		d.Routes = append(d.Routes, route{Name: "acme." + c.Token, Paths: []string{kii.ChallengePrefix + c.Token}, Protocols: []string{"http"}, Plugins: answer})
 		if len(hosts) > 0 {
-			d.Routes = append(d.Routes, route{Name: "acme." + c.Token + ".hosts", Hosts: hosts, Paths: []string{kic.ChallengePrefix + c.Token}, Protocols: []string{"http"}, Plugins: answer})
+			d.Routes = append(d.Routes, route{Name: "acme." + c.Token + ".hosts", Hosts: hosts, Paths: []string{kii.ChallengePrefix + c.Token}, Protocols: []string{"http"}, Plugins: answer})
 		}
 	}
 	for _, c := range s.Certificates {
@@ -146,29 +146,29 @@ func (Driver) Render(s kic.State) (kic.Plan, error) {
 	}
 	body, err := json.MarshalIndent(d, "", "  ")
 	if err != nil {
-		return kic.Plan{}, err
+		return kii.Plan{}, err
 	}
 	port, _ := strconv.Atoi(optOr(s, "admin-port", "8001"))
-	return kic.Plan{Reload: kic.Action{Call: &kic.Call{Port: port, Method: "POST", Path: "/config", ContentType: "application/json", Body: body}},
+	return kii.Plan{Reload: kii.Action{Call: &kii.Call{Port: port, Method: "POST", Path: "/config", ContentType: "application/json", Body: body}},
 		Record: RecordPath}, nil
 }
 
-func optOr(s kic.State, name, def string) string {
+func optOr(s kii.State, name, def string) string {
 	if v, ok := s.Options[name]; ok {
 		return v
 	}
 	return def
 }
 
-func hostPort(b kic.Backend) string {
+func hostPort(b kii.Backend) string {
 	if strings.Contains(b.Address, ":") {
 		return "[" + b.Address + "]:" + strconv.Itoa(b.Port)
 	}
 	return b.Address + ":" + strconv.Itoa(b.Port)
 }
 
-// Blame implements kic.Blamer: Kong's refusal names the entities it refused (flattened_errors).
-func (Driver) Blame(p kic.Plan, out string) []string {
+// Blame implements kii.Blamer: Kong's refusal names the entities it refused (flattened_errors).
+func (Driver) Blame(p kii.Plan, out string) []string {
 	var d declarative
 	if p.Reload.Call == nil || json.Unmarshal(p.Reload.Call.Body, &d) != nil {
 		return nil
@@ -188,20 +188,20 @@ func (Driver) Blame(p kic.Plan, out string) []string {
 	return who
 }
 
-// Running implements kic.Reader: Kong's GET /status says which declarative configuration it runs
+// Running implements kii.Reader: Kong's GET /status says which declarative configuration it runs
 // (configuration_hash, DB-less mode).
-func (Driver) Running(p kic.Plan) kic.Call {
+func (Driver) Running(p kii.Plan) kii.Call {
 	port := 8001
 	if p.Reload.Call != nil {
 		port = p.Reload.Call.Port
 	}
-	return kic.Call{Port: port, Method: "GET", Path: "/status"}
+	return kii.Call{Port: port, Method: "GET", Path: "/status"}
 }
 
 // emptyHash is Kong's configuration_hash when it runs no declarative configuration.
 const emptyHash = "00000000000000000000000000000000"
 
-// Fingerprint implements kic.Reader: the configuration_hash of Kong's /status.
+// Fingerprint implements kii.Reader: the configuration_hash of Kong's /status.
 func (Driver) Fingerprint(status int, body string) (string, error) {
 	if status < 200 || status > 299 {
 		return "", fmt.Errorf("GET /status: %d", status)
@@ -222,7 +222,7 @@ func (Driver) Fingerprint(status int, body string) (string, error) {
 }
 
 var (
-	_ kic.Driver = Driver{}
-	_ kic.Blamer = Driver{}
-	_ kic.Reader = Driver{}
+	_ kii.Driver = Driver{}
+	_ kii.Blamer = Driver{}
+	_ kii.Reader = Driver{}
 )

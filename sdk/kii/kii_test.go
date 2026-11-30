@@ -1,4 +1,4 @@
-package kic
+package kii
 
 import (
 	"slices"

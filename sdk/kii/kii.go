@@ -1,4 +1,4 @@
-// Package kic is the ingress driver interface (design §7.3): how Kevaso drives a stock proxy (nginx,
+// Package kii is the ingress driver interface (design §7.3): how Kevaso drives a stock proxy (nginx,
 // Caddy, HAProxy, Kong…) from the outside, behind one small interface (next to the runtime, network
 // and cert-controller interfaces).
 //
@@ -12,7 +12,7 @@
 // An IngressClass names its driver (spec.controller.driver) and gives it options; an Ingress gives
 // it knobs as annotations prefixed with the driver's name ("nginx/proxy-body-size"). Both are
 // checked against what the driver declares (Info): an unknown one is refused, never ignored.
-package kic
+package kii
 
 import (
 	"crypto/sha256"
@@ -169,7 +169,7 @@ func (r Registry) Get(name string) (Driver, error) {
 	if d, ok := r[name]; ok {
 		return d, nil
 	}
-	return nil, errors.New("kic: no ingress driver named " + name)
+	return nil, errors.New("kii: no ingress driver named " + name)
 }
 
 // CheckKnobs checks values against knobs: an unknown name or a bad value is refused. what names

@@ -19,15 +19,15 @@ import (
 	"kevaso.com/core/internal/pki"
 	"kevaso.com/core/internal/secrets"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kcc"
+	"kevaso.com/core/sdk/kci"
 )
 
 type countingCC struct {
-	kcc.CertController
+	kci.CertController
 	issued atomic.Int32
 }
 
-func (c *countingCC) Issue(ctx context.Context, r kcc.Request) ([][]byte, error) {
+func (c *countingCC) Issue(ctx context.Context, r kci.Request) ([][]byte, error) {
 	c.issued.Add(1)
 	return c.CertController.Issue(ctx, r)
 }
@@ -59,7 +59,7 @@ func TestK019OnlyTheCertificatesOwnSecretIsWrittenOrDeleted(t *testing.T) {
 	certs, ings := informer.New(c, "Certificate"), informer.New(c, "Ingress")
 	go certs.Run(ctx)
 	go ings.Run(ctx)
-	ctrl := &Controller{Client: c, Clock: clock.Real{}, Certificates: certs, Ingresses: ings, CertControllers: kcc.Registry{IssuerInternal: cc}}
+	ctrl := &Controller{Client: c, Clock: clock.Real{}, Certificates: certs, Ingresses: ings, CertControllers: kci.Registry{IssuerInternal: cc}}
 	// reconcile runs the controller on a Certificate once the cache has it as ok says.
 	reconcile := func(name string, ok func(*v1.Certificate) bool) {
 		t.Helper()

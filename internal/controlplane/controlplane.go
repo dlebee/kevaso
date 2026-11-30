@@ -23,8 +23,8 @@ import (
 	"kevaso.com/core/api/informer"
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/builtin/kcc/acme"
-	kicdrivers "kevaso.com/core/builtin/kic"
+	"kevaso.com/core/builtin/kci/acme"
+	kicdrivers "kevaso.com/core/builtin/kii"
 	"kevaso.com/core/builtin/kri/openshell"
 	"kevaso.com/core/internal/agent"
 	"kevaso.com/core/internal/apiserver"
@@ -58,7 +58,7 @@ import (
 	"kevaso.com/core/internal/secrets"
 	"kevaso.com/core/internal/store"
 	"kevaso.com/core/internal/worker"
-	"kevaso.com/core/sdk/kcc"
+	"kevaso.com/core/sdk/kci"
 )
 
 // Config is what the control plane needs.
@@ -84,7 +84,7 @@ type Config struct {
 	Worker *worker.Config
 	// CertControllers are cert-controllers registered on this host beyond the built-in ones
 	// (acme, internal-ca), and DNSProviders the DNS providers acme's dns01 solvers may name.
-	CertControllers kcc.Registry
+	CertControllers kci.Registry
 	DNSProviders    map[string]acme.DNSProvider
 	// DefaultIssuers are the Issuers of Ingresses that name none: Public for public classes
 	// (default letsencrypt), Private for private ones (default internal-ca).
@@ -430,7 +430,7 @@ func expireApprovals(ctx context.Context, srv *apiserver.Server, cfg Config) {
 // runControllers starts the built-in controllers on informers fed through the admin socket.
 // certControllers are the built-in cert-controllers plus the ones registered on this host (which
 // can't replace a built-in one).
-func certControllers(cfg Config, cd certDeps) kcc.Registry {
+func certControllers(cfg Config, cd certDeps) kci.Registry {
 	r := certificate.BuiltinCertControllers(cd.store, cd.kms, cd.ca, cd.internal, cfg.Clock.Now, cfg.DNSProviders)
 	if a, ok := r["acme"].(*acme.Controller); ok && cfg.Plugins != nil {
 		a.DNSLookup = func(name string) acme.DNSProvider {

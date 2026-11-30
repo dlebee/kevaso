@@ -92,7 +92,7 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   host writes. The silo's own process drops `MKNOD`, `NET_RAW` and `SYS_CHROOT` (no new devices,
   no raw sockets, no chroot), on top of `no-new-privileges` and the pid limit;
 - HTTPS: an ingress controller is a silo running a stock proxy (nginx, Caddy, Kong) exactly as its
-  vendor ships it, driven from outside: an **ingress driver** (`sdk/kic`) renders the routes,
+  vendor ships it, driven from outside: an **ingress driver** (`sdk/kii`) renders the routes,
   certificates and ACME challenges into that proxy's config, and the host's agent writes it in,
   runs the proxy's own check and only then reloads (`kvo ingress install` makes a class with a
   stock nginx behind a load balancer). A host name is published only when the class assigns it
@@ -100,7 +100,7 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   `IngressClass.spec.hosts`; `NAME` may be a one-label suffix `*.example.com`). `IngressClass` and `Ingress` route
   host names and paths to private silos, each Ingress opening exactly one path through the
   firewall. Certificates are automatic and renewed: Kevaso makes the key and keeps the lifecycle,
-  and a **cert-controller** (`sdk/kcc`) turns a CSR into a chain. Built in: `acme` (Let's Encrypt or
+  and a **cert-controller** (`sdk/kci`) turns a CSR into a chain. Built in: `acme` (Let's Encrypt or
   your own CA, cert-manager-style solvers: http01 through the ingress controllers, dns01 through a
   DNS provider program, wildcards) and `internal-ca`; anything else (certbot…) is a program on the
   control-plane host that Issuers can only name;

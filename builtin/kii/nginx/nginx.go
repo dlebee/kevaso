@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"kevaso.com/core/sdk/kic"
+	"kevaso.com/core/sdk/kii"
 )
 
 // Where the driver puts things in the silo.
@@ -20,24 +20,24 @@ const (
 // Driver is the nginx driver.
 type Driver struct{}
 
-var options = []kic.Knob{
-	{Name: "user", Help: "the user worker processes run as (the image's: nginx)", Valid: kic.Name},
-	{Name: "pid", Help: "the pid file the image's nginx uses, spelled exactly as its own nginx.conf does (" + DefaultPID + ")", Valid: kic.Path},
-	{Name: "worker-connections", Help: "per worker (1024)", Valid: kic.Count},
-	{Name: "client-max-body-size", Help: "largest request body (16m)", Valid: kic.Size},
-	{Name: "proxy-connect-timeout", Help: "to a backend (5s)", Valid: kic.Duration},
-	{Name: "proxy-read-timeout", Help: "between two reads from a backend (60s)", Valid: kic.Duration},
-	{Name: "proxy-send-timeout", Help: "between two writes to a backend (60s)", Valid: kic.Duration},
-	{Name: "http2", Help: "on 443 (nginx 1.25.1 or later): true or false (false)", Valid: kic.Bool},
+var options = []kii.Knob{
+	{Name: "user", Help: "the user worker processes run as (the image's: nginx)", Valid: kii.Name},
+	{Name: "pid", Help: "the pid file the image's nginx uses, spelled exactly as its own nginx.conf does (" + DefaultPID + ")", Valid: kii.Path},
+	{Name: "worker-connections", Help: "per worker (1024)", Valid: kii.Count},
+	{Name: "client-max-body-size", Help: "largest request body (16m)", Valid: kii.Size},
+	{Name: "proxy-connect-timeout", Help: "to a backend (5s)", Valid: kii.Duration},
+	{Name: "proxy-read-timeout", Help: "between two reads from a backend (60s)", Valid: kii.Duration},
+	{Name: "proxy-send-timeout", Help: "between two writes to a backend (60s)", Valid: kii.Duration},
+	{Name: "http2", Help: "on 443 (nginx 1.25.1 or later): true or false (false)", Valid: kii.Bool},
 }
 
-var annotations = []kic.Knob{
-	{Name: "proxy-body-size", Help: "largest request body on this Ingress's routes", Valid: kic.Size},
-	{Name: "proxy-connect-timeout", Valid: kic.Duration},
-	{Name: "proxy-read-timeout", Valid: kic.Duration},
-	{Name: "proxy-send-timeout", Valid: kic.Duration},
-	{Name: "ssl-redirect", Help: "false: also serve these routes on plain HTTP instead of redirecting", Valid: kic.Bool},
-	{Name: "buffering", Help: "false: stream responses as they come (server-sent events)", Valid: kic.Bool},
+var annotations = []kii.Knob{
+	{Name: "proxy-body-size", Help: "largest request body on this Ingress's routes", Valid: kii.Size},
+	{Name: "proxy-connect-timeout", Valid: kii.Duration},
+	{Name: "proxy-read-timeout", Valid: kii.Duration},
+	{Name: "proxy-send-timeout", Valid: kii.Duration},
+	{Name: "ssl-redirect", Help: "false: also serve these routes on plain HTTP instead of redirecting", Valid: kii.Bool},
+	{Name: "buffering", Help: "false: stream responses as they come (server-sent events)", Valid: kii.Bool},
 }
 
 // DefaultPID is the pid file of the stock image (docker.io/library/nginx:1.27's nginx.conf says
@@ -47,23 +47,23 @@ var annotations = []kic.Knob{
 // again empty, and every reload after the first failed ("invalid PID number").
 const DefaultPID = "/run/nginx.pid"
 
-// Info implements kic.Driver.
-func (Driver) Info() kic.Info {
-	return kic.Info{Name: "nginx", Description: "stock nginx: nginx.conf, nginx -t, nginx -s reload", Image: "docker.io/library/nginx:1.27",
+// Info implements kii.Driver.
+func (Driver) Info() kii.Info {
+	return kii.Info{Name: "nginx", Description: "stock nginx: nginx.conf, nginx -t, nginx -s reload", Image: "docker.io/library/nginx:1.27",
 		Ports: []int{80, 443}, Options: options, Annotations: annotations}
 }
 
-func opt(s kic.State, name, def string) string {
+func opt(s kii.State, name, def string) string {
 	if v, ok := s.Options[name]; ok {
 		return v
 	}
 	return def
 }
 
-// Render implements kic.Driver.
-func (Driver) Render(s kic.State) (kic.Plan, error) {
-	if err := kic.CheckState(s); err != nil {
-		return kic.Plan{}, err
+// Render implements kii.Driver.
+func (Driver) Render(s kii.State) (kii.Plan, error) {
+	if err := kii.CheckState(s); err != nil {
+		return kii.Plan{}, err
 	}
 	var b strings.Builder
 	w := func(indent int, format string, a ...any) {
@@ -72,12 +72,12 @@ func (Driver) Render(s kic.State) (kic.Plan, error) {
 		b.WriteByte('\n')
 	}
 	certFile := map[string]string{} // certificate name → its file
-	var files []kic.File
+	var files []kii.File
 	for _, c := range s.Certificates {
 		data := append(append(append([]byte(nil), c.Chain...), '\n'), c.Key...)
-		path := kic.ContentName(CertDir, data, ".pem")
+		path := kii.ContentName(CertDir, data, ".pem")
 		certFile[c.Name] = path
-		files = append(files, kic.File{Path: path, Mode: 0o600, Data: data, Secret: true})
+		files = append(files, kii.File{Path: path, Mode: 0o600, Data: data, Secret: true})
 	}
 
 	w(0, "# Rendered by Kevaso's nginx ingress driver for class %s: rewritten on every change.", s.Class)
@@ -123,17 +123,17 @@ func (Driver) Render(s kic.State) (kic.Plan, error) {
 
 	challenges := func(indent int) {
 		for _, c := range s.Challenges {
-			w(indent, "location = %s%s {", kic.ChallengePrefix, c.Token)
+			w(indent, "location = %s%s {", kii.ChallengePrefix, c.Token)
 			w(indent+1, "default_type text/plain;")
 			w(indent+1, "return 200 \"%s\";", c.KeyAuthorization)
 			w(indent, "}")
 		}
-		w(indent, "location ^~ %s {", kic.ChallengePrefix)
+		w(indent, "location ^~ %s {", kii.ChallengePrefix)
 		w(indent+1, "return 404;")
 		w(indent, "}")
 	}
-	location := func(indent int, r kic.Route) {
-		w(indent, "%s%s", kic.BlameMark, r.Ingress)
+	location := func(indent int, r kii.Route) {
+		w(indent, "%s%s", kii.BlameMark, r.Ingress)
 		w(indent, "location %s {", r.Path)
 		if v, ok := r.Annotations["proxy-body-size"]; ok {
 			w(indent+1, "client_max_body_size %s;", v)
@@ -148,7 +148,7 @@ func (Driver) Render(s kic.State) (kic.Plan, error) {
 		}
 		w(indent+1, "proxy_pass http://%s;", hostPort(r.Backend))
 		w(indent, "}")
-		w(indent, kic.BlameEnd)
+		w(indent, kii.BlameEnd)
 	}
 
 	w(1, "# Any other host: ACME challenges, else nothing.")
@@ -166,10 +166,10 @@ func (Driver) Render(s kic.State) (kic.Plan, error) {
 	w(2, "ssl_reject_handshake on;")
 	w(1, "}")
 
-	hosts, byHost := kic.Hosts(s.Routes)
+	hosts, byHost := kii.Hosts(s.Routes)
 	for _, h := range hosts {
 		routes := byHost[h]
-		cert, hasCert := kic.CertFor(s.Certificates, h)
+		cert, hasCert := kii.CertFor(s.Certificates, h)
 		w(1, "server {")
 		w(2, "listen 80;")
 		w(2, "server_name %s;", h)
@@ -193,10 +193,10 @@ func (Driver) Render(s kic.State) (kic.Plan, error) {
 			w(2, "http2 on;")
 		}
 		w(2, "server_name %s;", h)
-		w(2, "%s%s", kic.BlameMark, cert.Ingress)
+		w(2, "%s%s", kii.BlameMark, cert.Ingress)
 		w(2, "ssl_certificate %s;", certFile[cert.Name])
 		w(2, "ssl_certificate_key %s;", certFile[cert.Name])
-		w(2, kic.BlameEnd)
+		w(2, kii.BlameEnd)
 		for _, r := range routes {
 			if r.TLS {
 				location(2, r)
@@ -206,16 +206,16 @@ func (Driver) Render(s kic.State) (kic.Plan, error) {
 	}
 	w(0, "}")
 
-	return kic.Plan{
-		Config: kic.File{Path: ConfigPath, Mode: 0o644, Data: []byte(b.String())},
+	return kii.Plan{
+		Config: kii.File{Path: ConfigPath, Mode: 0o644, Data: []byte(b.String())},
 		Files:  files,
 		Dir:    CertDir,
-		Check:  []string{"nginx", "-t", "-q", "-c", kic.ConfigToken},
-		Reload: kic.Action{Exec: []string{"nginx", "-s", "reload"}},
+		Check:  []string{"nginx", "-t", "-q", "-c", kii.ConfigToken},
+		Reload: kii.Action{Exec: []string{"nginx", "-s", "reload"}},
 	}, nil
 }
 
-func anyTLS(routes []kic.Route) bool {
+func anyTLS(routes []kii.Route) bool {
 	for _, r := range routes {
 		if r.TLS {
 			return true
@@ -224,7 +224,7 @@ func anyTLS(routes []kic.Route) bool {
 	return false
 }
 
-func hostPort(b kic.Backend) string {
+func hostPort(b kii.Backend) string {
 	if strings.Contains(b.Address, ":") { // IPv6
 		return "[" + b.Address + "]:" + strconv.Itoa(b.Port)
 	}
@@ -233,15 +233,15 @@ func hostPort(b kic.Backend) string {
 
 var lineOf = regexp.MustCompile(`:([0-9]+)\s*$`)
 
-// Blame implements kic.Blamer: nginx -t says "… in FILE:LINE".
-func (Driver) Blame(p kic.Plan, out string) []string {
+// Blame implements kii.Blamer: nginx -t says "… in FILE:LINE".
+func (Driver) Blame(p kii.Plan, out string) []string {
 	for _, l := range strings.Split(out, "\n") {
 		if !strings.Contains(l, ConfigPath) {
 			continue
 		}
 		if m := lineOf.FindStringSubmatch(strings.TrimSpace(l)); m != nil {
 			n, _ := strconv.Atoi(m[1])
-			if who := kic.MarkedBlame(p.Config.Data, n); who != nil {
+			if who := kii.MarkedBlame(p.Config.Data, n); who != nil {
 				return who
 			}
 		}
@@ -250,6 +250,6 @@ func (Driver) Blame(p kic.Plan, out string) []string {
 }
 
 var (
-	_ kic.Driver = Driver{}
-	_ kic.Blamer = Driver{}
+	_ kii.Driver = Driver{}
+	_ kii.Blamer = Driver{}
 )

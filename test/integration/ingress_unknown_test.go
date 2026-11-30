@@ -9,11 +9,11 @@ import (
 
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/builtin/kic/nginx"
+	"kevaso.com/core/builtin/kii/nginx"
 	"kevaso.com/core/internal/agent"
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/ingress/ingresstest"
-	"kevaso.com/core/sdk/kic"
+	"kevaso.com/core/sdk/kii"
 	"kevaso.com/core/sdk/kri"
 	"kevaso.com/core/sdk/kri/fake"
 )
@@ -50,8 +50,8 @@ func TestK120AnUnknownHoldIsACondition(t *testing.T) {
 	}
 	// The proxy runs a configuration of Kevaso's that is no render of the current Ingresses and
 	// has no record (a hand edit, an older copy of the silo): what it serves is unknown.
-	plan, err := nginx.Driver{}.Render(kic.State{Class: "web", Routes: []kic.Route{{Ingress: "shop/gone", Host: "gone.example.com", Path: "/",
-		Backend: kic.Backend{Address: "10.64.0.9", Port: 80}}}})
+	plan, err := nginx.Driver{}.Render(kii.State{Class: "web", Routes: []kii.Route{{Ingress: "shop/gone", Host: "gone.example.com", Path: "/",
+		Backend: kii.Backend{Address: "10.64.0.9", Port: 80}}}})
 	if err != nil {
 		t.Fatal(err)
 	}

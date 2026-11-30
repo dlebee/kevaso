@@ -28,14 +28,14 @@ import (
 	"kevaso.com/core/api/informer"
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/builtin/kcc/acme"
-	"kevaso.com/core/builtin/kcc/internalca"
+	"kevaso.com/core/builtin/kci/acme"
+	"kevaso.com/core/builtin/kci/internalca"
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/kms"
 	"kevaso.com/core/internal/pki"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kcc"
+	"kevaso.com/core/sdk/kci"
 )
 
 // Internal store kinds.
@@ -95,7 +95,7 @@ type Controller struct {
 	Issuers      *informer.Informer
 	Log          func(string, ...any)
 	// CertControllers are the cert-controllers Issuers may name (built in: acme, internal-ca).
-	CertControllers kcc.Registry
+	CertControllers kci.Registry
 	// Defaults are the issuers of Ingresses that name none.
 	Defaults Defaults
 	// Silos, if set, find a SiloSet controller's silos (their public address shows on Ingresses).
@@ -406,7 +406,7 @@ func (c *Controller) reconcileCertificate(ctx context.Context, cert *v1.Certific
 	if err != nil {
 		return engine.Result{}, err
 	}
-	chain, err := cc.Issue(ctx, kcc.Request{Issuer: is.Name, Config: config, Hosts: cert.Spec.Hosts, CSR: csr})
+	chain, err := cc.Issue(ctx, kci.Request{Issuer: is.Name, Config: config, Hosts: cert.Spec.Hosts, CSR: csr})
 	if err == nil && len(chain) == 0 {
 		err = errors.New("the cert-controller returned no certificate")
 	}
@@ -577,7 +577,10 @@ type SealedStore struct {
 }
 
 func stateKey(issuer, k string) store.Key { return store.Key{Kind: KindState, Name: issuer + "." + k} }
-func stateAAD(issuer, k string) []byte    { return []byte("kcc-state/" + issuer + "/" + k) }
+
+// stateAAD binds sealed ACME state to its issuer and key. "kcc-state/" is from before KCC was
+// renamed KCI: it is part of what was sealed, so it stays.
+func stateAAD(issuer, k string) []byte { return []byte("kcc-state/" + issuer + "/" + k) }
 
 // Get implements acme.Store.
 func (s *SealedStore) Get(ctx context.Context, issuer, k string) ([]byte, error) {
@@ -616,9 +619,9 @@ func (s *SealedStore) Put(ctx context.Context, issuer, k string, v []byte) error
 
 // BuiltinCertControllers are the cert-controllers every control plane has; dns are the DNS
 // providers registered on this control-plane host, for acme's dns01 solvers.
-func BuiltinCertControllers(st store.Store, k kms.KMS, cluster, internal *pki.CA, now func() time.Time, dns map[string]acme.DNSProvider) kcc.Registry {
+func BuiltinCertControllers(st store.Store, k kms.KMS, cluster, internal *pki.CA, now func() time.Time, dns map[string]acme.DNSProvider) kci.Registry {
 	_ = cluster // the cluster CA is not what internal-ca signs with
-	return kcc.Registry{
+	return kci.Registry{
 		"acme": &acme.Controller{HTTP01: &HTTP01Solver{Store: st, Now: now}, DNSProviders: dns, Store: &SealedStore{Store: st, KMS: k}},
 		"internal-ca": &internalca.Controller{Sign: func(csr []byte, hosts []string) ([][]byte, error) {
 			if internal == nil {

@@ -4,7 +4,7 @@
 
 ## Decision
 
-1. **One small interface, `sdk/kcc`.** A cert-controller turns a CSR for some hosts into a chain:
+1. **One small interface, `sdk/kci`.** A cert-controller turns a CSR for some hosts into a chain:
    `Issue(ctx, Request{Issuer, Config, Hosts, CSR}) ([][]byte, error)`. It doesn't say how. An
    Issuer names one (`spec.controller` + `spec.config`); `spec.acme` and `spec.internalCA` are
    shorthands for the built-in `acme` and `internal-ca`.
@@ -18,7 +18,7 @@
    `dns01` calls a DNS provider (`acme.DNSProvider`: `Present/CleanUp(fqdn, value)`). Its account
    key lives in a `SealedStore` (KMS-sealed, per issuer).
 4. **Programs, not plugins in the API.** External cert-controllers and DNS providers are programs on
-   the control-plane host (`builtin/kcc/exec`): files in `/etc/kevaso/cert-controllers/` and
+   the control-plane host (`builtin/kci/exec`): files in `/etc/kevaso/cert-controllers/` and
    `/etc/kevaso/dns-providers/`, or `--cert-controller` / `--dns-provider NAME=PATH`. Issuers only
    name them. Programs and their folder must be root's (or the control plane's user) and not
    group/world-writable, or kevasod refuses to start. DNS providers follow lego's `exec` convention
@@ -36,7 +36,7 @@ whoever administers the host.
 
 ## Tested by
 
-`builtin/kcc/acme` (solver selection, API shape), `builtin/kcc/exec` (both protocols, timeouts,
+`builtin/kci/acme` (solver selection, API shape), `builtin/kci/exec` (both protocols, timeouts,
 ownership checks), `internal/controllers/certificate` (sealed state, HTTP-01 tokens, registry),
 `internal/apiserver` (Issuer rules), and `test/e2e/ingress_test.go`: Pebble issuing over real HTTP-01
 and over DNS-01 through pebble-challtestsrv and a DNS provider program, including a wildcard.

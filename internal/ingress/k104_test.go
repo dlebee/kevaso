@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"kevaso.com/core/internal/ingress"
-	"kevaso.com/core/sdk/kic"
+	"kevaso.com/core/sdk/kii"
 )
 
 // K-104, ingress items.
@@ -64,14 +64,14 @@ func TestK104KongsRecordIsNotInTmp(t *testing.T) {
 	}
 }
 
-func tlsRoute(ing, host string) kic.Route {
+func tlsRoute(ing, host string) kii.Route {
 	r := route(ing, host, 443)
 	r.TLS = true
 	return r
 }
 
-func cert(ing, host, body string) kic.Certificate {
-	return kic.Certificate{Name: ing + "-tls", Ingress: ing, Hosts: []string{host},
+func cert(ing, host, body string) kii.Certificate {
+	return kii.Certificate{Name: ing + "-tls", Ingress: ing, Hosts: []string{host},
 		Chain: []byte("-----BEGIN CERTIFICATE-----\n" + body + "\n-----END CERTIFICATE-----\n"), Key: []byte("k-" + body)}
 }
 
@@ -108,7 +108,7 @@ func TestK104AHeldIngressServesItsRenewedCertificate(t *testing.T) {
 				}
 				if r.call != nil {
 					call := r.call
-					r.call = func(ctx context.Context, c kic.Call) (int, string, error) {
+					r.call = func(ctx context.Context, c kii.Call) (int, string, error) {
 						if strings.Contains(string(c.Body), "badcert") {
 							r.calls++
 							return 400, "bad certificate", nil
@@ -118,14 +118,14 @@ func TestK104AHeldIngressServesItsRenewedCertificate(t *testing.T) {
 				}
 				m := &ingress.Memory{}
 				w := want(tlsRoute("shop/a", "a.example.com"), route("shop/b", "b.example.com", 81))
-				w.State.Certificates = []kic.Certificate{cert("shop/a", "a.example.com", "first")}
+				w.State.Certificates = []kii.Certificate{cert("shop/a", "a.example.com", "first")}
 				_, good, last := settle(t, r, w, m, nil, "", 1)
 				if !servesCert(r, "first") {
 					t.Fatal("the first certificate isn't served")
 				}
 				// a is edited into a refusal, and its certificate renewed.
 				w2 := want(tlsRoute("shop/a", poison+".example.com"), route("shop/b", "b.example.com", 81))
-				w2.State.Certificates = []kic.Certificate{cert("shop/a", poison+".example.com", "second")}
+				w2.State.Certificates = []kii.Certificate{cert("shop/a", poison+".example.com", "second")}
 				w2.State.Certificates[0].Hosts = []string{"a.example.com"} // the same names
 				res, good2, last2 := settle(t, r, w2, m, good, last, 2)
 				if res.Held != "" || res.LeftOut["shop/a"] == "" || !strings.Contains(r.served(), "a.example.com") {
@@ -136,7 +136,7 @@ func TestK104AHeldIngressServesItsRenewedCertificate(t *testing.T) {
 				}
 				// Renewed again, into one the proxy refuses: the version served stays.
 				w3 := w2
-				w3.State.Certificates = []kic.Certificate{cert("shop/a", "a.example.com", "badcert")}
+				w3.State.Certificates = []kii.Certificate{cert("shop/a", "a.example.com", "badcert")}
 				res, _, _ = settle(t, r, w3, m, good2, last2, 2)
 				if res.Held != "" || !strings.Contains(r.served(), "a.example.com") || servesCert(r, "badcert") {
 					t.Errorf("held %q, left out %v", res.Held, res.LeftOut)

@@ -1,6 +1,6 @@
-// Package kictest helps test ingress drivers: a sample State touching every feature, golden files,
+// Package kiitest helps test ingress drivers: a sample State touching every feature, golden files,
 // and the checks every driver must pass.
-package kictest
+package kiitest
 
 import (
 	"bytes"
@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"kevaso.com/core/sdk/kic"
+	"kevaso.com/core/sdk/kii"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
@@ -33,17 +33,17 @@ const (
 
 // Sample is a State with TLS and plain hosts, a host whose certificate isn't issued yet, path
 // prefixes, a pending ACME challenge, and annotations (the driver's own, given).
-func Sample(annotations map[string]string) kic.State {
-	return kic.State{
+func Sample(annotations map[string]string) kii.State {
+	return kii.State{
 		Class: "public",
-		Routes: []kic.Route{
-			{Ingress: "payments/api", Host: "api.example.com", Path: "/ws", Backend: kic.Backend{Address: "10.64.0.5", Port: 9000}, TLS: true, Annotations: annotations},
-			{Ingress: "payments/api", Host: "api.example.com", Path: "/", Backend: kic.Backend{Address: "10.64.0.4", Port: 8080}, TLS: true, Annotations: annotations},
-			{Ingress: "shop/pending", Host: "pending.example.com", Path: "/", Backend: kic.Backend{Address: "10.64.0.7", Port: 80}, TLS: true},
-			{Ingress: "shop/plain", Host: "plain.example.com", Path: "/", Backend: kic.Backend{Address: "10.64.0.6", Port: 3000}},
+		Routes: []kii.Route{
+			{Ingress: "payments/api", Host: "api.example.com", Path: "/ws", Backend: kii.Backend{Address: "10.64.0.5", Port: 9000}, TLS: true, Annotations: annotations},
+			{Ingress: "payments/api", Host: "api.example.com", Path: "/", Backend: kii.Backend{Address: "10.64.0.4", Port: 8080}, TLS: true, Annotations: annotations},
+			{Ingress: "shop/pending", Host: "pending.example.com", Path: "/", Backend: kii.Backend{Address: "10.64.0.7", Port: 80}, TLS: true},
+			{Ingress: "shop/plain", Host: "plain.example.com", Path: "/", Backend: kii.Backend{Address: "10.64.0.6", Port: 3000}},
 		},
-		Certificates: []kic.Certificate{{Name: "payments/api-tls", Ingress: "payments/api", Hosts: []string{"api.example.com"}, Chain: []byte(Chain), Key: []byte(Key)}},
-		Challenges:   []kic.Challenge{{Token: "tok-123_abc", KeyAuthorization: "tok-123_abc.thumbprint-XYZ"}},
+		Certificates: []kii.Certificate{{Name: "payments/api-tls", Ingress: "payments/api", Hosts: []string{"api.example.com"}, Chain: []byte(Chain), Key: []byte(Key)}},
+		Challenges:   []kii.Challenge{{Token: "tok-123_abc", KeyAuthorization: "tok-123_abc.thumbprint-XYZ"}},
 	}
 }
 
@@ -72,10 +72,10 @@ func Golden(t *testing.T, name string, got []byte) {
 // Conformance checks what every driver must do: render the same bytes twice, keep keys in files
 // marked secret (or in an admin-API call), refuse unknown and bad knobs, and refuse a State that
 // would paste configuration in.
-func Conformance(t *testing.T, d kic.Driver, goodAnnotations map[string]string) {
+func Conformance(t *testing.T, d kii.Driver, goodAnnotations map[string]string) {
 	t.Helper()
 	s := Sample(goodAnnotations)
-	if err := kic.Validate(d, s); err != nil {
+	if err := kii.Validate(d, s); err != nil {
 		t.Fatalf("the sample's annotations: %v", err)
 	}
 	a, err := d.Render(s)
@@ -109,29 +109,29 @@ func Conformance(t *testing.T, d kic.Driver, goodAnnotations map[string]string) 
 	}
 	for _, ann := range refused {
 		bad := Sample(ann)
-		if err := kic.Validate(d, bad); err == nil {
+		if err := kii.Validate(d, bad); err == nil {
 			t.Errorf("annotations %v (%s/…) accepted", ann, name)
 		}
 	}
-	if err := kic.Validate(d, kic.State{Options: map[string]string{"no-such-option": "x"}}); err == nil {
+	if err := kii.Validate(d, kii.State{Options: map[string]string{"no-such-option": "x"}}); err == nil {
 		t.Error("an unknown option accepted")
 	}
-	for _, evil := range []kic.Route{
-		{Ingress: "x/y", Host: "a.example.com; evil", Path: "/", Backend: kic.Backend{Address: "10.0.0.1", Port: 80}},
-		{Ingress: "x/y", Host: "a.example.com", Path: "/ { evil", Backend: kic.Backend{Address: "10.0.0.1", Port: 80}},
-		{Ingress: "x/y", Host: "a.example.com", Path: "/", Backend: kic.Backend{Address: "10.0.0.1;", Port: 80}},
-		{Ingress: "x/y\nevil;", Host: "a.example.com", Path: "/", Backend: kic.Backend{Address: "10.0.0.1", Port: 80}},
+	for _, evil := range []kii.Route{
+		{Ingress: "x/y", Host: "a.example.com; evil", Path: "/", Backend: kii.Backend{Address: "10.0.0.1", Port: 80}},
+		{Ingress: "x/y", Host: "a.example.com", Path: "/ { evil", Backend: kii.Backend{Address: "10.0.0.1", Port: 80}},
+		{Ingress: "x/y", Host: "a.example.com", Path: "/", Backend: kii.Backend{Address: "10.0.0.1;", Port: 80}},
+		{Ingress: "x/y\nevil;", Host: "a.example.com", Path: "/", Backend: kii.Backend{Address: "10.0.0.1", Port: 80}},
 	} {
-		if _, err := d.Render(kic.State{Routes: []kic.Route{evil}}); err == nil {
+		if _, err := d.Render(kii.State{Routes: []kii.Route{evil}}); err == nil {
 			t.Errorf("rendered %+v", evil)
 		}
 	}
 	perIngress(t, d, s)
 	restart(t, d, s)
-	if _, err := d.Render(kic.State{Class: "c\nevil;"}); err == nil {
+	if _, err := d.Render(kii.State{Class: "c\nevil;"}); err == nil {
 		t.Error("rendered a class name with a newline in it")
 	}
-	if _, err := d.Render(kic.State{Challenges: []kic.Challenge{{Token: "t\"; evil", KeyAuthorization: "k"}}}); err == nil {
+	if _, err := d.Render(kii.State{Challenges: []kii.Challenge{{Token: "t\"; evil", KeyAuthorization: "k"}}}); err == nil {
 		t.Error("rendered a challenge with a quote in it")
 	}
 }
@@ -141,7 +141,7 @@ func Conformance(t *testing.T, d kic.Driver, goodAnnotations map[string]string) 
 // file's check takes the staged path (ConfigToken), so a fragment can be tested beside the running
 // config; and a driver that blames by line marks every Ingress's section, so the line a check
 // names is traced to its Ingress.
-func perIngress(t *testing.T, d kic.Driver, s kic.State) {
+func perIngress(t *testing.T, d kii.Driver, s kii.State) {
 	t.Helper()
 	full, err := d.Render(s)
 	if err != nil {
@@ -150,10 +150,10 @@ func perIngress(t *testing.T, d kic.Driver, s kic.State) {
 	if full.Config.Path != "" {
 		found := false
 		for _, a := range full.Check {
-			found = found || strings.Contains(a, kic.ConfigToken)
+			found = found || strings.Contains(a, kii.ConfigToken)
 		}
 		if !found {
-			t.Error("the config check doesn't take the staged config's path (kic.ConfigToken)")
+			t.Error("the config check doesn't take the staged config's path (kii.ConfigToken)")
 		}
 	}
 	ingresses := map[string]bool{}
@@ -188,7 +188,7 @@ func perIngress(t *testing.T, d kic.Driver, s kic.State) {
 			}
 		}
 	}
-	if _, ok := d.(kic.Blamer); ok && full.Config.Path != "" {
+	if _, ok := d.(kii.Blamer); ok && full.Config.Path != "" {
 		lines := strings.Split(string(full.Config.Data), "\n")
 		seen := 0
 		for _, r := range s.Routes {
@@ -197,8 +197,8 @@ func perIngress(t *testing.T, d kic.Driver, s kic.State) {
 					continue
 				}
 				seen++
-				if got := kic.MarkedBlame(full.Config.Data, i+1); len(got) != 1 || got[0] != r.Ingress {
-					t.Errorf("line %d (%s's backend) traces to %v, want %s: mark each Ingress's section (kic.BlameMark)", i+1, r.Ingress, got, r.Ingress)
+				if got := kii.MarkedBlame(full.Config.Data, i+1); len(got) != 1 || got[0] != r.Ingress {
+					t.Errorf("line %d (%s's backend) traces to %v, want %s: mark each Ingress's section (kii.BlameMark)", i+1, r.Ingress, got, r.Ingress)
 				}
 			}
 		}
@@ -212,14 +212,14 @@ func perIngress(t *testing.T, d kic.Driver, s kic.State) {
 // the state it applied, kept as JSON in the silo and read back, renders to the very config the
 // proxy has (so the record can be checked against it); and the config file is outside Dir, which
 // is swept after each apply (the record is kept next to the config).
-func restart(t *testing.T, d kic.Driver, s kic.State) {
+func restart(t *testing.T, d kii.Driver, s kii.State) {
 	t.Helper()
-	for _, st := range []kic.State{s, {Class: s.Class}, {}} {
+	for _, st := range []kii.State{s, {Class: s.Class}, {}} {
 		b, err := json.Marshal(st)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var back kic.State
+		var back kii.State
 		if err := json.Unmarshal(b, &back); err != nil {
 			t.Fatal(err)
 		}
@@ -233,13 +233,13 @@ func restart(t *testing.T, d kic.Driver, s kic.State) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// K-089: with no record, the agent tells its own config from the image's by kic.RenderedBy.
-	if empty, err := d.Render(kic.State{Class: s.Class}); err == nil && empty.Config.Path != "" && !kic.Ours(empty.Config.Data) {
-		t.Errorf("a config with no Ingress doesn't name %q: an agent with no record couldn't tell it from the image's own", kic.RenderedBy)
+	// K-089: with no record, the agent tells its own config from the image's by kii.RenderedBy.
+	if empty, err := d.Render(kii.State{Class: s.Class}); err == nil && empty.Config.Path != "" && !kii.Ours(empty.Config.Data) {
+		t.Errorf("a config with no Ingress doesn't name %q: an agent with no record couldn't tell it from the image's own", kii.RenderedBy)
 	}
 	if p.Config.Path == "" {
-		if _, ok := d.(kic.Reader); !ok {
-			t.Log("no config file and no kic.Reader: an agent with no record can't tell what the proxy runs, and holds the class until every Ingress passes")
+		if _, ok := d.(kii.Reader); !ok {
+			t.Log("no config file and no kii.Reader: an agent with no record can't tell what the proxy runs, and holds the class until every Ingress passes")
 		}
 	}
 	if p.Config.Path != "" && p.Dir != "" && strings.HasPrefix(path.Clean(p.Config.Path), path.Clean(p.Dir)+"/") {
@@ -248,7 +248,7 @@ func restart(t *testing.T, d kic.Driver, s kic.State) {
 }
 
 // Real is Sample with a real certificate and key (for running a proxy's own check on the output).
-func Real(t *testing.T, annotations map[string]string) kic.State {
+func Real(t *testing.T, annotations map[string]string) kii.State {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -270,7 +270,7 @@ func Real(t *testing.T, annotations map[string]string) kic.State {
 // Materialize writes a plan's files under dir, every absolute path in the config moved there too
 // (so the proxy's own check can run on it without root), and returns the config's path. moves are
 // extra paths to move (logs, pid files).
-func Materialize(t *testing.T, p kic.Plan, dir string, moves ...string) string {
+func Materialize(t *testing.T, p kii.Plan, dir string, moves ...string) string {
 	t.Helper()
 	cfg := string(p.Config.Data)
 	for _, m := range append([]string{p.Dir}, moves...) {

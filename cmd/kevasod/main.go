@@ -66,8 +66,8 @@ import (
 	"time"
 
 	"kevaso.com/core/api/client"
-	"kevaso.com/core/builtin/kcc/acme"
-	kccexec "kevaso.com/core/builtin/kcc/exec"
+	"kevaso.com/core/builtin/kci/acme"
+	kccexec "kevaso.com/core/builtin/kci/exec"
 	"kevaso.com/core/builtin/kri/cloudhypervisor"
 	"kevaso.com/core/builtin/kri/container/ocienv"
 	"kevaso.com/core/internal/agent"
@@ -84,7 +84,7 @@ import (
 	"kevaso.com/core/internal/store"
 	"kevaso.com/core/internal/version"
 	"kevaso.com/core/internal/worker"
-	"kevaso.com/core/sdk/kcc"
+	"kevaso.com/core/sdk/kci"
 	"kevaso.com/core/sdk/kplugin"
 	"kevaso.com/core/sdk/kri"
 )
@@ -261,7 +261,7 @@ func runControlPlane(ctx context.Context, args []string) error {
 			return fmt.Errorf("--cert-controller %w", err)
 		}
 		if cfg.CertControllers == nil {
-			cfg.CertControllers = kcc.Registry{}
+			cfg.CertControllers = kci.Registry{}
 		}
 		cfg.CertControllers[n] = &kccexec.CertController{Name: n, Program: p}
 	}
