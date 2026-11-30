@@ -684,14 +684,39 @@ func pinEverywhere(ctx context.Context, kc *admconfig.Config, hosts []v1.Host, c
 			defer func() { _ = c.Close() }()
 			conn = c
 		}
-		if err := conn.PinSigningKey(ctx, pub); err != nil {
+		switch pinned, err := pinIfInstalled(ctx, conn, pub); {
+		case err != nil:
 			missed = append(missed, [2]string{name, err.Error()})
-			continue
+		case !pinned:
+			_, _ = fmt.Fprintf(out, "→ %s has no Kevaso installed: nothing pinned there (kvoadm system install or worker install pins the key)\n", name)
+		default:
+			n++
 		}
-		n++
 	}
 	sort.Slice(missed, func(i, j int) bool { return missed[i][0] < missed[j][0] })
 	return n, missed
+}
+
+// kevasodInstalledScript prints yes where kevasod is installed: its binary, its systemd unit, or
+// a Mac's launchd plist.
+const kevasodInstalledScript = "if [ -e /usr/local/bin/kevasod ] || [ -e /etc/systemd/system/kevasod.service ] || [ -e " +
+	sshboot.LaunchDaemonsDir + "/" + MacLabel + ".plist ]; then echo yes; else echo no; fi"
+
+// pinIfInstalled puts the signing key's public half on a host that runs Kevaso, and leaves a
+// machine without it (reset, or never installed) as it is: writing /etc/kevaso there left a file
+// on a machine the reset had cleaned. It reports whether it pinned.
+func pinIfInstalled(ctx context.Context, conn interface {
+	Run(context.Context, string, []byte) ([]byte, error)
+	PinSigningKey(context.Context, []byte) error
+}, pub []byte) (bool, error) {
+	b, err := conn.Run(ctx, kevasodInstalledScript, nil)
+	if err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(string(lastLine(b))) != "yes" {
+		return false, nil
+	}
+	return true, conn.PinSigningKey(ctx, pub)
 }
 
 // pinSigningKeyCmd: kvoadm host pin-signing-key HOST. The cluster folder's signing key's public
