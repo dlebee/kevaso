@@ -321,6 +321,10 @@ func (g *guarded) DetachVolume(ctx context.Context, a ksi.Attachment) error {
 	return none(ctx, g, "DetachVolume", func(ctx context.Context) error { return g.conn.DetachVolume(ctx, a) })
 }
 
+func (g *guarded) GetVolume(ctx context.Context, ref ksi.VolumeRef) (ksi.VolumeStatus, error) {
+	return do(ctx, g, "GetVolume", false, false, func(ctx context.Context) (ksi.VolumeStatus, error) { return g.conn.GetVolume(ctx, ref) })
+}
+
 func (g *guarded) DeleteVolume(ctx context.Context, ref ksi.VolumeRef) error {
 	return none(ctx, g, "DeleteVolume", func(ctx context.Context) error { return g.conn.DeleteVolume(ctx, ref) })
 }

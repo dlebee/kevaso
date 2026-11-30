@@ -492,6 +492,20 @@ func (f *Fake) DetachVolume(_ context.Context, a ksi.Attachment) error {
 	return nil
 }
 
+// GetVolume implements ksi.Controller: what the fake holds under the handle, or ErrNotFound.
+func (f *Fake) GetVolume(_ context.Context, ref ksi.VolumeRef) (ksi.VolumeStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("get-volume %s", ref.Handle); err != nil {
+		return ksi.VolumeStatus{}, err
+	}
+	v, ok := f.Volumes[ref.Handle]
+	if !ok {
+		return ksi.VolumeStatus{}, driver.ErrNotFound
+	}
+	return ksi.VolumeStatus{Handle: v.Handle, Region: v.Region, SizeBytes: v.SizeBytes}, nil
+}
+
 // DeleteVolume implements ksi.Controller.
 func (f *Fake) DeleteVolume(_ context.Context, ref ksi.VolumeRef) error {
 	f.mu.Lock()

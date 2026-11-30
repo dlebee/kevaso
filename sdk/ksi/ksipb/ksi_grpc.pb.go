@@ -29,6 +29,7 @@ const (
 	Controller_AttachVolume_FullMethodName = "/kevaso.ksi.v1.Controller/AttachVolume"
 	Controller_DetachVolume_FullMethodName = "/kevaso.ksi.v1.Controller/DetachVolume"
 	Controller_DeleteVolume_FullMethodName = "/kevaso.ksi.v1.Controller/DeleteVolume"
+	Controller_GetVolume_FullMethodName    = "/kevaso.ksi.v1.Controller/GetVolume"
 )
 
 // ControllerClient is the client API for Controller service.
@@ -40,6 +41,9 @@ type ControllerClient interface {
 	AttachVolume(ctx context.Context, in *Attachment, opts ...grpc.CallOption) (*AttachmentStatus, error)
 	DetachVolume(ctx context.Context, in *Attachment, opts ...grpc.CallOption) (*DetachVolumeResponse, error)
 	DeleteVolume(ctx context.Context, in *VolumeRef, opts ...grpc.CallOption) (*DeleteVolumeResponse, error)
+	// GetVolume only reads: the volume's status as the provider has it, NOT_FOUND when its data is
+	// gone. It never creates one (a restored Volume is checked with it before it is bound again).
+	GetVolume(ctx context.Context, in *VolumeRef, opts ...grpc.CallOption) (*VolumeStatus, error)
 }
 
 type controllerClient struct {
@@ -100,6 +104,16 @@ func (c *controllerClient) DeleteVolume(ctx context.Context, in *VolumeRef, opts
 	return out, nil
 }
 
+func (c *controllerClient) GetVolume(ctx context.Context, in *VolumeRef, opts ...grpc.CallOption) (*VolumeStatus, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(VolumeStatus)
+	err := c.cc.Invoke(ctx, Controller_GetVolume_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ControllerServer is the server API for Controller service.
 // All implementations must embed UnimplementedControllerServer
 // for forward compatibility.
@@ -109,6 +123,9 @@ type ControllerServer interface {
 	AttachVolume(context.Context, *Attachment) (*AttachmentStatus, error)
 	DetachVolume(context.Context, *Attachment) (*DetachVolumeResponse, error)
 	DeleteVolume(context.Context, *VolumeRef) (*DeleteVolumeResponse, error)
+	// GetVolume only reads: the volume's status as the provider has it, NOT_FOUND when its data is
+	// gone. It never creates one (a restored Volume is checked with it before it is bound again).
+	GetVolume(context.Context, *VolumeRef) (*VolumeStatus, error)
 	mustEmbedUnimplementedControllerServer()
 }
 
@@ -133,6 +150,9 @@ func (UnimplementedControllerServer) DetachVolume(context.Context, *Attachment) 
 }
 func (UnimplementedControllerServer) DeleteVolume(context.Context, *VolumeRef) (*DeleteVolumeResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteVolume not implemented")
+}
+func (UnimplementedControllerServer) GetVolume(context.Context, *VolumeRef) (*VolumeStatus, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetVolume not implemented")
 }
 func (UnimplementedControllerServer) mustEmbedUnimplementedControllerServer() {}
 func (UnimplementedControllerServer) testEmbeddedByValue()                    {}
@@ -245,6 +265,24 @@ func _Controller_DeleteVolume_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Controller_GetVolume_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(VolumeRef)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControllerServer).GetVolume(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Controller_GetVolume_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControllerServer).GetVolume(ctx, req.(*VolumeRef))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Controller_ServiceDesc is the grpc.ServiceDesc for Controller service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -271,6 +309,10 @@ var Controller_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteVolume",
 			Handler:    _Controller_DeleteVolume_Handler,
+		},
+		{
+			MethodName: "GetVolume",
+			Handler:    _Controller_GetVolume_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
