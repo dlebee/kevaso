@@ -22,9 +22,10 @@ import (
 
 // The host and silo controllers together, on a fake clock, with the host's agent clock an hour
 // behind (audit K-014: before, the host was lost at once and a copy started 30s later while the
-// old one could still run). An onControlPlaneLoss: Stop silo is started elsewhere exactly after
-// its `after` plus StopMargin of silence by the control plane's own count, and not a tick before.
-func TestAStopSiloRestartsAfterOurOwnCountWhateverTheAgentsClockSays(t *testing.T) {
+// old one could still run). An onControlPlaneLoss: Stop silo is never started elsewhere by the
+// control plane, however long the silence and whatever its host reported (the owner's "restart if
+// the silo hasn't moved"): when hv1 beats again, it is hv1's again.
+func TestAStopSiloIsNeverRestartedElsewhereWhateverTheAgentsClockSays(t *testing.T) {
 	// Every reconcile of both controllers is driven here, in order: run as two engines, the
 	// silo's first placement raced the host controller calling hv1 lost (its stamp is an hour
 	// behind on purpose), and on a loaded machine the waits ran out. The only waits now are for
@@ -147,21 +148,23 @@ func TestAStopSiloRestartsAfterOurOwnCountWhateverTheAgentsClockSays(t *testing.
 	reconcileHost("hv2")
 	// hv1's stamp is an hour old by our clock: the lease calls it lost now. Its silo waits.
 	reconcileHost("hv1")
-	if s := reconcileSilo(); s.Status.Host != "hv1" || unreachable(s) == nil || unreachable(s).Status != meta.ConditionTrue || !strings.Contains(unreachable(s).Message, "2m16s") {
+	if s := reconcileSilo(); s.Status.Host != "hv1" || unreachable(s) == nil || unreachable(s).Status != meta.ConditionTrue ||
+		!strings.Contains(unreachable(s).Message, "when hv1 is back it starts there again") {
 		t.Fatalf("hv1 lost: %+v", s.Status)
 	}
-
-	wait := 2*time.Minute + silo.StopMargin(2*time.Minute)
-	clk.Step(wait - time.Second)
-	beat("hv2", t0.Add(wait-time.Second))
-	reconcileHost("hv2")
-	// One second short: still there.
-	if s := reconcileSilo(); s.Status.Host != "hv1" || unreachable(s) == nil || !strings.Contains(unreachable(s).Message, "2m15s so far") {
-		t.Fatalf("one second short: %+v", s.Status)
+	for _, d := range []time.Duration{2*time.Minute + silo.StopMargin(2*time.Minute), time.Hour, 48 * time.Hour} {
+		clk.Step(d)
+		beat("hv2", clk.Now())
+		reconcileHost("hv2")
+		if s := reconcileSilo(); s.Status.Host != "hv1" || unreachable(s) == nil || unreachable(s).Status != meta.ConditionTrue {
+			t.Fatalf("%v more of silence: %+v", d, s.Status)
+		}
 	}
-	clk.Step(time.Second)
-	if s := reconcileSilo(); s.Status.Host != "hv2" || unreachable(s) == nil || unreachable(s).Reason != "RestartedElsewhere" {
-		t.Fatalf("at our own count: %+v", s.Status)
+	// hv1 is back (its clock set right meanwhile): the silo is its own again.
+	beat("hv1", clk.Now())
+	reconcileHost("hv1")
+	if s := reconcileSilo(); s.Status.Host != "hv1" || unreachable(s) == nil || unreachable(s).Reason != "HostBack" {
+		t.Fatalf("hv1 back: %+v", s.Status)
 	}
 }
 

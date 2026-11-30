@@ -19,8 +19,10 @@ import (
 // Brainstorm §0.7: the control plane never restarts a silent host's silos by itself. It can't
 // tell "dead" from "cut off", and a cut-off host still runs them. It marks them HostUnreachable
 // and waits; a person's `kvo move … --confirm-fenced` moves them, and onHostLoss says how
-// (Move: with its data; Recreate: a fresh copy). Only a silo that stops itself on control-plane
-// loss (spec.availability.onControlPlaneLoss: Stop) may be restarted elsewhere automatically.
+// (Move: with its data; Recreate: a fresh copy). A silo that stops itself on control-plane loss
+// (spec.availability.onControlPlaneLoss: Stop) is no exception: its host's fence stops it there,
+// and it starts there again when the host is back, unless a person moved it meanwhile (the owner's
+// "restart if the silo hasn't moved").
 //
 // The truth table: (opted in or not) x (onHostLoss) x (host silent / back / confirmed fenced),
 // over a fake clock from one second to two days of silence.
@@ -57,11 +59,6 @@ func TestHostLossTruthTable(t *testing.T) {
 			t.Run(name+"/silent", func(t *testing.T) {
 				s := mk(policy, opted)
 				hosts := []*v1.Host{docker(lostHost("hv1", lostAt)), docker(readyHost("hv2"))}
-				// Only an opted-in silo whose onHostLoss starts it elsewhere, whose host reported
-				// its fence stopped it, once the control plane itself has heard nothing from hv1
-				// for after + margin.
-				restarts := opted && policy != v1.OnHostLossWait
-				earliest := 2*time.Minute + silo.StopMargin(2*time.Minute)
 				for _, d := range silences {
 					e := env
 					e.Silence = func(string) time.Duration { return d }
@@ -69,21 +66,8 @@ func TestHostLossTruthTable(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if restarts && d >= earliest {
-						c := meta.FindCondition(st.Conditions, "HostUnreachable")
-						if st.Host != "hv2" || c == nil || c.Status != meta.ConditionFalse || !strings.Contains(c.Message, "onControlPlaneLoss: Stop") {
-							t.Fatalf("after %v of silence: on %q, %+v", d, st.Host, c)
-						}
-						if policy == v1.OnHostLossMove && (len(st.Volumes) != 1 || st.Image.Running != "app:1") {
-							t.Fatalf("Move: not with its data: %+v", st)
-						}
-						if policy == v1.OnHostLossRecreate && st.Image.Running != "" {
-							t.Fatalf("Recreate: not a fresh copy: %+v", st.Image)
-						}
-						return
-					}
-					if restarts && again != earliest-d {
-						t.Fatalf("after %v: look again in %v, want %v", d, again, earliest-d)
+					if again != 0 {
+						t.Fatalf("after %v: look again in %v: nothing is counted down, it waits for a change", d, again)
 					}
 					// Above all: never started elsewhere without a confirmation.
 					if st.Host != "hv1" || st.MovingFrom != "" {
@@ -98,6 +82,9 @@ func TestHostLossTruthTable(t *testing.T) {
 					}
 					if policy == v1.OnHostLossRecreate && !strings.Contains(c.Message, "--recreate") {
 						t.Fatalf("Recreate: the condition doesn't say a confirmed move recreates: %q", c.Message)
+					}
+					if opted && !strings.Contains(c.Message, "when hv1 is back it starts there again, unless it was moved meanwhile") {
+						t.Fatalf("Stop: the condition doesn't say it starts on hv1 again: %q", c.Message)
 					}
 					if meta.FindCondition(st.Conditions, "HostLost") != nil {
 						t.Fatal("the old HostLost condition is still written")
@@ -149,65 +136,6 @@ func TestHostLossTruthTable(t *testing.T) {
 					s.Status = st
 				}
 			})
-		}
-	}
-}
-
-// An onControlPlaneLoss: Stop silo is restarted elsewhere only when everything holds: its host's
-// fence said it stops this very spec (FenceArmed, this generation), the host reported its fence
-// stopped it (FenceStopped), and this control plane's own silence count, not the agent's
-// timestamp, reached after + margin.
-func TestAStopSiloRestartsOnlyWithItsFenceArmedAndOurOwnSilence(t *testing.T) {
-	env := scheduler.Env{Classes: map[string]scheduler.Class{"juicefs": {Plugin: "juicefs", Topology: ksi.TopologyGlobal}}}
-	mk := func() *v1.Silo {
-		s := newSilo("one")
-		s.Generation = 3
-		s.Spec.Availability.OnHostLoss = v1.OnHostLossRecreate
-		s.Spec.Availability.OnControlPlaneLoss, s.Spec.Availability.After = v1.OnControlPlaneLossStop, "45s"
-		s.Status.Host, s.Status.Phase = "hv1", "Running"
-		s.Status.Conditions = []meta.Condition{fence.ArmedCondition("hv1", 45*time.Second, 3)}
-		confirmStopped(s, "hv1")
-		return s
-	}
-	margin := silo.StopMargin(45 * time.Second)
-	if margin < 15*time.Second {
-		t.Fatalf("margin %v", margin)
-	}
-	long := func(string) time.Duration { return 45*time.Second + margin }
-	hosts := []*v1.Host{lostHost("hv1", now.Add(-time.Hour)), readyHost("hv2")}
-	for _, tc := range []struct {
-		name    string
-		mod     func(*v1.Silo)
-		silence func(string) time.Duration
-		moves   bool
-	}{
-		{"all there", func(*v1.Silo) {}, long, true},
-		{"one second short, by our clock (the agent's stamp says an hour)", func(*v1.Silo) {}, func(string) time.Duration { return 45*time.Second + margin - time.Second }, false},
-		{"no silence count at all", func(*v1.Silo) {}, nil, false},
-		{"fence never armed", func(s *v1.Silo) { s.Status.Conditions = s.Status.Conditions[1:] }, long, false},
-		{"its host never reported the stop", func(s *v1.Silo) { s.Status.Conditions = s.Status.Conditions[:1] }, long, false},
-		{"fence armed False", func(s *v1.Silo) { s.Status.Conditions[0].Status = meta.ConditionFalse }, long, false},
-		{"fence armed for an older spec", func(s *v1.Silo) { s.Status.Conditions[0].ObservedGeneration = 2 }, long, false},
-		{"fence armed by another host (before a move)", func(s *v1.Silo) { s.Status.Conditions[0] = fence.ArmedCondition("hv0", 45*time.Second, 3) }, long, false},
-		{"fence armed with another after", func(s *v1.Silo) { s.Spec.Availability.After = "2m" }, long, false},
-		{"not opted in", func(s *v1.Silo) { s.Spec.Availability.OnControlPlaneLoss, s.Spec.Availability.After = "", "" }, long, false},
-	} {
-		s := mk()
-		tc.mod(s)
-		e := env
-		e.Silence = tc.silence
-		st, _, _, err := silo.DecideIn(s, hosts, nil, now, e)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if moved := st.Host == "hv2"; moved != tc.moves {
-			t.Errorf("%s: on %q", tc.name, st.Host)
-		}
-		if !tc.moves {
-			c := meta.FindCondition(st.Conditions, "HostUnreachable")
-			if c == nil || c.Status != meta.ConditionTrue {
-				t.Errorf("%s: %+v", tc.name, c)
-			}
 		}
 	}
 }

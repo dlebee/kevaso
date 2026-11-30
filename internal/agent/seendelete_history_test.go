@@ -195,14 +195,22 @@ func (r *historyRig) listed(c *client.Client, id kri.ID) {
 	})
 }
 
+// removed waits until nothing of id is left on this host: the store has it elsewhere or not at
+// all, and a worker's copy of it is assumed lost (the owner: "if a silo is restored … we assume
+// its lost").
+func (r *historyRig) removed(id kri.ID) {
+	r.t.Helper()
+	r.waitFor("the copy of "+id.String()+" removed", func() bool { r.clk.Step(time.Second); return !holds(r.t, r.rt, id.UID) })
+}
+
 func slowInit(rt *fake.Strict) v1.InitStep {
 	rt.HoldInit = func(kri.ID, kri.InitStep) <-chan struct{} { return make(chan struct{}) } // until killed
 	return v1.InitStep{Name: "slow", Run: "sleep 300"}
 }
 
 // A restore during a start: the restored store doesn't have the silo, or has another of that
-// name. The start ends (nothing of it runs), and the copy is kept, listed, never removed.
-func TestARestoreDuringAStartKeepsTheCopy(t *testing.T) {
+// name. The start ends (nothing of it runs), and the copy is removed: assumed lost.
+func TestARestoreDuringAStartRemovesTheCopy(t *testing.T) {
 	for _, other := range []bool{false, true} {
 		name := "the restored store lacks it"
 		if other {
@@ -222,34 +230,29 @@ func TestARestoreDuringAStartKeepsTheCopy(t *testing.T) {
 			r.trusted(seenRestor)
 			r.renew()
 			r.waitFor("the start ended: nothing of it runs on hv1", func() bool { return !r.w.RunsOn(r.id.UID, "hv1") })
-			r.keptFor(r.id, 2*time.Second)
-			r.listed(cB, r.id)
+			r.removed(r.id)
 		})
 	}
 }
 
-// A restore while it runs (its start long finished): kept running, listed.
-func TestARestoreWhileASiloRunsKeepsItRunning(t *testing.T) {
+// A restore while it runs (its start long finished), the restored store without it: removed.
+func TestARestoreWhileASiloRunsRemovesIt(t *testing.T) {
 	r := newHistoryRig(t)
 	r.start(r.rt)
 	r.trusted(seenA)
 	r.id = r.place(r.cA, "hv1")
 	r.waitFor("it runs", func() bool { st, _ := r.rt.Status(r.ctx, r.id); return st.State == kri.Running })
-	srvB, cB := r.newStore()
+	srvB, _ := r.newStore()
 	r.cp.switchTo(srvB, seenRestor)
 	r.trusted(seenRestor)
 	r.renew()
-	r.keptFor(r.id, 2*time.Second)
-	if st, _ := r.rt.Status(r.ctx, r.id); st.State != kri.Running {
-		t.Fatalf("a silo the restored state doesn't know was stopped: %s", st.State)
-	}
-	r.listed(cB, r.id)
+	r.removed(r.id)
 }
 
 // A store rolled back within its history (judged Hold) answers the renewal NotFound. Nothing is
 // recorded, and the hold stays when the store's revision catches up (K-107); then a restore
-// whose store lacks the silo ends the hold: the copy is still kept, listed. Before the fix the held
-// NotFound stayed in seen-deletes.json and the restore removed the disk.
+// whose store lacks the silo ends the hold, and the copy goes then (a restore's answer is acted
+// on), never during the hold.
 func TestALaggingNodesNotFoundIsNoDelete(t *testing.T) {
 	r := newHistoryRig(t)
 	r.start(r.rt)
@@ -269,18 +272,16 @@ func TestALaggingNodesNotFoundIsNoDelete(t *testing.T) {
 	if !r.a.ControlPlaneHeld() {
 		t.Fatal("a same-history hold ended by itself")
 	}
-	srvB, cB := r.newStore()
+	srvB, _ := r.newStore()
 	r.cp.switchTo(srvB, seenRestor)
 	r.trusted(seenRestor)
 	r.renew()
-	r.keptFor(r.id, 2*time.Second)
-	r.listed(cB, r.id)
+	r.removed(r.id)
 }
 
-// A silo deleted and made again under the same name, during its start. With the delete watch down
-// the renewal finds another UID: not a delete seen, the old copy is kept. With the watch up its
-// delete is seen and its copy removed at once (the machines' case, metal.md, which must stay).
-func TestASiloRemadeUnderItsNameIsRemovedOnlyOnItsOwnDelete(t *testing.T) {
+// A silo deleted and made again under the same name, during its start: its old copy is removed,
+// whether its delete was seen on the watch or the renewal finds another UID.
+func TestASiloRemadeUnderItsNameHasItsOldCopyRemoved(t *testing.T) {
 	for _, watched := range []bool{false, true} {
 		name := "its delete not seen"
 		if watched {
@@ -304,89 +305,7 @@ func TestASiloRemadeUnderItsNameIsRemovedOnlyOnItsOwnDelete(t *testing.T) {
 			}
 			r.renew()
 			r.waitFor("the start ended: nothing of it runs on hv1", func() bool { return !r.w.RunsOn(r.id.UID, "hv1") })
-			r.keptFor(r.id, 2*time.Second)
-			r.listed(r.cA, r.id)
+			r.removed(r.id)
 		})
 	}
-}
-
-// failingDelete is the strict fake whose Delete fails while fail is set (a removal under way when
-// kevasod stops).
-type failingDelete struct {
-	*fake.Strict
-	mu   sync.Mutex
-	fail bool
-}
-
-func (f *failingDelete) Delete(ctx context.Context, id kri.ID) error {
-	f.mu.Lock()
-	fail := f.fail
-	f.mu.Unlock()
-	if fail {
-		return errFailingDelete
-	}
-	return f.Strict.Delete(ctx, id)
-}
-
-var errFailingDelete = &client.Error{Code: 503, Reason: "EngineDown", Message: "the engine doesn't answer"}
-
-// A delete seen on the watch under history h1, its removal not finished, then kevasod restarts on
-// a restored control plane (h2) that doesn't have the silo: the entry of h1 is not honoured under
-// h2, and the copy is kept, listed.
-func TestADeleteSeenUnderAnotherHistoryIsNotHonoured(t *testing.T) {
-	r := newHistoryRig(t)
-	rt := &failingDelete{Strict: r.rt}
-	stop := r.start(rt)
-	r.trusted(seenA)
-	r.id = r.place(r.cA, "hv1")
-	r.waitFor("it runs", func() bool { st, _ := r.rt.Status(r.ctx, r.id); return st.State == kri.Running })
-	rt.mu.Lock()
-	rt.fail = true
-	rt.mu.Unlock()
-	if err := r.cA.Delete(r.ctx, "Silo", "dev", "single"); err != nil {
-		t.Fatal(err)
-	}
-	deletes := filepath.Join(filepath.Dir(r.file), agent.SeenDeletesFile)
-	r.waitFor("the delete kept on disk", func() bool {
-		b, _ := os.ReadFile(deletes)
-		return strings.Contains(string(b), r.id.UID)
-	})
-	stop()
-	rt.mu.Lock()
-	rt.fail = false
-	rt.mu.Unlock()
-	srvB, cB := r.newStore()
-	r.cp.switchTo(srvB, seenRestor)
-	r.start(rt)
-	r.trusted(seenRestor)
-	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		if !holds(t, r.rt, r.id.UID) {
-			t.Fatal("a delete seen under history h1 removed the copy under h2")
-		}
-		r.clk.Step(time.Second)
-	}
-	r.listed(cB, r.id)
-}
-
-// The coordinator's finding on TestALaggingNodesNotFoundIsNoDelete: a copy kept and listed on one
-// control plane's Host, then a restore to another that doesn't know it either. The worker kept
-// in memory what it last listed, not where: the new control plane's Host never got it, and the
-// kept copy was invisible to its operator. Driven in order here: listed under h2, then a second
-// restore (h3).
-func TestAKeptCopyIsListedOnEachRestoredControlPlane(t *testing.T) {
-	r := newHistoryRig(t)
-	r.start(r.rt)
-	r.trusted(seenA)
-	r.id = r.place(r.cA, "hv1")
-	r.waitFor("it runs", func() bool { st, _ := r.rt.Status(r.ctx, r.id); return st.State == kri.Running })
-	srvB, cB := r.newStore()
-	r.cp.switchTo(srvB, seenRestor)
-	r.trusted(seenRestor)
-	r.listed(cB, r.id)
-	srvC, cC := r.newStore()
-	again := client.ControlPlaneSeen{ClusterID: "c1", History: "h3", Epoch: 3, Revision: 5}
-	r.cp.switchTo(srvC, again)
-	r.trusted(again)
-	r.keptFor(r.id, time.Second)
-	r.listed(cC, r.id)
 }

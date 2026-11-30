@@ -42,8 +42,8 @@ func fenceEntry(s *v1.Silo) fence.Silo {
 }
 
 // armFence says on the silo whether this host's fence stops it (fence.ArmedCondition), only
-// once the record on disk holds that: the control plane restarts an opted-in silo elsewhere only
-// while it's armed. Without a fence record (no FenceDir) nothing here could stop it, so it is
+// once the record on disk holds that: a handoff from this host ends by itself
+// only while it's armed (K-119). Without a fence record (no FenceDir) nothing here could stop it, so it is
 // never armed.
 func (a *Agent) armFence(ctx context.Context, s *v1.Silo) error {
 	stop, after := s.StopsOnControlPlaneLoss()
@@ -274,7 +274,7 @@ func (a *Agent) reportFenceFaults(ctx context.Context) {
 		}
 		cond.Status, cond.Reason = meta.ConditionTrue, "UnrecordedSilos"
 		cond.Message = "the fence at " + f.At.UTC().Format(time.RFC3339) + " found running silos with no recorded policy and left them running: " +
-			strings.Join(names, ", ") + ". If the control plane started them elsewhere, two copies ran."
+			strings.Join(names, ", ") + ". If a person moved them elsewhere meanwhile (--confirm-fenced), two copies ran."
 		a.log("FENCE FAULT reported: %s", cond.Message)
 	}
 	var h v1.Host

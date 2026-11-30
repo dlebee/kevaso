@@ -432,7 +432,7 @@ func (r *Runtime) Create(ctx context.Context, spec kri.Spec) error {
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {
-			_ = r.deleteLockedRoot(context.WithoutCancel(ctx), spec.ID, madeRoot) // the root LV goes only if this Create made it
+			_ = r.deleteLockedRoot(context.WithoutCancel(ctx), spec.ID, madeRoot, false) // the root LV goes only if this Create made it
 			return fmt.Errorf("create %s: %w", spec.ID, err)
 		}
 	}
@@ -817,12 +817,21 @@ func (r *Runtime) Delete(ctx context.Context, id kri.ID) error {
 // the volume's, not this host's: it stays (the silo may have moved; deleting the silo deletes the
 // volume through its plugin).
 func (r *Runtime) deleteLocked(ctx context.Context, id kri.ID) error {
-	return r.deleteLockedRoot(ctx, id, true)
+	return r.deleteLockedRoot(ctx, id, true, false)
+}
+
+// DeleteKeepingVolumes implements kri.VolumeKeeper: Delete, but every local volume LV of the
+// silo stays (the local class's reclaimPolicy is Retain). The root LV goes: it is the silo's own.
+func (r *Runtime) DeleteKeepingVolumes(ctx context.Context, id kri.ID) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.deleteLockedRoot(ctx, id, true, true)
 }
 
 // deleteLockedRoot removes what the silo owns. dropRoot is false for a Create step that
 // failed before this Create made the root LV: that volume is not this Create's to remove.
-func (r *Runtime) deleteLockedRoot(ctx context.Context, id kri.ID, dropRoot bool) error {
+// keepVolumes leaves its local volume LVs (reclaimPolicy Retain).
+func (r *Runtime) deleteLockedRoot(ctx context.Context, id kri.ID, dropRoot, keepVolumes bool) error {
 	st, ok := r.state(id)
 	if !ok {
 		return nil
@@ -843,8 +852,9 @@ func (r *Runtime) deleteLockedRoot(ctx context.Context, id kri.ID, dropRoot bool
 	if l.RootFile == "" && dropRoot { // a step-failure removes the root LV only if this Create made it
 		lvs = append(lvs, n.LV)
 	}
-	// Every local volume it ever had (one dropped from the spec is kept until the silo goes).
-	if out, err := r.Host.Run(ctx, "lvs", "--noheadings", "-o", "lv_name", VG); err == nil {
+	// Every local volume it ever had (one dropped from the spec is kept until the silo goes),
+	// unless they are kept past the silo.
+	if out, err := r.Host.Run(ctx, "lvs", "--noheadings", "-o", "lv_name", VG); err == nil && !keepVolumes {
 		for _, f := range strings.Fields(string(out)) {
 			if strings.HasPrefix(f, n.LV+"-") {
 				lvs = append(lvs, f)

@@ -215,6 +215,7 @@ var refusals = []refusal{
 	{"StorageClass", []string{`spec.provider="Juice"`}, "spec.provider is a Provider's name"},
 	{"StorageClass", []string{`spec.driver=""`}, "spec.driver is a storage driver its provider serves"},
 	{"StorageClass", []string{`spec.secretRef={"name":"Bad"}`}, "spec.secretRef.name is a Secret's name in kevaso-system"},
+	{"StorageClass", []string{`spec.reclaimPolicy="Keep"`}, "spec.reclaimPolicy is Delete or Retain"},
 	// Provider
 	{"Provider", []string{`metadata.name="9juice"`}, "a Provider's name is a lower-case letter"},
 	{"Provider", []string{`spec.version=""`}, "spec.version is needed"},

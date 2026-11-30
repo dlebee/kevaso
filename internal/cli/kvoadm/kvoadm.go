@@ -237,7 +237,6 @@ const usage = `usage:
                                                                    a control plane that also runs silos; what the flags leave out is detected, as for worker install
   kvoadm host reconnect HOST|[USER@]ADDRESS [--server URL]
   kvoadm host trust-control-plane HOST|[USER@]ADDRESS [--data DIR] [--yes]
-  kvoadm host kept HOST|[USER@]ADDRESS [--data DIR] [--remove NAMESPACE/NAME/UID [--yes]]
   kvoadm worker install --host [NAME=][USER@]ADDRESS[:PORT] --kevasod PATH [--runtime NAME]… [--storage-device /dev/DISK | --loop-storage SIZE]
                         [--region R] [--zone Z] [--label KEY=VALUE]… [--behind-nat] [--server URL] [--internal-ip IP] [--external-ip IP] [--host-key SHA256:…] [--dry-run]
                                                                    a machine that runs silos. It looks at the machine first and proposes the runtimes it can
@@ -293,7 +292,7 @@ func addressCommand(args []string) bool {
 	case "backup", "kms", "reset", "check", "system":
 		return true
 	case "host":
-		return len(args) > 1 && (args[1] == "trust-control-plane" || args[1] == "kept" || args[1] == "enable-worker" || args[1] == "pin-signing-key")
+		return len(args) > 1 && (args[1] == "trust-control-plane" || args[1] == "enable-worker" || args[1] == "pin-signing-key")
 	}
 	return false
 }

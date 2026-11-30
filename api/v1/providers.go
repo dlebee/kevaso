@@ -127,8 +127,9 @@ const (
 )
 
 // StorageClass is a kind of volume: it picks a provider's KSI driver and its parameters. A silo's
-// volume names one (spec.volumes[].class, spec.disk.class); "local", the host's own disk, is built
-// in and has no object. Cluster-scoped.
+// volume names one (spec.volumes[].class, spec.disk.class). "local", the host's own disk, is built
+// in: it needs no object, and one named local sets only its reclaimPolicy (no provider, no
+// driver). Cluster-scoped.
 type StorageClass struct {
 	meta.TypeMeta   `json:",inline"`
 	meta.ObjectMeta `json:"metadata"`
@@ -138,12 +139,32 @@ type StorageClass struct {
 // StorageClassSpec is the provider, its driver (a class its KSI side's GetInfo names), the
 // driver's parameters and its secret.
 type StorageClassSpec struct {
-	Provider   string            `json:"provider"`
-	Driver     string            `json:"driver"`
+	Provider   string            `json:"provider,omitempty"`
+	Driver     string            `json:"driver,omitempty"`
 	Parameters map[string]string `json:"parameters,omitempty"`
 	// SecretRef names a Secret in kevaso-system handed to the driver with each call (its keys are
 	// the driver's).
 	SecretRef ClassSecretRef `json:"secretRef,omitempty"`
+	// ReclaimPolicy is what happens to a volume's data when the volume is released (its silo is
+	// deleted): Delete removes the data where it lives (the host's disk, the provider's volume or
+	// bucket); Retain, the default, keeps it there. It is about declared volumes only: a silo's
+	// own root disk is ephemeral and always goes with the silo.
+	ReclaimPolicy string `json:"reclaimPolicy,omitempty"`
+}
+
+// Reclaim policies (StorageClassSpec.ReclaimPolicy).
+const (
+	ReclaimDelete = "Delete"
+	ReclaimRetain = "Retain"
+)
+
+// Reclaim is the class's reclaim policy: Retain unless it says Delete. A nil class (local with no
+// object) is Retain.
+func (c *StorageClass) Reclaim() string {
+	if c != nil && c.Spec.ReclaimPolicy == ReclaimDelete {
+		return ReclaimDelete
+	}
+	return ReclaimRetain
 }
 
 // ClassSecretRef names a Secret in kevaso-system (SystemNamespace).

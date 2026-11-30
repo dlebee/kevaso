@@ -248,55 +248,12 @@ func TestAStartClaimAndARestartElsewhereNeverBothHappen(t *testing.T) {
 			if started && told {
 				t.Fatalf("two copies: hv1's claim applied and the silo was placed on hv2 (stored on %q)", s.Status.Host)
 			}
-			if !started && !told {
-				t.Fatalf("neither started it (stored on %q, %+v)", s.Status.Host, s.Status.Conditions)
-			}
-			if started && s.Status.Host != "hv1" || told && s.Status.Host != "hv2" {
-				t.Fatalf("stored on %q", s.Status.Host)
+			// The control plane never places it elsewhere by itself (the owner's "restart if the
+			// silo hasn't moved"): hv2 is never told, and the silo stays hv1's. A claim of hv1 that
+			// lost the race to the control plane's write is retried by its agent (not played here).
+			if told || s.Status.Host != "hv1" {
+				t.Fatalf("placed on %q by the control plane (hv2 told: %v)", s.Status.Host, told)
 			}
 		})
 	}
-}
-
-// K-015 both ways, on the fake clock, with the real controller: a fresh claim of a host the
-// control plane long counted as silent keeps the silo there, and is a contact (the silence count
-// starts again from it); a claim left by a host that then really went silent doesn't pin the
-// silo: once the claim is past its window and the count since it (its last contact) is past
-// `after` plus the margin, the normal rule restarts it elsewhere, not a second earlier.
-func TestAnOldStartClaimOfASilentHostDoesNotPinTheSilo(t *testing.T) {
-	w := newClaimWorld(t)
-	cur := w.agentRead()
-	if cur == nil || !w.agentClaim(cur) {
-		t.Fatal("hv1's claim didn't apply")
-	}
-	// hv1's fence then stopped that start, and hv1 said so before it went silent again.
-	cur = w.stored()
-	confirmStopped(cur, "hv1")
-	if err := w.admin.UpdateStatus(w.ctx, cur); err != nil {
-		t.Fatal(err)
-	}
-	wait := 45*time.Second + silo.StopMargin(45*time.Second) // 61s
-	look := func(at time.Duration, want string, says string) {
-		t.Helper()
-		res := w.settle()
-		s := w.stored()
-		u := meta.FindCondition(s.Status.Conditions, silo.CondHostUnreachable)
-		if s.Status.Host != want || u == nil || !strings.Contains(u.Message, says) {
-			t.Fatalf("%v after the claim: on %q, %+v", at, s.Status.Host, u)
-		}
-		if want == "hv1" && res.RequeueAfter <= 0 {
-			t.Fatalf("%v after the claim: waits without a time to look again", at)
-		}
-	}
-	look(0, "hv1", "hv1 claimed its start")
-	w.clk.Step(silo.StartClaimFresh - time.Second)
-	look(silo.StartClaimFresh-time.Second, "hv1", "hv1 claimed its start")
-	// Past the claim's window: the claim no longer counts, but it was a contact, so the silence
-	// count runs from it.
-	w.clk.Step(time.Second)
-	look(silo.StartClaimFresh, "hv1", "30s so far")
-	w.clk.Step(wait - silo.StartClaimFresh - time.Second)
-	look(wait-time.Second, "hv1", "1m0s so far")
-	w.clk.Step(time.Second)
-	look(wait, "hv2", "silent for 1m1s")
 }

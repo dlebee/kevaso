@@ -3,7 +3,6 @@ package silo_test
 import (
 	"context"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -79,31 +78,6 @@ func TestAClaimNamingAnotherHostIsNoContactOfThatHost(t *testing.T) {
 	}
 }
 
-// A claim that names no host, or another host than the silo's, doesn't pin the silo (it stands
-// for nothing), and the restart says it was ignored.
-func TestAClaimThatIsNotTheHostsOwnIsIgnoredAndSaidSo(t *testing.T) {
-	for _, by := range []string{"", "hv2"} {
-		s := newSilo("one")
-		s.Spec.Availability.OnHostLoss = v1.OnHostLossRecreate
-		s.Spec.Availability.OnControlPlaneLoss, s.Spec.Availability.After = v1.OnControlPlaneLossStop, "45s"
-		s.Status.Host, s.Status.Phase = "hv1", "Running"
-		s.Status.Conditions = []meta.Condition{fence.ArmedCondition("hv1", 45*time.Second, s.Generation), claim(by, now)}
-		confirmStopped(s, "hv1") // hv1 reported its fence stopped it, under that claim
-		env := scheduler.Env{Silence: func(string) time.Duration { return time.Hour }, StartClaimAge: func(*v1.Silo) time.Duration { return time.Second }}
-		st, _, _, err := silo.DecideIn(s, []*v1.Host{lostHost("hv1", now.Add(-time.Hour)), readyHost("hv2"), readyHost("hv3")}, nil, now, env)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if st.Host == "hv1" || st.Host == "" {
-			t.Fatalf("claim by %q: still on %q; a claim that isn't hv1's own pinned it", by, st.Host)
-		}
-		u := meta.FindCondition(st.Conditions, silo.CondHostUnreachable)
-		if u == nil || !strings.Contains(u.Message, "ignored") {
-			t.Fatalf("claim by %q: the ignored claim isn't said: %+v", by, u)
-		}
-	}
-}
-
 // A claim left over from a host the silo was on is dropped when the control plane places it
 // elsewhere: after the move, a new leader (who has never seen it, so would count it as fresh)
 // must not find a standing claim on the new placement.
@@ -113,9 +87,9 @@ func TestAPlacementChangeClearsTheOldClaim(t *testing.T) {
 	s.Spec.Availability.OnControlPlaneLoss, s.Spec.Availability.After = v1.OnControlPlaneLossStop, "45s"
 	s.Status.Host, s.Status.Phase = "hv1", "Running"
 	s.Status.Conditions = []meta.Condition{fence.ArmedCondition("hv1", 45*time.Second, s.Generation), claim("hv1", now.Add(-time.Hour))}
-	confirmStopped(s, "hv1")
 	env := scheduler.Env{Silence: func(string) time.Duration { return time.Hour }, StartClaimAge: func(*v1.Silo) time.Duration { return time.Hour }}
-	st, _, _, err := silo.DecideIn(s, []*v1.Host{lostHost("hv1", now.Add(-time.Hour)), readyHost("hv2")}, nil, now, env)
+	// hv1's Host was deleted: the delete confirms it is off, so the silo is recreated elsewhere.
+	st, _, _, err := silo.DecideIn(s, []*v1.Host{readyHost("hv2")}, nil, now, env)
 	if err != nil {
 		t.Fatal(err)
 	}

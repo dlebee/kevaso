@@ -303,7 +303,7 @@ Grant spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/run/s/a:b"}]
 Grant spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/etc/k"}]
   Grant g: secret k: path "/etc/k" must be under /run/ (tmpfs: a secret file never reaches the silo's disk), a clean path of letters, digits, . _ - and /
 StorageClass metadata.name="local"
-  StorageClass local: local is the built-in class (the host's own disk): give this class another name
+  StorageClass local: local is the built-in class (the host's own disk): its object sets only spec.reclaimPolicy (no provider, driver, parameters or secretRef)
 StorageClass metadata.name="Shared"
   StorageClass Shared: a StorageClass's name is lower-case letters, digits and -, at most 63 (volumes name it)
 StorageClass spec.provider="Juice"
@@ -312,6 +312,8 @@ StorageClass spec.driver=""
   StorageClass shared: spec.driver is a storage driver its provider serves (kvo get provider NAME lists them)
 StorageClass spec.secretRef={"name":"Bad"}
   StorageClass shared: spec.secretRef.name is a Secret's name in kevaso-system
+StorageClass spec.reclaimPolicy="Keep"
+  StorageClass shared: spec.reclaimPolicy is Delete or Retain (the default: the data is kept where it lives)
 Provider metadata.name="9juice"
   Provider 9juice: a Provider's name is a lower-case letter, then letters, digits and -, at most 31
 Provider spec.version=""

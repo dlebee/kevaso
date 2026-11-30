@@ -47,6 +47,15 @@ func newK037(t *testing.T) *k037 {
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	x := &k037{ctx: ctx, t: t, st: st, c: client.New(ts.URL), fake: drivertest.New(), reg: &plugins.Registry{Dir: filepath.Join(dir, "plugins")}, known: &provider.Providers{}}
 	x.must(x.reg.Add(ctx, plugins.Local("fake", "0.0.0", x.fake)))
+	// The fake's classes, as StorageClasses whose volumes are deleted when released (the default,
+	// Retain, keeps them at the provider: reclaim_test.go).
+	x.reg.StorageClasses = func() []*v1.StorageClass {
+		var out []*v1.StorageClass
+		for _, n := range []string{drivertest.ClassBlock, drivertest.ClassShare} {
+			out = append(out, &v1.StorageClass{ObjectMeta: meta.ObjectMeta{Name: n}, Spec: v1.StorageClassSpec{Driver: n, ReclaimPolicy: v1.ReclaimDelete}})
+		}
+		return out
+	}
 	x.must(x.c.Create(ctx, &v1.Namespace{TypeMeta: tm037("Namespace"), ObjectMeta: meta.ObjectMeta{Name: "d"}}))
 	for i, n := range []string{"w1", "w2"} {
 		ip := "10.0.0." + string(rune('1'+i))

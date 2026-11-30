@@ -32,11 +32,10 @@ func (f *forgets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.to.ServeHTTP(w, r)
 }
 
-// T-14: invariant 2 at its point of use, mayRemove. The cache is stale (it has the silo placed on
-// hv2, no handoff from here), the store read now has no such silo (NotFound), and no delete of it
-// was seen: nothing is removed; the copy is kept, stopped, and listed on the Host. Answering
-// "remove" on such a NotFound (the delete-seen rule made to always pass) must fail here.
-func TestAStaleCacheAndAStoreWithoutTheSiloRemoveNothing(t *testing.T) {
+// T-14, as the owner now has it: the cache is stale (it has the silo placed on hv2, no handoff
+// from here), the store read now, in an answer this host trusts, has no such silo (NotFound), and
+// no delete of it was seen: the copy is removed, assumed lost (its local volumes would stay).
+func TestAStaleCacheAndAStoreWithoutTheSiloRemoveTheCopy(t *testing.T) {
 	r := newHistoryRig(t)
 	empty, _ := r.newStore()
 	f := &forgets{to: r.srvA, empty: empty}
@@ -61,14 +60,12 @@ func TestAStaleCacheAndAStoreWithoutTheSiloRemoveNothing(t *testing.T) {
 		}
 	}
 	r.waitFor("nothing of it runs on hv1", func() bool { return !r.w.RunsOn(r.id.UID, "hv1") })
-	r.keptFor(r.id, 2*time.Second) // resyncs look again, each reading NotFound
-	r.listed(r.cA, r.id)
+	r.removed(r.id)
 }
 
-// The outer keep in removeEverywhere: a copy the control plane never knew (the cache has nothing of
-// that name, the store neither, no delete seen) keeps running, with its disk and volumes, and is
-// listed. Without the keep it went on to mayRemove, which stops it.
-func TestACopyTheControlPlaneDoesntKnowKeepsRunning(t *testing.T) {
+// A copy the control plane never knew (the cache has nothing of that name, the store neither, no
+// delete seen) is removed once a trusted answer says so: assumed lost, not kept running.
+func TestACopyTheControlPlaneDoesntKnowIsRemoved(t *testing.T) {
 	r := newHistoryRig(t)
 	r.id = kri.ID{Namespace: "dev", Name: "single", UID: "0c0ffee0-0000-0000-0000-000000000000"}
 	if err := r.rt.Create(r.ctx, kri.Spec{ID: r.id, Image: "ubuntu-24.04"}); err != nil {
@@ -79,20 +76,13 @@ func TestACopyTheControlPlaneDoesntKnowKeepsRunning(t *testing.T) {
 	}
 	r.start(r.rt)
 	r.trusted(seenA)
-	r.keptFor(r.id, 2*time.Second)
-	if !r.w.RunsOn(r.id.UID, "hv1") {
-		t.Fatal("a copy the control plane doesn't know, whose delete nobody saw, was stopped")
-	}
-	r.listed(r.cA, r.id)
-	if !r.w.RunsOn(r.id.UID, "hv1") {
-		t.Fatal("a copy the control plane doesn't know, whose delete nobody saw, was stopped")
-	}
+	r.removed(r.id)
 }
 
 // The delete watch's held check: a delete event that comes while the worker is held (an answer
 // from a system node behind was judged Hold, the stream opened before stays up) is no delete seen
-// here. Once the hold ends, the silo is gone from the cache and the store, with no delete seen: its
-// copy is kept and listed, never removed.
+// here: nothing is removed while held. Once the hold ends, the silo is gone from the cache and the
+// store, with no delete seen: its copy is removed then (its local volumes, had it any, would stay).
 func TestADeleteThatComesWhileHeldIsNotSeen(t *testing.T) {
 	r := newHistoryRig(t)
 	stop := r.start(r.rt)
@@ -121,9 +111,8 @@ func TestADeleteThatComesWhileHeldIsNotSeen(t *testing.T) {
 	r.cp.switchTo(r.srvA, seenA)
 	r.start(r.rt)
 	r.trusted(seenA)
-	r.keptFor(r.id, 2*time.Second)
 	if b, _ := os.ReadFile(filepath.Join(filepath.Dir(r.file), agent.SeenDeletesFile)); strings.Contains(string(b), r.id.UID) {
 		t.Fatalf("a delete that came while held was recorded as seen: %s", b)
 	}
-	r.listed(r.cA, r.id)
+	r.removed(r.id)
 }

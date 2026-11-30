@@ -130,6 +130,15 @@ type HostVolume interface {
 	HasHostVolume(ctx context.Context, id ID) (bool, error)
 }
 
+// VolumeKeeper is a runtime whose local volumes (a silo's volumes on the host's own disk, class
+// local) can outlive the silo: DeleteKeepingVolumes removes the silo like Delete, its root disk
+// with it (a silo's own disk is ephemeral), but leaves every local volume of it on this host, for
+// the local class's reclaimPolicy: Retain. A runtime without local volumes needs none: Delete
+// keeps nothing because it has nothing to keep.
+type VolumeKeeper interface {
+	DeleteKeepingVolumes(ctx context.Context, id ID) error
+}
+
 // InitStep is one init step (design §0.2): a script run by a shell or any interpreter.
 type InitStep struct {
 	Name  string

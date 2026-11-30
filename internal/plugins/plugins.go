@@ -576,6 +576,20 @@ func (r *Registry) Resolve(class string) (Driver, bool) {
 	return Driver{Provider: sc.Spec.Provider, Driver: sc.Spec.Driver, Parameters: sc.Spec.Parameters, SecretRef: sc.Spec.SecretRef.Name}, true
 }
 
+// Reclaim is class's reclaimPolicy, as its StorageClass says: Retain unless Delete (no object
+// found, or no lookup at all: Retain, the data is kept where it lives).
+func (r *Registry) Reclaim(class string) string {
+	if r == nil || r.StorageClasses == nil {
+		return v1.ReclaimRetain
+	}
+	for _, c := range r.StorageClasses() {
+		if c.Name == class {
+			return c.Reclaim()
+		}
+	}
+	return v1.ReclaimRetain
+}
+
 // Storage is the side serving a volume class (a StorageClass's name), with its driver's class
 // (named as the silo names it). Its Conn is bound to the StorageClass: KSI calls name the driver
 // and carry the class's parameters and secret.

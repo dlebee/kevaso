@@ -236,23 +236,18 @@ func TestLosingAHost(t *testing.T) {
 		c := meta.FindCondition(s.Status.Conditions, "HostUnreachable")
 		return s.Status.Phase == "Running" && s.Status.Host == "w1" && c != nil && c.Status == meta.ConditionFalse
 	})
-	// The stale copy of stateless on w1 is stopped and kept with its disk, never deleted: a
-	// person's --confirm-fenced move is no delete, and no handoff from w1 (review claim A, K-004).
+	// The stale copy of stateless on w1 is deleted, its own disk with it: a person moved it to w2
+	// (--confirm-fenced), and what a worker ran is assumed lost once the store has it elsewhere.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		st, _ := rt1.Status(ctx, kri.ID{Namespace: "demo", Name: "stateless", UID: stale.UID})
-		if st.State == kri.Stopped || st.State == kri.Created {
+		if st.State == kri.Absent {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("w1's stale copy of stateless: %s, want stopped and kept", st.State)
+			t.Fatalf("w1's stale copy of stateless: %s, want deleted", st.State)
 		}
 		time.Sleep(50 * time.Millisecond)
-	}
-	for _, c := range rt1.CallLog() {
-		if c == "delete demo/stateless" {
-			t.Fatalf("w1 deleted its copy (and its disk) on a confirmed-fenced move: %v", rt1.CallLog())
-		}
 	}
 }
 

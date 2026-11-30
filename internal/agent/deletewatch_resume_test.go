@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"kevaso.com/core/internal/agent"
 	"kevaso.com/core/sdk/kri"
@@ -55,8 +54,9 @@ func (c *compactRev) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.next.ServeHTTP(w, r)
 }
 
-// The persisted revision was compacted. The copy deleted in that gap stays. A delete after the
-// watch has fallen back to the list's revision is seen, and that copy is removed.
+// The persisted revision was compacted: the delete in that gap isn't seen, but the store doesn't
+// have the silo, so its copy is removed all the same. A delete after the watch has fallen back to
+// the list's revision is seen, and that copy is removed.
 func TestACompactedDeleteWatchKeepsTheGapAndSeesTheNext(t *testing.T) {
 	r := newHistoryRig(t)
 	stop := r.start(r.rt)
@@ -87,7 +87,7 @@ func TestACompactedDeleteWatchKeepsTheGapAndSeesTheNext(t *testing.T) {
 	r.cp.switchTo(&compactRev{next: r.srvA, rev: saved.Revision}, seenA)
 	r.start(r.rt)
 	r.trusted(seenA)
-	r.keptFor(r.id, time.Second)
+	r.removed(r.id)
 	next := r.place(r.cA, "hv1")
 	r.waitFor("the next silo runs", func() bool {
 		st, _ := r.rt.Status(r.ctx, next)
@@ -99,7 +99,4 @@ func TestACompactedDeleteWatchKeepsTheGapAndSeesTheNext(t *testing.T) {
 	r.waitFor("a delete while this host is up is removed", func() bool {
 		return !holds(r.t, r.rt, next.UID)
 	})
-	if !holds(r.t, r.rt, r.id.UID) {
-		t.Fatal("the copy from the compacted gap was removed")
-	}
 }
