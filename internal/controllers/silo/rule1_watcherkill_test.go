@@ -25,7 +25,7 @@ func (failingKill) Kill(context.Context, kri.ID) error { return errors.New("engi
 // the API. Before the fix, the control plane, past after + StopMargin of silence, started a second
 // copy while the first still ran. Now it waits for the host to report the stop (FenceStopped),
 // which never comes: silence alone, however long, starts nothing elsewhere.
-func TestRule1AWatcherWhoseKillFailsStillLetsTheSiloRestartElsewhere(t *testing.T) {
+func TestRule1AWatcherWhoseKillFailsNeverLetsTheSiloRestartElsewhere(t *testing.T) {
 	ctx := context.Background()
 	after := 2 * time.Minute
 	t0 := time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC)
@@ -63,7 +63,20 @@ func TestRule1AWatcherWhoseKillFailsStillLetsTheSiloRestartElsewhere(t *testing.
 	if st.State != kri.Running {
 		t.Fatalf("the first copy should still run (its kill fails): %v", st.State)
 	}
-	if ok, why := restartsItself(s, scheduler.Env{Silence: func(string) time.Duration { return wait + time.Minute }}); ok {
-		t.Fatalf("Rule 1: the first copy still runs on w1 and the control plane starts another: %s", why)
+	host := func(name string, ready meta.ConditionStatus) *v1.Host {
+		h := &v1.Host{ObjectMeta: meta.ObjectMeta{Name: name}}
+		h.Spec.Components.Worker = &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "docker"}}}
+		h.Status.Conditions = []meta.Condition{{Type: "Ready", Status: ready, Reason: "HostLost", LastTransitionTime: t0}}
+		h.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}
+		h.Status.Allocatable = v1.Resources{CPU: 4, Memory: "8Gi"}
+		return h
+	}
+	env := scheduler.Env{Silence: func(string) time.Duration { return wait + time.Minute }}
+	got, _, _, err := DecideIn(s, []*v1.Host{host("w1", meta.ConditionUnknown), host("w2", meta.ConditionTrue)}, nil, now, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Host != "w1" {
+		t.Fatalf("Rule 1: the first copy still runs on w1 and the control plane placed another on %q", got.Host)
 	}
 }

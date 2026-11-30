@@ -57,8 +57,8 @@ var RecreateAfter = 30 * time.Second
 // will stop the silo without the control plane: fence.ArmedCondition and fence.Armed.
 const CondFenceArmed = fence.ConditionArmed
 
-// StopMargin is what the control plane waits beyond a silo's `after` before starting another
-// copy of an onControlPlaneLoss: Stop silo whose host went silent. Both sides count durations on
+// StopMargin is what the control plane waits beyond a silo's `after` before ending a handoff from
+// a silent source that stops the silo itself (K-119; nothing else is started elsewhere by itself). Both sides count durations on
 // their own clocks, never comparing them (K-014), from the same heartbeat: the agent from when it
 // sent it, the control plane from when it saw it, which is never earlier. So the margin covers
 // only what happens after the agent's count runs out:
@@ -138,26 +138,13 @@ func ownClaim(s *v1.Silo) bool {
 	return ok && host != "" && host == s.Status.Host
 }
 
-// ignoredClaim says why a standing claim of s doesn't count ("" when none, or it does).
-func ignoredClaim(s *v1.Silo) string {
-	host, _, ok := StartClaimOf(s)
-	switch {
-	case !ok || ownClaim(s):
-		return ""
-	case host == "":
-		return fmt.Sprintf(" (a start claim that names no host is ignored: only %s's own counts)", s.Status.Host)
-	default:
-		return fmt.Sprintf(" (a start claim naming %s is ignored: only %s's own counts)", host, s.Status.Host)
-	}
-}
-
 // claimKey is what the control plane's memory of a silo's start claim is kept under.
 func claimKey(namespace, name string) string { return namespace + "/" + name }
 
 // freshClaim reports whether a start claim of the silo's current host stands (K-015): the host
 // is about to start it, or just did, so it is in contact and the silo is not placed elsewhere.
 // Only a claim naming the silo's own host counts: a worker may write any condition on a silo
-// placed on it, so one naming another host, or none, stands for nothing (ignoredClaim says so).
+// placed on it, so one naming another host, or none, stands for nothing.
 // left: how long it still stands by this control plane's count (0: unknown, Env.StartClaimAge
 // nil, so it stands as long as it is there).
 func freshClaim(s *v1.Silo, env scheduler.Env) (fresh bool, age, left time.Duration) {
@@ -173,62 +160,20 @@ func freshClaim(s *v1.Silo, env scheduler.Env) (fresh bool, age, left time.Durat
 	return false, age, 0
 }
 
-// restartsItself says whether a silo on a silent host may be started elsewhere now, without a
-// person (brainstorm §0.7: only onControlPlaneLoss: Stop), and why; or, when it may not but is
-// opted in, why not yet. Only once the host itself reported that its fence stopped this copy
-// (stopConfirmedBy): a fence whose kill failed, on a host cut off from the control plane, can't
-// say so, so the host's silence alone never lets it start elsewhere (Rule 1).
-func restartsItself(s *v1.Silo, env scheduler.Env) (bool, string) {
+// stopsOnLossNote is what HostUnreachable adds for a silo that asked to stop without the
+// control plane (brainstorm §0.7, the owner's "restart if the silo hasn't moved"): its host's
+// fence stops it there, nothing is started elsewhere by itself, and when the host is back it
+// starts there again, unless a person moved it meanwhile (then the host removes its copy).
+func stopsOnLossNote(s *v1.Silo) string {
 	stops, after := s.StopsOnControlPlaneLoss()
-	if !stops {
-		return false, ""
-	}
 	host := s.Status.Host
 	switch {
-	case s.Policy() == v1.OnHostLossWait:
-		return false, fmt.Sprintf("It stops itself after %s without the control plane (onControlPlaneLoss: Stop), and onHostLoss: Wait keeps it on %s", after, host)
-	case s.Policy() == v1.OnHostLossMove && !moves.Of(s, env.Classes).WithData:
-		return false, ""
+	case !stops:
+		return ""
 	case !fenceArmed(s):
-		return false, fmt.Sprintf("onControlPlaneLoss: Stop, but %s never confirmed its fence stops this silo (condition %s for generation %d): not started elsewhere", host, CondFenceArmed, s.Generation)
-	case env.Silence == nil:
-		return false, ""
+		return fmt.Sprintf(". onControlPlaneLoss: Stop, but %s never confirmed its fence stops this silo (condition %s for generation %d)", host, CondFenceArmed, s.Generation)
 	}
-	if fresh, age, left := freshClaim(s, env); fresh {
-		// K-015: the host wrote its start claim (only one of that and a restart elsewhere can
-		// apply; this one did): it is in contact, and the silo may be starting there.
-		standing := "it stands while it is there"
-		if env.StartClaimAge != nil {
-			standing = fmt.Sprintf("seen %s ago by the control plane, it stands %s more", age.Round(time.Second), left.Round(time.Second))
-		}
-		return false, fmt.Sprintf("%s claimed its start of this silo (condition %s; %s): it is in contact, so the silo is not started elsewhere",
-			host, CondStartClaim, standing)
-	}
-	if !stopConfirmedBy(s, host) {
-		return false, waitsForStop(host) + ignoredClaim(s)
-	}
-	wait := after + StopMargin(after)
-	silent := env.Silence(host)
-	if silent < wait {
-		return false, fmt.Sprintf("%s confirmed its fence stopped this copy (condition %s): started elsewhere once the control plane has heard nothing from %s for %s (onControlPlaneLoss: Stop after %s, %s margin); %s so far%s",
-			host, CondFenceStopped, host, wait, after, StopMargin(after), silent.Round(time.Second), ignoredClaim(s))
-	}
-	how := "recreated from its image"
-	if s.Policy() == v1.OnHostLossMove {
-		how = "moved with its data"
-	}
-	return true, fmt.Sprintf("%s confirmed its fence stopped this copy (condition %s) and is silent for %s by the control plane's count (onControlPlaneLoss: Stop after %s, %s margin): %s elsewhere (onHostLoss: %s)%s",
-		host, CondFenceStopped, silent.Round(time.Second), after, StopMargin(after), how, s.Policy(), ignoredClaim(s))
-}
-
-// stopWait is when to look again at an opted-in silo waiting for its margin (0: only on changes).
-func stopWait(s *v1.Silo, env scheduler.Env) time.Duration {
-	stops, after := s.StopsOnControlPlaneLoss()
-	if !stops || s.Policy() == v1.OnHostLossWait || !fenceArmed(s) || env.Silence == nil || !stopConfirmedBy(s, s.Status.Host) {
-		return 0 // nothing to count down: it waits for a change (its host's report of the stop)
-	}
-	_, _, left := freshClaim(s, env)
-	return max(after+StopMargin(after)-env.Silence(s.Status.Host), left, 0)
+	return fmt.Sprintf(". %s's fence stops it after %s without the control plane (onControlPlaneLoss: Stop); when %s is back it starts there again, unless it was moved meanwhile", host, after, host)
 }
 
 // CondHostUnreachable is the silo condition saying its host is silent, since when, and what a
@@ -548,30 +493,6 @@ func DecideIn(s *v1.Silo, hosts []*v1.Host, silos []*v1.Silo, now time.Time, env
 				meta.SetCondition(&st.Conditions, cond, now)
 				st.Host, st.SiloIP, st.SiloIPv6 = "", "", ""
 				// …and it's scheduled right away, below.
-			} else if ok, why := restartsItself(s, env); ok {
-				// The one opt-in (brainstorm §0.7): the silo stops itself when its host loses the
-				// control plane, its host's fence said so for this spec, that host reported its fence
-				// stopped its latest start of the silo, and this control plane has heard nothing from
-				// it for its `after` plus StopMargin, on its own clock. So the old copy is stopped:
-				// onHostLoss says how it goes on elsewhere.
-				cond.Status, cond.Reason, cond.Message = meta.ConditionFalse, "RestartedElsewhere", why
-				meta.SetCondition(&st.Conditions, cond, now)
-				if s.Policy() == v1.OnHostLossMove {
-					meta.SetCondition(&st.Conditions, meta.Condition{Type: "Ready", Status: meta.ConditionFalse, Reason: "Moving",
-						Message: "moving with its data after losing " + st.Host, ObservedGeneration: s.Generation}, now)
-					if st.MovingFrom == st.Host {
-						st.MovingFrom = ""
-					}
-					st.Host, st.SiloIP, st.SiloIPv6 = "", "", ""
-				} else { // Recreate
-					meta.SetCondition(&st.Conditions, meta.Condition{Type: "Ready", Status: meta.ConditionFalse, Reason: "Recreating",
-						Message: "recreating after losing " + st.Host, ObservedGeneration: s.Generation}, now)
-					st.Host, st.SiloIP, st.SiloIPv6, st.Init = "", "", "", nil
-					if st.Image != nil { // a fresh instance from the image
-						st.Image.Running, st.Image.Reset = "", ""
-					}
-				}
-				// …and it's scheduled right away, below.
 			} else {
 				// Its host is silent (brainstorm §0.7). Kevaso can't tell a dead host from a cut-off
 				// one, and a cut-off host still runs the silo: so nothing is started elsewhere. A
@@ -579,12 +500,10 @@ func DecideIn(s *v1.Silo, hosts []*v1.Host, silos []*v1.Silo, now time.Time, env
 				// onHostLoss says how.
 				cond.Status, cond.Reason = meta.ConditionTrue, "Waiting"
 				cond.Message = UnreachableMessage(s, since, moves.Of(s, env.Classes))
-				if why != "" {
-					cond.Message += ". " + why
-				}
+				cond.Message += stopsOnLossNote(s)
 				st.Phase = PhaseUnknown
 				changed := meta.SetCondition(&st.Conditions, cond, now)
-				return st, changed || imageChanged || s.Status.Phase != st.Phase, stopWait(s, env), nil
+				return st, changed || imageChanged || s.Status.Phase != st.Phase, 0, nil
 			}
 		} // host object still exists: lost, or fine
 	}
