@@ -14,6 +14,7 @@ import (
 	"kevaso.com/core/api/client"
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
+	"kevaso.com/core/sdk/kri"
 )
 
 func describe(ctx context.Context, c *client.Client, o opts, stdout io.Writer) error {
@@ -149,7 +150,7 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 		if set := ownerSet(o); set != "" {
 			kv(0, "SiloSet", set+" (revision "+dash(o.Labels[v1.LabelRevision])+")")
 		}
-		kv(0, "Resources", fmt.Sprintf("%d CPU, %s memory", o.Spec.Resources.CPU, dash(o.Spec.Resources.Memory)))
+		kv(0, "Resources", resourcesLine(o.Spec.Runtime, o.Spec.Resources))
 		disk := dash(o.Spec.Disk.Size)
 		if o.Spec.Disk.Class != "" {
 			disk += " (" + o.Spec.Disk.Class + ")"
@@ -752,4 +753,24 @@ func ownerSet(s *v1.Silo) string {
 		}
 	}
 	return ""
+}
+
+// resourcesLine is describe's Resources: requests and limits, and what they come to on this
+// runtime (a VM's size, a container's caps, or best effort).
+func resourcesLine(rt string, r v1.Resources) string {
+	list := func(l v1.ResourceList) string {
+		return "cpu " + dash(string(l.CPU)) + ", memory " + dash(string(l.Memory))
+	}
+	if v1.VMRuntime(rt) {
+		req := r.Requested()
+		return fmt.Sprintf("requests %s (a VM of %d vCPU, %s)", list(r.Requests), kri.VCPUs(req.CPU), v1.FormatBytes(req.Memory))
+	}
+	if r.Requests == (v1.ResourceList{}) && r.Limits == (v1.ResourceList{}) {
+		return "none (best effort: nothing reserved, no cap)"
+	}
+	line := "requests " + list(r.Requests) + "; limits " + list(r.Limits)
+	if lim := r.Limited().CPU; v1.WholeCPUs(rt) && lim%1000 != 0 {
+		line += fmt.Sprintf(" (%s gives whole CPUs: its CPU limit rounds up to %d)", rt, kri.VCPUs(lim))
+	}
+	return line
 }

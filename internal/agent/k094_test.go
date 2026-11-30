@@ -92,7 +92,7 @@ func TestAHungEngineStallsNoOtherFence(t *testing.T) {
 	agent.RunForTest(t, k.ctx, k.a)
 	k.place()
 	s2 := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "second", Namespace: "dev"},
-		Spec: v1.SiloSpec{Runtime: "podman", Container: &v1.ContainerSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 1, Memory: "256Mi"}}}
+		Spec: v1.SiloSpec{Runtime: "podman", Container: &v1.ContainerSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}}}}
 	if err := k.c.Create(k.ctx, s2); err != nil {
 		t.Fatal(err)
 	}

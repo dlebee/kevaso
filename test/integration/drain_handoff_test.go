@@ -20,7 +20,7 @@ func TestDrainWaitsForTheOldHostToLetGo(t *testing.T) {
 			Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "docker"}}}}}}
 		h.Status.Conditions = []meta.Condition{{Type: "Ready", Status: meta.ConditionTrue}}
 		h.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}
-		h.Status.Allocatable = v1.Resources{CPU: 8, Memory: "16Gi"}
+		h.Status.Allocatable = v1.HostResources{CPU: 8, Memory: "16Gi"}
 		return h
 	}
 	old, next := hv("hv1"), hv("hv2")

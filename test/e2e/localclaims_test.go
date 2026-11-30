@@ -102,7 +102,7 @@ metadata: { name: inline, namespace: lc }
 spec:
   runtime: docker
   container: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
   volumes: [{ name: data, mountPath: /data, size: 1Gi }]
 `, "apply", "-f", "-"); code == 0 || !strings.Contains(out, "VolumeClaim") {
 		t.Fatalf("a silo with an inline volume: %d %s, want a refusal naming VolumeClaim", code, out)
@@ -116,7 +116,7 @@ metadata: { name: `+name+`, namespace: lc }
 spec:
   runtime: docker
   container: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
   volumes: [{ name: notes, claim: notes, mountPath: /notes }, { name: scratch, claim: scratch, mountPath: /scratch }]
 `, "apply", "-f", "-")
 		r.waitRunning("lc", 10*time.Minute, "w1", name)

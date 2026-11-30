@@ -29,7 +29,7 @@ metadata: { name: eth-node-a, namespace: web3 }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 2, memory: 4Gi }
+  resources: { requests: { cpu: 2, memory: 4Gi } }
   disk: { size: 100Gi }
   ports:
     - { name: p2p,  port: 30303, protocol: TCP }
@@ -59,7 +59,7 @@ spec:
   template:
     runtime: cloud-hypervisor
     vm: { image: ubuntu-24.04 }
-    resources: { cpu: 2, memory: 4Gi }
+    resources: { requests: { cpu: 2, memory: 4Gi } }
     disk: { size: 100Gi }
     ports:
       - { name: p2p,  port: 30303, protocol: TCP }

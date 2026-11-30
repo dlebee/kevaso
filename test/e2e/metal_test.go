@@ -766,7 +766,7 @@ metadata: { name: %s, namespace: %s }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 768Mi }
+  resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
   daemons:
     - { name: echo, run: %s }
@@ -781,7 +781,7 @@ metadata: { name: %s, namespace: %s }
 spec:
   runtime: docker
   container: { image: docker.io/library/python:3.12-slim, command: %s }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
 `, name, ns, yamlList(echoArgv(name, ports...)))
 }
 

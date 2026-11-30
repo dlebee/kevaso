@@ -358,7 +358,7 @@ func (r *Runtime) Create(ctx context.Context, spec kri.Spec) error {
 	if mem <= 0 {
 		mem = 1 << 30
 	}
-	cpus := spec.CPU
+	cpus := kri.VCPUs(spec.CPUMilli) // its request, rounded up to whole vCPUs
 	if cpus <= 0 {
 		cpus = 1
 	}
@@ -1384,7 +1384,7 @@ func (r *Runtime) ResetGated(ctx context.Context, spec kri.Spec, gate func(conte
 	if mem <= 0 {
 		mem = 1 << 30
 	}
-	cpus := spec.CPU
+	cpus := kri.VCPUs(spec.CPUMilli) // its request, rounded up to whole vCPUs
 	if cpus <= 0 {
 		cpus = 1
 	}

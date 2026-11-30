@@ -174,7 +174,7 @@ func TestSiloSetsAndServices(t *testing.T) {
 			Spec: v1.SiloSetSpec{Instances: 2, Spread: "host", UpgradePolicy: v1.UpgradeRolling,
 				VolumeClaimTemplates: []v1.VolumeClaimTemplate{{Name: "data", Spec: v1.VolumeClaimSpec{Class: v1.VolumeLocal, Size: "1Gi"}}},
 				Template: v1.SiloTemplate{Labels: map[string]string{"app": "echo"}, SiloSpec: v1.SiloSpec{
-					Runtime: "docker", Container: &v1.ContainerSource{Image: py("3.12"), Command: []string{"python3", "-c", echoServer}}, Resources: v1.Resources{Memory: "256Mi"},
+					Runtime: "docker", Container: &v1.ContainerSource{Image: py("3.12"), Command: []string{"python3", "-c", echoServer}}, Resources: v1.Resources{Requests: v1.ResourceList{Memory: "256Mi"}},
 					Volumes:  []v1.Volume{{Name: "data", Claim: "data", MountPath: "/data"}},
 					Init:     &v1.Init{Steps: []v1.InitStep{{Name: "first", Run: "test -s /data/first || date +%s%N > /data/first"}}},
 					Ports:    []v1.SiloPort{{Name: "http", Port: 8080}},
@@ -186,7 +186,7 @@ func TestSiloSetsAndServices(t *testing.T) {
 	}
 	for _, n := range []string{"client", "stranger"} {
 		objs = append(objs, v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: n, Namespace: "web3"},
-			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: py("3.12"), Command: []string{"sleep", "infinity"}}, Resources: v1.Resources{Memory: "128Mi"}}})
+			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: py("3.12"), Command: []string{"sleep", "infinity"}}, Resources: v1.Resources{Requests: v1.ResourceList{Memory: "128Mi"}}}})
 	}
 	var docs []string
 	for _, o := range objs {

@@ -61,7 +61,7 @@ func TestBalancerWritesTheAddressOnTheSilosPortsToo(t *testing.T) {
 	must(c.UpdateStatus(ctx, h))
 
 	s := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "node", Namespace: "d"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 			Ports: []v1.SiloPort{{Name: "p2p", Port: 30303}},
 			Services: []v1.SiloService{{Type: v1.ServiceLoadBalancer, Ports: []v1.ServicePort{{Port: "p2p"}},
 				LoadBalancer: &v1.LoadBalancerSpec{Provider: "fake", IP: "eth"}}}}}

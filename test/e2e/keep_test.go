@@ -44,7 +44,7 @@ metadata: { name: %s, namespace: keep }
 spec:
   runtime: %s
   %s: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 768Mi }
+  resources: { requests: { cpu: 1, memory: 768Mi } }
 %s  daemons:
     - name: ticker
       run: while true; do date +%%s > /tmp/tick; sleep 2; done

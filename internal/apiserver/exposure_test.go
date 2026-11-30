@@ -297,7 +297,7 @@ func TestAnEditorNeedsExposePublicToLoosenOutsideReach(t *testing.T) {
 	must(comp.Create(ctx, &v1.RoleBinding{TypeMeta: tm("RoleBinding"), ObjectMeta: meta.ObjectMeta{Name: "ed", Namespace: "web3"},
 		RoleRef: v1.RoleRef{Kind: "ClusterRole", Name: "editor"}, Subjects: []v1.Subject{{Kind: "User", Name: "ed"}}}))
 	api := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "api", Namespace: "web3"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 			Ports: []v1.SiloPort{{Name: "web", Port: 8080}, {Name: "debug", Port: 9229}},
 			Services: []v1.SiloService{{Type: v1.ServiceHostPort, Ports: []v1.ServicePort{
 				{Port: "web", As: 8080, Sources: []string{"10.0.0.0/8"}},
@@ -325,7 +325,7 @@ func TestAnEditorNeedsExposePublicToLoosenOutsideReach(t *testing.T) {
 
 	var cur v1.Silo
 	must(ed.Get(ctx, "Silo", "web3", "api", &cur))
-	cur.Spec.Resources.Memory = "2Gi"
+	cur.Spec.Resources.Requests.Memory = "2Gi"
 	if err := ed.Update(ctx, &cur); err != nil {
 		t.Fatalf("an editor changes memory: %v", err)
 	}
@@ -388,7 +388,7 @@ func TestAnEditorNeedsExposePublicToLoosenOutsideReach(t *testing.T) {
 	pool := &v1.SiloSet{TypeMeta: tm("SiloSet"), ObjectMeta: meta.ObjectMeta{Name: "pool", Namespace: "web3"},
 		Spec: v1.SiloSetSpec{Instances: 1, Template: v1.SiloTemplate{
 			Labels:   map[string]string{"app": "web"},
-			SiloSpec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}},
+			SiloSpec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}},
 		}}}
 	must(comp.Create(ctx, pool))
 	var gotSet v1.SiloSet
@@ -406,7 +406,7 @@ func TestAnEditorNeedsExposePublicToLoosenOutsideReach(t *testing.T) {
 	// The Ingress names a service that does not exist yet, so nothing leased is selected.
 	// Creating that service, selecting a silo whose port is leased, is the loosening.
 	must(comp.Create(ctx, &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "hook", Namespace: "web3", Labels: map[string]string{"app": "hook"}},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 			Ports:    []v1.SiloPort{{Name: "debug", Port: 9229}},
 			Services: []v1.SiloService{{Type: v1.ServiceHostPort, Ports: []v1.ServicePort{{Port: "debug", Lease: &v1.PortLease{}}}}}}}))
 	must(comp.Create(ctx, &v1.Ingress{TypeMeta: tm("Ingress"), ObjectMeta: meta.ObjectMeta{Name: "early", Namespace: "web3"},
@@ -438,7 +438,7 @@ func TestAnEditorNeedsExposePublicToLoosenOutsideReach(t *testing.T) {
 	byName := &v1.SiloSet{TypeMeta: tm("SiloSet"), ObjectMeta: meta.ObjectMeta{Name: "byname", Namespace: "web3"},
 		Spec: v1.SiloSetSpec{Instances: 1, Template: v1.SiloTemplate{
 			Labels:   map[string]string{"app": "web"},
-			SiloSpec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}},
+			SiloSpec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}},
 		}}}
 	if err := ed.Create(ctx, byName); codeOf(err) != http.StatusForbidden || !strings.Contains(err.Error(), "expose-public") {
 		t.Fatalf("a SiloSet whose name a load balancer selects: %v, want 403", err)
@@ -459,7 +459,7 @@ func TestAnEditorNeedsExposePublicToLoosenOutsideReach(t *testing.T) {
 
 	// The set's stored instance still has the old labels. The template labels being written
 	// are what join the service.
-	leasedSpec := v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+	leasedSpec := v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 		Ports:    []v1.SiloPort{{Name: "debug", Port: 9229}},
 		Services: []v1.SiloService{{Type: v1.ServiceHostPort, Ports: []v1.ServicePort{{Port: "debug", Lease: &v1.PortLease{}}}}}}
 	must(comp.Create(ctx, &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "leased-0", Namespace: "web3", Labels: map[string]string{"app": "web", v1.LabelSiloSet: "leased"}}, Spec: leasedSpec}))

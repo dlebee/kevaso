@@ -218,7 +218,7 @@ metadata: { name: big, namespace: %s }
 spec:
   runtime: docker
   container: { image: %s, command: [sleep, infinity] }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
 `, ns, image))
 	c.waitRunning(ns, 20*time.Minute, "big")
 	if out, code := c.in(ns, "big", "echo kept > /root/marker && sync"); code != 0 {

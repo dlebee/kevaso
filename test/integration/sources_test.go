@@ -50,7 +50,7 @@ func TestWhatASiloStartsFrom(t *testing.T) {
 	}
 	mk := func(name, runtime string, f func(*v1.SiloSpec)) *v1.Silo {
 		s := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "demo"},
-			Spec: v1.SiloSpec{Runtime: runtime, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}}}
+			Spec: v1.SiloSpec{Runtime: runtime, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}}}
 		f(&s.Spec)
 		return s
 	}
@@ -101,7 +101,7 @@ func TestWhatASiloStartsFrom(t *testing.T) {
 	// A set of VMs on an inline disk rolls when the disk changes.
 	set := &v1.SiloSet{TypeMeta: tm("SiloSet"), ObjectMeta: meta.ObjectMeta{Name: "pool", Namespace: "demo"},
 		Spec: v1.SiloSetSpec{Instances: 1, UpgradePolicy: v1.UpgradeRolling, Template: v1.SiloTemplate{
-			SiloSpec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{CPU: 1, Memory: "1Gi"}, VM: &v1.VMSource{Disk: disk("d")}}}}}
+			SiloSpec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, VM: &v1.VMSource{Disk: disk("d")}}}}}
 	if err := admin.Create(ctx, set); err != nil {
 		t.Fatal(err)
 	}

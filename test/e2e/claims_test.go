@@ -148,7 +148,7 @@ metadata: { name: `+name+`, namespace: vc }
 spec:
   runtime: docker
   container: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
   volumes: [`+claims+`]
 `, "apply", "-f", "-")
 		r.waitRunning("vc", 10*time.Minute, "w1", name)

@@ -29,7 +29,7 @@ func TestALocalClaimsVolumeIsPlacedOnceAndGoesWithItsHostsList(t *testing.T) {
 	place := func(silo, host string) {
 		t.Helper()
 		s := &v1.Silo{TypeMeta: tm037("Silo"), ObjectMeta: meta.ObjectMeta{Name: silo, Namespace: "d"},
-			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 				Volumes: []v1.Volume{{Name: "data", Claim: "db", MountPath: "/data"}}}}
 		x.must(x.c.Create(x.ctx, s))
 		lp := &provider.LocalPlacement{Client: x.c, Silos: x.frozen("Silo"), Claims: x.frozen("VolumeClaim"), Volumes: x.frozen("Volume")}

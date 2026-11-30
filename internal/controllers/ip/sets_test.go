@@ -110,7 +110,7 @@ func (e *setEnv) set(name string) *v1.IPSet {
 	return &x
 }
 
-var ownTemplate = v1.SiloTemplate{SiloSpec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+var ownTemplate = v1.SiloTemplate{SiloSpec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 	Ports:    []v1.SiloPort{{Name: "smtp", Port: 25}},
 	Services: []v1.SiloService{{Type: v1.ServiceHostPort, HostPort: &v1.HostPortSource{Own: true}, Ports: []v1.ServicePort{{Port: "smtp"}}}}}}
 

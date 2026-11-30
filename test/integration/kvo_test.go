@@ -40,7 +40,7 @@ metadata: { name: hello, namespace: demo }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 2, memory: 4Gi }
+  resources: { requests: { cpu: 2, memory: 4Gi } }
 `
 
 type harness struct {
@@ -97,7 +97,7 @@ func TestKvoAgainstAnInProcessServer(t *testing.T) {
 		t.Fatalf("get ns:\n%s", out)
 	}
 	// describe is for people: fields by name, then tables.
-	if out := h.ok("", "describe", "silo", "hello", "-n", "demo"); !strings.Contains(out, "Runtime:") || !strings.Contains(out, "2 CPU, 4Gi memory") {
+	if out := h.ok("", "describe", "silo", "hello", "-n", "demo"); !strings.Contains(out, "Runtime:") || !strings.Contains(out, "requests cpu 2, memory 4Gi (a VM of 2 vCPU, 4Gi)") {
 		t.Fatalf("describe silo:\n%s", out)
 	}
 	if out := h.ok("", "describe", "host", "hv1"); !strings.Contains(out, "Labels:             kevaso.com/hostname=hv1, site=ca-central\n") || strings.Contains(out, "Worker labels") || !strings.Contains(out, "Runtimes:") {
@@ -125,7 +125,7 @@ func TestKvoAgainstAnInProcessServer(t *testing.T) {
 		t.Fatalf("third apply (no change):\n%s", out)
 	}
 	y := h.ok("", "get", "silo", "hello", "-n", "demo", "-o", "yaml")
-	for _, want := range []string{"cpu: 4", "generation: 2", "kind: Silo", "resourceVersion:"} {
+	for _, want := range []string{`cpu: "4"`, "generation: 2", "kind: Silo", "resourceVersion:"} {
 		if !strings.Contains(y, want) {
 			t.Fatalf("get -o yaml missing %q:\n%s", want, y)
 		}

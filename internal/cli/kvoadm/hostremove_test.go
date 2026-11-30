@@ -42,7 +42,7 @@ func TestHostRemoveListsSilosAndConfirmsTheMachineIsOff(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	box := v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 1, Memory: "256Mi"}}
+	box := v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}}}
 	web := box
 	web.Availability.OnHostLoss = v1.OnHostLossRecreate
 	mk("web", web, "hv1", "")

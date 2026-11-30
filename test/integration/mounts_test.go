@@ -67,7 +67,7 @@ func TestMountClassFollowsTheSilo(t *testing.T) {
 		meta.SetCondition(&h.Status.Conditions, meta.Condition{Type: "Ready", Status: meta.ConditionTrue, Reason: "WorkerUp"}, now)
 		h.Status.LastHeartbeat = &now
 		h.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}
-		h.Status.Allocatable = v1.Resources{CPU: 8, Memory: "16Gi"}
+		h.Status.Allocatable = v1.HostResources{CPU: 8, Memory: "16Gi"}
 		h.Status.MountDrivers = nil
 		if name != "hv3" {
 			h.Status.MountDrivers = []string{"fake/" + drivertest.ClassShare} // what the worker reports from its node sides
@@ -121,7 +121,7 @@ func TestMountClassFollowsTheSilo(t *testing.T) {
 	}
 	makeClaim(ctx, t, admin, "notes", "pad-home", drivertest.ClassShare, "5Gi")
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "pad", Namespace: "notes"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "busybox"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "busybox"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 			Placement:    v1.Placement{HostSelector: map[string]string{}},
 			Availability: v1.Availability{OnHostLoss: v1.OnHostLossRecreate}, // a container moves only as a fresh copy; its volume goes with it
 			Volumes:      []v1.Volume{{Name: "home", Claim: "pad-home", MountPath: "/home"}}}}

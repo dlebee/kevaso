@@ -69,7 +69,7 @@ metadata: { name: vm, namespace: ops }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 768Mi }
+  resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
   grants: [careful]
 ---
@@ -79,7 +79,7 @@ metadata: { name: box, namespace: ops }
 spec:
   runtime: docker
   container: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 512Mi }
+  resources: { requests: { cpu: 1, memory: 512Mi } }
   grants: [careful]
 `, "apply", "-f", "-")
 	r.waitRunning("ops", 30*time.Minute, "metal", "vm", "box")

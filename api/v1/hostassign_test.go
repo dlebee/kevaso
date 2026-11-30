@@ -53,11 +53,11 @@ func TestAnAPINameIsRefusedEvenWhenAssigned(t *testing.T) {
 }
 
 func TestOpenShellArchiveIsNotAnImage(t *testing.T) {
-	spec := SiloSpec{Runtime: "openshell", Container: &ContainerSource{Image: "var/lib/x/foo.tar"}}
+	spec := SiloSpec{Runtime: "openshell", Resources: Resources{Requests: ResourceList{CPU: "1", Memory: "1Gi"}}, Container: &ContainerSource{Image: "var/lib/x/foo.tar"}}
 	if len(SourceProblems(spec, nil)) == 0 {
 		t.Fatal("a rootfs archive was accepted as an image")
 	}
-	ok := SiloSpec{Runtime: "openshell", Container: &ContainerSource{Image: "ghcr.io/acme/api:v1"}}
+	ok := SiloSpec{Runtime: "openshell", Resources: Resources{Requests: ResourceList{CPU: "1", Memory: "1Gi"}}, Container: &ContainerSource{Image: "ghcr.io/acme/api:v1"}}
 	if p := SourceProblems(ok, nil); len(p) != 0 {
 		t.Fatalf("a registry reference was refused: %v", p)
 	}

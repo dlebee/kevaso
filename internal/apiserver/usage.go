@@ -17,6 +17,7 @@ import (
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/store"
+	"kevaso.com/core/sdk/kri"
 )
 
 // Usage (`kvo top`, idealization usage-metrics.md): what silos and hosts use now, read-only and
@@ -84,7 +85,7 @@ func (s *Server) siloUsages(ctx context.Context, ns, name string) ([]v1.SiloUsag
 	for i, si := range silos {
 		out[i] = v1.SiloUsage{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "SiloUsage"},
 			ObjectMeta: meta.ObjectMeta{Namespace: si.Namespace, Name: si.Name, UID: si.UID},
-			Host:       si.Status.Host, Runtime: si.Spec.Runtime, CPULimit: si.Spec.Resources.CPU}
+			Host:       si.Status.Host, Runtime: si.Spec.Runtime, CPULimit: cpuCap(si)}
 		if si.Status.Host == "" {
 			out[i].Unknown = "not on a host yet"
 			continue
@@ -193,10 +194,9 @@ func (s *Server) hostUsages(ctx context.Context, name string) ([]v1.HostUsage, e
 		idx := byHost[h.Name]
 		u.Silos = len(idx)
 		for _, j := range idx {
-			u.Requested.CPU += float64(silos[j].Spec.Resources.CPU)
-			if b, err := v1.ParseBytes(silos[j].Spec.Resources.Memory); err == nil {
-				u.Requested.Memory += b
-			}
+			r := silos[j].Spec.Resources.Requested() // what scheduling reserved
+			u.Requested.CPU += float64(r.CPU) / 1000
+			u.Requested.Memory += r.Memory
 		}
 		a := answers[h.Name]
 		switch {
@@ -346,4 +346,14 @@ func writeProm(w http.ResponseWriter, silos []v1.SiloUsage, hosts []v1.HostUsage
 // promQ is a Prometheus label value, quoted and escaped.
 func promQ(v string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace(v) + `"`
+}
+
+// cpuCap is the cores a silo may use: a VM's vCPUs (its request, rounded up), a container's limit;
+// 0 for none.
+func cpuCap(s *v1.Silo) float64 {
+	milli := s.Spec.Resources.Size(s.Spec.Runtime).CPU
+	if v1.WholeCPUs(s.Spec.Runtime) { // a VM's vCPUs, openshell-container's whole CPUs
+		return float64(kri.VCPUs(milli))
+	}
+	return float64(milli) / 1000
 }

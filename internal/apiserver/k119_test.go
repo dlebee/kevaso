@@ -69,7 +69,7 @@ func TestK119OnlyTheControllerEndsAHandoffFromAGoneArmedSource(t *testing.T) {
 	// by src), then hands it off to dst.
 	handingOff := func(name string, armed, stopped bool) {
 		s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
-			Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Availability: v1.Availability{OnControlPlaneLoss: v1.OnControlPlaneLossStop}}}
+			Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Availability: v1.Availability{OnControlPlaneLoss: v1.OnControlPlaneLossStop}}}
 		must(admin.Create(ctx, s))
 		s.Status.Host, s.Status.Phase = "src", "Running"
 		must(admin.UpdateStatus(ctx, s))

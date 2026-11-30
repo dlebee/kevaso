@@ -181,7 +181,7 @@ func (x *k037) dataVolume(silo, class string) v1.Volume {
 
 func (x *k037) silo(name, host string) *v1.Silo {
 	s := &v1.Silo{TypeMeta: tm037("Silo"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "d"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 			Volumes: []v1.Volume{x.dataVolume(name, drivertest.ClassBlock)}}}
 	x.must(x.c.Create(x.ctx, s))
 	s.Status.Host, s.Status.Phase = host, "Scheduled"
@@ -270,7 +270,7 @@ func TestK037AnUnrecordedHandleIsNotTrusted(t *testing.T) {
 	other := x.silo("other", "w2")
 	victim := other.Status.Volumes[0]
 	s := &v1.Silo{TypeMeta: tm037("Silo"), ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "d"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 			Volumes: []v1.Volume{x.dataVolume("db", drivertest.ClassBlock)}}}
 	x.must(x.c.Create(x.ctx, s))
 	s.Status.Host, s.Status.Phase = "w1", "Scheduled"

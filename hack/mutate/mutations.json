@@ -107,8 +107,8 @@
   "id": "G-009",
   "guard": "create: mayStartHere before Create",
   "file": "internal/agent/agent.go",
-  "find": "if wait, err := a.mayStartHere(ctx, s); wait || err != nil {\n\t\t\treturn engine.Result{RequeueAfter: 2 * time.Second}, nil\n\t\t}\n\t\tmem, err",
-  "replace": "if false {\n\t\t\treturn engine.Result{RequeueAfter: 2 * time.Second}, nil\n\t\t}\n\t\tmem, err",
+  "find": "if wait, err := a.mayStartHere(ctx, s); wait || err != nil {\n\t\t\treturn engine.Result{RequeueAfter: 2 * time.Second}, nil\n\t\t}\n\t\tsize := s.Spec.Resources.Size",
+  "replace": "if false {\n\t\t\treturn engine.Result{RequeueAfter: 2 * time.Second}, nil\n\t\t}\n\t\tsize := s.Spec.Resources.Size",
   "mutation": "check removed",
   "packages": [
    "./internal/agent",

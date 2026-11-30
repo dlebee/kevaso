@@ -191,7 +191,7 @@ func TestAnEditorCannotExposeAnExistingSiloPublicly(t *testing.T) {
 	if err := ed.Get(c.ctx, "Silo", "web3", "web", &cur); err != nil {
 		t.Fatal(err)
 	}
-	cur.Spec.Resources.Memory = "2Gi"
+	cur.Spec.Resources.Requests.Memory = "2Gi"
 	if err := ed.Update(c.ctx, &cur); err != nil {
 		t.Fatalf("the control: an editor changes something else about the silo: %v", err)
 	}

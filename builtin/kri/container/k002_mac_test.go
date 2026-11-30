@@ -19,7 +19,7 @@ import (
 func TestAContainersVethHasAFixedMACInItsState(t *testing.T) {
 	f := newFake()
 	r := runtime(t, f)
-	if err := r.Create(context.Background(), kri.Spec{ID: silo, Image: "ubuntu-24.04", CPU: 1, Memory: 256 << 20}); err != nil {
+	if err := r.Create(context.Background(), kri.Spec{ID: silo, Image: "ubuntu-24.04", CPUMilli: 1000, Memory: 256 << 20}); err != nil {
 		t.Fatal(err)
 	}
 	n, mac := NamesFor(silo), cloudhypervisor.MAC(silo)

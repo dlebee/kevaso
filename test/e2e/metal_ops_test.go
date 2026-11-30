@@ -148,7 +148,7 @@ metadata: { name: vm, namespace: ` + ns + ` }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 768Mi }
+  resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
   daemons:
     - { name: panes, run: "mkdir -p /srv/panes; while [ ! -f /usr/local/bin/pane-server ]; do sleep 1; done; exec python3 /usr/local/bin/pane-server" }
@@ -159,7 +159,7 @@ metadata: { name: box, namespace: ` + ns + ` }
 spec:
   runtime: docker
   container: { image: docker.io/library/python:3.12-slim, command: [sh, -c, "mkdir -p /srv/panes; while [ ! -f /usr/local/bin/pane-server ]; do sleep 1; done; exec python3 /usr/local/bin/pane-server"] }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
 ` + spec)
 	c.waitRunning(ns, 20*time.Minute, "vm", "box")
 	for _, silo := range []string{"vm", "box"} {
@@ -335,7 +335,7 @@ metadata: { name: db, namespace: ` + ns + ` }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 768Mi }
+  resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
   volumes: [{ name: data, claim: db-data, mountPath: /data }]
 `)

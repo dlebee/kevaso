@@ -62,7 +62,7 @@ metadata: { name: vm, namespace: %s }
 spec:
   runtime: cloud-hypervisor
   vm: { disk: { url: %s, sha256: %s } }
-  resources: { cpu: 1, memory: 768Mi }
+  resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
 `, ns, url, sum))
 	c.eventually("the download has begun", 5*time.Minute, func() (bool, string) {
@@ -105,7 +105,7 @@ func TestMetalBadImages(t *testing.T) {
 	ns := "badimg"
 	c.namespace(ns)
 	box := func(name, image string) string {
-		return fmt.Sprintf("apiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: %s, namespace: %s }\nspec:\n  runtime: docker\n  container: { image: %s }\n  resources: { cpu: 1, memory: 64Mi }\n", name, ns, image)
+		return fmt.Sprintf("apiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: %s, namespace: %s }\nspec:\n  runtime: docker\n  container: { image: %s }\n  resources: { requests: { cpu: 1, memory: 64Mi } }\n", name, ns, image)
 	}
 	since := strings.TrimSpace(c.mustSh("date -u '+%Y-%m-%d %H:%M:%S'"))
 	c.apply(box("missing", "docker.io/library/kvt-no-such-image:never") + "---\n" + box("unreachable", "192.0.2.1:5000/kvt/x:1"))

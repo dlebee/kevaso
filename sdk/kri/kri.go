@@ -48,11 +48,21 @@ type Info struct {
 	Capabilities Capabilities
 }
 
+// VCPUs is CPUMilli thousandths of a CPU as whole vCPUs, rounded up (a VM can't have half of
+// one); 0 for 0.
+func VCPUs(milli int64) int {
+	return int((milli + 999) / 1000)
+}
+
 // Spec is what to create.
 type Spec struct {
-	ID        ID
-	Image     string
-	CPU       int
+	ID    ID
+	Image string
+	// CPUMilli and Memory are the silo's size, from its resources: a virtual machine's (its
+	// requests: the runtime makes it CPUMilli rounded up to whole vCPUs, VCPUs) or a container's
+	// cap (its limits: a CPU quota of CPUMilli thousandths, a memory maximum). 0: none (a
+	// container with no limit).
+	CPUMilli  int64
 	Memory    int64 // bytes
 	DiskBytes int64
 	Volumes   []Volume

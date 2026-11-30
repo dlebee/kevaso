@@ -151,7 +151,7 @@ metadata: { name: %[1]s, namespace: shop }
 spec:
   runtime: %[2]s
   container: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 512Mi }
+  resources: { requests: { cpu: 1, memory: 512Mi } }
   volumes: [{ name: data, claim: %[1]s-data, mountPath: /data }]
   grants: [app]
   init:

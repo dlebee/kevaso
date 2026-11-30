@@ -99,7 +99,7 @@ func (e *lbEnv) silo(name, host string, ann map[string]string, services ...strin
 func (e *lbEnv) siloIn(name, host, phase string, ann map[string]string, services ...string) *v1.Silo {
 	e.t.Helper()
 	s := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "d"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 			Ports: []v1.SiloPort{{Name: "web", Port: 8080}}}}
 	for _, sv := range services {
 		s.Spec.Services = append(s.Spec.Services, v1.SiloService{Name: sv, Type: v1.ServiceLoadBalancer, Annotations: ann,

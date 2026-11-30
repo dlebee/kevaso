@@ -28,7 +28,7 @@ func TestResetSiloRetriesOnceWhenTheWriteConflicts(t *testing.T) {
 		switch r.Method {
 		case http.MethodGet:
 			gets++
-			silo := v1.Silo{Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}}}
+			silo := v1.Silo{Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, VM: &v1.VMSource{Image: "ubuntu-24.04"}}}
 			silo.APIVersion, silo.Kind = v1.APIVersion, "Silo"
 			silo.Name, silo.Namespace, silo.ResourceVersion = "vm", "resetonce2", version
 			_ = json.NewEncoder(w).Encode(silo)

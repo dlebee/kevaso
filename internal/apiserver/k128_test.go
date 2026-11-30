@@ -320,7 +320,7 @@ func roleBind(tm func(string) meta.TypeMeta, namespace, name string, subs ...v1.
 
 func siloAllow(tm func(string) meta.TypeMeta, name string, from ...string) *v1.Silo {
 	return &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "shop"},
-		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Ports: []v1.SiloPort{{Name: "http", Port: 8080}},
+		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Ports: []v1.SiloPort{{Name: "http", Port: 8080}},
 			Services: []v1.SiloService{{Ports: []v1.ServicePort{{Port: "http", AllowFrom: from}}}}}}
 }
 

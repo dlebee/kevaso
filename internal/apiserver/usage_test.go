@@ -3,6 +3,7 @@ package apiserver_test
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,7 @@ func TestUsageOverTheTunnel(t *testing.T) {
 	_ = e.admin.Create(e.ctx, host("hv2"))
 	mk := func(name string, cpu int, mem string) *v1.Silo {
 		s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
-			Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{CPU: cpu, Memory: mem}}}
+			Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: v1.Quantity(strconv.Itoa(cpu)), Memory: v1.Quantity(mem)}}}}
 		if err := e.admin.Create(e.ctx, s); err != nil {
 			t.Fatal(err)
 		}

@@ -34,7 +34,7 @@ metadata: { name: box, namespace: %s }
 spec:
   runtime: docker
   container: { image: %s, command: ["python3", "-c", "import time; time.sleep(10**9)"] }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
 `, labCapNS, labImage), "apply", "--context", admin, "-f", "-")
 	s := labWaitRunning(t, ctx, admin, labCapNS, "box", 15*time.Minute)
 	_ = s
@@ -78,7 +78,7 @@ metadata: { name: %s, namespace: %s }
 spec:
   runtime: docker
   container: { image: %s, command: ["python3", "-c", "import time; time.sleep(10**9)"] }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
 `, name, labCutNS, labImage), "apply", "--context", admin, "-f", "-")
 	}
 	target := labWaitRunning(t, ctx, admin, labCutNS, "target", 15*time.Minute)
@@ -159,7 +159,7 @@ metadata: { name: target, namespace: %s }
 spec:
   runtime: docker
   container: { image: %s, command: ["python3", "-c", "import time; time.sleep(10**9)"] }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
   ports: [{ name: http, port: 80 }]
   services:
     - ports: [{ port: http }]
@@ -170,7 +170,7 @@ metadata: { name: ask, namespace: %s }
 spec:
   runtime: docker
   container: { image: %s, command: ["python3", "-c", "import time; time.sleep(10**9)"] }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
 `, labDNSNS, labImage), "apply", "--context", admin, "-f", "-")
 	target := labWaitRunning(t, ctx, admin, labDNSNS, "target", 15*time.Minute)
 	labWaitRunning(t, ctx, admin, labDNSNS, "ask", 15*time.Minute)
@@ -213,7 +213,7 @@ spec:
   runtime: cloud-hypervisor
   vm:
     disk: { url: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img, sha256: %s }
-  resources: { cpu: 1, memory: 512Mi }
+  resources: { requests: { cpu: 1, memory: 512Mi } }
   disk: { size: 1Mi }
 `, labDiskNS, sum), "apply", "--context", admin, "-f", "-")
 	deadline := time.Now().Add(10 * time.Minute)

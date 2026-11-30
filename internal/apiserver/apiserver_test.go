@@ -47,7 +47,7 @@ func newSilo(name string) *v1.Silo {
 	return &v1.Silo{
 		TypeMeta:   meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"},
 		ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
-		Spec:       v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 2, Memory: "4Gi"}},
+		Spec:       v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "2", Memory: "4Gi"}}},
 	}
 }
 
@@ -81,7 +81,7 @@ func TestStaleUpdateIsAConflict(t *testing.T) {
 	if err := c.Update(ctx, &a); err != nil {
 		t.Fatal(err)
 	}
-	b.Spec.Resources.CPU = 8
+	b.Spec.Resources.Requests.CPU = "8"
 	if err := c.Update(ctx, &b); !client.IsConflict(err) {
 		t.Fatalf("stale update: want Conflict, got %v", err)
 	}
@@ -100,7 +100,7 @@ func TestGenerationMovesOnlyWithSpec(t *testing.T) {
 	if s.Generation != 1 {
 		t.Fatalf("label change bumped generation to %d", s.Generation)
 	}
-	s.Spec.Resources.CPU = 4
+	s.Spec.Resources.Requests.CPU = "4"
 	_ = c.Update(ctx, s)
 	if s.Generation != 2 {
 		t.Fatalf("spec change: generation %d, want 2", s.Generation)
@@ -122,11 +122,11 @@ func TestStatusIsASubresource(t *testing.T) {
 	}
 	// A user writes spec; the status they send is ignored.
 	s.Status = v1.SiloStatus{Phase: "Bogus"}
-	s.Spec.Resources.CPU = 4
+	s.Spec.Resources.Requests.CPU = "4"
 	if err := c.Update(ctx, s); err != nil {
 		t.Fatal(err)
 	}
-	if s.Status.Phase != "Scheduled" || s.Spec.Resources.CPU != 4 {
+	if s.Status.Phase != "Scheduled" || s.Spec.Resources.Requests.CPU != "4" {
 		t.Fatalf("after spec update: spec %+v status %+v", s.Spec, s.Status)
 	}
 }
@@ -135,7 +135,7 @@ func TestValidation(t *testing.T) {
 	c, ctx := setup(t)
 	for name, mutate := range map[string]func(*v1.Silo){
 		"unknown runtime":        func(s *v1.Silo) { s.Spec.Runtime = "kubernetes" },
-		"negative cpu":           func(s *v1.Silo) { s.Spec.Resources.CPU = -1 },
+		"negative cpu":           func(s *v1.Silo) { s.Spec.Resources.Requests.CPU = "-1" },
 		"toleration without key": func(s *v1.Silo) { s.Spec.Tolerations = []v1.Toleration{{Value: "x"}} },
 		"NoExecute toleration":   func(s *v1.Silo) { s.Spec.Tolerations = []v1.Toleration{{Key: "k", Effect: "NoExecute"}} },
 		"bad name":               func(s *v1.Silo) { s.Name = "Hello_World" },
@@ -209,7 +209,7 @@ func TestListAndWatchResume(t *testing.T) {
 	}
 	b := newSilo("b")
 	_ = c.Create(ctx, b)
-	b.Spec.Resources.CPU = 8
+	b.Spec.Resources.Requests.CPU = "8"
 	_ = c.Update(ctx, b)
 	_ = c.Delete(ctx, "Silo", "dev", "b")
 	for _, want := range []string{"ADDED", "MODIFIED", "DELETED"} {

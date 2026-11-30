@@ -46,7 +46,7 @@ func TestMetal2OpenShellExperiment(t *testing.T) {
 	c.runtimeReady("openshell-container", 25*time.Minute)
 	sil := func(name, rt string) string {
 		return "---\napiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: " + name + ", namespace: " + ns + " }\nspec:\n  runtime: " + rt +
-			"\n  container: { image: ubuntu-24.04 }\n  resources: { cpu: 1, memory: 1Gi }\n" + on(metalHost)
+			"\n  container: { image: ubuntu-24.04 }\n  resources: { requests: { cpu: 1, memory: 1Gi } }\n" + on(metalHost)
 	}
 	c.apply(sil("osvm", "openshell") + sil("osct", "openshell-container"))
 	c.waitRunning(ns, 35*time.Minute, "osvm", "osct")

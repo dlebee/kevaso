@@ -56,4 +56,4 @@ spec:
     serviceAccount: sessions-controller
     container:
       image: IMAGE
-    resources: { cpu: 1, memory: 128Mi }
+    resources: { requests: { cpu: 1, memory: 128Mi } }

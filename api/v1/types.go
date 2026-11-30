@@ -159,7 +159,7 @@ type HostStatus struct {
 	LastHeartbeat *time.Time               `json:"lastHeartbeat,omitempty"`
 	Runtimes      map[string]RuntimeStatus `json:"runtimes,omitempty"`
 	// Allocatable is what the worker offers to silos (after what the host itself needs).
-	Allocatable Resources `json:"allocatable,omitempty"`
+	Allocatable HostResources `json:"allocatable,omitempty"`
 	// Network is the host's place on the mesh: its index and addresses (assigned by the control
 	// plane) and its WireGuard public keys (published by the host; private keys never leave it).
 	Network NetworkStatus `json:"network,omitempty"`
@@ -496,10 +496,33 @@ type StepStatus struct {
 	Duration string `json:"duration,omitempty"`
 }
 
-// Resources a silo asks for.
-type Resources struct {
+// HostResources is what a worker offers silos: whole CPUs and memory (e.g. 63858Mi).
+type HostResources struct {
 	CPU    int    `json:"cpu,omitempty"`
-	Memory string `json:"memory,omitempty"` // e.g. 4Gi
+	Memory string `json:"memory,omitempty"`
+}
+
+// Resources is what a silo asks for, as Kubernetes does: requests are what the scheduler reserves
+// on a host, limits what the runtime holds the silo to.
+//
+// On a container runtime (docker, podman, openshell-container) both are optional: a limit alone is
+// also the request, a request alone sets no limit, and neither is best effort (nothing reserved,
+// nothing capped). A limit is never under its request. openshell-container's sandbox is made the
+// size of its limits, its CPU limit rounded up to whole CPUs (OpenShell takes no fraction).
+//
+// A virtual machine (cloud-hypervisor, openshell, tart) takes requests only: it is made that size
+// (CPU rounded up to whole vCPUs), and it uses what it was given, so there is nothing to cap. A
+// limit is refused, and so is a VM with no CPU or memory request: a VM needs a size.
+type Resources struct {
+	Requests ResourceList `json:"requests,omitempty"`
+	Limits   ResourceList `json:"limits,omitempty"`
+}
+
+// ResourceList is an amount of each resource. CPU is in CPUs, as Kubernetes writes it: 500m (half
+// a CPU), 1, 2.5. Memory is in bytes: 512Mi, 4Gi. Empty: none said.
+type ResourceList struct {
+	CPU    Quantity `json:"cpu,omitempty"`
+	Memory Quantity `json:"memory,omitempty"`
 }
 
 // Placement narrows where a silo may run.

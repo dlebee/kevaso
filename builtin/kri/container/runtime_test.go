@@ -232,7 +232,7 @@ func TestLifecycle(t *testing.T) {
 	r := runtime(t, f)
 	// A VM already holds .2: the container gets .3 (one pool for the bridge).
 	f.files[cloudhypervisor.SilosDir+"/abc/silo.json"] = []byte(`{"ip":"10.64.0.2"}`)
-	spec := kri.Spec{ID: silo, Image: "ubuntu-24.04", CPU: 2, Memory: 512 << 20, Volumes: []kri.Volume{{Name: "data", MountPath: "/data", ID: "vol-data"}}}
+	spec := kri.Spec{ID: silo, Image: "ubuntu-24.04", CPUMilli: 2000, Memory: 512 << 20, Volumes: []kri.Volume{{Name: "data", MountPath: "/data", ID: "vol-data"}}}
 	if err := r.Create(ctx, spec); err != nil {
 		t.Fatal(err)
 	}

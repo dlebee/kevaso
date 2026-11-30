@@ -150,7 +150,7 @@ func TestNetworkLoopOpensOnTheIP(t *testing.T) {
 	must(admin.Create(ctx, ip))
 	s := mailSilo()
 	s.TypeMeta, s.UID, s.Status = tm("Silo"), "", v1.SiloStatus{}
-	s.Spec.Runtime, s.Spec.Container, s.Spec.Resources = "docker", &v1.ContainerSource{Image: "nginx"}, v1.Resources{CPU: 1, Memory: "1Gi"}
+	s.Spec.Runtime, s.Spec.Container, s.Spec.Resources = "docker", &v1.ContainerSource{Image: "nginx"}, v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}
 	must(admin.Create(ctx, s))
 	must(admin.Get(ctx, "Silo", "mail", "mx", s))
 	s.Status.Host, s.Status.SiloIP, s.Status.Phase = "metal-1", "10.64.0.2", "Running"

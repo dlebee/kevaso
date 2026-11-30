@@ -158,7 +158,7 @@ metadata: { name: %s, namespace: %s }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 768Mi }
+  resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
 %s
 `, name, ns, spec)

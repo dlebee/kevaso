@@ -138,7 +138,7 @@ metadata: { name: probe, namespace: %s }
 spec:
   runtime: docker
   container: { image: %s, command: ["python3", "-c", "import time; time.sleep(10**9)"] }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
   grants: [out]
 `, labEgressB, labImage), "apply", "--context", admin, "-f", "-")
 	probe := labWaitRunning(t, ctx, admin, labEgressB, "probe", 20*time.Minute)
@@ -204,7 +204,7 @@ metadata: { name: probe, namespace: %s }
 spec:
   runtime: docker
   container: { image: %s, command: ["python3", "-c", "import time; time.sleep(10**9)"] }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
   grants: [out]
 `, labWideB, labImage), "apply", "--context", admin, "-f", "-")
 	probe := labWaitRunning(t, ctx, admin, labWideB, "probe", 20*time.Minute)
@@ -266,7 +266,7 @@ metadata: { name: direct, namespace: %s }
 spec:
   runtime: docker
   container: { image: %s, command: ["python3", "-c", "import time; time.sleep(10**9)"] }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
   grants: [out]
 `, labWideC, labListenPort, labWideC, labImage), "apply", "--context", admin, "-f", "-")
 	direct := labWaitRunning(t, ctx, admin, labWideC, "direct", 20*time.Minute)
@@ -369,7 +369,7 @@ metadata: { name: web, namespace: %s }
 spec:
   runtime: docker
   container: { image: %s, command: ["python3", "-c", "import time; time.sleep(10**9)"] }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
 status:
   host: %s
   volumes:
@@ -409,7 +409,7 @@ metadata: { name: %s, namespace: %s }
 spec:
   runtime: docker
   container: { image: %s, command: ["python3", "-c", "import time; time.sleep(10**9)"] }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
   ports: [{ name: http, port: %d }]
   services:
     - ports: [{ port: http, allowFrom: [%s] }]

@@ -92,7 +92,7 @@ func TestMutate(t *testing.T) {
 	// Name order: a-runtime sets the runtime, b-label sees it.
 	runtime := mp("a-runtime", v1.PolicyMatch{Kinds: []string{"Silo"}},
 		v1.Mutation{Field: "spec.runtime", Value: "'docker'", When: "!has(object.spec.runtime) || object.spec.runtime == ''"},
-		v1.Mutation{Field: "spec.resources.cpu", Value: "2"})
+		v1.Mutation{Field: "spec.resources.requests.cpu", Value: "2"})
 	label := mp("b-label", v1.PolicyMatch{Kinds: []string{"Silo"}},
 		v1.Mutation{Field: "metadata.labels.kevaso.com/runtime", Value: "object.spec.runtime"},
 		v1.Mutation{Field: "metadata.annotations.who", Value: "request.user"},
@@ -106,7 +106,7 @@ func TestMutate(t *testing.T) {
 			t.Fatalf("mutate: %v, %v", changed, err)
 		}
 		b, _ := json.Marshal(obj)
-		want := `{"apiVersion":"kevaso/v1","kind":"Silo","metadata":{"annotations":{"who":"ada"},"labels":{"kevaso.com/runtime":"docker"},"name":"s","namespace":"x"},"spec":{"resources":{"cpu":2},"runtime":"docker"}}`
+		want := `{"apiVersion":"kevaso/v1","kind":"Silo","metadata":{"annotations":{"who":"ada"},"labels":{"kevaso.com/runtime":"docker"},"name":"s","namespace":"x"},"spec":{"resources":{"requests":{"cpu":2}},"runtime":"docker"}}`
 		if string(b) != want {
 			t.Errorf("mutated:\n got %s\nwant %s", b, want)
 		}

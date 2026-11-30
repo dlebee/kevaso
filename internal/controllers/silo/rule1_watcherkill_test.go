@@ -68,7 +68,7 @@ func TestRule1AWatcherWhoseKillFailsNeverLetsTheSiloRestartElsewhere(t *testing.
 		h.Spec.Components.Worker = &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "docker"}}}
 		h.Status.Conditions = []meta.Condition{{Type: "Ready", Status: ready, Reason: "HostLost", LastTransitionTime: t0}}
 		h.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}
-		h.Status.Allocatable = v1.Resources{CPU: 4, Memory: "8Gi"}
+		h.Status.Allocatable = v1.HostResources{CPU: 4, Memory: "8Gi"}
 		return h
 	}
 	env := scheduler.Env{Silence: func(string) time.Duration { return wait + time.Minute }}

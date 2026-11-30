@@ -21,7 +21,7 @@ func TestANamespaceThatHoldsAnythingIsNotDeleted(t *testing.T) {
 	tm := func(k string) meta.TypeMeta { return meta.TypeMeta{APIVersion: v1.APIVersion, Kind: k} }
 	for _, n := range []string{"web-a", "web-b", "web-c", "web-d"} {
 		if err := e.admin.Create(e.ctx, &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: n, Namespace: "shop"},
-			Spec: v1.SiloSpec{Runtime: "cloud-hypervisor"}}); err != nil {
+			Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}}}); err != nil {
 			t.Fatal(err)
 		}
 	}

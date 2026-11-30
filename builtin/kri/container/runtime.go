@@ -79,13 +79,13 @@ type state struct {
 	Gateway6 string `json:"gateway6,omitempty"`
 	// MAC is its veth peer's, fixed like a VM's (cloudhypervisor.MAC): the bridge binds its port
 	// to it (K-002). Empty in a state from before: a random one, as then.
-	MAC     string       `json:"mac,omitempty"`
-	Image   string       `json:"image"`
-	Command []string     `json:"command,omitempty"`
-	Volumes []kri.Volume `json:"volumes,omitempty"`
-	CPU     int          `json:"cpu,omitempty"`
-	Memory  int64        `json:"memory,omitempty"`
-	Secrets *secretState `json:"secrets,omitempty"` // secrets.go
+	MAC      string       `json:"mac,omitempty"`
+	Image    string       `json:"image"`
+	Command  []string     `json:"command,omitempty"`
+	Volumes  []kri.Volume `json:"volumes,omitempty"`
+	CPUMilli int64        `json:"cpuMilli,omitempty"` // the CPU cap (its limit), thousandths
+	Memory   int64        `json:"memory,omitempty"`
+	Secrets  *secretState `json:"secrets,omitempty"` // secrets.go
 }
 
 // Names are everything a silo owns.
@@ -539,7 +539,7 @@ func (r *Runtime) Create(ctx context.Context, spec kri.Spec) error {
 			ip, err = cloudhypervisor.AllocateIP(used)
 		}
 		if err == nil {
-			s = state{ID: spec.ID, IP: ip.String(), MAC: cloudhypervisor.MAC(spec.ID), Image: spec.Image, Command: spec.Command, Volumes: spec.Volumes, CPU: spec.CPU, Memory: spec.Memory}
+			s = state{ID: spec.ID, IP: ip.String(), MAC: cloudhypervisor.MAC(spec.ID), Image: spec.Image, Command: spec.Command, Volumes: spec.Volumes, CPUMilli: spec.CPUMilli, Memory: spec.Memory}
 			net6(&s, spec)
 			err = r.save(s)
 		}
@@ -642,13 +642,20 @@ func (r *Runtime) runArgs(s state, name string) ([]string, error) {
 		return nil, err
 	}
 	args = append(args, sec...)
-	if s.CPU > 0 {
-		args = append(args, "--cpus", strconv.Itoa(s.CPU))
+	if s.CPUMilli > 0 { // its limit: a CFS quota of that many CPUs (docker and podman take 0.5)
+		args = append(args, "--cpus", CPUs(s.CPUMilli))
 	}
-	if s.Memory > 0 {
-		args = append(args, "--memory", strconv.FormatInt(s.Memory, 10))
+	if s.Memory > 0 { // its limit, and no swap past it (as Kubernetes): docker and podman otherwise let
+		// it swap as much again (--memory-swap defaults to twice --memory), and it is never held
+		m := strconv.FormatInt(s.Memory, 10)
+		args = append(args, "--memory", m, "--memory-swap", m)
 	}
 	return args, nil
+}
+
+// CPUs is thousandths of a CPU as docker's and podman's --cpus takes them: 0.5, 2, 2.25.
+func CPUs(milli int64) string {
+	return strconv.FormatFloat(float64(milli)/1000, 'f', -1, 64)
 }
 
 // Start implements kri.Runtime: the pause container first (rewired after a reboot), then the main
@@ -876,7 +883,7 @@ func (r *Runtime) ResetGated(ctx context.Context, spec kri.Spec, gate func(conte
 			return err
 		}
 	}
-	s.Image, s.Command, s.Volumes, s.CPU, s.Memory = spec.Image, spec.Command, spec.Volumes, spec.CPU, spec.Memory
+	s.Image, s.Command, s.Volumes, s.CPUMilli, s.Memory = spec.Image, spec.Command, spec.Volumes, spec.CPUMilli, spec.Memory
 	if s.Secrets != nil { // no main container any more: the next one gets the secrets as they are
 		s.Secrets.MainDirs, s.Secrets.MainEnv, s.Secrets.MainVia = nil, nil, ""
 	}

@@ -32,7 +32,7 @@ metadata: { name: crafted, namespace: %s }
 spec:
   runtime: cloud-hypervisor
   vm: { disk: { url: https://example.invalid/disk.img, sha256: %s } }
-  resources: { cpu: 1, memory: 512Mi }
+  resources: { requests: { cpu: 1, memory: 512Mi } }
   disk: { size: 1Gi }
 `, ns, digest))
 	t.Cleanup(func() { _, _ = c.kvo("", "delete", "silo", "crafted", "-n", ns, "--wait=false") })

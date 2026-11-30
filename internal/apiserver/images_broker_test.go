@@ -65,7 +65,7 @@ func (r *pullRig) account(name string, pull ...string) {
 
 // silo places a docker silo on hv2 that pulls image, naming account and its own secrets.
 func (r *pullRig) silo(name, image, account string, own ...string) error {
-	spec := v1.SiloSpec{Runtime: "docker", ServiceAccount: account, Container: &v1.ContainerSource{Image: image}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}}
+	spec := v1.SiloSpec{Runtime: "docker", ServiceAccount: account, Container: &v1.ContainerSource{Image: image}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}}
 	if len(own) > 0 {
 		spec.Container.Pull = &v1.ImagePull{Secrets: own}
 	}

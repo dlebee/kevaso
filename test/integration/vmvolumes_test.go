@@ -66,7 +66,7 @@ func TestVMVolumesFollowTheSilo(t *testing.T) {
 		meta.SetCondition(&h.Status.Conditions, meta.Condition{Type: "Ready", Status: meta.ConditionTrue, Reason: "WorkerUp"}, now)
 		h.Status.LastHeartbeat = &now
 		h.Status.Runtimes = map[string]v1.RuntimeStatus{"cloud-hypervisor": {State: "Ready"}}
-		h.Status.Allocatable = v1.Resources{CPU: 8, Memory: "16Gi"}
+		h.Status.Allocatable = v1.HostResources{CPU: 8, Memory: "16Gi"}
 		h.Status.MountDrivers = []string{"fake/" + drivertest.ClassShare}
 	}
 	for _, name := range hosts {
@@ -104,7 +104,7 @@ func TestVMVolumesFollowTheSilo(t *testing.T) {
 	makeClaim(ctx, t, admin, "notes", "vm-home", drivertest.ClassShare, "5Gi")
 	makeClaim(ctx, t, admin, "notes", "vm-logs", drivertest.ClassShare, "1Gi")
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "vm", Namespace: "notes"},
-		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 			Disk:         v1.Disk{Class: drivertest.ClassShare, Size: "20Gi"},
 			Availability: v1.Availability{OnHostLoss: v1.OnHostLossMove}, // admitted: disk and volume go anywhere
 			Volumes:      []v1.Volume{{Name: "home", Claim: "vm-home", MountPath: "/home"}}}}

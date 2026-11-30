@@ -30,7 +30,7 @@ metadata: { name: hello, namespace: demo }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 1Gi }
+  resources: { requests: { cpu: 1, memory: 1Gi } }
   disk: { size: 10Gi }
   init:
     steps:

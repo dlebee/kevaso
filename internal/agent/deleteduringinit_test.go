@@ -141,7 +141,7 @@ func TestADeleteSeenBeforeARestartIsFinishedAfterIt(t *testing.T) {
 	gone := k.id
 	k.waitFor("dev/single runs", func() bool { st, _ := rt.Status(ctx, gone); return st.State == kri.Running })
 	other := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "other", Namespace: "dev"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 1, Memory: "256Mi"}}}
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}}}}
 	if err := c.Create(ctx, other); err != nil {
 		t.Fatal(err)
 	}

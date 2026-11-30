@@ -79,7 +79,7 @@ func (x *k029) silo(name, host string, hostPort bool) *v1.Silo {
 	s := newSilo(name)
 	s.Spec.Runtime, s.Spec.Container = "docker", &v1.ContainerSource{Image: "app"}
 	s.Spec.Availability.OnHostLoss = v1.OnHostLossRecreate // a container moves only as a fresh copy
-	s.Spec.Resources = v1.Resources{CPU: 1, Memory: "1Gi"}
+	s.Spec.Resources = v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}
 	s.Spec.Ports = []v1.SiloPort{{Name: "http", Port: 80}}
 	if hostPort {
 		s.Spec.Services = []v1.SiloService{{Type: v1.ServiceHostPort, HostPort: &v1.HostPortSource{Worker: v1.NetworkInternal}, Ports: []v1.ServicePort{{Port: "http"}}}}

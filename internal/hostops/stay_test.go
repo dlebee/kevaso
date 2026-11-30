@@ -11,7 +11,7 @@ import (
 // local disk, only by the default policy; a VM's disk is local.
 func TestStayReasonNamesWhatPinsIt(t *testing.T) {
 	docker := &v1.Silo{Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "nginx"}}}
-	vm := &v1.Silo{Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Availability: v1.Availability{OnHostLoss: "Wait"}}}
+	vm := &v1.Silo{Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, VM: &v1.VMSource{Image: "ubuntu-24.04"}, Availability: v1.Availability{OnHostLoss: "Wait"}}}
 	for _, c := range []struct {
 		s         *v1.Silo
 		want, not string

@@ -54,7 +54,7 @@ metadata: { name: mover, namespace: mv }
 spec:
   runtime: docker
   container: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
   availability: { onHostLoss: Recreate } # a container moves only as a fresh copy
 ---
 apiVersion: kevaso/v1
@@ -63,7 +63,7 @@ metadata: { name: stateless, namespace: mv }
 spec:
   runtime: docker
   container: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
   availability: { onHostLoss: Recreate, onControlPlaneLoss: Stop, after: 30s }
 ---
 apiVersion: kevaso/v1
@@ -72,7 +72,7 @@ metadata: { name: pinned, namespace: mv }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 768Mi }
+  resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
 `, "apply", "-f", "-")
 	r.waitRunning("mv", 30*time.Minute, "w1", "mover", "stateless", "pinned")

@@ -24,7 +24,7 @@ Labels:                 -
 Runtime:                cloud-hypervisor
 VM image:               ubuntu-24.04
 Service account:        -
-Resources:              1 CPU, 1Gi memory
+Resources:              requests cpu 1, memory 1Gi (a VM of 1 vCPU, 1Gi)
 Disk:                   10Gi
 Phase:                  -
 Host:                   -
@@ -50,7 +50,7 @@ Created:                YYYY-MM-DD hh:mm:ss (<age> ago)
 Runtime:                cloud-hypervisor
 VM image:               ubuntu-24.04
 Service account:        -
-Resources:              1 CPU, 1Gi memory
+Resources:              requests cpu 1, memory 1Gi (a VM of 1 vCPU, 1Gi)
 Disk:                   10Gi
 Phase:                  Starting
 Host:                   hv1
@@ -94,7 +94,7 @@ Created:                YYYY-MM-DD hh:mm:ss (<age> ago)
 Runtime:                docker
 Starts from:            -
 Service account:        -
-Resources:              0 CPU, - memory
+Resources:              none (best effort: nothing reserved, no cap)
 Disk:                   -
 Phase:                  -
 Host:                   -
@@ -130,7 +130,7 @@ Created:                YYYY-MM-DD hh:mm:ss (<age> ago)
 Runtime:                cloud-hypervisor
 Starts from:            -
 Service account:        -
-Resources:              0 CPU, - memory
+Resources:              requests cpu 1, memory 1Gi (a VM of 1 vCPU, 1Gi)
 Disk:                   -
 Phase:                  Running
 Host:                   baremetal-1
@@ -169,7 +169,7 @@ Created:                YYYY-MM-DD hh:mm:ss (<age> ago)
 Runtime:                docker
 Starts from:            -
 Service account:        -
-Resources:              0 CPU, - memory
+Resources:              none (best effort: nothing reserved, no cap)
 Disk:                   -
 Phase:                  -
 Host:                   -
@@ -205,7 +205,7 @@ Container image:        ghcr.io/acme/api:v12
 Service account:        -
 Pinned:                 no: tag v12 is mutable (it can move to another image); pin it by digest, ghcr.io/acme/api@sha256:…
 Pull secret:            the first for ghcr.io of: ghcr-pull (couldn't read them)
-Resources:              1 CPU, 1Gi memory
+Resources:              requests cpu 1, memory 1Gi; limits cpu -, memory -
 Disk:                   -
 Phase:                  -
 Host:                   -
@@ -225,7 +225,7 @@ Labels:                 -
 Runtime:                cloud-hypervisor
 VM image:               payments-os:v1
 Service account:        -
-Resources:              2 CPU, 4Gi memory
+Resources:              requests cpu 2, memory 4Gi (a VM of 2 vCPU, 4Gi)
 Disk:                   20Gi
 Phase:                  -
 Host:                   -
@@ -245,7 +245,7 @@ Labels:                 -
 Runtime:                cloud-hypervisor
 VM image:               ubuntu-24.04
 Service account:        -
-Resources:              2 CPU, 4Gi memory
+Resources:              requests cpu 2, memory 4Gi (a VM of 2 vCPU, 4Gi)
 Disk:                   100Gi
 Phase:                  -
 Host:                   -

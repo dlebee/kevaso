@@ -12,7 +12,7 @@ A Mac (Apple Silicon, macOS 13 or later) can be a worker. It runs `kevasod` and 
 spec:
   runtime: tart
   container: { image: ghcr.io/cirruslabs/macos-tahoe-base:latest }   # a macOS image in a registry
-  resources: { cpu: 4, memory: 8Gi }
+  resources: { requests: { cpu: 4, memory: 8Gi } }
 ```
 
 - **Two at a time.** Apple allows two macOS guests running at once on one Mac (E039). The runtime

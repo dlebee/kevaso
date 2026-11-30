@@ -58,14 +58,14 @@ func TestConfirmFencedNeedsItsOwnPermission(t *testing.T) {
 			Spec: v1.HostSpec{InternalIP: "10.0.0." + n[len(n)-1:], Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "docker"}}}}}}
 		must(comp.Create(ctx, h))
 		h.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}
-		h.Status.Allocatable = v1.Resources{CPU: 4, Memory: "8Gi"}
+		h.Status.Allocatable = v1.HostResources{CPU: 4, Memory: "8Gi"}
 		h.Status.Conditions = []meta.Condition{{Type: "Ready", Status: meta.ConditionTrue, LastTransitionTime: now}}
 		must(comp.UpdateStatus(ctx, h))
 	}
 	place := func(name string) {
 		t.Helper()
 		s := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "shop"},
-			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 				Availability: v1.Availability{OnHostLoss: "Recreate"}}}
 		must(comp.Create(ctx, s))
 		s.Status.Host, s.Status.Phase = "hv1", "Scheduled"

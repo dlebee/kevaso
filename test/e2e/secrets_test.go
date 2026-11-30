@@ -220,7 +220,7 @@ metadata: { name: agent, namespace: dev }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 768Mi }
+  resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
   grants: [api, app]
   init:
@@ -236,7 +236,7 @@ metadata: { name: plain, namespace: dev }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 768Mi }
+  resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
 `
 	must(kvo.Run, manifest, "apply", "-f", "-")

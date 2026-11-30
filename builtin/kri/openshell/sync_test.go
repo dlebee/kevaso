@@ -54,7 +54,7 @@ func bornPolicy(t *testing.T, egress []v1.EgressRule) string {
 	}
 	s := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "box", Namespace: "dev"},
 		Spec: v1.SiloSpec{Runtime: "openshell", Container: &v1.ContainerSource{Image: "ubuntu-24.04"},
-			Resources: v1.Resources{CPU: 1, Memory: "256Mi"}}}
+			Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}}}}
 	if len(egress) > 0 {
 		s.Spec.Grants = []string{"web"}
 	}
@@ -138,7 +138,7 @@ func bornWhenTheGrantArrives(t *testing.T) string {
 	}
 	s := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "box", Namespace: "dev"},
 		Spec: v1.SiloSpec{Runtime: "openshell", Container: &v1.ContainerSource{Image: "ubuntu-24.04"},
-			Resources: v1.Resources{CPU: 1, Memory: "256Mi"}}}
+			Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}}}}
 	if err := c.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestAFailedPushIsNotReportedApplied(t *testing.T) {
 	}
 	s := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "box", Namespace: "dev"},
 		Spec: v1.SiloSpec{Runtime: "openshell", Container: &v1.ContainerSource{Image: "ubuntu-24.04"},
-			Resources: v1.Resources{CPU: 1, Memory: "256Mi"}, Grants: []string{"web"}}}
+			Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}}, Grants: []string{"web"}}}
 	if err := c.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +373,7 @@ func TestAnOpenShellPolicyIsPushedOnChangeAndDelete(t *testing.T) {
 	}
 	s := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "box", Namespace: "dev"},
 		Spec: v1.SiloSpec{Runtime: "openshell", Container: &v1.ContainerSource{Image: "ubuntu-24.04"},
-			Resources: v1.Resources{CPU: 1, Memory: "256Mi"}, OpenShellPolicies: []string{"web"}}}
+			Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}}, OpenShellPolicies: []string{"web"}}}
 	if err := c.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}

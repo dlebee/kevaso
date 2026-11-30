@@ -367,7 +367,7 @@ func TestCanMove(t *testing.T) {
 		{"within its region, but full", web("a", hostPortIP("edge"), on("lin1")),
 			func(s *v1.Silo) []*v1.IP { return []*v1.IP{providerIP("edge", "linode", "us-ord", s)} },
 			func(hs []*v1.Host) { small(hs, "lin2") },
-			"can move: no other host fits now (within linode machines in us-ord: IP edge is linode's, in us-ord; lin2: not enough memory (needs 4Gi))"},
+			"can move: no other host fits now (within linode machines in us-ord: IP edge is linode's, in us-ord; lin2: not enough memory (needs 4Gi; 1Gi of 1Gi free))"},
 		{"a balancer: its provider's machines", web("a", balancer("linode"), on("lin1")), func(*v1.Silo) []*v1.IP { return nil }, nil,
 			"can move: to lin2, lin3 (within linode machines in us-ord, ca-central: service shop-linode: provider linode's balancer reaches linode machines in us-ord, ca-central)"},
 		{"not now", web("a", hostPortIP("mail"), on("bm1")), func(*v1.Silo) []*v1.IP { return nil }, nil,

@@ -119,7 +119,7 @@ metadata: { name: web, namespace: %s }
 spec:
   runtime: docker
   container: { image: docker.io/library/python:3.12-slim, command: %s }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
   grants: [net6]
   ports: [{ name: web, port: 18150 }]
   services:
@@ -201,7 +201,7 @@ metadata: { name: kept, namespace: %s }
 spec:
   runtime: docker
   container: { image: docker.io/library/python:3.12-slim, command: %s }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
   grants: [net6]
   ports: [{ name: web, port: 18151 }]
   network: { egress: { source: { ip: edge6 } } }

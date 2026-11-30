@@ -63,7 +63,7 @@ metadata: { name: %s, namespace: %s }
 spec:
   runtime: docker
   container: { image: 127.0.0.1:5000/kvt/busy:1, %scommand: [sh, -c, "while :; do sleep 3600; done"] }
-  resources: { cpu: 1, memory: 64Mi }
+  resources: { requests: { cpu: 1, memory: 64Mi } }
 `, name, ns, pull)
 	}
 	c.apply(box("private", "pull: { secrets: [regcred] }, "))

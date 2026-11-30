@@ -193,7 +193,7 @@ metadata: { name: bad, namespace: ` + ns + ` }
 spec:
   runtime: docker
   container: { image: docker.io/library/python:3.12-slim, command: ["/kvt-no-such-binary"] }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
 ` + on(metalHost2))
 	n := container.NamesFor(kri.ID{Namespace: ns, Name: "bad", UID: c.silo(ns, "bad").UID})
 	claims := map[string]bool{}
