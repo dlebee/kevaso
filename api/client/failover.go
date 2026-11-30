@@ -221,3 +221,31 @@ func (f *failover) passOver(host string) {
 		f.cur = (f.cur + 1) % len(f.hosts)
 	}
 }
+
+// Anonymous is a copy of c that presents no client certificate and no token: the same control
+// planes, trusted the same way, as nobody. A worker passes a silo's own requests to the API with
+// it (they carry the silo's token, never the host's identity). nil when c's transport isn't one
+// it knows how to strip (an in-process client): then nothing is passed on.
+func (c *Client) Anonymous() *Client {
+	strip := func(t *http.Transport) *http.Transport {
+		t2 := t.Clone()
+		if t2.TLSClientConfig != nil {
+			cfg := t2.TLSClientConfig.Clone()
+			cfg.Certificates, cfg.GetClientCertificate = nil, nil
+			t2.TLSClientConfig = cfg
+		}
+		return t2
+	}
+	switch t := c.http().Transport.(type) {
+	case *failover:
+		t.mu.Lock()
+		f := &failover{base: strip(t.base), hosts: append([]string(nil), t.hosts...), cur: t.cur}
+		t.mu.Unlock()
+		return &Client{BaseURL: c.BaseURL, HTTP: &http.Client{Transport: f}}
+	case *http.Transport:
+		return &Client{BaseURL: c.BaseURL, HTTP: &http.Client{Transport: strip(t)}}
+	case nil: // the default transport: no certificate to strip
+		return &Client{BaseURL: c.BaseURL, HTTP: &http.Client{}}
+	}
+	return nil
+}

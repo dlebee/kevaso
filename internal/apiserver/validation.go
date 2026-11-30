@@ -172,6 +172,9 @@ var builtinRules = map[string][]Rule{
 		{`!has(self.spec.block) || !has(self.spec.block.topology) || self.spec.block.topology in ['host', 'zone', 'region', 'global']`,
 			"block.topology must be host, zone, region or global"},
 	},
+	"LeaderLease": {
+		{`self.spec.leaseDurationSeconds >= 1 && self.spec.leaseDurationSeconds <= 3600`, "spec.leaseDurationSeconds is from 1 to 3600"},
+	},
 	"Volume": {
 		{`self.spec.class != '' && self.spec.id != '' && self.spec.silo != '' && self.spec.name != ''`, "a Volume names its class, id, silo and name"},
 		{`!has(self.spec.sizeBytes) || self.spec.sizeBytes >= 0`, "spec.sizeBytes can't be negative"},

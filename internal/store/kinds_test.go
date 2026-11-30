@@ -32,7 +32,7 @@ func TestInternalStoreKindsAreNotAPIKinds(t *testing.T) {
 			t.Errorf("store kind %q (%s) is written as a literal but isn't an API kind: name it with a constant", k, where[0])
 		}
 	}
-	for _, want := range []string{"JoinToken", "LeaderLease", "PaneBundle", "SecretValue", "OIDCSession"} {
+	for _, want := range []string{"JoinToken", "SystemLeader", "PaneBundle", "SecretValue", "OIDCSession"} {
 		if consts[want] == nil {
 			t.Errorf("didn't find the store kind %s: the scan is missing something (found %v)", want, keys(consts))
 		}

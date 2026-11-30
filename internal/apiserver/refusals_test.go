@@ -38,6 +38,7 @@ var base = map[string]string{
 	"Host":               `{"metadata":{"name":"h"},"spec":{"internalIP":"10.0.0.5","components":{"worker":{}}}}`,
 	"Namespace":          `{"metadata":{"name":"d"}}`,
 	"StorageClass":       `{"metadata":{"name":"shared"},"spec":{"driver":"juicefs","juicefs":{"metadataURL":"redis://10.0.0.9:6379/1","bucket":"https://s3.example.com/b","secretRef":{"name":"jfs"}}}}`,
+	"LeaderLease":        `{"metadata":{"name":"ctl","namespace":"d"},"spec":{"leaseDurationSeconds":15}}`,
 	"Volume":             `{"metadata":{"name":"v","namespace":"d"},"spec":{"class":"shared","id":"u/data","silo":"s","name":"data","sizeBytes":1}}`,
 }
 
@@ -218,6 +219,7 @@ var refusals = []refusal{
 	{"StorageClass", []string{`spec.juicefs.cacheSizeMiB=-1`}, "juicefs.cacheSizeMiB can't be negative"},
 	{"StorageClass", []string{`spec.driver="block"`, `spec.juicefs=null`, `spec.block={"provisioner":"","devicePrefix":"/dev/disk/by-id/x-"}`}, "block needs its provisioner"},
 	{"StorageClass", []string{`spec.driver="block"`, `spec.juicefs=null`, `spec.block={"provisioner":"linode","devicePrefix":"/dev/disk/by-id/x-","topology":"planet"}`}, "block.topology must be host, zone, region or global"},
+	{"LeaderLease", []string{`spec.leaseDurationSeconds=0`}, "spec.leaseDurationSeconds is from 1 to 3600"},
 	{"Volume", []string{`spec.silo=""`}, "a Volume names its class, id, silo and name"},
 	{"Volume", []string{`spec.sizeBytes=-1`}, "spec.sizeBytes can't be negative"},
 	{"IngressClass", []string{`spec.controller.driver=""`}, "spec.controller.driver names the proxy's driver"},

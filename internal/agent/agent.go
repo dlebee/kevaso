@@ -361,7 +361,8 @@ func (a *Agent) Run(ctx context.Context) {
 	a.policies = informer.New(a.Client, "OpenShellPolicy")
 	a.runCtx = ctx
 	a.started, a.startedBoot = a.Clock.Now(), boottime.Now()
-	a.endpoint = &Endpoint{Client: a.Client, HostName: a.HostName, Log: a.Log, Bound: a.Bound, Held: a.ControlPlaneHeld}
+	a.endpoint = &Endpoint{Client: a.Client, HostName: a.HostName, Log: a.Log, Bound: a.Bound, Held: a.ControlPlaneHeld,
+		API: a.Client.Anonymous(), APIFor: a.runsAsAccount}
 	if a.EndpointListen != "" {
 		go a.endpoint.ServeEndpoint(ctx, a.EndpointListen)
 	}
@@ -2398,4 +2399,15 @@ func (a *Agent) siloIPv6(addr string) string {
 		return ""
 	}
 	return ip.String()
+}
+
+// runsAsAccount reports whether the silo runs as a service account (its endpoint passes its
+// requests on to the cluster API).
+func (a *Agent) runsAsAccount(id kri.ID) bool {
+	o, ok := a.silos.Get(id.Namespace, id.Name)
+	if !ok {
+		return false
+	}
+	s := o.(*v1.Silo)
+	return s.UID == id.UID && s.Spec.ServiceAccount != ""
 }
