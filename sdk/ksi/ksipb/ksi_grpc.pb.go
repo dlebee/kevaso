@@ -30,6 +30,7 @@ const (
 	Controller_DetachVolume_FullMethodName = "/kevaso.ksi.v1.Controller/DetachVolume"
 	Controller_DeleteVolume_FullMethodName = "/kevaso.ksi.v1.Controller/DeleteVolume"
 	Controller_GetVolume_FullMethodName    = "/kevaso.ksi.v1.Controller/GetVolume"
+	Controller_ExpandVolume_FullMethodName = "/kevaso.ksi.v1.Controller/ExpandVolume"
 )
 
 // ControllerClient is the client API for Controller service.
@@ -44,6 +45,11 @@ type ControllerClient interface {
 	// GetVolume only reads: the volume's status as the provider has it, NOT_FOUND when its data is
 	// gone. It never creates one (a restored Volume is checked with it before it is bound again).
 	GetVolume(ctx context.Context, in *VolumeRef, opts ...grpc.CallOption) (*VolumeStatus, error)
+	// ExpandVolume grows a volume to at least size_bytes (a claim grown, its class allowing it).
+	// Idempotent: one already that big answers its size. It never shrinks one, and never creates
+	// one (NOT_FOUND when its data is gone). node_expansion: the filesystem on it must be grown on
+	// the host that has it attached (Kevaso formats a device-reach volume itself, and grows it).
+	ExpandVolume(ctx context.Context, in *ExpandVolumeRequest, opts ...grpc.CallOption) (*ExpandVolumeResponse, error)
 }
 
 type controllerClient struct {
@@ -114,6 +120,16 @@ func (c *controllerClient) GetVolume(ctx context.Context, in *VolumeRef, opts ..
 	return out, nil
 }
 
+func (c *controllerClient) ExpandVolume(ctx context.Context, in *ExpandVolumeRequest, opts ...grpc.CallOption) (*ExpandVolumeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExpandVolumeResponse)
+	err := c.cc.Invoke(ctx, Controller_ExpandVolume_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ControllerServer is the server API for Controller service.
 // All implementations must embed UnimplementedControllerServer
 // for forward compatibility.
@@ -126,6 +142,11 @@ type ControllerServer interface {
 	// GetVolume only reads: the volume's status as the provider has it, NOT_FOUND when its data is
 	// gone. It never creates one (a restored Volume is checked with it before it is bound again).
 	GetVolume(context.Context, *VolumeRef) (*VolumeStatus, error)
+	// ExpandVolume grows a volume to at least size_bytes (a claim grown, its class allowing it).
+	// Idempotent: one already that big answers its size. It never shrinks one, and never creates
+	// one (NOT_FOUND when its data is gone). node_expansion: the filesystem on it must be grown on
+	// the host that has it attached (Kevaso formats a device-reach volume itself, and grows it).
+	ExpandVolume(context.Context, *ExpandVolumeRequest) (*ExpandVolumeResponse, error)
 	mustEmbedUnimplementedControllerServer()
 }
 
@@ -153,6 +174,9 @@ func (UnimplementedControllerServer) DeleteVolume(context.Context, *VolumeRef) (
 }
 func (UnimplementedControllerServer) GetVolume(context.Context, *VolumeRef) (*VolumeStatus, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetVolume not implemented")
+}
+func (UnimplementedControllerServer) ExpandVolume(context.Context, *ExpandVolumeRequest) (*ExpandVolumeResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ExpandVolume not implemented")
 }
 func (UnimplementedControllerServer) mustEmbedUnimplementedControllerServer() {}
 func (UnimplementedControllerServer) testEmbeddedByValue()                    {}
@@ -283,6 +307,24 @@ func _Controller_GetVolume_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Controller_ExpandVolume_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ExpandVolumeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControllerServer).ExpandVolume(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Controller_ExpandVolume_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControllerServer).ExpandVolume(ctx, req.(*ExpandVolumeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Controller_ServiceDesc is the grpc.ServiceDesc for Controller service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -313,6 +355,10 @@ var Controller_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetVolume",
 			Handler:    _Controller_GetVolume_Handler,
+		},
+		{
+			MethodName: "ExpandVolume",
+			Handler:    _Controller_ExpandVolume_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

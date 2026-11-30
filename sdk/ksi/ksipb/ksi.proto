@@ -19,6 +19,11 @@ service Controller {
   // GetVolume only reads: the volume's status as the provider has it, NOT_FOUND when its data is
   // gone. It never creates one (a restored Volume is checked with it before it is bound again).
   rpc GetVolume(VolumeRef) returns (VolumeStatus);
+  // ExpandVolume grows a volume to at least size_bytes (a claim grown, its class allowing it).
+  // Idempotent: one already that big answers its size. It never shrinks one, and never creates
+  // one (NOT_FOUND when its data is gone). node_expansion: the filesystem on it must be grown on
+  // the host that has it attached (Kevaso formats a device-reach volume itself, and grows it).
+  rpc ExpandVolume(ExpandVolumeRequest) returns (ExpandVolumeResponse);
 }
 
 service Node {
@@ -55,6 +60,16 @@ message VolumeStatus {
   string region = 2;
   int64 size_bytes = 3;
   bool size_enforced = 4; // it can't grow past size_bytes
+}
+
+message ExpandVolumeRequest {
+  VolumeRef ref = 1;
+  int64 size_bytes = 2;
+}
+
+message ExpandVolumeResponse {
+  int64 size_bytes = 1;     // its size now (at least what was asked); 0: it has no size of its own (a folder)
+  bool node_expansion = 2;  // its filesystem is grown where it is attached
 }
 
 message Attachment {

@@ -130,6 +130,22 @@ func (p *Plugin) GetVolume(_ context.Context, ref ksi.VolumeRef) (ksi.VolumeStat
 	return ksi.VolumeStatus{Handle: ref.Handle}, nil
 }
 
+// ExpandVolume implements ksi.Controller: a folder has no size of its own, so there is nothing to
+// grow (size 0: core records the size asked), once the folder is there.
+func (p *Plugin) ExpandVolume(_ context.Context, ref ksi.VolumeRef, sizeBytes int64) (ksi.ExpandStatus, error) {
+	if err := token(ref.Secrets); err != nil {
+		return ksi.ExpandStatus{}, err
+	}
+	d, err := p.dir(ref.Handle)
+	if err != nil {
+		return ksi.ExpandStatus{}, err
+	}
+	if _, err := os.Lstat(d); os.IsNotExist(err) {
+		return ksi.ExpandStatus{}, driver.ErrNotFound
+	}
+	return ksi.ExpandStatus{}, nil
+}
+
 // DeleteVolume implements ksi.Controller.
 func (p *Plugin) DeleteVolume(_ context.Context, ref ksi.VolumeRef) error {
 	if err := token(ref.Secrets); err != nil {

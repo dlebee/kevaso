@@ -506,6 +506,24 @@ func (f *Fake) GetVolume(_ context.Context, ref ksi.VolumeRef) (ksi.VolumeStatus
 	return ksi.VolumeStatus{Handle: v.Handle, Region: v.Region, SizeBytes: v.SizeBytes}, nil
 }
 
+// ExpandVolume implements ksi.Controller: the fake's volume grows to sizeBytes (never shrinks);
+// its block class asks for the filesystem to be grown where it is attached, its share class doesn't.
+func (f *Fake) ExpandVolume(_ context.Context, ref ksi.VolumeRef, sizeBytes int64) (ksi.ExpandStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("expand-volume %s %d", ref.Handle, sizeBytes); err != nil {
+		return ksi.ExpandStatus{}, err
+	}
+	v, ok := f.Volumes[ref.Handle]
+	if !ok {
+		return ksi.ExpandStatus{}, driver.ErrNotFound
+	}
+	if sizeBytes > v.SizeBytes {
+		v.SizeBytes = sizeBytes
+	}
+	return ksi.ExpandStatus{SizeBytes: v.SizeBytes, NodeExpansion: v.Class == ClassBlock}, nil
+}
+
 // DeleteVolume implements ksi.Controller.
 func (f *Fake) DeleteVolume(_ context.Context, ref ksi.VolumeRef) error {
 	f.mu.Lock()

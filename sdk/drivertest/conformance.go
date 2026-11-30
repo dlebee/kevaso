@@ -375,6 +375,27 @@ func Conformance(t *testing.T, s Suite) {
 			if getting && (getErr != nil || got.Handle != st.Handle) {
 				t.Fatalf("get: %+v %v (want the volume, handle %s)", got, getErr, st.Handle)
 			}
+			// ExpandVolume grows it to at least the size asked, twice the same (idempotent), and a
+			// smaller size never shrinks it; a volume with no size of its own (a folder) answers 0. A
+			// side built before it says ErrUnsupported (core then says the claim can't grow).
+			var ex ksi.ExpandStatus
+			const bigger = 3 << 30
+			expErr := again(func() (err error) { ex, err = c.Storage.ExpandVolume(ctx, ref, bigger); return })
+			expanding := !errors.Is(expErr, driver.ErrUnsupported)
+			if expanding {
+				sized := ex.SizeBytes != 0
+				if expErr != nil || sized && ex.SizeBytes < bigger {
+					t.Fatalf("expand to %d: %+v %v", int64(bigger), ex, expErr)
+				}
+				var ex2 ksi.ExpandStatus
+				if err := again(func() (err error) { ex2, err = c.Storage.ExpandVolume(ctx, ref, bigger); return }); err != nil || sized && ex2.SizeBytes < bigger {
+					t.Fatalf("expand again: %+v %v", ex2, err)
+				}
+				var small ksi.ExpandStatus
+				if err := again(func() (err error) { small, err = c.Storage.ExpandVolume(ctx, ref, 1<<30); return }); err != nil || sized && small.SizeBytes < bigger {
+					t.Fatalf("expand to less: %+v %v (want it left at %d or more)", small, err, int64(bigger))
+				}
+			}
 			if err := again(func() error { return c.Storage.DeleteVolume(ctx, ref) }); err != nil {
 				t.Fatalf("delete: %v", err)
 			}
@@ -384,6 +405,11 @@ func Conformance(t *testing.T, s Suite) {
 			if getting {
 				if _, err := c.Storage.GetVolume(ctx, ref); !errors.Is(err, driver.ErrNotFound) {
 					t.Fatalf("get after delete: %v (want NotFound: it never creates one)", err)
+				}
+			}
+			if expanding {
+				if _, err := c.Storage.ExpandVolume(ctx, ref, bigger); !errors.Is(err, driver.ErrNotFound) {
+					t.Fatalf("expand after delete: %v (want NotFound: it never creates one)", err)
 				}
 			}
 		})

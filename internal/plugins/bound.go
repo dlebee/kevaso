@@ -78,6 +78,16 @@ func (b *bound) GetVolume(ctx context.Context, ref ksi.VolumeRef) (ksi.VolumeSta
 	return b.Conn.GetVolume(ctx, ref)
 }
 
+// ExpandVolume implements ksi.Controller.
+func (b *bound) ExpandVolume(ctx context.Context, ref ksi.VolumeRef, sizeBytes int64) (ksi.ExpandStatus, error) {
+	s, err := b.secrets(ctx)
+	if err != nil {
+		return ksi.ExpandStatus{}, err
+	}
+	ref.Class, ref.Parameters, ref.Secrets = b.d.Driver, b.d.Parameters, s
+	return b.Conn.ExpandVolume(ctx, ref, sizeBytes)
+}
+
 // DeleteVolume implements ksi.Controller.
 func (b *bound) DeleteVolume(ctx context.Context, ref ksi.VolumeRef) error {
 	s, err := b.secrets(ctx)

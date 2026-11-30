@@ -112,6 +112,20 @@ type Controller interface {
 	// GetVolume only reads: the volume's status as the provider has it, driver.ErrNotFound when
 	// its data is gone. It never creates one. A side built before it answers driver.ErrUnsupported.
 	GetVolume(ctx context.Context, ref VolumeRef) (VolumeStatus, error)
+	// ExpandVolume grows the volume to at least sizeBytes (a claim grown, its class allowing it).
+	// Idempotent: one already that big answers its size. It never shrinks one and never creates one
+	// (driver.ErrNotFound when its data is gone); driver.ErrInProgress while it grows. A side built
+	// before it answers driver.ErrUnsupported.
+	ExpandVolume(ctx context.Context, ref VolumeRef, sizeBytes int64) (ExpandStatus, error)
+}
+
+// ExpandStatus is a volume after ExpandVolume: its size (at least what was asked; 0 when it has no
+// size of its own, a folder, and core records the size asked), and whether the filesystem on it
+// must be grown on the host it is attached to (NodeExpansion: a device Kevaso formatted; a mount
+// class's filesystem is the provider's, and says false).
+type ExpandStatus struct {
+	SizeBytes     int64 `json:"sizeBytes"`
+	NodeExpansion bool  `json:"nodeExpansion,omitempty"`
 }
 
 // Node is KSI's node side, on each worker. Both calls are idempotent: mounting what is mounted
@@ -203,6 +217,15 @@ func (s controllerServer) GetVolume(ctx context.Context, r *pb.VolumeRef) (*pb.V
 	return &pb.VolumeStatus{Handle: st.Handle, Region: st.Region, SizeBytes: st.SizeBytes, SizeEnforced: st.SizeEnforced}, nil
 }
 
+func (s controllerServer) ExpandVolume(ctx context.Context, r *pb.ExpandVolumeRequest) (*pb.ExpandVolumeResponse, error) {
+	ref := r.GetRef()
+	st, err := s.c.ExpandVolume(ctx, VolumeRef{Class: ref.GetClass(), Handle: ref.GetHandle(), Parameters: ref.GetParameters(), Secrets: ref.GetSecrets()}, r.GetSizeBytes())
+	if err != nil {
+		return nil, driver.ToStatus(err)
+	}
+	return &pb.ExpandVolumeResponse{SizeBytes: st.SizeBytes, NodeExpansion: st.NodeExpansion}, nil
+}
+
 type nodeServer struct {
 	pb.UnimplementedNodeServer
 	n Node
@@ -289,6 +312,15 @@ func (c *ControllerClient) GetVolume(ctx context.Context, ref VolumeRef) (Volume
 		return VolumeStatus{}, driver.FromStatus(err)
 	}
 	return VolumeStatus{Handle: r.GetHandle(), Region: r.GetRegion(), SizeBytes: r.GetSizeBytes(), SizeEnforced: r.GetSizeEnforced()}, nil
+}
+
+// ExpandVolume implements Controller.
+func (c *ControllerClient) ExpandVolume(ctx context.Context, ref VolumeRef, sizeBytes int64) (ExpandStatus, error) {
+	r, err := c.c.ExpandVolume(ctx, &pb.ExpandVolumeRequest{Ref: &pb.VolumeRef{Class: ref.Class, Handle: ref.Handle, Parameters: ref.Parameters, Secrets: ref.Secrets}, SizeBytes: sizeBytes})
+	if err != nil {
+		return ExpandStatus{}, driver.FromStatus(err)
+	}
+	return ExpandStatus{SizeBytes: r.GetSizeBytes(), NodeExpansion: r.GetNodeExpansion()}, nil
 }
 
 // NodeClient calls a side's KSI node service.

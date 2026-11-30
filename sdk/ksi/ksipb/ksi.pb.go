@@ -344,6 +344,110 @@ func (x *VolumeStatus) GetSizeEnforced() bool {
 	return false
 }
 
+type ExpandVolumeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ref           *VolumeRef             `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
+	SizeBytes     int64                  `protobuf:"varint,2,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExpandVolumeRequest) Reset() {
+	*x = ExpandVolumeRequest{}
+	mi := &file_ksi_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExpandVolumeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExpandVolumeRequest) ProtoMessage() {}
+
+func (x *ExpandVolumeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ksi_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExpandVolumeRequest.ProtoReflect.Descriptor instead.
+func (*ExpandVolumeRequest) Descriptor() ([]byte, []int) {
+	return file_ksi_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *ExpandVolumeRequest) GetRef() *VolumeRef {
+	if x != nil {
+		return x.Ref
+	}
+	return nil
+}
+
+func (x *ExpandVolumeRequest) GetSizeBytes() int64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+type ExpandVolumeResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SizeBytes     int64                  `protobuf:"varint,1,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`             // its size now (at least what was asked); 0: it has no size of its own (a folder)
+	NodeExpansion bool                   `protobuf:"varint,2,opt,name=node_expansion,json=nodeExpansion,proto3" json:"node_expansion,omitempty"` // its filesystem is grown where it is attached
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExpandVolumeResponse) Reset() {
+	*x = ExpandVolumeResponse{}
+	mi := &file_ksi_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExpandVolumeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExpandVolumeResponse) ProtoMessage() {}
+
+func (x *ExpandVolumeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ksi_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExpandVolumeResponse.ProtoReflect.Descriptor instead.
+func (*ExpandVolumeResponse) Descriptor() ([]byte, []int) {
+	return file_ksi_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *ExpandVolumeResponse) GetSizeBytes() int64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *ExpandVolumeResponse) GetNodeExpansion() bool {
+	if x != nil {
+		return x.NodeExpansion
+	}
+	return false
+}
+
 type Attachment struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Class         string                 `protobuf:"bytes,1,opt,name=class,proto3" json:"class,omitempty"`
@@ -357,7 +461,7 @@ type Attachment struct {
 
 func (x *Attachment) Reset() {
 	*x = Attachment{}
-	mi := &file_ksi_proto_msgTypes[5]
+	mi := &file_ksi_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -369,7 +473,7 @@ func (x *Attachment) String() string {
 func (*Attachment) ProtoMessage() {}
 
 func (x *Attachment) ProtoReflect() protoreflect.Message {
-	mi := &file_ksi_proto_msgTypes[5]
+	mi := &file_ksi_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -382,7 +486,7 @@ func (x *Attachment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Attachment.ProtoReflect.Descriptor instead.
 func (*Attachment) Descriptor() ([]byte, []int) {
-	return file_ksi_proto_rawDescGZIP(), []int{5}
+	return file_ksi_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Attachment) GetClass() string {
@@ -429,7 +533,7 @@ type AttachmentStatus struct {
 
 func (x *AttachmentStatus) Reset() {
 	*x = AttachmentStatus{}
-	mi := &file_ksi_proto_msgTypes[6]
+	mi := &file_ksi_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -441,7 +545,7 @@ func (x *AttachmentStatus) String() string {
 func (*AttachmentStatus) ProtoMessage() {}
 
 func (x *AttachmentStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_ksi_proto_msgTypes[6]
+	mi := &file_ksi_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -454,7 +558,7 @@ func (x *AttachmentStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachmentStatus.ProtoReflect.Descriptor instead.
 func (*AttachmentStatus) Descriptor() ([]byte, []int) {
-	return file_ksi_proto_rawDescGZIP(), []int{6}
+	return file_ksi_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *AttachmentStatus) GetDevice() string {
@@ -472,7 +576,7 @@ type DetachVolumeResponse struct {
 
 func (x *DetachVolumeResponse) Reset() {
 	*x = DetachVolumeResponse{}
-	mi := &file_ksi_proto_msgTypes[7]
+	mi := &file_ksi_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -484,7 +588,7 @@ func (x *DetachVolumeResponse) String() string {
 func (*DetachVolumeResponse) ProtoMessage() {}
 
 func (x *DetachVolumeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ksi_proto_msgTypes[7]
+	mi := &file_ksi_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -497,7 +601,7 @@ func (x *DetachVolumeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetachVolumeResponse.ProtoReflect.Descriptor instead.
 func (*DetachVolumeResponse) Descriptor() ([]byte, []int) {
-	return file_ksi_proto_rawDescGZIP(), []int{7}
+	return file_ksi_proto_rawDescGZIP(), []int{9}
 }
 
 type VolumeRef struct {
@@ -512,7 +616,7 @@ type VolumeRef struct {
 
 func (x *VolumeRef) Reset() {
 	*x = VolumeRef{}
-	mi := &file_ksi_proto_msgTypes[8]
+	mi := &file_ksi_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -524,7 +628,7 @@ func (x *VolumeRef) String() string {
 func (*VolumeRef) ProtoMessage() {}
 
 func (x *VolumeRef) ProtoReflect() protoreflect.Message {
-	mi := &file_ksi_proto_msgTypes[8]
+	mi := &file_ksi_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -537,7 +641,7 @@ func (x *VolumeRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VolumeRef.ProtoReflect.Descriptor instead.
 func (*VolumeRef) Descriptor() ([]byte, []int) {
-	return file_ksi_proto_rawDescGZIP(), []int{8}
+	return file_ksi_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *VolumeRef) GetClass() string {
@@ -576,7 +680,7 @@ type DeleteVolumeResponse struct {
 
 func (x *DeleteVolumeResponse) Reset() {
 	*x = DeleteVolumeResponse{}
-	mi := &file_ksi_proto_msgTypes[9]
+	mi := &file_ksi_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -588,7 +692,7 @@ func (x *DeleteVolumeResponse) String() string {
 func (*DeleteVolumeResponse) ProtoMessage() {}
 
 func (x *DeleteVolumeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ksi_proto_msgTypes[9]
+	mi := &file_ksi_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -601,7 +705,7 @@ func (x *DeleteVolumeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteVolumeResponse.ProtoReflect.Descriptor instead.
 func (*DeleteVolumeResponse) Descriptor() ([]byte, []int) {
-	return file_ksi_proto_rawDescGZIP(), []int{9}
+	return file_ksi_proto_rawDescGZIP(), []int{11}
 }
 
 type NodeMount struct {
@@ -618,7 +722,7 @@ type NodeMount struct {
 
 func (x *NodeMount) Reset() {
 	*x = NodeMount{}
-	mi := &file_ksi_proto_msgTypes[10]
+	mi := &file_ksi_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -630,7 +734,7 @@ func (x *NodeMount) String() string {
 func (*NodeMount) ProtoMessage() {}
 
 func (x *NodeMount) ProtoReflect() protoreflect.Message {
-	mi := &file_ksi_proto_msgTypes[10]
+	mi := &file_ksi_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -643,7 +747,7 @@ func (x *NodeMount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeMount.ProtoReflect.Descriptor instead.
 func (*NodeMount) Descriptor() ([]byte, []int) {
-	return file_ksi_proto_rawDescGZIP(), []int{10}
+	return file_ksi_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *NodeMount) GetClass() string {
@@ -696,7 +800,7 @@ type NodeMountResponse struct {
 
 func (x *NodeMountResponse) Reset() {
 	*x = NodeMountResponse{}
-	mi := &file_ksi_proto_msgTypes[11]
+	mi := &file_ksi_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -708,7 +812,7 @@ func (x *NodeMountResponse) String() string {
 func (*NodeMountResponse) ProtoMessage() {}
 
 func (x *NodeMountResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ksi_proto_msgTypes[11]
+	mi := &file_ksi_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -721,7 +825,7 @@ func (x *NodeMountResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeMountResponse.ProtoReflect.Descriptor instead.
 func (*NodeMountResponse) Descriptor() ([]byte, []int) {
-	return file_ksi_proto_rawDescGZIP(), []int{11}
+	return file_ksi_proto_rawDescGZIP(), []int{13}
 }
 
 type NodeUnmountResponse struct {
@@ -732,7 +836,7 @@ type NodeUnmountResponse struct {
 
 func (x *NodeUnmountResponse) Reset() {
 	*x = NodeUnmountResponse{}
-	mi := &file_ksi_proto_msgTypes[12]
+	mi := &file_ksi_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -744,7 +848,7 @@ func (x *NodeUnmountResponse) String() string {
 func (*NodeUnmountResponse) ProtoMessage() {}
 
 func (x *NodeUnmountResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ksi_proto_msgTypes[12]
+	mi := &file_ksi_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -757,7 +861,7 @@ func (x *NodeUnmountResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeUnmountResponse.ProtoReflect.Descriptor instead.
 func (*NodeUnmountResponse) Descriptor() ([]byte, []int) {
-	return file_ksi_proto_rawDescGZIP(), []int{12}
+	return file_ksi_proto_rawDescGZIP(), []int{14}
 }
 
 var File_ksi_proto protoreflect.FileDescriptor
@@ -796,7 +900,15 @@ const file_ksi_proto_rawDesc = "" +
 	"\x06region\x18\x02 \x01(\tR\x06region\x12\x1d\n" +
 	"\n" +
 	"size_bytes\x18\x03 \x01(\x03R\tsizeBytes\x12#\n" +
-	"\rsize_enforced\x18\x04 \x01(\bR\fsizeEnforced\"\xef\x02\n" +
+	"\rsize_enforced\x18\x04 \x01(\bR\fsizeEnforced\"`\n" +
+	"\x13ExpandVolumeRequest\x12*\n" +
+	"\x03ref\x18\x01 \x01(\v2\x18.kevaso.ksi.v1.VolumeRefR\x03ref\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x02 \x01(\x03R\tsizeBytes\"\\\n" +
+	"\x14ExpandVolumeResponse\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x01 \x01(\x03R\tsizeBytes\x12%\n" +
+	"\x0enode_expansion\x18\x02 \x01(\bR\rnodeExpansion\"\xef\x02\n" +
 	"\n" +
 	"Attachment\x12\x14\n" +
 	"\x05class\x18\x01 \x01(\tR\x05class\x12\x16\n" +
@@ -845,7 +957,7 @@ const file_ksi_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\fR\x05value:\x028\x01\"\x13\n" +
 	"\x11NodeMountResponse\"\x15\n" +
-	"\x13NodeUnmountResponse2\xc5\x03\n" +
+	"\x13NodeUnmountResponse2\x9e\x04\n" +
 	"\n" +
 	"Controller\x12D\n" +
 	"\aGetInfo\x12\x1d.kevaso.ksi.v1.GetInfoRequest\x1a\x1a.kevaso.ksi.v1.StorageInfo\x12B\n" +
@@ -853,7 +965,8 @@ const file_ksi_proto_rawDesc = "" +
 	"\fAttachVolume\x12\x19.kevaso.ksi.v1.Attachment\x1a\x1f.kevaso.ksi.v1.AttachmentStatus\x12N\n" +
 	"\fDetachVolume\x12\x19.kevaso.ksi.v1.Attachment\x1a#.kevaso.ksi.v1.DetachVolumeResponse\x12M\n" +
 	"\fDeleteVolume\x12\x18.kevaso.ksi.v1.VolumeRef\x1a#.kevaso.ksi.v1.DeleteVolumeResponse\x12B\n" +
-	"\tGetVolume\x12\x18.kevaso.ksi.v1.VolumeRef\x1a\x1b.kevaso.ksi.v1.VolumeStatus2\xee\x01\n" +
+	"\tGetVolume\x12\x18.kevaso.ksi.v1.VolumeRef\x1a\x1b.kevaso.ksi.v1.VolumeStatus\x12W\n" +
+	"\fExpandVolume\x12\".kevaso.ksi.v1.ExpandVolumeRequest\x1a#.kevaso.ksi.v1.ExpandVolumeResponse2\xee\x01\n" +
 	"\x04Node\x12D\n" +
 	"\aGetInfo\x12\x1d.kevaso.ksi.v1.GetInfoRequest\x1a\x1a.kevaso.ksi.v1.StorageInfo\x12M\n" +
 	"\x0fNodeMountVolume\x12\x18.kevaso.ksi.v1.NodeMount\x1a .kevaso.ksi.v1.NodeMountResponse\x12Q\n" +
@@ -871,65 +984,70 @@ func file_ksi_proto_rawDescGZIP() []byte {
 	return file_ksi_proto_rawDescData
 }
 
-var file_ksi_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_ksi_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_ksi_proto_goTypes = []any{
 	(*GetInfoRequest)(nil),       // 0: kevaso.ksi.v1.GetInfoRequest
 	(*StorageInfo)(nil),          // 1: kevaso.ksi.v1.StorageInfo
 	(*Class)(nil),                // 2: kevaso.ksi.v1.Class
 	(*Volume)(nil),               // 3: kevaso.ksi.v1.Volume
 	(*VolumeStatus)(nil),         // 4: kevaso.ksi.v1.VolumeStatus
-	(*Attachment)(nil),           // 5: kevaso.ksi.v1.Attachment
-	(*AttachmentStatus)(nil),     // 6: kevaso.ksi.v1.AttachmentStatus
-	(*DetachVolumeResponse)(nil), // 7: kevaso.ksi.v1.DetachVolumeResponse
-	(*VolumeRef)(nil),            // 8: kevaso.ksi.v1.VolumeRef
-	(*DeleteVolumeResponse)(nil), // 9: kevaso.ksi.v1.DeleteVolumeResponse
-	(*NodeMount)(nil),            // 10: kevaso.ksi.v1.NodeMount
-	(*NodeMountResponse)(nil),    // 11: kevaso.ksi.v1.NodeMountResponse
-	(*NodeUnmountResponse)(nil),  // 12: kevaso.ksi.v1.NodeUnmountResponse
-	nil,                          // 13: kevaso.ksi.v1.Volume.ParametersEntry
-	nil,                          // 14: kevaso.ksi.v1.Volume.SecretsEntry
-	nil,                          // 15: kevaso.ksi.v1.Attachment.ParametersEntry
-	nil,                          // 16: kevaso.ksi.v1.Attachment.SecretsEntry
-	nil,                          // 17: kevaso.ksi.v1.VolumeRef.ParametersEntry
-	nil,                          // 18: kevaso.ksi.v1.VolumeRef.SecretsEntry
-	nil,                          // 19: kevaso.ksi.v1.NodeMount.ParametersEntry
-	nil,                          // 20: kevaso.ksi.v1.NodeMount.SecretsEntry
-	(*khipb.HostInfo)(nil),       // 21: kevaso.khi.v1.HostInfo
+	(*ExpandVolumeRequest)(nil),  // 5: kevaso.ksi.v1.ExpandVolumeRequest
+	(*ExpandVolumeResponse)(nil), // 6: kevaso.ksi.v1.ExpandVolumeResponse
+	(*Attachment)(nil),           // 7: kevaso.ksi.v1.Attachment
+	(*AttachmentStatus)(nil),     // 8: kevaso.ksi.v1.AttachmentStatus
+	(*DetachVolumeResponse)(nil), // 9: kevaso.ksi.v1.DetachVolumeResponse
+	(*VolumeRef)(nil),            // 10: kevaso.ksi.v1.VolumeRef
+	(*DeleteVolumeResponse)(nil), // 11: kevaso.ksi.v1.DeleteVolumeResponse
+	(*NodeMount)(nil),            // 12: kevaso.ksi.v1.NodeMount
+	(*NodeMountResponse)(nil),    // 13: kevaso.ksi.v1.NodeMountResponse
+	(*NodeUnmountResponse)(nil),  // 14: kevaso.ksi.v1.NodeUnmountResponse
+	nil,                          // 15: kevaso.ksi.v1.Volume.ParametersEntry
+	nil,                          // 16: kevaso.ksi.v1.Volume.SecretsEntry
+	nil,                          // 17: kevaso.ksi.v1.Attachment.ParametersEntry
+	nil,                          // 18: kevaso.ksi.v1.Attachment.SecretsEntry
+	nil,                          // 19: kevaso.ksi.v1.VolumeRef.ParametersEntry
+	nil,                          // 20: kevaso.ksi.v1.VolumeRef.SecretsEntry
+	nil,                          // 21: kevaso.ksi.v1.NodeMount.ParametersEntry
+	nil,                          // 22: kevaso.ksi.v1.NodeMount.SecretsEntry
+	(*khipb.HostInfo)(nil),       // 23: kevaso.khi.v1.HostInfo
 }
 var file_ksi_proto_depIdxs = []int32{
 	2,  // 0: kevaso.ksi.v1.StorageInfo.classes:type_name -> kevaso.ksi.v1.Class
-	13, // 1: kevaso.ksi.v1.Volume.parameters:type_name -> kevaso.ksi.v1.Volume.ParametersEntry
-	14, // 2: kevaso.ksi.v1.Volume.secrets:type_name -> kevaso.ksi.v1.Volume.SecretsEntry
-	21, // 3: kevaso.ksi.v1.Attachment.host:type_name -> kevaso.khi.v1.HostInfo
-	15, // 4: kevaso.ksi.v1.Attachment.parameters:type_name -> kevaso.ksi.v1.Attachment.ParametersEntry
-	16, // 5: kevaso.ksi.v1.Attachment.secrets:type_name -> kevaso.ksi.v1.Attachment.SecretsEntry
-	17, // 6: kevaso.ksi.v1.VolumeRef.parameters:type_name -> kevaso.ksi.v1.VolumeRef.ParametersEntry
-	18, // 7: kevaso.ksi.v1.VolumeRef.secrets:type_name -> kevaso.ksi.v1.VolumeRef.SecretsEntry
-	19, // 8: kevaso.ksi.v1.NodeMount.parameters:type_name -> kevaso.ksi.v1.NodeMount.ParametersEntry
-	20, // 9: kevaso.ksi.v1.NodeMount.secrets:type_name -> kevaso.ksi.v1.NodeMount.SecretsEntry
-	0,  // 10: kevaso.ksi.v1.Controller.GetInfo:input_type -> kevaso.ksi.v1.GetInfoRequest
-	3,  // 11: kevaso.ksi.v1.Controller.EnsureVolume:input_type -> kevaso.ksi.v1.Volume
-	5,  // 12: kevaso.ksi.v1.Controller.AttachVolume:input_type -> kevaso.ksi.v1.Attachment
-	5,  // 13: kevaso.ksi.v1.Controller.DetachVolume:input_type -> kevaso.ksi.v1.Attachment
-	8,  // 14: kevaso.ksi.v1.Controller.DeleteVolume:input_type -> kevaso.ksi.v1.VolumeRef
-	8,  // 15: kevaso.ksi.v1.Controller.GetVolume:input_type -> kevaso.ksi.v1.VolumeRef
-	0,  // 16: kevaso.ksi.v1.Node.GetInfo:input_type -> kevaso.ksi.v1.GetInfoRequest
-	10, // 17: kevaso.ksi.v1.Node.NodeMountVolume:input_type -> kevaso.ksi.v1.NodeMount
-	10, // 18: kevaso.ksi.v1.Node.NodeUnmountVolume:input_type -> kevaso.ksi.v1.NodeMount
-	1,  // 19: kevaso.ksi.v1.Controller.GetInfo:output_type -> kevaso.ksi.v1.StorageInfo
-	4,  // 20: kevaso.ksi.v1.Controller.EnsureVolume:output_type -> kevaso.ksi.v1.VolumeStatus
-	6,  // 21: kevaso.ksi.v1.Controller.AttachVolume:output_type -> kevaso.ksi.v1.AttachmentStatus
-	7,  // 22: kevaso.ksi.v1.Controller.DetachVolume:output_type -> kevaso.ksi.v1.DetachVolumeResponse
-	9,  // 23: kevaso.ksi.v1.Controller.DeleteVolume:output_type -> kevaso.ksi.v1.DeleteVolumeResponse
-	4,  // 24: kevaso.ksi.v1.Controller.GetVolume:output_type -> kevaso.ksi.v1.VolumeStatus
-	1,  // 25: kevaso.ksi.v1.Node.GetInfo:output_type -> kevaso.ksi.v1.StorageInfo
-	11, // 26: kevaso.ksi.v1.Node.NodeMountVolume:output_type -> kevaso.ksi.v1.NodeMountResponse
-	12, // 27: kevaso.ksi.v1.Node.NodeUnmountVolume:output_type -> kevaso.ksi.v1.NodeUnmountResponse
-	19, // [19:28] is the sub-list for method output_type
-	10, // [10:19] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	15, // 1: kevaso.ksi.v1.Volume.parameters:type_name -> kevaso.ksi.v1.Volume.ParametersEntry
+	16, // 2: kevaso.ksi.v1.Volume.secrets:type_name -> kevaso.ksi.v1.Volume.SecretsEntry
+	10, // 3: kevaso.ksi.v1.ExpandVolumeRequest.ref:type_name -> kevaso.ksi.v1.VolumeRef
+	23, // 4: kevaso.ksi.v1.Attachment.host:type_name -> kevaso.khi.v1.HostInfo
+	17, // 5: kevaso.ksi.v1.Attachment.parameters:type_name -> kevaso.ksi.v1.Attachment.ParametersEntry
+	18, // 6: kevaso.ksi.v1.Attachment.secrets:type_name -> kevaso.ksi.v1.Attachment.SecretsEntry
+	19, // 7: kevaso.ksi.v1.VolumeRef.parameters:type_name -> kevaso.ksi.v1.VolumeRef.ParametersEntry
+	20, // 8: kevaso.ksi.v1.VolumeRef.secrets:type_name -> kevaso.ksi.v1.VolumeRef.SecretsEntry
+	21, // 9: kevaso.ksi.v1.NodeMount.parameters:type_name -> kevaso.ksi.v1.NodeMount.ParametersEntry
+	22, // 10: kevaso.ksi.v1.NodeMount.secrets:type_name -> kevaso.ksi.v1.NodeMount.SecretsEntry
+	0,  // 11: kevaso.ksi.v1.Controller.GetInfo:input_type -> kevaso.ksi.v1.GetInfoRequest
+	3,  // 12: kevaso.ksi.v1.Controller.EnsureVolume:input_type -> kevaso.ksi.v1.Volume
+	7,  // 13: kevaso.ksi.v1.Controller.AttachVolume:input_type -> kevaso.ksi.v1.Attachment
+	7,  // 14: kevaso.ksi.v1.Controller.DetachVolume:input_type -> kevaso.ksi.v1.Attachment
+	10, // 15: kevaso.ksi.v1.Controller.DeleteVolume:input_type -> kevaso.ksi.v1.VolumeRef
+	10, // 16: kevaso.ksi.v1.Controller.GetVolume:input_type -> kevaso.ksi.v1.VolumeRef
+	5,  // 17: kevaso.ksi.v1.Controller.ExpandVolume:input_type -> kevaso.ksi.v1.ExpandVolumeRequest
+	0,  // 18: kevaso.ksi.v1.Node.GetInfo:input_type -> kevaso.ksi.v1.GetInfoRequest
+	12, // 19: kevaso.ksi.v1.Node.NodeMountVolume:input_type -> kevaso.ksi.v1.NodeMount
+	12, // 20: kevaso.ksi.v1.Node.NodeUnmountVolume:input_type -> kevaso.ksi.v1.NodeMount
+	1,  // 21: kevaso.ksi.v1.Controller.GetInfo:output_type -> kevaso.ksi.v1.StorageInfo
+	4,  // 22: kevaso.ksi.v1.Controller.EnsureVolume:output_type -> kevaso.ksi.v1.VolumeStatus
+	8,  // 23: kevaso.ksi.v1.Controller.AttachVolume:output_type -> kevaso.ksi.v1.AttachmentStatus
+	9,  // 24: kevaso.ksi.v1.Controller.DetachVolume:output_type -> kevaso.ksi.v1.DetachVolumeResponse
+	11, // 25: kevaso.ksi.v1.Controller.DeleteVolume:output_type -> kevaso.ksi.v1.DeleteVolumeResponse
+	4,  // 26: kevaso.ksi.v1.Controller.GetVolume:output_type -> kevaso.ksi.v1.VolumeStatus
+	6,  // 27: kevaso.ksi.v1.Controller.ExpandVolume:output_type -> kevaso.ksi.v1.ExpandVolumeResponse
+	1,  // 28: kevaso.ksi.v1.Node.GetInfo:output_type -> kevaso.ksi.v1.StorageInfo
+	13, // 29: kevaso.ksi.v1.Node.NodeMountVolume:output_type -> kevaso.ksi.v1.NodeMountResponse
+	14, // 30: kevaso.ksi.v1.Node.NodeUnmountVolume:output_type -> kevaso.ksi.v1.NodeUnmountResponse
+	21, // [21:31] is the sub-list for method output_type
+	11, // [11:21] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_ksi_proto_init() }
@@ -943,7 +1061,7 @@ func file_ksi_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ksi_proto_rawDesc), len(file_ksi_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   21,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

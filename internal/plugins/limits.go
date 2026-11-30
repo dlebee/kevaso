@@ -325,6 +325,10 @@ func (g *guarded) GetVolume(ctx context.Context, ref ksi.VolumeRef) (ksi.VolumeS
 	return do(ctx, g, "GetVolume", false, false, func(ctx context.Context) (ksi.VolumeStatus, error) { return g.conn.GetVolume(ctx, ref) })
 }
 
+func (g *guarded) ExpandVolume(ctx context.Context, ref ksi.VolumeRef, sizeBytes int64) (ksi.ExpandStatus, error) {
+	return do(ctx, g, "ExpandVolume", false, false, func(ctx context.Context) (ksi.ExpandStatus, error) { return g.conn.ExpandVolume(ctx, ref, sizeBytes) })
+}
+
 func (g *guarded) DeleteVolume(ctx context.Context, ref ksi.VolumeRef) error {
 	return none(ctx, g, "DeleteVolume", func(ctx context.Context) error { return g.conn.DeleteVolume(ctx, ref) })
 }

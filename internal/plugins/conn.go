@@ -322,6 +322,14 @@ func (s *side) GetVolume(ctx context.Context, ref ksi.VolumeRef) (ksi.VolumeStat
 	return s.storage.GetVolume(ctx, ref)
 }
 
+// ExpandVolume implements ksi.Controller.
+func (s *side) ExpandVolume(ctx context.Context, ref ksi.VolumeRef, sizeBytes int64) (ksi.ExpandStatus, error) {
+	if !s.serves(driver.KSI) {
+		return ksi.ExpandStatus{}, unsupported(s, driver.KSI)
+	}
+	return s.storage.ExpandVolume(ctx, ref, sizeBytes)
+}
+
 // MountClasses implements ksi.Node.
 func (s *side) MountClasses(ctx context.Context) ([]ksi.Class, error) {
 	if !s.serves(driver.KSINode) {
