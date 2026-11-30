@@ -28,7 +28,7 @@ func TestTheResetFinishesAnInterruptedInstallBeforeThePurge(t *testing.T) {
 			at["purge"] = i
 		}
 	}
-	if len(at) != 3 || !(at["kill"] < at["repair"] && at["repair"] < at["purge"]) {
+	if len(at) != 3 || at["kill"] >= at["repair"] || at["repair"] >= at["purge"] {
 		t.Fatalf("steps kill %d, repair %d, purge %d (want them in that order)", at["kill"], at["repair"], at["purge"])
 	}
 }
