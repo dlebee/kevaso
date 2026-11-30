@@ -276,9 +276,13 @@ func kvoOut(ctx context.Context, args ...string) (string, int) {
 	return o.String(), code
 }
 
-// waitRuntimes waits until a host's runtimes are Ready.
+// waitRuntimes waits until a host's runtimes are Ready. A runtime that failed to install is
+// waited through: kevasod tries it again every minute (a download cut short: GitHub's release
+// CDN answered "618 jwt:expired" twice running on the pair lab). The last failure is named if the
+// deadline passes.
 func waitRuntimes(ctx context.Context, host string, runtimes ...string) error {
 	deadline := time.Now().Add(20 * time.Minute)
+	failed := ""
 	for {
 		var h v1.Host
 		out, code := kvoOut(ctx, "get", "host", host, "-o", "json")
@@ -289,7 +293,7 @@ func waitRuntimes(ctx context.Context, host string, runtimes ...string) error {
 				case "Ready":
 					ready++
 				case "Failed":
-					return fmt.Errorf("%s: runtime %s failed: %s", host, rt, st.Message)
+					failed = fmt.Sprintf("; runtime %s failed (kevasod tries again every minute): %s", rt, st.Message)
 				}
 			}
 			if ready == len(runtimes) && hostIs(h, "Ready") {
@@ -297,7 +301,7 @@ func waitRuntimes(ctx context.Context, host string, runtimes ...string) error {
 			}
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s's runtimes %v never got Ready: %s", host, runtimes, out)
+			return fmt.Errorf("%s's runtimes %v never got Ready%s: %s", host, runtimes, failed, out)
 		}
 		time.Sleep(10 * time.Second)
 	}
