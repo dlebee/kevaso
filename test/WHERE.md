@@ -11,7 +11,7 @@ for linux and darwin (`make vet-tags`), so tagged code cannot rot, but compiling
 | Tag | Where it can run | Tests | Run in CI |
 |---|---|---|---|
 | `e2e` | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | 18 | 1 |
-| `metal` | bare metal (test/e2e/METAL.md) | 10 | 0 |
+| `metal` | bare metal (test/e2e/METAL.md) | 11 | 0 |
 | `metal` | two bare-metal machines (test/e2e/METAL.md) | 48 | 0 |
 | `metal` | one bare-metal machine (test/e2e/METAL.md) | 32 | 0 |
 
@@ -56,6 +56,7 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestLabKvoadmClusterFolder | test/e2e/lab_kvoadmcfg_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabOpenShellPolicy | test/e2e/lab_openshell_policy_test.go | one bare-metal machine (test/e2e/METAL.md) | skips |
 | TestLabJuiceFSProvider | test/e2e/lab_providers_test.go | bare metal (test/e2e/METAL.md) | skips |
+| TestLabRegistryPull | test/e2e/lab_registry_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestMetal2DrainDuringAMove | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2IngressRecordDeleted | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2InitStepUnderACut | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
@@ -170,6 +171,7 @@ CI does not pass `-short`, so these run in full on every push; `make test-short`
 - TestPropertySiloToSiloOnlyByAllowFrom (builtin/kni)
 - TestPropertySimulatedElectionNeverTwoActing (internal/leader)
 - TestPropertyWhoAsksDecides (internal/names)
+- TestPushGoProgram (testbed/registry)
 - TestRemoveASystemNodeThatIsOnlyThat (internal/controlplane)
 - TestThreeControlPlanesJoinAndSurviveLosingOne (internal/controlplane)
 - TestUpgradeTakesOneBuildPerOSAndCPU (internal/cli/kvoadm)

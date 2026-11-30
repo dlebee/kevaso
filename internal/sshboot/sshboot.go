@@ -165,6 +165,10 @@ func Connect(ctx context.Context, t Target, policy HostKeyPolicy, auth Auth) (*C
 // Close closes the connection.
 func (c *Conn) Close() error { return c.c.Close() }
 
+// Listen listens on the host (a remote forward): a connection to addr there reaches the returned
+// listener here.
+func (c *Conn) Listen(network, addr string) (net.Listener, error) { return c.c.Listen(network, addr) }
+
 // Run runs a shell command on the host, with stdin, and returns its combined output.
 func (c *Conn) Run(ctx context.Context, cmd string, stdin []byte) ([]byte, error) {
 	s, err := c.c.NewSession()
