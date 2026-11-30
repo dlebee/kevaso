@@ -38,6 +38,10 @@ func VMRuntime(rt string) bool {
 	return rt == "cloud-hypervisor" || rt == "openshell" || rt == RuntimeTart
 }
 
+// WholeCPUs reports whether a runtime can only give a silo whole CPUs: a VM's vCPUs, and
+// openshell-container's sandbox (OpenShell's --cpu takes no fraction). Its CPU is rounded up.
+func WholeCPUs(rt string) bool { return VMRuntime(rt) || rt == "openshell-container" }
+
 // Amounts is resources read: CPU in thousandths of a CPU, memory in bytes. 0: none.
 type Amounts struct {
 	CPU    int64

@@ -768,5 +768,9 @@ func resourcesLine(rt string, r v1.Resources) string {
 	if r.Requests == (v1.ResourceList{}) && r.Limits == (v1.ResourceList{}) {
 		return "none (best effort: nothing reserved, no cap)"
 	}
-	return "requests " + list(r.Requests) + "; limits " + list(r.Limits)
+	line := "requests " + list(r.Requests) + "; limits " + list(r.Limits)
+	if lim := r.Limited().CPU; v1.WholeCPUs(rt) && lim%1000 != 0 {
+		line += fmt.Sprintf(" (%s gives whole CPUs: its CPU limit rounds up to %d)", rt, kri.VCPUs(lim))
+	}
+	return line
 }

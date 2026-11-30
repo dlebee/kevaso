@@ -352,7 +352,7 @@ func promQ(v string) string {
 // 0 for none.
 func cpuCap(s *v1.Silo) float64 {
 	milli := s.Spec.Resources.Size(s.Spec.Runtime).CPU
-	if v1.VMRuntime(s.Spec.Runtime) {
+	if v1.WholeCPUs(s.Spec.Runtime) { // a VM's vCPUs, openshell-container's whole CPUs
 		return float64(kri.VCPUs(milli))
 	}
 	return float64(milli) / 1000

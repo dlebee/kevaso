@@ -501,9 +501,10 @@ type HostResources struct {
 // Resources is what a silo asks for, as Kubernetes does: requests are what the scheduler reserves
 // on a host, limits what the runtime holds the silo to.
 //
-// On a container runtime (docker, podman) both are optional: a limit alone is also the request, a
-// request alone sets no limit, and neither is best effort (nothing reserved, nothing capped). A
-// limit is never under its request.
+// On a container runtime (docker, podman, openshell-container) both are optional: a limit alone is
+// also the request, a request alone sets no limit, and neither is best effort (nothing reserved,
+// nothing capped). A limit is never under its request. openshell-container's sandbox is made the
+// size of its limits, its CPU limit rounded up to whole CPUs (OpenShell takes no fraction).
 //
 // A virtual machine (cloud-hypervisor, openshell, tart) takes requests only: it is made that size
 // (CPU rounded up to whole vCPUs), and it uses what it was given, so there is nothing to cap. A
