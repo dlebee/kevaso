@@ -3,7 +3,7 @@ package kvoadm
 // More than one system node (design §3, ADR 0006). kvoadm system install and system add
 // (system.go) set machines up as system nodes; here are the pieces they share with:
 //
-//	kvoadm host install HOST control-plane [--db-only]          an existing host (a worker) becomes one
+//	kvoadm system add --host WORKER                             an existing host (a worker) becomes one
 //	kvoadm host uninstall HOST control-plane | remove HOST      membership first, never below a majority
 //
 // A cluster on SQLite is moved to etcd before a system node joins (ensureEtcd): its only API
@@ -15,14 +15,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"kevaso.com/core/api/client"
-	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/admconfig"
 	"kevaso.com/core/internal/etcd"
@@ -246,31 +244,6 @@ func installSystemNode(ctx context.Context, conn *sshboot.Conn, o HostAddOptions
 	return installUnits(ctx, conn, UnitsFor(SystemNodeUnit(o, servers, o.StateOnly, worker), worker && !o.StateOnly, o.InitOptions.Runtimes))
 }
 
-// finishSystemNode waits for the new node to vote, and adds its API to the cluster folder and kvo.
-func finishSystemNode(ctx context.Context, c *client.Client, conn *sshboot.Conn, o HostAddOptions, kc *admconfig.Config, say func(string, ...any)) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	for {
-		var h v1.Host
-		err := c.Get(ctx, "Host", "", o.Name, &h)
-		if err == nil && meta.IsTrue(h.Status.Conditions, "Ready") && h.Status.ControlPlane != nil && h.Status.ControlPlane.Member == "voter" {
-			if o.StateOnly {
-				say("host %s votes in the store (db-only: no API, no controllers)", o.Name)
-				return nil
-			}
-			say("host %s votes in the store and serves the API at %s", o.Name, h.Status.ControlPlane.APIURL)
-			addServer(kc, h.Status.ControlPlane.APIURL, say)
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			journal, _ := conn.Run(context.Background(), "journalctl -u kevasod -n 20 --no-pager", nil)
-			return fmt.Errorf("host %s didn't become a voting member in 5 minutes\nkevasod on the host:\n%s", o.Name, journal)
-		case <-time.After(2 * time.Second):
-		}
-	}
-}
-
 // addServer adds a new system node's API URL to the cluster folder's server list, and to kvo's
 // context of the same name when there is one, so both fail over to it.
 func addServer(kc *admconfig.Config, url string, say func(string, ...any)) {
@@ -301,85 +274,6 @@ func addServer(kc *admconfig.Config, url string, say func(string, ...any)) {
 	if cfg.Save(path) == nil {
 		say("kvo context %q now lists %s too (kvo fails over between them)", kc.Cluster(), url)
 	}
-}
-
-// hostInstallControlPlane makes an existing host (a worker) a system node too: SSH with the key
-// kvoadm used before, the unit rewritten to join the store, its worker part kept.
-func hostInstallControlPlane(ctx context.Context, name string, o HostAddOptions, stdin io.Reader, out io.Writer) error {
-	say := func(f string, a ...any) { _, _ = fmt.Fprintf(out, "→ "+f+"\n", a...) }
-	c, kc, err := adminClient(ctx, o.AdminCluster)
-	if err != nil {
-		return err
-	}
-	hosts, err := listHosts(ctx, c)
-	if err != nil {
-		return err
-	}
-	if err := ensureEtcd(ctx, c, kc, hosts, o.InitOptions, stdin, out, say); err != nil {
-		return err
-	}
-	if hosts, err = listHosts(ctx, c); err != nil { // the store may just have moved
-		return err
-	}
-	if err := JoinReady(hosts); err != nil {
-		return err
-	}
-	var h *v1.Host
-	for i := range hosts {
-		if hosts[i].Name == name {
-			h = &hosts[i]
-		}
-	}
-	if h == nil {
-		return fmt.Errorf("no host %s", name)
-	}
-	if h.Spec.Components.ControlPlane != nil {
-		return fmt.Errorf("%s already has the control-plane component", name)
-	}
-	ca := kc.CAPEM()
-	conn, io2, err := dialHostAt(ctx, kc, h, o.InitOptions, stdin, out)
-	if err != nil {
-		return err
-	}
-	io2.Name, io2.Cluster = name, kc.Cluster()
-	defer func() { _ = conn.Close() }()
-	for attempt := 0; ; attempt++ {
-		var cur v1.Host
-		if err := c.Get(ctx, "Host", "", name, &cur); err != nil {
-			return err
-		}
-		cur.Spec.Components.ControlPlane = &v1.ControlPlaneSpec{StateOnly: o.StateOnly}
-		err := c.Update(ctx, &cur)
-		if err == nil {
-			break
-		}
-		if !client.IsConflict(err) || attempt > 5 {
-			return err
-		}
-	}
-	var tok client.JoinTokenResponse
-	if err := c.Call(ctx, http.MethodPost, "/admin/join-tokens", client.JoinTokenRequest{Host: name, Roles: []string{roleSystemNode}}, &tok); err != nil {
-		return err
-	}
-	o.InitOptions = io2
-	o.InternalIP, o.ExternalIP = h.Spec.InternalIP, h.Spec.ExternalIP
-	o.Runtimes = append(o.Runtimes, runtimesOf(h)...)
-	o.InitOptions.Runtimes = o.Runtimes
-	worker := h.Spec.Components.Worker != nil && !o.StateOnly
-	if err := installSystemNode(ctx, conn, o, ca, tok.Token, apiServers(hosts), worker); err != nil {
-		return err
-	}
-	say("%s restarted as a system node: joining the store as a learner", name)
-	recordHost(kc, name, systemRole(o.StateOnly), worker, "", conn.Fingerprint, say)
-	return finishSystemNode(ctx, c, conn, o, kc, say)
-}
-
-// systemRole is a system node's role in the inventory.
-func systemRole(stateOnly bool) string {
-	if stateOnly {
-		return admconfig.RoleDBOnly
-	}
-	return admconfig.RoleFull
 }
 
 func runtimesOf(h *v1.Host) []string {

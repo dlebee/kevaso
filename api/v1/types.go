@@ -115,6 +115,12 @@ type HostComponents struct {
 // ControlPlaneSpec configures the control-plane component.
 type ControlPlaneSpec struct {
 	StateOnly bool `json:"stateOnly,omitempty"` // a light system node: store member only
+	// HoldAsLearner keeps the host's store member a learner (no vote): the member controller
+	// doesn't promote it while this is true. kvoadm system install and system add set it on
+	// every host they join, and clear it on one host after the other once all have joined, so a
+	// cluster that grows by two hosts is at an even number of voters for as short a time as it
+	// can be. A command that stops half-way leaves its hosts learners until it's run again.
+	HoldAsLearner bool `json:"holdAsLearner,omitempty"`
 }
 
 // WorkerSpec is what a worker offers and what it repels.

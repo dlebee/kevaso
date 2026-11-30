@@ -43,7 +43,7 @@ func TestDesiredMembers(t *testing.T) {
 
 func d(name string) Desired { return Desired{Name: name, PeerURL: "https://" + name + ":2380"} }
 
-// held is a host kvoadm joined and hasn't promoted yet (AnnotationHoldLearner).
+// held is a host kvoadm joined and hasn't promoted yet (holdAsLearner in its Host's spec).
 func held(name string) Desired { h := d(name); h.Hold = true; return h }
 
 func voter(id uint64, name string, healthy bool) Member {

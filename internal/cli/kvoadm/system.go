@@ -23,6 +23,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,19 +38,22 @@ import (
 )
 
 // hostSyntax is one --host of system install and system add, as the usage text shows it.
-const hostSyntax = "[NAME=][USER@]ADDRESS[:PORT][,full|db-only][,internal-ip=IP][,external-ip=IP][,host-key=SHA256:…][,region=R][,zone=Z]"
+const hostSyntax = "[NAME=][USER@]ADDRESS[:PORT][,full|db-only][,api=URL][,internal-ip=IP][,external-ip=IP][,host-key=SHA256:…][,region=R][,zone=Z]"
 
 const (
 	systemInstallUsage = "kvoadm system install --host " + hostSyntax + " [--host …]… --kevasod PATH"
-	systemAddUsage     = "kvoadm system add --host " + hostSyntax + " [--host …]… --kevasod PATH"
+	systemAddUsage     = "kvoadm system add --host " + hostSyntax + " [--host …]… --kevasod PATH\n       kvoadm system add --host WORKER[,full|db-only][,api=URL]   a host the cluster already has (a worker) becomes a system node too"
 )
 
 // SystemHost is one --host: the machine's options and its role.
 type SystemHost struct {
 	InitOptions
-	Role         string // admconfig.RoleFull or admconfig.RoleDBOnly
+	Role         string   // admconfig.RoleFull or admconfig.RoleDBOnly
+	worker       *v1.Host // system add: the cluster's own record of this host, a worker until now
 	Region, Zone string
 	ClusterDNS   string // --cluster-dns: the control plane's DNS name, on a new system node
+	API          string // api=URL: where admins reach this host's API ("": what the host reports)
+	byName       bool   // system add --host NAME: a host the cluster already has, no address given
 }
 
 func (h SystemHost) dbOnly() bool { return h.Role == admconfig.RoleDBOnly }
@@ -60,7 +64,7 @@ type hostArg struct {
 	Port                             int
 	Role                             string
 	InternalIP, ExternalIP, HostKey  string
-	Region, Zone                     string
+	Region, Zone, API                string
 	portGiven, internalSet, extISSet bool
 }
 
@@ -111,6 +115,11 @@ func parseHostArg(s string) (hostArg, error) {
 			a.ExternalIP, a.extISSet = v, true
 		case k == "host-key":
 			a.HostKey = v
+		case k == "api":
+			if !strings.HasPrefix(v, "https://") || len(v) == len("https://") {
+				return bad("api= is the URL admins reach this host's API at, https://ADDRESS:PORT")
+			}
+			a.API = v
 		case k == "region":
 			a.Region = v
 		case k == "zone":
@@ -209,14 +218,34 @@ func parseSystem(args []string, install bool) ([]SystemHost, error) {
 			hostArgs = append(hostArgs, "--ssh-port", strconv.Itoa(a.Port))
 		}
 		target := a.User + "@" + a.Address
-		o, err := parseInitNoCredential(append(hostArgs, target))
+		// system add --host NAME: a bare name, no address of any kind, is a host the cluster
+		// already has (a worker that becomes a system node too). Its addresses, its login and
+		// its kevasod are the ones it has.
+		_, ipErr := netip.ParseAddr(a.Address)
+		byName := !install && a.Name == "" && ipErr != nil && !strings.Contains(r, "@") && !a.portGiven && !a.internalSet && !a.extISSet && a.HostKey == ""
+		var o InitOptions
+		if byName {
+			o, err = parseTarget(append(hostArgs, a.Address))
+			o.Name, o.nameGiven = a.Address, true
+		} else {
+			o, err = parseInitNoCredential(append(hostArgs, target))
+		}
 		if err != nil {
 			if len(raw) > 1 {
 				return nil, fmt.Errorf("--host %s: %w", r, err)
 			}
 			return nil, err
 		}
-		h := SystemHost{InitOptions: o, Role: a.Role, Region: a.Region, Zone: a.Zone, ClusterDNS: clusterDNS}
+		h := SystemHost{InitOptions: o, Role: a.Role, Region: a.Region, Zone: a.Zone, ClusterDNS: clusterDNS, API: a.API, byName: byName}
+		if h.API != "" && h.dbOnly() {
+			return nil, fmt.Errorf("--host %s: a db-only host serves no API: api= goes with a full one", r)
+		}
+		if install && n == 0 && h.API != "" {
+			if h.APIServer != "" && h.APIServer != h.API {
+				return nil, fmt.Errorf("--host %s: api=%s and --api-server %s are both the first host's API address: give one", r, h.API, h.APIServer)
+			}
+			h.APIServer = h.API
+		}
 		if h.Region == "" {
 			h.Region = region
 		}
@@ -514,17 +543,26 @@ func systemAdd(ctx context.Context, hosts []SystemHost, stdin io.Reader, out io.
 	for i := range hosts {
 		h := &hosts[i]
 		named[h.Name] = true
+		var have *v1.Host
 		for j := range cluster {
-			if cluster[j].Name == h.Name && cluster[j].Spec.Components.ControlPlane == nil {
-				return fmt.Errorf("%s is already a host of cluster %s, a worker: kvoadm host install %s control-plane makes it a system node too", h.Name, kc.Cluster(), h.Name)
+			if cluster[j].Name == h.Name {
+				have = &cluster[j]
 			}
 		}
-		switch memberOf(cluster, h.Name) {
-		case "voter":
+		if h.byName && have == nil {
+			return fmt.Errorf("cluster %s has no host %s. For a new machine, give its address: --host %s=[USER@]ADDRESS (kvoadm host list shows the hosts there are)", kc.Cluster(), h.Name, h.Name)
+		}
+		switch {
+		case have != nil && have.Spec.Components.ControlPlane == nil:
+			h.worker = have // a worker of this cluster: it becomes a system node too, where it is
+		case memberOf(cluster, h.Name) == "voter":
 			say("%s already votes in the store: nothing to do for it", h.Name)
 			existing = append(existing, h.Name)
 			continue
-		case "", "declared": // a learner joined already: nothing is installed on it
+		case memberOf(cluster, h.Name) == "learner": // joined already: nothing is installed on it
+		case h.byName:
+			return fmt.Errorf("%s is declared a system node and never joined: give its address to set it up (--host %s=[USER@]ADDRESS), or take it out (kvoadm host remove %s)", h.Name, h.Name, h.Name)
+		default:
 			look = append(look, h)
 		}
 		adding = append(adding, h.Name)
@@ -534,15 +572,14 @@ func systemAdd(ctx context.Context, hosts []SystemHost, stdin io.Reader, out io.
 			existing = append(existing, cluster[i].Name)
 		}
 	}
-	if len(adding) == 0 {
-		return nil
-	}
-	warning, err := CheckShape(existing, adding)
-	if err != nil {
-		return err
-	}
-	if warning != "" {
-		_, _ = fmt.Fprintf(out, "! %s\n", warning)
+	if len(adding) > 0 {
+		warning, err := CheckShape(existing, adding)
+		if err != nil {
+			return err
+		}
+		if warning != "" {
+			_, _ = fmt.Fprintf(out, "! %s\n", warning)
+		}
 	}
 	if err := lookAll(ctx, look, stdin, out); err != nil {
 		return err
@@ -553,7 +590,8 @@ func systemAdd(ctx context.Context, hosts []SystemHost, stdin io.Reader, out io.
 // growCluster joins hosts to the cluster's store and makes them voters: the store on etcd first
 // (a single SQLite node is moved), each host joined as a learner, held one, and, once all of
 // them have joined, promoted one after the other. A host that already votes is left alone, one
-// that already joined is only promoted: the command can be run again after a failure.
+// that already joined is only promoted: the command can be run again after a failure. Learners
+// an earlier command left held are promoted too, so nothing stays half done.
 func growCluster(ctx context.Context, kc *admconfig.Config, c *client.Client, hosts []SystemHost, stdin io.Reader, out io.Writer) error {
 	say := func(f string, a ...any) { _, _ = fmt.Fprintf(out, "→ "+f+"\n", a...) }
 	cluster, err := listHosts(ctx, c)
@@ -561,19 +599,34 @@ func growCluster(ctx context.Context, kc *admconfig.Config, c *client.Client, ho
 		return err
 	}
 	var pending []SystemHost
+	named := map[string]bool{}
 	for _, h := range hosts {
+		named[h.Name] = true
 		if memberOf(cluster, h.Name) != "voter" {
 			pending = append(pending, h)
 		}
 	}
-	if len(pending) == 0 {
-		return finishGrow(ctx, kc, c, hosts, say)
+	// What an earlier command left: learners still held, and hosts declared that never joined.
+	var promote, stranded []string
+	for i := range cluster {
+		h := &cluster[i]
+		cp := h.Spec.Components.ControlPlane
+		if cp == nil || !cp.HoldAsLearner || named[h.Name] || h.DeletionTimestamp != nil {
+			continue
+		}
+		if memberOf(cluster, h.Name) == "learner" {
+			promote = append(promote, h.Name)
+		} else {
+			stranded = append(stranded, h.Name)
+		}
 	}
-	if err := ensureEtcd(ctx, c, kc, cluster, hosts[0].InitOptions, stdin, out, say); err != nil {
-		return err
-	}
-	if cluster, err = listHosts(ctx, c); err != nil { // the store may just have moved
-		return err
+	if len(pending) > 0 {
+		if err := ensureEtcd(ctx, c, kc, cluster, hosts[0].InitOptions, stdin, out, say); err != nil {
+			return err
+		}
+		if cluster, err = listHosts(ctx, c); err != nil { // the store may just have moved
+			return err
+		}
 	}
 	// Join, one machine after the other. None gets a vote yet.
 	for _, h := range pending {
@@ -582,7 +635,11 @@ func growCluster(ctx context.Context, kc *admconfig.Config, c *client.Client, ho
 			say("%s joined in an earlier run: it's a learner, waiting to be promoted", h.Name)
 			continue
 		}
-		if err := joinHeld(ctx, c, kc, h, apiServers(cluster), stdin, out, say); err != nil {
+		join := joinHeld
+		if h.worker != nil {
+			join = convertHeld
+		}
+		if err := join(ctx, c, kc, h, apiServers(cluster), stdin, out, say); err != nil {
 			return fmt.Errorf("%s: %w\n%s", h.Name, err, resumeHint(pending))
 		}
 	}
@@ -591,21 +648,44 @@ func growCluster(ctx context.Context, kc *admconfig.Config, c *client.Client, ho
 			return fmt.Errorf("%w\n%s", err, resumeHint(pending))
 		}
 	}
-	say("%s joined the store as learner(s): no vote yet, the cluster still decides with the voters it had", strings.Join(hostNames(pending), ", "))
+	if len(pending) > 0 {
+		say("%s joined the store as learner(s): no vote yet, the cluster still decides with the voters it had", strings.Join(hostNames(pending), ", "))
+		_, _ = fmt.Fprintln(out)
+	}
+	if len(promote) > 0 {
+		say("%s joined in an earlier command and was left a learner: promoted now too", strings.Join(promote, ", "))
+	}
 	// Promote, one after the other: each is a voter before the next one is asked for.
-	_, _ = fmt.Fprintln(out)
-	for _, h := range pending {
-		if err := setHold(ctx, c, h.Name, false); err != nil {
-			return fmt.Errorf("promote %s: %w\n%s", h.Name, err, resumeHint(pending))
+	type promotion struct {
+		name   string
+		dbOnly bool
+	}
+	var order []promotion
+	for _, name := range promote {
+		for i := range cluster {
+			if cluster[i].Name == name {
+				order = append(order, promotion{name, cluster[i].Spec.Components.ControlPlane.StateOnly})
+			}
 		}
-		if err := waitMember(ctx, c, h.Name, "voter", 5*time.Minute); err != nil {
+	}
+	for _, h := range pending {
+		order = append(order, promotion{h.Name, h.dbOnly()})
+	}
+	for _, p := range order {
+		if err := setHold(ctx, c, p.name, false); err != nil {
+			return fmt.Errorf("promote %s: %w\n%s", p.name, err, resumeHint(pending))
+		}
+		if err := waitMember(ctx, c, p.name, "voter", 5*time.Minute); err != nil {
 			return fmt.Errorf("%w\n%s", err, resumeHint(pending))
 		}
-		if h.dbOnly() {
-			say("%s promoted: it votes in the store (db-only: no API, no controllers)", h.Name)
+		if p.dbOnly {
+			say("%s promoted: it votes in the store (db-only: no API, no controllers)", p.name)
 		} else {
-			say("%s promoted: it votes in the store", h.Name)
+			say("%s promoted: it votes in the store", p.name)
 		}
+	}
+	for _, name := range stranded {
+		say("%s is declared a system node and never joined the store: set it up (kvoadm system add --host %s=[USER@]ADDRESS --kevasod PATH), or take it out (kvoadm host remove %s)", name, name, name)
 	}
 	return finishGrow(ctx, kc, c, hosts, say)
 }
@@ -615,9 +695,11 @@ func resumeHint(pending []SystemHost) string {
 	return fmt.Sprintf("Nothing is lost: a host that joined stays a learner, with no vote, until it's promoted. Run the same command again to go on from here (%s).", strings.Join(hostNames(pending), ", "))
 }
 
-// finishGrow writes every API address into kvoadm's and kvo's contexts, waits for the new full
-// hosts to serve, and says what the control plane is now.
+// finishGrow writes every API address into kvoadm's and kvo's contexts (a host's api=URL, else
+// what the host reports), waits for the new full hosts to serve, and says what the control plane
+// is now.
 func finishGrow(ctx context.Context, kc *admconfig.Config, c *client.Client, hosts []SystemHost, say func(string, ...any)) error {
+	given := map[string]string{}
 	for _, h := range hosts {
 		if h.dbOnly() {
 			continue
@@ -626,7 +708,13 @@ func finishGrow(ctx context.Context, kc *admconfig.Config, c *client.Client, hos
 		if err != nil {
 			return err
 		}
-		say("%s serves the API at %s", h.Name, url)
+		if h.API != "" {
+			say("%s serves the API (it reports %s; admins reach it at %s)", h.Name, url, h.API)
+			url = h.API
+		} else {
+			say("%s serves the API at %s", h.Name, url)
+		}
+		given[h.Name] = url
 		addServer(kc, url, say)
 	}
 	cluster, err := listHosts(ctx, c)
@@ -641,31 +729,53 @@ func finishGrow(ctx context.Context, kc *admconfig.Config, c *client.Client, hos
 		}
 		role, silos := hostRole(h)
 		line := h.Name + " (" + roleText(role, silos) + ")"
-		if memberOf(cluster, h.Name) == "voter" {
-			voters = append(voters, line)
-			// The inventory is the cluster's: a host joined in an earlier run is in it too.
-			_ = kc.Update(func(cfg *admconfig.Config) error { cfg.SetRole(h.Name, role, silos); return nil })
-		} else {
+		if memberOf(cluster, h.Name) != "voter" {
 			others = append(others, h.Name)
+			continue
+		}
+		voters = append(voters, line)
+		// The inventory and the contexts are the cluster's: a host promoted from an earlier
+		// command is in them too.
+		_ = kc.Update(func(cfg *admconfig.Config) error { cfg.SetRole(h.Name, role, silos); return nil })
+		if cp := h.Status.ControlPlane; given[h.Name] == "" && role == admconfig.RoleFull && cp != nil && cp.APIURL != "" && !listsHost(kc.Server(), cp.APIURL) {
+			addServer(kc, cp.APIURL, say)
 		}
 	}
 	say("cluster %s's control plane: %d voter(s): %s", kc.Cluster(), len(voters), strings.Join(voters, ", "))
 	if len(others) > 0 {
-		say("not voting yet: %s (a learner until kvoadm system add --host … is run for it again)", strings.Join(others, ", "))
+		say("not voting yet: %s", strings.Join(others, ", "))
 	}
 	say("the hosts are in %s; kvoadm and kvo fail over between %s", kc.SharedPath(), kc.Server())
 	return nil
 }
 
+// listsHost reports whether a comma-separated server list already has an address on url's host
+// (the first host's --api-server is a published address, not the one it reports).
+func listsHost(servers, url string) bool {
+	host := func(u string) string {
+		u = strings.TrimPrefix(u, "https://")
+		if h, _, err := net.SplitHostPort(u); err == nil {
+			return h
+		}
+		return u
+	}
+	for _, s := range client.SplitServers(servers) {
+		if s == url || host(s) == host(url) {
+			return true
+		}
+	}
+	return false
+}
+
 // joinHeld sets one machine up as a system node that joins the store as a learner and stays one
-// (etcd.AnnotationHoldLearner) until growCluster promotes it.
+// (holdAsLearner in its Host's spec) until growCluster promotes it.
 func joinHeld(ctx context.Context, c *client.Client, kc *admconfig.Config, h SystemHost, servers []string, stdin io.Reader, out io.Writer, say func(string, ...any)) error {
 	o := HostAddOptions{InitOptions: h.InitOptions, StateOnly: h.dbOnly(), Region: h.Region, Zone: h.Zone, ClusterDNS: h.ClusterDNS, Install: "control-plane"}
 	o.Cluster, o.keys = kc.Cluster(), kc.Folder()
 	host := &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"},
-		ObjectMeta: meta.ObjectMeta{Name: o.Name, Annotations: map[string]string{etcd.AnnotationHoldLearner: "true"}},
+		ObjectMeta: meta.ObjectMeta{Name: o.Name},
 		Spec: v1.HostSpec{InternalIP: o.InternalIP, ExternalIP: o.ExternalIP, Region: o.Region, Zone: o.Zone,
-			Components: v1.HostComponents{ControlPlane: &v1.ControlPlaneSpec{StateOnly: o.StateOnly}}}}
+			Components: v1.HostComponents{ControlPlane: &v1.ControlPlaneSpec{StateOnly: o.StateOnly, HoldAsLearner: true}}}}
 	switch err := c.Create(ctx, host); {
 	case client.IsAlreadyExists(err): // declared by a run that stopped: held all the same
 		if err := setHold(ctx, c, o.Name, true); err != nil {
@@ -701,7 +811,66 @@ func joinHeld(ctx context.Context, c *client.Client, kc *admconfig.Config, h Sys
 	return nil
 }
 
-// setHold puts etcd.AnnotationHoldLearner on a Host (hold) or takes it off (the member controller
+// convertHeld makes a worker the cluster already has a system node too: its Host gets the
+// control-plane component, held a learner, and its unit is rewritten to join the store, its
+// worker part, runtimes and storage kept. kvoadm reaches it as it does every host of the folder.
+func convertHeld(ctx context.Context, c *client.Client, kc *admconfig.Config, h SystemHost, servers []string, stdin io.Reader, out io.Writer, say func(string, ...any)) error {
+	login := InitOptions{SSHKey: h.SSHKey, Password: h.Password, HostKeyFirstUse: h.HostKeyFirstUse, keys: kc.Folder()}
+	conn, used, err := dialHostAt(ctx, kc, h.worker, login, stdin, out)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	if goos, err := conn.OS(ctx); err == nil && goos == "darwin" {
+		return errors.New("a Mac is a worker, not a system node: control planes run on Linux")
+	}
+	unit, err := readInstalledUnit(ctx, conn)
+	if err != nil {
+		return err
+	}
+	for attempt := 0; ; attempt++ {
+		var cur v1.Host
+		if err := c.Get(ctx, "Host", "", h.Name, &cur); err != nil {
+			return err
+		}
+		cur.Spec.Components.ControlPlane = &v1.ControlPlaneSpec{StateOnly: h.dbOnly(), HoldAsLearner: true}
+		err := c.Update(ctx, &cur)
+		if err == nil {
+			break
+		}
+		if !client.IsConflict(err) || attempt > 5 {
+			return err
+		}
+	}
+	say("host %s, a worker, registered as a system node too (%s)", h.Name, h.Role)
+	var tok client.JoinTokenResponse
+	if err := c.Call(ctx, http.MethodPost, "/admin/join-tokens", client.JoinTokenRequest{Host: h.Name, Roles: []string{roleSystemNode}}, &tok); err != nil {
+		return err
+	}
+	o := HostAddOptions{InitOptions: used, StateOnly: h.dbOnly(), ClusterDNS: h.ClusterDNS, Install: "control-plane"}
+	o.Name, o.Cluster = h.Name, kc.Cluster()
+	o.InternalIP, o.ExternalIP = h.worker.Spec.InternalIP, h.worker.Spec.ExternalIP
+	o.Runtimes = runtimesOf(h.worker)
+	o.InitOptions.Runtimes = o.Runtimes
+	// Where its silo disks are, and the worker's other settings, stay as its unit has them.
+	o.StorageDevice, o.EgressExtraCA, o.GatewayScope = unitFlag(unit, "--storage-device"), unitFlag(unit, "--egress-extra-ca"), unitFlag(unit, "--openshell-gateway-scope")
+	if unitFlag(unit, "--loop-storage") != "" {
+		o.LoopStorage = unitFlag(unit, "--loop-size")
+	}
+	worker := h.worker.Spec.Components.Worker != nil && !h.dbOnly()
+	if err := installSystemNode(ctx, conn, o, kc.CAPEM(), tok.Token, servers, worker); err != nil {
+		return err
+	}
+	say("kevasod restarted on %s as a system node: it joins the store as a learner", h.Name)
+	recordHost(kc, h.Name, h.Role, worker, "", conn.Fingerprint, say)
+	if err := waitMember(ctx, c, h.Name, "learner", 5*time.Minute); err != nil {
+		journal, _ := conn.Run(context.Background(), "journalctl -u kevasod -n 20 --no-pager", nil)
+		return fmt.Errorf("%w\nkevasod on the host:\n%s", err, journal)
+	}
+	return nil
+}
+
+// setHold sets holdAsLearner on a system node's Host (hold) or clears it (the member controller
 // then promotes its learner).
 func setHold(ctx context.Context, c *client.Client, name string, hold bool) error {
 	for attempt := 0; ; attempt++ {
@@ -709,20 +878,14 @@ func setHold(ctx context.Context, c *client.Client, name string, hold bool) erro
 		if err := c.Get(ctx, "Host", "", name, &h); err != nil {
 			return err
 		}
-		if h.Spec.Components.ControlPlane == nil {
-			return fmt.Errorf("%s is a host of this cluster already, and not a system node: kvoadm host install %s control-plane makes it one", name, name)
+		cp := h.Spec.Components.ControlPlane
+		if cp == nil {
+			return fmt.Errorf("%s isn't a system node", name)
 		}
-		if (h.Annotations[etcd.AnnotationHoldLearner] == "true") == hold {
+		if cp.HoldAsLearner == hold {
 			return nil
 		}
-		if hold {
-			if h.Annotations == nil {
-				h.Annotations = map[string]string{}
-			}
-			h.Annotations[etcd.AnnotationHoldLearner] = "true"
-		} else {
-			delete(h.Annotations, etcd.AnnotationHoldLearner)
-		}
+		cp.HoldAsLearner = hold
 		err := c.Update(ctx, &h)
 		if err == nil || !client.IsConflict(err) || attempt > 5 {
 			return err

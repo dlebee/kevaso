@@ -510,7 +510,7 @@ func TestLightNodeIsTheThirdVoteOfTwo(t *testing.T) {
 }
 
 // kvoadm system install and system add join several hosts before any votes: each is held a
-// learner (etcd.AnnotationHoldLearner), two can be learners at once, none is promoted on its own,
+// learner (holdAsLearner in its Host's spec), two can be learners at once, none is promoted on its own,
 // and each becomes a voter when its hold is taken off, in the order asked. So a cluster that
 // grows from one voter to three is at two only between the two promotions.
 func TestHeldLearnersJoinTogetherAndArePromotedOneAfterTheOther(t *testing.T) {
@@ -529,8 +529,8 @@ func TestHeldLearnersJoinTogetherAndArePromotedOneAfterTheOther(t *testing.T) {
 	joinHeld := func(name string, stateOnly bool) chan started {
 		cfg, n := c.config(name, stateOnly)
 		h := &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"},
-			ObjectMeta: meta.ObjectMeta{Name: name, Annotations: map[string]string{etcd.AnnotationPeerURL: "https://" + n.peer, etcd.AnnotationHoldLearner: "true"}},
-			Spec:       v1.HostSpec{InternalIP: "127.0.0.1", Components: v1.HostComponents{ControlPlane: &v1.ControlPlaneSpec{StateOnly: stateOnly}}}}
+			ObjectMeta: meta.ObjectMeta{Name: name, Annotations: map[string]string{etcd.AnnotationPeerURL: "https://" + n.peer}},
+			Spec:       v1.HostSpec{InternalIP: "127.0.0.1", Components: v1.HostComponents{ControlPlane: &v1.ControlPlaneSpec{StateOnly: stateOnly, HoldAsLearner: true}}}}
 		if err := c.admin.Create(ctx, h); err != nil {
 			t.Fatal(err)
 		}
@@ -580,7 +580,7 @@ func TestHeldLearnersJoinTogetherAndArePromotedOneAfterTheOther(t *testing.T) {
 			if err := c.admin.Get(ctx, "Host", "", name, &h); err != nil {
 				t.Fatal(err)
 			}
-			delete(h.Annotations, etcd.AnnotationHoldLearner)
+			h.Spec.Components.ControlPlane.HoldAsLearner = false
 			err := c.admin.Update(ctx, &h)
 			if err == nil {
 				return

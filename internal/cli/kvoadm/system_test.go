@@ -22,6 +22,7 @@ func TestParseHostArg(t *testing.T) {
 			hostArg{Name: "b", User: "ubuntu", Address: "cp2.example.com", Port: 2222, portGiven: true, Role: "full",
 				InternalIP: "10.0.0.2", internalSet: true, ExternalIP: "203.0.113.10", extISSet: true, HostKey: "SHA256:abc", Region: "ca", Zone: "a"}},
 		{"[fd00::5]:2222,db-only", hostArg{User: "root", Address: "fd00::5", Port: 2222, portGiven: true, Role: "db-only"}},
+		{"b=10.0.0.2,api=https://cp2.example.com:6443", hostArg{Name: "b", User: "root", Address: "10.0.0.2", Role: "full", API: "https://cp2.example.com:6443"}},
 	} {
 		got, err := parseHostArg(c.in)
 		if err != nil || got != c.want {
@@ -37,6 +38,7 @@ func TestParseHostArg(t *testing.T) {
 		"a=203.0.113.9,full,db-only": "one role",
 		"a=203.0.113.9,color=red":    `unknown "color"`,
 		"a=203.0.113.9:99999":        "bad port",
+		"a=203.0.113.9,api=cp1:6443": "api= is the URL admins reach this host's API at, https://ADDRESS:PORT",
 	} {
 		if _, err := parseHostArg(in); err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "--host "+in) {
 			t.Errorf("%s: %v, want %q", in, err, want)
@@ -97,6 +99,34 @@ func TestParseSystem(t *testing.T) {
 		if _, err := parseSystem(c.args, c.install); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v\nwant %q", name, err, c.want)
 		}
+	}
+	// api=URL: where admins reach a full host's API. The first host's is --api-server said another way.
+	hosts, err = parseSystem([]string{"--kevasod", "/k", "--host", "a=203.0.113.1,api=https://a.example.com:6443", "--host", "b=203.0.113.2,api=https://b.example.com:6443", "--host", "c=203.0.113.3,db-only"}, true)
+	if err != nil || hosts[0].APIServer != "https://a.example.com:6443" || hosts[1].API != "https://b.example.com:6443" || hosts[2].API != "" {
+		t.Fatalf("%+v %v", hosts, err)
+	}
+	for name, args := range map[string][]string{
+		"api= on a db-only host":            {"--kevasod", "/k", "--host", "a=203.0.113.1", "--host", "b=203.0.113.2", "--host", "c=203.0.113.3,db-only,api=https://c:6443"},
+		"api= and --api-server that differ": {"--kevasod", "/k", "--host", "a=203.0.113.1,api=https://a:6443", "--api-server", "https://other:6443"},
+	} {
+		if _, err := parseSystem(args, true); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	// system add --host NAME: a host the cluster already has (a worker), by its name alone. No
+	// address, and no --kevasod: it has one. A name with an address is a new machine.
+	hosts, err = parseSystem([]string{"--host", "w1", "--host", "w2,db-only"}, false)
+	if err != nil || !hosts[0].byName || hosts[0].Name != "w1" || !hosts[1].byName || !hosts[1].dbOnly() {
+		t.Fatalf("%+v %v", hosts, err)
+	}
+	if hosts, err := parseSystem([]string{"--kevasod", "/k", "--host", "w1=203.0.113.9"}, false); err != nil || hosts[0].byName {
+		t.Fatalf("%+v %v", hosts, err)
+	}
+	if _, err := parseSystem([]string{"--host", "w1=203.0.113.9"}, false); err == nil || !strings.Contains(err.Error(), "--kevasod PATH is required") {
+		t.Fatalf("a new machine with no kevasod: %v", err)
+	}
+	if _, err := parseSystem([]string{"--kevasod", "/k", "--host", "w1", "--host", "203.0.113.2", "--host", "203.0.113.3"}, true); err == nil {
+		t.Fatal("system install took a bare name for a machine")
 	}
 	// system add takes a db-only host alone (the shape is judged against the cluster, later).
 	if hosts, err := parseSystem([]string{"--kevasod", "/k", "--host", "c=203.0.113.3,db-only"}, false); err != nil || !hosts[0].dbOnly() || hosts[0].Store != "" {
@@ -187,6 +217,10 @@ func TestRemovedSystemNodeSpellings(t *testing.T) {
 	_, errs, code = runKvoadm("host", "add", "root@203.0.113.9", "--kevasod", "/k", "--state-only")
 	if code == 0 || !strings.Contains(errs, "kvoadm system add --host [NAME=][USER@]ADDRESS,db-only") {
 		t.Fatalf("host add --state-only: %d %s", code, errs)
+	}
+	_, errs, code = runKvoadm("host", "install", "w1", "control-plane")
+	if code == 0 || !strings.Contains(errs, "kvoadm host install is gone: a worker becomes a system node with kvoadm system add --host HOST[,db-only]") {
+		t.Fatalf("host install: %d %s", code, errs)
 	}
 	_, errs, code = runKvoadm("store", "migrate", "sys")
 	if code == 0 || strings.Contains(errs, "store migrate") {

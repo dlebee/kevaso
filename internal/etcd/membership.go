@@ -23,14 +23,6 @@ const DefaultPeerPort = "2380"
 // host whose etcd listens elsewhere, or several members on one machine (tests).
 const AnnotationPeerURL = "kevaso.com/etcd-peer-url"
 
-// AnnotationHoldLearner on a Host keeps its store member a learner: the member controller doesn't
-// promote it while the annotation is "true". kvoadm system install and system add set it on every
-// host they join, and take it off one host after the other once all of them have joined, so a
-// cluster that grows by two or more hosts spends as little time as it can with an even number of
-// voters. A command that stops half-way leaves its hosts learners (no vote: safe) until it's run
-// again.
-const AnnotationHoldLearner = "kevaso.com/hold-as-learner"
-
 // MaxLearners is how many learners the store takes at once: the hosts one kvoadm command joins
 // before it promotes any. (etcd's own default is one.)
 const MaxLearners = 4
@@ -41,7 +33,7 @@ type Desired struct {
 	Name      string
 	PeerURL   string
 	StateOnly bool
-	Hold      bool // AnnotationHoldLearner: joined as a learner, not promoted until it's taken off
+	Hold      bool // the Host's spec.components.controlPlane.holdAsLearner: a learner until it's cleared
 }
 
 // DesiredMembers is the member list the Hosts ask for, sorted by name.
@@ -57,7 +49,7 @@ func DesiredMembers(hosts []v1.Host) []Desired {
 		if u := h.Annotations[AnnotationPeerURL]; u != "" {
 			peer = u
 		}
-		out = append(out, Desired{Name: h.Name, PeerURL: peer, StateOnly: cp.StateOnly, Hold: h.Annotations[AnnotationHoldLearner] == "true"})
+		out = append(out, Desired{Name: h.Name, PeerURL: peer, StateOnly: cp.StateOnly, Hold: cp.HoldAsLearner})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
