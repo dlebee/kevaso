@@ -187,7 +187,7 @@ func (x *Class) GetReach() string {
 type Volume struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Class         string                 `protobuf:"bytes,1,opt,name=class,proto3" json:"class,omitempty"`
-	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`     // the silo's UID and the volume's name
+	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`     // UID/NAME: a claim's UID and name, or a silo's UID and its own disk's volume name
 	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"` // a label on the provider's side
 	SizeBytes     int64                  `protobuf:"varint,4,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	Region        string                 `protobuf:"bytes,5,opt,name=region,proto3" json:"region,omitempty"`
@@ -845,14 +845,15 @@ const file_ksi_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\fR\x05value:\x028\x01\"\x13\n" +
 	"\x11NodeMountResponse\"\x15\n" +
-	"\x13NodeUnmountResponse2\x81\x03\n" +
+	"\x13NodeUnmountResponse2\xc5\x03\n" +
 	"\n" +
 	"Controller\x12D\n" +
 	"\aGetInfo\x12\x1d.kevaso.ksi.v1.GetInfoRequest\x1a\x1a.kevaso.ksi.v1.StorageInfo\x12B\n" +
 	"\fEnsureVolume\x12\x15.kevaso.ksi.v1.Volume\x1a\x1b.kevaso.ksi.v1.VolumeStatus\x12J\n" +
 	"\fAttachVolume\x12\x19.kevaso.ksi.v1.Attachment\x1a\x1f.kevaso.ksi.v1.AttachmentStatus\x12N\n" +
 	"\fDetachVolume\x12\x19.kevaso.ksi.v1.Attachment\x1a#.kevaso.ksi.v1.DetachVolumeResponse\x12M\n" +
-	"\fDeleteVolume\x12\x18.kevaso.ksi.v1.VolumeRef\x1a#.kevaso.ksi.v1.DeleteVolumeResponse2\xee\x01\n" +
+	"\fDeleteVolume\x12\x18.kevaso.ksi.v1.VolumeRef\x1a#.kevaso.ksi.v1.DeleteVolumeResponse\x12B\n" +
+	"\tGetVolume\x12\x18.kevaso.ksi.v1.VolumeRef\x1a\x1b.kevaso.ksi.v1.VolumeStatus2\xee\x01\n" +
 	"\x04Node\x12D\n" +
 	"\aGetInfo\x12\x1d.kevaso.ksi.v1.GetInfoRequest\x1a\x1a.kevaso.ksi.v1.StorageInfo\x12M\n" +
 	"\x0fNodeMountVolume\x12\x18.kevaso.ksi.v1.NodeMount\x1a .kevaso.ksi.v1.NodeMountResponse\x12Q\n" +
@@ -911,19 +912,21 @@ var file_ksi_proto_depIdxs = []int32{
 	5,  // 12: kevaso.ksi.v1.Controller.AttachVolume:input_type -> kevaso.ksi.v1.Attachment
 	5,  // 13: kevaso.ksi.v1.Controller.DetachVolume:input_type -> kevaso.ksi.v1.Attachment
 	8,  // 14: kevaso.ksi.v1.Controller.DeleteVolume:input_type -> kevaso.ksi.v1.VolumeRef
-	0,  // 15: kevaso.ksi.v1.Node.GetInfo:input_type -> kevaso.ksi.v1.GetInfoRequest
-	10, // 16: kevaso.ksi.v1.Node.NodeMountVolume:input_type -> kevaso.ksi.v1.NodeMount
-	10, // 17: kevaso.ksi.v1.Node.NodeUnmountVolume:input_type -> kevaso.ksi.v1.NodeMount
-	1,  // 18: kevaso.ksi.v1.Controller.GetInfo:output_type -> kevaso.ksi.v1.StorageInfo
-	4,  // 19: kevaso.ksi.v1.Controller.EnsureVolume:output_type -> kevaso.ksi.v1.VolumeStatus
-	6,  // 20: kevaso.ksi.v1.Controller.AttachVolume:output_type -> kevaso.ksi.v1.AttachmentStatus
-	7,  // 21: kevaso.ksi.v1.Controller.DetachVolume:output_type -> kevaso.ksi.v1.DetachVolumeResponse
-	9,  // 22: kevaso.ksi.v1.Controller.DeleteVolume:output_type -> kevaso.ksi.v1.DeleteVolumeResponse
-	1,  // 23: kevaso.ksi.v1.Node.GetInfo:output_type -> kevaso.ksi.v1.StorageInfo
-	11, // 24: kevaso.ksi.v1.Node.NodeMountVolume:output_type -> kevaso.ksi.v1.NodeMountResponse
-	12, // 25: kevaso.ksi.v1.Node.NodeUnmountVolume:output_type -> kevaso.ksi.v1.NodeUnmountResponse
-	18, // [18:26] is the sub-list for method output_type
-	10, // [10:18] is the sub-list for method input_type
+	8,  // 15: kevaso.ksi.v1.Controller.GetVolume:input_type -> kevaso.ksi.v1.VolumeRef
+	0,  // 16: kevaso.ksi.v1.Node.GetInfo:input_type -> kevaso.ksi.v1.GetInfoRequest
+	10, // 17: kevaso.ksi.v1.Node.NodeMountVolume:input_type -> kevaso.ksi.v1.NodeMount
+	10, // 18: kevaso.ksi.v1.Node.NodeUnmountVolume:input_type -> kevaso.ksi.v1.NodeMount
+	1,  // 19: kevaso.ksi.v1.Controller.GetInfo:output_type -> kevaso.ksi.v1.StorageInfo
+	4,  // 20: kevaso.ksi.v1.Controller.EnsureVolume:output_type -> kevaso.ksi.v1.VolumeStatus
+	6,  // 21: kevaso.ksi.v1.Controller.AttachVolume:output_type -> kevaso.ksi.v1.AttachmentStatus
+	7,  // 22: kevaso.ksi.v1.Controller.DetachVolume:output_type -> kevaso.ksi.v1.DetachVolumeResponse
+	9,  // 23: kevaso.ksi.v1.Controller.DeleteVolume:output_type -> kevaso.ksi.v1.DeleteVolumeResponse
+	4,  // 24: kevaso.ksi.v1.Controller.GetVolume:output_type -> kevaso.ksi.v1.VolumeStatus
+	1,  // 25: kevaso.ksi.v1.Node.GetInfo:output_type -> kevaso.ksi.v1.StorageInfo
+	11, // 26: kevaso.ksi.v1.Node.NodeMountVolume:output_type -> kevaso.ksi.v1.NodeMountResponse
+	12, // 27: kevaso.ksi.v1.Node.NodeUnmountVolume:output_type -> kevaso.ksi.v1.NodeUnmountResponse
+	19, // [19:28] is the sub-list for method output_type
+	10, // [10:19] is the sub-list for method input_type
 	10, // [10:10] is the sub-list for extension type_name
 	10, // [10:10] is the sub-list for extension extendee
 	0,  // [0:10] is the sub-list for field type_name

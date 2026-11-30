@@ -68,6 +68,16 @@ func (b *bound) DetachVolume(ctx context.Context, a ksi.Attachment) error {
 	return b.Conn.DetachVolume(ctx, a)
 }
 
+// GetVolume implements ksi.Controller.
+func (b *bound) GetVolume(ctx context.Context, ref ksi.VolumeRef) (ksi.VolumeStatus, error) {
+	s, err := b.secrets(ctx)
+	if err != nil {
+		return ksi.VolumeStatus{}, err
+	}
+	ref.Class, ref.Parameters, ref.Secrets = b.d.Driver, b.d.Parameters, s
+	return b.Conn.GetVolume(ctx, ref)
+}
+
 // DeleteVolume implements ksi.Controller.
 func (b *bound) DeleteVolume(ctx context.Context, ref ksi.VolumeRef) error {
 	s, err := b.secrets(ctx)

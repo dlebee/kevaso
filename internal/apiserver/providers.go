@@ -138,6 +138,10 @@ func (s *Server) checkDeleteInUse(ctx context.Context, obj meta.Object) error {
 		if users := s.providerUsers(ctx, o); len(users) > 0 {
 			return errf(http.StatusConflict, "InUse", "provider %s is in use: %s; delete or change those first. What it made (volumes, balancers, addresses, records) is deleted at the provider only while it runs: deleting it first would leave those there, and what uses them waiting for good", o.Name, strings.Join(users, "; "))
 		}
+	case *v1.StorageVolume:
+		if r := o.Spec.ClaimRef; r != nil {
+			return errf(http.StatusConflict, "InUse", "Volume %s is bound to claim %s/%s: delete the claim (the Volume then follows its reclaimPolicy: %s)", o.Name, r.Namespace, r.Name, o.Reclaim())
+		}
 	case *v1.StorageClass:
 		var users []string
 		for _, so := range s.listKind(ctx, "Silo") {
@@ -159,6 +163,21 @@ func (s *Server) checkDeleteInUse(ctx context.Context, obj meta.Object) error {
 		if len(users) > 0 {
 			sort.Strings(users)
 			return errf(http.StatusConflict, "InUse", "StorageClass %s is in use: the volumes of silo %s are on it; delete those silos (or their volumes) first", o.Name, strings.Join(users, ", "))
+		}
+		var data []string // claims and Volumes on it: their data was made by its driver
+		for _, co := range s.listKind(ctx, "VolumeClaim") {
+			if cl, ok := co.(*v1.VolumeClaim); ok && cl.Spec.Class == o.Name {
+				data = append(data, "claim "+cl.Namespace+"/"+cl.Name)
+			}
+		}
+		for _, vo := range s.listKind(ctx, "Volume") {
+			if vol, ok := vo.(*v1.StorageVolume); ok && vol.Spec.Class == o.Name {
+				data = append(data, "Volume "+vol.Name)
+			}
+		}
+		if len(data) > 0 {
+			sort.Strings(data)
+			return errf(http.StatusConflict, "InUse", "StorageClass %s is in use: %s are on it; delete those first (a Volume's data is deleted through its class)", o.Name, strings.Join(data, ", "))
 		}
 	}
 	return nil

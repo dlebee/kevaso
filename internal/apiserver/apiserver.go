@@ -173,21 +173,20 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 // target is what a request path names.
 type target struct {
-	kind          v1.KindInfo
-	namespace     string
-	name          string
-	status        bool
-	exec          bool   // a silo's /exec
-	token         bool   // a service account's /token
-	value         bool   // a secret's /value
-	move          bool   // a silo's /move
-	restoreSettle bool   // a silo's /restore-settle
-	planned       bool   // a write the move handler's PlanMove decided, or restore settle clearing a stored handoff
-	answer        string // an approval's /approve or /deny
-	bundle        bool   // a pane's /bundle
-	stream        string // a silo's /ssh or /files (silostreams.go)
-	lease         string // a silo's /open or /close (leases.go)
-	usage         bool   // a silo's or host's /usage; name "-": every one (usage.go)
+	kind      v1.KindInfo
+	namespace string
+	name      string
+	status    bool
+	exec      bool   // a silo's /exec
+	token     bool   // a service account's /token
+	value     bool   // a secret's /value
+	move      bool   // a silo's /move
+	planned   bool   // a write the move handler's PlanMove decided
+	answer    string // an approval's /approve or /deny
+	bundle    bool   // a pane's /bundle
+	stream    string // a silo's /ssh or /files (silostreams.go)
+	lease     string // a silo's /open or /close (leases.go)
+	usage     bool   // a silo's or host's /usage; name "-": every one (usage.go)
 
 	def   *definedKind // a kind defined by a KindDefinition (kinds.go); nil for built-ins
 	scale bool         // a defined kind's /scale (scale.go)
@@ -222,8 +221,6 @@ func parsePath(path string) (target, error) {
 		t.stream = parts[2]
 	case len(parts) == 3 && parts[2] == "move" && k.Kind == "Silo":
 		t.move = true
-	case len(parts) == 3 && parts[2] == "restore-settle" && k.Kind == "Silo":
-		t.restoreSettle = true
 	case len(parts) == 3 && parts[2] == "usage" && (k.Kind == "Silo" || k.Kind == "Host"):
 		t.usage = true
 	case len(parts) == 3 && (parts[2] == "open" || parts[2] == "close") && k.Kind == "Silo":
@@ -264,8 +261,6 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		s.siloFiles(w, r, t.namespace, t.name)
 	case t.move:
 		s.moveSilo(w, r, t)
-	case t.restoreSettle:
-		s.restoreSettle(w, r, t)
 	case t.lease != "":
 		s.siloLease(w, r, t)
 	case t.token:
@@ -687,7 +682,6 @@ func (s *Server) update(ctx context.Context, t target, obj meta.Object) (store.O
 		if err := s.siloIPv6InSubnet(ctx, old.(*v1.Silo).Status, obj.(*v1.Silo).Status, id.Name); err != nil {
 			return store.Object{}, err
 		}
-		obj.(*v1.Silo).Status.Restore = old.(*v1.Silo).Status.Restore // a worker cannot mark a silo settled
 	}
 	if id, ok := IdentityFrom(ctx); (!ok || id.Type != "host" || id.Role != "worker") && t.kind.Kind == "Silo" && t.status && !t.planned {
 		// K-070: whatever the caller does, a handoff under way is not replaced or dropped. The
@@ -1007,17 +1001,6 @@ func (s *Server) delete(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			if err := s.guardHostDelete(ctx, r, t.name); err != nil {
 				if hostRevoked {
 					if uerr := s.restoreHostRemoval(ctx, t.name, hostPrev); uerr != nil { // a refused delete puts the removal record back
-						writeErr(w, uerr)
-						return
-					}
-					hostRevoked = false
-				}
-				writeErr(w, err)
-				return
-			}
-			if err := s.guardRestoreHost(ctx, t.name, r.URL.Query().Get("confirmOff") == "true"); err != nil {
-				if hostRevoked {
-					if uerr := s.restoreHostRemoval(ctx, t.name, hostPrev); uerr != nil {
 						writeErr(w, uerr)
 						return
 					}

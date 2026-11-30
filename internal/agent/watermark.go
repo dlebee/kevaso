@@ -242,7 +242,7 @@ func (w *Watermark) Judged(sentAt int64, seen client.ControlPlaneSeen, stamped b
 		case client.Foreign:
 			w.log("ignoring a control plane of another cluster (%s; this worker's is %s)", seen.ClusterID, w.kept.ClusterID)
 		case client.NewHistory:
-			w.log("a new history of cluster %s (epoch %d, a deliberate restore): accepted; what it doesn't know is kept, and nothing this worker is not already running starts until that silo is settled", seen.ClusterID, seen.Epoch)
+			w.log("a new history of cluster %s (epoch %d, a deliberate restore): accepted: it is the desired state now (what it doesn't place here goes, local volume data kept)", seen.ClusterID, seen.Epoch)
 		}
 	}
 	w.last, w.seen, w.kept = v, seen, next
@@ -305,13 +305,6 @@ func (w *Watermark) state() (client.Watermark, client.ControlPlaneSeen, client.V
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.kept, w.seen, w.last
-}
-
-// trusted is the history this worker is acting on, and its epoch. Epoch 0 is no answer yet.
-func (w *Watermark) trusted() (epoch int64, history string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.kept.Epoch, w.kept.History
 }
 
 // ControlPlaneJudge is the judge of the control plane's answers (client.Client.ControlPlane): the

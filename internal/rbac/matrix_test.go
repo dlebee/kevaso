@@ -26,7 +26,7 @@ var (
 	}
 	rw        = []string{"get", "list", "watch", "create", "update", "patch", "delete"}
 	ro        = []string{"get", "list", "watch"}
-	workloadR = []string{"silos", "silosets", "services", "vmimages", "serviceaccounts", "grants", "openshellpolicies", "ingresses", "certificates"}
+	workloadR = []string{"silos", "silosets", "services", "vmimages", "serviceaccounts", "grants", "openshellpolicies", "ingresses", "certificates", "volumeclaims"}
 )
 
 // grants is a role's spec: resource → the verbs it allows (secrets' list and write aliases

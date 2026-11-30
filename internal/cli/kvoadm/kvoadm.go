@@ -255,7 +255,6 @@ const usage = `usage:
   kvoadm kms rotate HOST|[USER@]ADDRESS [--new-recovery-key]
   kvoadm reset HOST|[USER@]ADDRESS [--host-key SHA256:…] [--dry-run] [--yes] [--force] [--wipe-storage]
   kvoadm restore status [--cluster NAME]
-  kvoadm restore settle SILO -n NS --to HOST [--cluster NAME]
 
 Start with kvoadm init: it makes the cluster's folder and records your SSH key there, so no later
 command needs --ssh-key (the flag stays, to use another key once). The folder holds two files:

@@ -23,18 +23,14 @@ func printRestoreAccount(ctx context.Context, c *client.Client, out io.Writer) e
 	if err != nil {
 		return err
 	}
-	silos, err := accountSilos(ctx, c)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprint(out, restore.Account(&g, hosts, silos))
+	_, err = fmt.Fprint(out, restore.Account(&g, hosts))
 	return err
 }
 
-// restoreCmd is kvoadm restore status, and kvoadm restore settle SILO -n NS --to HOST.
+// restoreCmd is kvoadm restore status: what is being restored, and which hosts are back.
 func restoreCmd(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) < 1 {
-		return errors.New("restore status [--cluster NAME] | restore settle SILO -n NS --to HOST [--cluster NAME]")
+		return errors.New("restore status [--cluster NAME]")
 	}
 	switch args[0] {
 	case "status":
@@ -56,54 +52,9 @@ func restoreCmd(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 		return printRestoreAccount(ctx, c, out)
-	case "settle":
-		return restoreSettle(ctx, args[1:], out)
 	default:
 		return fmt.Errorf("unknown restore command %q", args[0])
 	}
-}
-
-func restoreSettle(ctx context.Context, args []string, out io.Writer) error {
-	if len(args) < 1 {
-		return errors.New("restore settle SILO -n NS --to HOST [--cluster NAME]")
-	}
-	name, ns, host, kctx := args[0], "", "", ""
-	for i := 1; i < len(args); i++ {
-		switch args[i] {
-		case "-n", "--namespace":
-			if i+1 >= len(args) {
-				return errors.New("-n needs a value")
-			}
-			i++
-			ns = args[i]
-		case "--to":
-			if i+1 >= len(args) {
-				return errors.New("--to needs a value")
-			}
-			i++
-			host = args[i]
-		case "--cluster":
-			if i+1 >= len(args) {
-				return errors.New("--cluster needs a value")
-			}
-			i++
-			kctx = args[i]
-		default:
-			return fmt.Errorf("unknown flag %s", args[i])
-		}
-	}
-	if ns == "" || host == "" {
-		return errors.New("restore settle SILO -n NS --to HOST [--cluster NAME]")
-	}
-	c, _, err := adminClient(ctx, kctx)
-	if err != nil {
-		return err
-	}
-	if err := restore.SettleCopy(ctx, c, ns, name, host, out); err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(out, "silo/%s settled on %s; the other copies stay stopped with their disks\n", name, host)
-	return err
 }
 
 func accountHosts(ctx context.Context, c *client.Client) ([]*v1.Host, error) {
@@ -118,22 +69,6 @@ func accountHosts(ctx context.Context, c *client.Client) ([]*v1.Host, error) {
 			return nil, err
 		}
 		out = append(out, obj.(*v1.Host))
-	}
-	return out, nil
-}
-
-func accountSilos(ctx context.Context, c *client.Client) ([]*v1.Silo, error) {
-	l, err := c.List(ctx, "Silo", "")
-	if err != nil {
-		return nil, err
-	}
-	var out []*v1.Silo
-	for _, raw := range l.Items {
-		obj, _, err := v1.Decode(raw)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, obj.(*v1.Silo))
 	}
 	return out, nil
 }

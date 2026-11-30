@@ -387,6 +387,13 @@ func (c *Controller) Reconcile(ctx context.Context, k engine.Key) (engine.Result
 		}
 	}
 	var errs []error
+	for _, s := range append(append([]*v1.Silo(nil), p.Create...), p.Update...) {
+		for _, cl := range set.InstanceClaims(s.Name) { // made first: the silo names them
+			if err := c.Client.Create(ctx, cl); err != nil && !client.IsAlreadyExists(err) {
+				errs = append(errs, fmt.Errorf("claim %s for %s: %w", cl.Name, s.Name, err))
+			}
+		}
+	}
 	for _, s := range p.Create {
 		if err := c.Client.Create(ctx, s); err != nil && !client.IsAlreadyExists(err) {
 			errs = append(errs, fmt.Errorf("create %s: %w", s.Name, err))

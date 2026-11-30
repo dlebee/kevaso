@@ -39,7 +39,6 @@ import (
 	ipcontroller "kevaso.com/core/internal/controllers/ip"
 	nscontroller "kevaso.com/core/internal/controllers/namespace"
 	"kevaso.com/core/internal/controllers/provider"
-	restorecontroller "kevaso.com/core/internal/controllers/restore"
 	servicecontroller "kevaso.com/core/internal/controllers/service"
 	silocontroller "kevaso.com/core/internal/controllers/silo"
 	"kevaso.com/core/internal/controllers/siloset"
@@ -522,9 +521,8 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 	gates := newInf("RestoreGate")
 	storageClasses, providers, daemons := newInf("StorageClass"), newInf("Provider"), newInf("HostDaemon")
 	ipSets := newInf("IPSet")
-	sc := &silocontroller.Controller{Client: c, Silos: silos, Hosts: hosts, IPs: ipInf, Images: images, Gates: gates, Clock: cfg.Clock, Claims: uniq, Contacts: contacts,
+	sc := &silocontroller.Controller{Client: c, Silos: silos, Hosts: hosts, IPs: ipInf, Images: images, Clock: cfg.Clock, Claims: uniq, Contacts: contacts,
 		IPSets: ipSets, SiloSets: sets}
-	e.Register(&restorecontroller.Controller{Client: c, Silos: silos, Hosts: hosts, Gates: gates}, engine.Options{Workers: 1})
 	gates.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "RestoreGate", Name: k.Name}) })
 	if cfg.Plugins != nil {
 		reg := cfg.Plugins
@@ -616,6 +614,14 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 		e.Register(balancers, engine.Options{Workers: 2})
 		e.Register(provider.ServiceBalancers{Balancers: balancers}, engine.Options{Workers: 2})
 		e.Register(&provider.Volumes{Client: c, Silos: silos, Hosts: hosts, Plugins: reg, Records: cd.store, Providers: known, Gates: gates}, engine.Options{Workers: 2})
+		// VolumeClaims and Volumes (the owner's P2): binding, release, and a Volume's data deleted.
+		volumeClaims, volumeObjs := newInf("VolumeClaim"), newInf("Volume")
+		e.Register(&provider.Claims{Client: c, Claims: volumeClaims, Volumes: volumeObjs, Silos: silos, Plugins: reg}, engine.Options{Workers: 2})
+		e.Register(&provider.VolumeData{Client: c, Claims: volumeClaims, Volumes: volumeObjs, Plugins: reg}, engine.Options{Workers: 1})
+		volumeClaims.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "VolumeClaim", Namespace: k.Namespace, Name: k.Name}) })
+		volumeObjs.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "Volume", Name: k.Name}) })
+		go volumeClaims.Run(ctx)
+		go volumeObjs.Run(ctx)
 		e.Register(&provider.IngressDNS{Client: c, Ingresses: ingresses, Classes: classes, Plugins: reg, Cluster: cfg.ClusterName, Clock: cfg.Clock}, engine.Options{Workers: 1})
 		classes.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "IngressClass", Name: k.Name}) })
 		// Which controller side the registry uses, in each Provider's status (active).

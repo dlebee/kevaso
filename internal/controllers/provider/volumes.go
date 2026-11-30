@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"kevaso.com/core/api/informer"
 	v1 "kevaso.com/core/api/v1"
 	hostctl "kevaso.com/core/internal/controllers/host"
-	"kevaso.com/core/internal/controllers/restore"
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/moves"
 	"kevaso.com/core/internal/plugins"
@@ -202,7 +200,6 @@ func (c *Volumes) Reconcile(ctx context.Context, k engine.Key) (engine.Result, e
 	}
 	keep := vols[:0]
 	var dropping []string // removals to start: dropped from the status first, conditionally
-	var letting []string  // taken out of the spec: detach after the status write confirms it
 	for _, vs := range vols {
 		spec, wanted := want[vs.Name]
 		var (
@@ -216,11 +213,6 @@ func (c *Volumes) Reconcile(ctx context.Context, k engine.Key) (engine.Result, e
 			next, wait = vs, time.Minute // a person's to sort out; nothing is asked of the plugin
 		case wanted && pending[vs.Name]:
 			next, wait = v1.VolumeStatus{Name: vs.Name, Class: vs.Class, Message: "waiting for the volume of this name being deleted to be gone"}, c.poll()
-		case !wanted && s.DeletionTimestamp == nil: // taken out of the spec: kept until the silo is deleted
-			next, wait, err = c.retain(vs)
-			if !vs.Mounted && vs.AttachedTo != "" {
-				letting = append(letting, vs.Name)
-			}
 		case !wanted && c.Records != nil && vs.Mounted:
 			next, wait = vs, c.poll()
 			next.Message = "waiting for " + vs.AttachedTo + " to unmount it"
@@ -265,7 +257,7 @@ func (c *Volumes) Reconcile(ctx context.Context, k engine.Key) (engine.Result, e
 		}
 		// A removal applies only on the silo as this write finds it: still not wanted, still
 		// unmounted (the write is conditional on that copy's version).
-		for _, name := range append(append([]string{}, dropping...), letting...) {
+		for _, name := range dropping {
 			j := find(st.Volumes, name)
 			_, wantedNow := want[name]
 			for _, v := range v1.PluginVolumes(cur) {
@@ -292,11 +284,7 @@ func (c *Volumes) Reconcile(ctx context.Context, k engine.Key) (engine.Result, e
 	if stale {
 		return engine.Result{RequeueAfter: time.Second}, errors.Join(errs...)
 	}
-	if w, err := c.detachKept(ctx, s, letting); err != nil {
-		return engine.Result{}, err
-	} else if w > 0 && (again == 0 || w < again) {
-		again = w
-	}
+
 	if c.Records != nil {
 		removing := map[string]bool{}
 		for _, name := range dropping {
@@ -356,20 +344,14 @@ func find(vs []v1.VolumeStatus, name string) int {
 
 // ensure creates the volume (in the host's region) and attaches it to the silo's host.
 func (c *Volumes) ensure(ctx context.Context, s *v1.Silo, h *v1.Host, spec v1.Volume, vs v1.VolumeStatus) (v1.VolumeStatus, time.Duration, error) {
-	if s.DeletionTimestamp == nil && restore.BlocksPlacement(s, c.restoreGate()) { // restored history: do not attach until the silo is settled
-		vs.Message = "waiting until the restored history settles this silo"
-		return vs, c.poll(), nil
-	}
 	if vs.Handle != "" && !sameVolumeClass(vs.Class, spec.Class) { // a kept handle stays on its class
 		vs.Message = fmt.Sprintf("volume %s stays on class %s: its handle is not used under %s", vs.Name, volumeClassName(vs.Class), volumeClassName(spec.Class))
 		return vs, 0, nil
 	}
 	priorMessage := vs.Message
-	// A detach was started only once status says so. Being kept is not that: the volume was taken
-	// out of the spec and is waiting, still attached.
+	// A detach was started only once status says so.
 	detachStarted := strings.HasPrefix(priorMessage, "detaching from ")
-	vs.Kept = false
-	vs.Class, vs.Message = spec.Class, ""
+	vs.Class, vs.Claim, vs.Message = spec.Class, spec.Claim, ""
 	p, cls, ok := c.Plugins.Storage(spec.Class)
 	if !ok {
 		vs.Message = "no provider serves storage class " + spec.Class
@@ -397,19 +379,10 @@ func (c *Volumes) ensure(ctx context.Context, s *v1.Silo, h *v1.Host, spec v1.Vo
 		if err != nil || size <= 0 {
 			return vs, 0, fmt.Errorf("size %q: a provider volume needs a size", spec.Size)
 		}
-		label, err := VolumeLabel(s, spec.Name)
-		if err != nil { // admission refuses these; a silo from before it waits, saying why
-			vs.Message = err.Error()
-			return vs, 0, nil
-		}
-		st, err := p.Conn.EnsureVolume(ctx, ksi.Volume{Class: spec.Class, ID: VolumeID(s, spec.Name),
-			Name: label, SizeBytes: size, Region: hi.Region})
-		if errors.Is(err, driver.ErrInProgress) {
-			vs.Message = err.Error()
-			return vs, c.poll(), nil
-		}
-		if err != nil {
-			return vs, 0, err
+		st, wait, err := c.provision(ctx, s, p, spec, size, hi.Region)
+		if wait != "" || err != nil {
+			vs.Message = wait
+			return vs, c.poll(), err
 		}
 		vs.Handle, vs.Region = st.Handle, st.Region
 	}
@@ -419,7 +392,6 @@ func (c *Volumes) ensure(ctx context.Context, s *v1.Silo, h *v1.Host, spec v1.Vo
 	}
 	// A volume put back while a detach is in progress still names this host. Finish that detach,
 	// then attach. Never while it is mounted: the device is still the guest's filesystem.
-	// A volume that is only kept, and comes back, stays attached as it is.
 	finishingDetach := vs.AttachedTo == h.Name && detachStarted && !vs.Mounted
 	if vs.AttachedTo == h.Name && vs.Device != "" && !finishingDetach {
 		return vs, 0, nil
@@ -490,6 +462,88 @@ func (c *Volumes) ensure(ctx context.Context, s *v1.Silo, h *v1.Host, spec v1.Vo
 	return vs, 0, nil
 }
 
+// provision makes a volume's data at its provider, or finds it made: for a claim's volume, its
+// Volume's (made on the first silo that uses it, in that silo's host's region, and recorded on
+// the Volume, whose life is the data's: Claims and VolumeData); for the silo's own root disk on a
+// plugin class, as the silo's (it goes with the silo). wait says why not yet.
+func (c *Volumes) provision(ctx context.Context, s *v1.Silo, p *plugins.Plugin, spec v1.Volume, size int64, region string) (ksi.VolumeStatus, string, error) {
+	id, label := VolumeID(s, spec.Name), ""
+	var vol *v1.StorageVolume
+	if spec.Claim != "" {
+		var cl v1.VolumeClaim
+		if err := c.Client.Get(ctx, "VolumeClaim", s.Namespace, spec.Claim, &cl); err != nil {
+			if client.IsNotFound(err) {
+				return ksi.VolumeStatus{}, "claim " + spec.Claim + " doesn't exist", nil
+			}
+			return ksi.VolumeStatus{}, "", err
+		}
+		if cl.Status.Phase != v1.ClaimBound || cl.Status.Volume == "" {
+			return ksi.VolumeStatus{}, "claim " + spec.Claim + " isn't bound to a Volume yet", nil
+		}
+		vol = &v1.StorageVolume{}
+		if err := c.Client.Get(ctx, "Volume", "", cl.Status.Volume, vol); err != nil {
+			if client.IsNotFound(err) {
+				return ksi.VolumeStatus{}, "claim " + spec.Claim + "'s Volume " + cl.Status.Volume + " doesn't exist", nil
+			}
+			return ksi.VolumeStatus{}, "", err
+		}
+		if !holds(vol, &cl) {
+			return ksi.VolumeStatus{}, "Volume " + vol.Name + " isn't bound to claim " + spec.Claim, nil
+		}
+		switch {
+		case vol.Status.Phase == v1.VolumeUnverified || vol.Status.Phase == v1.VolumeLost || vol.Status.Phase == v1.VolumeDeleting:
+			return ksi.VolumeStatus{}, "Volume " + vol.Name + " is " + vol.Status.Phase + ": " + vol.Status.Message, nil
+		case Unverified(vol, c.restoreGate()): // restored, not checked yet: its data may be gone
+			return ksi.VolumeStatus{}, "Volume " + vol.Name + " was restored and its provider hasn't confirmed its data yet", nil
+		}
+		if vol.Status.Handle != "" { // made already (by an earlier silo, or before a re-bind)
+			return ksi.VolumeStatus{Handle: vol.Status.Handle, Region: vol.Status.Region, SizeEnforced: true}, "", nil
+		}
+		l, err := ClaimLabel(&cl)
+		if err != nil { // admission refuses these; a claim from before it waits, saying why
+			return ksi.VolumeStatus{}, err.Error(), nil
+		}
+		// UID/NAME, as providers take a volume's ID (the claim's: stable, and the Volume keeps the
+		// handle it gives, whatever claim holds it later).
+		id, label = cl.UID+"/"+cl.Name, l
+	} else {
+		l, err := VolumeLabel(s, spec.Name)
+		if err != nil { // admission refuses these; a silo from before it waits, saying why
+			return ksi.VolumeStatus{}, err.Error(), nil
+		}
+		label = l
+	}
+	st, err := p.Conn.EnsureVolume(ctx, ksi.Volume{Class: spec.Class, ID: id, Name: label, SizeBytes: size, Region: region})
+	if errors.Is(err, driver.ErrInProgress) {
+		return st, err.Error(), nil
+	}
+	if err != nil {
+		return st, "", err
+	}
+	if vol != nil { // the data is the Volume's now: recorded there first
+		if err := SetVolumeStatus(ctx, c.Client, vol.Name, func(vs *v1.StorageVolumeStatus) { vs.Handle, vs.Region = st.Handle, st.Region }); err != nil {
+			return st, "", err
+		}
+	}
+	return st, "", nil
+}
+
+// ClaimLabel is a human label for a claim's Volume on the provider's side: kvo-NAMESPACE-CLAIM,
+// then -UID[:5] of the claim (at most 32 characters). Names that don't fit are refused, never cut
+// (K-035), as VolumeLabel.
+func ClaimLabel(cl *v1.VolumeClaim) (string, error) {
+	l := "kvo-" + cl.Namespace + "-" + cl.Name
+	if len(l) > LabelLimit {
+		return "", fmt.Errorf("claim %s: %s is %d characters, and a provider's label keeps %d before -UID (not cut: two volumes would share one): shorten the namespace's or the claim's name by %d: %w",
+			cl.Name, l, len(l), LabelLimit, len(l)-LabelLimit, ErrLabelTooLong)
+	}
+	uid := cl.UID
+	if len(uid) > 5 {
+		uid = uid[:5]
+	}
+	return l + "-" + uid, nil
+}
+
 // ensureMounted creates a mount-reach volume and points it at the silo's host once the host it
 // was on has let go.
 func (c *Volumes) ensureMounted(ctx context.Context, s *v1.Silo, h *v1.Host, p *plugins.Plugin, cls ksi.Class, spec v1.Volume, vs v1.VolumeStatus) (v1.VolumeStatus, time.Duration, error) {
@@ -500,8 +554,9 @@ func (c *Volumes) ensureMounted(ctx context.Context, s *v1.Silo, h *v1.Host, p *
 			return vs, 0, fmt.Errorf("size %q: %v", spec.Size, err)
 		}
 	}
-	// Created once; asked again when the size grows (a quota grows online).
-	if vs.Handle == "" || size > vs.SizeBytes {
+	// Created once; asked again when the size grows (a quota grows online). A claim's size
+	// doesn't change: its Volume is made once.
+	if vs.Handle == "" || (spec.Claim == "" && size > vs.SizeBytes) {
 		region := ""
 		if hp, known := c.Providers.Of(h); cls.Topology != ksi.TopologyGlobal && known && hp != nil {
 			region = hp.Region
@@ -509,19 +564,10 @@ func (c *Volumes) ensureMounted(ctx context.Context, s *v1.Silo, h *v1.Host, p *
 			vs.Message = "waiting for the plugins to describe " + h.Name
 			return vs, c.poll(), nil
 		}
-		label, err := VolumeLabel(s, spec.Name)
-		if err != nil { // admission refuses these; a silo from before it waits, saying why
-			vs.Message = err.Error()
-			return vs, 0, nil
-		}
-		st, err := p.Conn.EnsureVolume(ctx, ksi.Volume{Class: spec.Class, ID: VolumeID(s, spec.Name),
-			Name: label, SizeBytes: size, Region: region})
-		if errors.Is(err, driver.ErrInProgress) {
-			vs.Message = err.Error()
-			return vs, c.poll(), nil
-		}
-		if err != nil {
-			return vs, 0, err
+		st, wait, err := c.provision(ctx, s, p, spec, size, region)
+		if wait != "" || err != nil {
+			vs.Message = wait
+			return vs, c.poll(), err
 		}
 		if vs.Handle != "" && st.Handle != vs.Handle {
 			return vs, 0, fmt.Errorf("the plugin answered handle %s for a volume it called %s", st.Handle, vs.Handle)
@@ -584,136 +630,8 @@ func mountWait(s *v1.Silo, vs v1.VolumeStatus) string {
 	return vs.AttachedTo + " has let the silo go; its mount is still recorded"
 }
 
-// keptVolumeMessage is what status says about a volume taken out of the spec.
-const keptVolumeMessage = "kept: taken out of the spec; it stays until the silo is deleted"
-
-// retain keeps a volume the spec no longer names. It is deleted only with the silo.
-func (c *Volumes) retain(vs v1.VolumeStatus) (v1.VolumeStatus, time.Duration, error) {
-	vs.Kept = true
-	if vs.Mounted {
-		vs.Message = "waiting for " + vs.AttachedTo + " to unmount it"
-		return vs, c.poll(), nil
-	}
-	vs.Message = keptVolumeMessage
-	return vs, 0, nil
-}
-
-// detachKept detaches volumes taken out of the spec, after a fresh read still says they are
-// unwanted, unmounted and kept. It does not delete them.
-func (c *Volumes) detachKept(ctx context.Context, s *v1.Silo, names []string) (time.Duration, error) {
-	if len(names) == 0 || c.Client == nil {
-		return 0, nil
-	}
-	var cur v1.Silo
-	if err := c.Client.Get(ctx, "Silo", s.Namespace, s.Name, &cur); err != nil {
-		return 0, client.IgnoreNotFound(err)
-	}
-	if cur.UID != s.UID || cur.DeletionTimestamp != nil {
-		return 0, nil
-	}
-	want := map[string]bool{}
-	for _, v := range v1.PluginVolumes(&cur) {
-		want[v.Name] = true
-	}
-	var wait time.Duration
-	changed := false
-	for _, name := range names {
-		if want[name] {
-			continue
-		}
-		j := find(cur.Status.Volumes, name)
-		if j < 0 || cur.Status.Volumes[j].Mounted || !cur.Status.Volumes[j].Kept {
-			continue
-		}
-		vs := &cur.Status.Volumes[j]
-		if vs.AttachedTo == "" {
-			continue
-		}
-		if vs.Handle != "" {
-			p, cls, ok := c.Plugins.Storage(vs.Class)
-			if !ok {
-				vs.Message = "detaching it needs the plugin serving " + vs.Class
-				changed = true
-				wait = 30 * time.Second
-				continue
-			}
-			if !cls.Mounted() {
-				hi := khi.HostInfo{Name: vs.AttachedTo}
-				if c.Hosts != nil {
-					if oh, ok := c.Hosts.Get("", vs.AttachedTo); ok {
-						if ohp, known := c.Providers.Of(oh.(*v1.Host)); known && ohp != nil {
-							hi = info(vs.AttachedTo, ohp)
-						}
-					}
-				}
-				err := p.Conn.DetachVolume(ctx, ksi.Attachment{Class: vs.Class, Handle: vs.Handle, Host: hi})
-				if errors.Is(err, driver.ErrInProgress) {
-					vs.Message = "detaching from " + vs.AttachedTo
-					changed = true
-					wait = c.poll()
-					continue
-				}
-				if err != nil && !errors.Is(err, driver.ErrNotFound) {
-					return 0, err
-				}
-			}
-		}
-		vs.AttachedTo, vs.Device = "", ""
-		vs.Kept = true
-		vs.Message = keptVolumeMessage
-		changed = true
-	}
-	if !changed {
-		return wait, nil
-	}
-	if err := c.Client.UpdateStatus(ctx, &cur); err != nil {
-		return 0, err
-	}
-	if c.Records != nil {
-		for _, name := range names {
-			j := find(cur.Status.Volumes, name)
-			if j < 0 {
-				continue
-			}
-			if err := c.writeRecord(ctx, &cur, cur.Status.Volumes[j]); err != nil {
-				return 0, err
-			}
-		}
-	}
-	return wait, nil
-}
-
-func (c *Volumes) writeRecord(ctx context.Context, s *v1.Silo, vs v1.VolumeStatus) error {
-	key := recordKey(s, vs.Name)
-	o, err := c.Records.Get(ctx, key)
-	if errors.Is(err, store.ErrNotFound) {
-		data, merr := json.Marshal(recorded(vs))
-		if merr != nil {
-			return merr
-		}
-		_, err = c.Records.Create(ctx, key, data)
-		return err
-	}
-	if err != nil {
-		return err
-	}
-	r, err := decodeRecord(o)
-	if err != nil {
-		return err
-	}
-	r.VolumeStatus = recorded(vs)
-	data, err := json.Marshal(r)
-	if err != nil {
-		return err
-	}
-	if string(o.Data) == string(data) {
-		return nil
-	}
-	_, err = c.Records.Update(ctx, o.Key, data, o.Revision)
-	return err
-}
-
-// remove detaches (once unmounted) and deletes a volume; done when it's gone.
+// remove detaches a volume (once unmounted) and, for the silo's own root disk, deletes it; done
+// when it's let go.
 func (c *Volumes) remove(ctx context.Context, s *v1.Silo, vs v1.VolumeStatus) (v1.VolumeStatus, bool, time.Duration, error) {
 	if vs.Handle == "" {
 		return vs, true, 0, nil
@@ -752,11 +670,12 @@ func (c *Volumes) remove(ctx context.Context, s *v1.Silo, vs v1.VolumeStatus) (v
 		}
 		vs.AttachedTo, vs.Device = "", ""
 	}
-	if c.Plugins.Reclaim(vs.Class) == v1.ReclaimRetain {
-		// Released, and its class keeps the data where it lives: detached, never deleted.
-		vs.Message = "retained at its provider (" + vs.Class + "'s reclaimPolicy is Retain)"
+	if vs.Claim != "" {
+		// A claim's volume: its data is its Volume's, which outlives the silo (its claim's
+		// deletion releases it, by its reclaimPolicy). Detached: this silo is done with it.
 		return vs, true, 0, nil
 	}
+	// The silo's own root disk on a plugin class: ephemeral, it goes with the silo.
 	err := p.Conn.DeleteVolume(ctx, ksi.VolumeRef{Class: vs.Class, Handle: vs.Handle})
 	if errors.Is(err, driver.ErrInProgress) {
 		vs.Message = "deleting"

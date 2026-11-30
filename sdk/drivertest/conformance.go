@@ -367,11 +367,24 @@ func Conformance(t *testing.T, s Suite) {
 				}
 			}
 			ref := ksi.VolumeRef{Class: cl.Name, Handle: st.Handle, Parameters: s.Parameters, Secrets: s.Secrets}
+			// GetVolume only reads: it finds the volume, by its handle, and makes none. A side built
+			// before it says ErrUnsupported (core then can't verify a restored Volume, and waits).
+			var got ksi.VolumeStatus
+			getErr := again(func() (err error) { got, err = c.Storage.GetVolume(ctx, ref); return })
+			getting := !errors.Is(getErr, driver.ErrUnsupported)
+			if getting && (getErr != nil || got.Handle != st.Handle) {
+				t.Fatalf("get: %+v %v (want the volume, handle %s)", got, getErr, st.Handle)
+			}
 			if err := again(func() error { return c.Storage.DeleteVolume(ctx, ref) }); err != nil {
 				t.Fatalf("delete: %v", err)
 			}
 			if err := again(func() error { return c.Storage.DeleteVolume(ctx, ref) }); !errors.Is(err, driver.ErrNotFound) {
 				t.Fatalf("delete again: %v (want NotFound)", err)
+			}
+			if getting {
+				if _, err := c.Storage.GetVolume(ctx, ref); !errors.Is(err, driver.ErrNotFound) {
+					t.Fatalf("get after delete: %v (want NotFound: it never creates one)", err)
+				}
 			}
 		})
 	}

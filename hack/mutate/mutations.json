@@ -2614,18 +2614,6 @@
   "protects": "a root disk is not written beside its volume"
  },
  {
-  "id": "G-505",
-  "guard": "a volume taken out of the spec is kept",
-  "file": "internal/controllers/provider/volumes.go",
-  "find": "case !wanted && s.DeletionTimestamp == nil: // taken out of the spec: kept until the silo is deleted",
-  "replace": "case false && s.DeletionTimestamp == nil: // taken out of the spec: kept until the silo is deleted",
-  "mutation": "a volume taken out of the spec is deleted while the silo lives",
-  "packages": [
-   "./internal/controllers/provider"
-  ],
-  "protects": "a provider volume stays until the silo is deleted"
- },
- {
   "id": "G-506",
   "guard": "a volume's class cannot change in place",
   "file": "internal/apiserver/semantic.go",
@@ -3202,129 +3190,9 @@
   "protects": "a worker presents its renewed certificate on the next handshake"
  },
  {
-  "id": "G-560",
-  "guard": "a restored history starts nothing this worker is not already running",
-  "file": "internal/agent/agent.go",
-  "find": "if a.restoreBlocksStart(&cur) { // a restored history starts nothing this worker is not already running",
-  "replace": "if false { // a restored history starts nothing this worker is not already running",
-  "mutation": "a restored history starts a silo before it is settled",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "a silo is not started on a restored history until the control plane settles it"
- },
- {
-  "id": "G-561",
-  "guard": "only a silo settled for this history may start",
-  "file": "internal/agent/agent.go",
-  "find": "if r := s.Status.Restore; r != nil && r.History == history && r.Phase == v1.RestoreSettled { // settled for this history: it may start",
-  "replace": "if true || history == \"\" { // settled for this history: it may start",
-  "mutation": "any mark, or none, counts as settled",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "a silo starts on a restored history only once it is settled for that history"
- },
- {
-  "id": "G-562",
-  "guard": "an unsettled silo is not placed or moved",
-  "file": "internal/controllers/silo/silo.go",
-  "find": "if restore.BlocksPlacement(s, env.Restore) { // an unsettled silo is not placed or moved",
-  "replace": "if false && restore.BlocksPlacement(s, env.Restore) { // an unsettled silo is not placed or moved",
-  "mutation": "an unsettled silo is scheduled",
-  "packages": [
-   "./internal/controllers/silo"
-  ],
-  "protects": "a restored history does not place a silo until it is settled"
- },
- {
-  "id": "G-563",
-  "guard": "an unsettled silo does not attach a volume",
-  "file": "internal/controllers/provider/volumes.go",
-  "find": "if s.DeletionTimestamp == nil && restore.BlocksPlacement(s, c.restoreGate()) { // restored history: do not attach until the silo is settled",
-  "replace": "if false && restore.BlocksPlacement(s, c.restoreGate()) { // restored history: do not attach until the silo is settled",
-  "mutation": "an unsettled silo attaches a volume",
-  "packages": [
-   "./internal/controllers/provider"
-  ],
-  "protects": "a restored history does not attach a volume until the silo is settled"
- },
- {
-  "id": "G-564",
-  "guard": "a worker cannot mark a silo settled",
-  "file": "internal/apiserver/apiserver.go",
-  "find": "obj.(*v1.Silo).Status.Restore = old.(*v1.Silo).Status.Restore // a worker cannot mark a silo settled",
-  "replace": "_ = old.(*v1.Silo).Status.Restore // a worker cannot mark a silo settled",
-  "mutation": "a worker's restore mark is stored",
-  "packages": [
-   "./internal/apiserver"
-  ],
-  "protects": "only the control plane marks a silo settled"
- },
- {
-  "id": "G-565",
-  "guard": "more than one copy freezes the silo",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if len(reporters) >= 2 { // two or more hosts reported a copy of this silo, the stored host included",
-  "replace": "if false && len(reporters) >= 2 { // two or more hosts reported a copy of this silo, the stored host included",
-  "mutation": "two copies are treated as none",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a silo held on more than one host stays frozen and keeps its placement"
- },
- {
-  "id": "G-566",
-  "guard": "no copy leaves the stored placement",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "st.Restore = marked(g.Spec.History, v1.RestoreSettled, nil) // no counted copy: the stored placement stands",
-  "replace": "st.Restore = marked(g.Spec.History, v1.RestoreSettled, nil); st.Host = \"\" // no counted copy: the stored placement stands",
-  "mutation": "no copy clears the stored placement",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a silo nobody holds keeps the placement the backup stored"
- },
- {
-  "id": "G-567",
-  "guard": "the one copy is the placement",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "st.Host, st.SiloIP, st.SiloIPv6, st.Phase = holders[0], \"\", \"\", \"Scheduled\" // the one copy is the placement",
-  "replace": "st.Host, st.SiloIP, st.SiloIPv6, st.Phase = st.Host, st.SiloIP, st.SiloIPv6, st.Phase // the one copy is the placement",
-  "mutation": "the one host that holds the copy is not where it is placed",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a silo held on one host is placed on that host"
- },
- {
-  "id": "G-568",
-  "guard": "a host that has not reported still decides nothing",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if len(waiting) > 0 { // a host that has not reported still decides nothing",
-  "replace": "if false && len(waiting) > 0 { // a host that has not reported still decides nothing",
-  "mutation": "a missing report is treated as no copy",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a silo stays pending until every host in the account has reported"
- },
- {
-  "id": "G-569",
-  "guard": "a confirmed-off host holds nothing",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if ConfirmedOff(g, name) { // confirmed off: it holds nothing this history will start",
-  "replace": "if false { // confirmed off: it holds nothing this history will start",
-  "mutation": "a confirmed-off host is still waited on",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a host confirmed off is not waited on and contributes no copy"
- },
- {
   "id": "G-570",
   "guard": "a host joined since the backup is part of the account",
-  "file": "internal/controllers/restore/settle.go",
+  "file": "internal/controllers/restore/gate.go",
   "find": "for _, n := range g.Spec.HostsAdded { // a host joined since the backup is part of the account",
   "replace": "for _, n := range []string(nil) { // a host joined since the backup is part of the account",
   "mutation": "a host added since the backup is not waited on",
@@ -3332,18 +3200,6 @@
    "./internal/controllers/restore"
   ],
   "protects": "every host the operator says joined since the backup reports before a silo settles"
- },
- {
-  "id": "G-571",
-  "guard": "a required host during an open restore is deleted only when confirmed off",
-  "file": "internal/apiserver/restorehost.go",
-  "find": "if !confirmOff { // a required host during an open restore is deleted only when confirmed off",
-  "replace": "if false { // a required host during an open restore is deleted only when confirmed off",
-  "mutation": "a required host is deleted with no confirmation",
-  "packages": [
-   "./internal/apiserver"
-  ],
-  "protects": "a host the restored history is waiting on is deleted only when confirmed off"
  },
  {
   "id": "G-572",
@@ -3356,66 +3212,6 @@
    "./internal/apiserver"
   ],
   "protects": "deleting a host with confirmation records that it is off"
- },
- {
-  "id": "G-573",
-  "guard": "no statement settles nothing",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if !HasStatement(g) { // no statement: nothing this history can settle",
-  "replace": "if false { // no statement: nothing this history can settle",
-  "mutation": "a restore with no statement settles silos",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "without the operator's statement about hosts, no silo from before the history settles"
- },
- {
-  "id": "G-574",
-  "guard": "a silo made in this history is settled at once",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if createdSince(s, g) { // made in this history: no earlier copy to find",
-  "replace": "if false { // made in this history: no earlier copy to find",
-  "mutation": "a new silo waits on hosts that cannot hold its copy",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a silo created after the history began is settled without waiting for older hosts"
- },
- {
-  "id": "G-575",
-  "guard": "a handoff in the backup is not cleared",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if st.Host != holders[0] && !moves.HandingOff(st) { // a handoff in the backup is not cleared here",
-  "replace": "if st.Host != holders[0] { // a handoff in the backup is not cleared here",
-  "mutation": "settlement rewrites a handoff",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a handoff recorded in the backup is left for the host that still has to let go"
- },
- {
-  "id": "G-576",
-  "guard": "a settled or frozen silo is not decided again",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "return st, false // decided once: a later report does not move it or unfreeze it",
-  "replace": "st.Phase = st.Phase // decided once: a later report does not move it or unfreeze it",
-  "mutation": "a later report moves or unfreezes a silo",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "once a silo is settled or frozen, a later report does not move it or unfreeze it"
- },
- {
-  "id": "G-577",
-  "guard": "the scheduler reads the open restore",
-  "file": "internal/controllers/silo/silo.go",
-  "find": "env.Restore = c.openGate() // an unsettled silo is not scheduled",
-  "replace": "env.Restore = nil // an unsettled silo is not scheduled",
-  "mutation": "the scheduler ignores the open restore",
-  "packages": [
-   "./internal/controllers/silo"
-  ],
-  "protects": "the silo controller does not schedule an unsettled silo"
  },
  {
   "id": "G-578",
@@ -3444,7 +3240,7 @@
  {
   "id": "G-580",
   "guard": "a host with no worker holds no copies",
-  "file": "internal/controllers/restore/settle.go",
+  "file": "internal/controllers/restore/gate.go",
   "find": "return h != nil && h.Spec.Components.Worker == nil // a host with no worker holds no copies",
   "replace": "return false // a host with no worker holds no copies",
   "mutation": "a control-plane host with no worker is still waited on",
@@ -3452,78 +3248,6 @@
    "./internal/controllers/restore"
   ],
   "protects": "a host with no worker component counts as reported and holds no copies"
- },
- {
-  "id": "G-581",
-  "guard": "a report counts only where the restored records allow the host",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if possibleHolder(name, st, g) { // a report counts only where the restored records allow this host",
-  "replace": "if true { // a report counts only where the restored records allow this host",
-  "mutation": "any reported copy takes the placement",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "during an unsettled restore a copy counts only from a host the restored records allow"
- },
- {
-  "id": "G-582",
-  "guard": "a live stored host is not moved by a report alone",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if st.Host != holder && storedLive(g, byName, st.Host) && !recordsName(holder, st) { // a live stored host is not moved by a report alone",
-  "replace": "if false { // a live stored host is not moved by a report alone",
-  "mutation": "a report moves a live stored host",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a single report does not move a silo off a live stored host unless the records already name that holder"
- },
- {
-  "id": "G-583",
-  "guard": "a stranger's claim does not start a second copy",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if len(strangers) > 0 && !listed(reporters, st.Host) && storedLive(g, byName, st.Host) { // one stranger, while the stored host is live and holds nothing",
-  "replace": "if false { // one stranger, while the stored host is live and holds nothing",
-  "mutation": "a stranger's claim settles the stored host",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a claim from a host the records do not allow does not start a second copy on a live stored host"
- },
- {
-  "id": "G-584",
-  "guard": "the only copy is neither end of the handoff",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if moves.HandingOff(st) && holder != st.Host && holder != st.MovingFrom { // the only copy is neither end of the handoff",
-  "replace": "if false { // the only copy is neither end of the handoff",
-  "mutation": "a handoff settles when the only copy is a third host",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a stored handoff whose only copy is neither end stays frozen, so two copies are not started"
- },
- {
-  "id": "G-585",
-  "guard": "a stale mount is cleared and the handle stays",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "st.Volumes[i].Mounted = false // stale mount: the handle stays, the controller detaches and attaches",
-  "replace": "st.Volumes[i].Mounted = true // stale mount: the handle stays, the controller detaches and attaches",
-  "mutation": "a stale mount is left mounted",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "when placement moves off a host that will not report, the mount is cleared and the volume handle is kept"
- },
- {
-  "id": "G-586",
-  "guard": "a live old host is left a handoff so it can let go",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "st.MovingFrom = from // the old host unmounts and lets go; the volumes controller then detaches and attaches",
-  "replace": "st.MovingFrom = \"\" // the old host unmounts and lets go; the volumes controller then detaches and attaches",
-  "mutation": "placement moves and the old host is not asked to let go",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "when placement moves off a live host, that host is left a handoff so it unmounts before the volume is detached"
  },
  {
   "id": "G-587",
@@ -3668,354 +3392,6 @@
    "./internal/cli/kvo"
   ],
   "protects": "kvo ingress install records --host on the class it creates"
- },
- {
-  "id": "G-600",
-  "guard": "two reported copies freeze the silo",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if len(reporters) >= 2 { // two or more hosts reported a copy of this silo, the stored host included",
-  "replace": "if len(reporters) >= 3 { // two or more hosts reported a copy of this silo, the stored host included",
-  "mutation": "two hosts reporting a copy do not freeze the silo",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a silo two hosts report a copy of stays frozen"
- },
- {
-  "id": "G-601",
-  "guard": "the freeze names every host that reported a copy",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "return frozen(s, g, st, reporters)",
-  "replace": "return frozen(s, g, st, strangers)",
-  "mutation": "the stored host is left out of the freeze",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a freeze names every reporting holder, the stored host included"
- },
- {
-  "id": "G-602",
-  "guard": "one stranger freezes only while the stored host is live",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if len(strangers) > 0 && !listed(reporters, st.Host) && storedLive(g, byName, st.Host) { // one stranger, while the stored host is live and holds nothing",
-  "replace": "if len(strangers) > 0 && !listed(reporters, st.Host) && true { // one stranger, while the stored host is live and holds nothing",
-  "mutation": "a confirmed-off stored host also freezes on one copy elsewhere",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a confirmed-off stored host with exactly one copy elsewhere still settles"
- },
- {
-  "id": "G-603",
-  "guard": "one stranger freezes a live stored host that holds nothing",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if len(strangers) > 0 && !listed(reporters, st.Host) && storedLive(g, byName, st.Host) { // one stranger, while the stored host is live and holds nothing",
-  "replace": "if false { // one stranger, while the stored host is live and holds nothing",
-  "mutation": "a live stored host that holds nothing does not freeze on one copy elsewhere",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "one copy the records do not name freezes a live stored host that holds nothing"
- },
- {
-  "id": "G-604",
-  "guard": "one reported copy does not freeze",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if len(reporters) >= 2 { // two or more hosts reported a copy of this silo, the stored host included",
-  "replace": "if len(reporters) >= 1 { // two or more hosts reported a copy of this silo, the stored host included",
-  "mutation": "one copy elsewhere freezes the silo",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a confirmed-off stored host with exactly one copy elsewhere still settles"
- },
- {
-  "id": "G-605",
-  "guard": "the freeze condition reason is RestoreConflict",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "Reason: v1.ReasonRestoreConflict, // Frozen=True, RestoreConflict",
-  "replace": "Reason: \"Conflict\", // Frozen=True, RestoreConflict",
-  "mutation": "the Frozen condition reason is not RestoreConflict",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a frozen silo is Frozen=True with reason RestoreConflict"
- },
- {
-  "id": "G-606",
-  "guard": "the freeze names the settle command",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "return fmt.Sprintf(\"kvoadm restore settle %s -n %s --to %s\", name, namespace, host)",
-  "replace": "return fmt.Sprintf(\"kvoadm restore keep %s -n %s --to %s\", name, namespace, host)",
-  "mutation": "the command a freeze names is not restore settle",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a freeze tells the operator kvoadm restore settle SILO -n NS --to HOST"
- },
- {
-  "id": "G-607",
-  "guard": "settle refuses a host that reported no copy",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "if !reportedThisCopy(found, g, s) { // a host that reported no copy of this silo is refused",
-  "replace": "if false { // a host that reported no copy of this silo is refused",
-  "mutation": "a host that reported no copy of this silo is accepted",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle refuses a host that has not reported a copy under this history"
- },
- {
-  "id": "G-608",
-  "guard": "settle refuses a silo that is not frozen",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "if r == nil || r.Phase != v1.RestoreFrozen { // a silo that is not frozen is refused",
-  "replace": "if false { // a silo that is not frozen is refused",
-  "mutation": "a silo that is not frozen is settled",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle refuses a silo that is not frozen"
- },
- {
-  "id": "G-609",
-  "guard": "settle refuses a freeze from another history",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "if r.History != g.Spec.History { // a freeze from another history is refused",
-  "replace": "if false && r.History != g.Spec.History { // a freeze from another history is refused",
-  "mutation": "a freeze from another history is settled",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle refuses a silo frozen under another history"
- },
- {
-  "id": "G-610",
-  "guard": "only a cluster-admin settles a frozen silo",
-  "file": "internal/apiserver/auth.go",
-  "find": "if t.restoreSettle { // only a cluster-admin settles a frozen silo",
-  "replace": "if false { // only a cluster-admin settles a frozen silo",
-  "mutation": "a role that is not cluster-admin settles a frozen silo",
-  "packages": [
-   "./internal/apiserver"
-  ],
-  "protects": "restore settle refuses a caller who is not a cluster-admin"
- },
- {
-  "id": "G-611",
-  "guard": "settle leaves no handoff",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "st.MovingFrom = \"\" // no handoff: the other copies stay stopped with their disks",
-  "replace": "st.MovingFrom = \"kept\" // no handoff: the other copies stay stopped with their disks",
-  "mutation": "settle leaves a handoff, which is what deletes the other disk",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle clears movingFrom so the other copies stay stopped with their disks"
- },
- {
-  "id": "G-612",
-  "guard": "settle is a planned write so a stored handoff can be cleared",
-  "file": "internal/apiserver/restoresettle.go",
-  "find": "status: true, planned: true}, silo) // restore settle clears a stored handoff",
-  "replace": "status: true, planned: false}, silo) // restore settle clears a stored handoff",
-  "mutation": "settle is an ordinary status write and cannot clear a stored handoff",
-  "packages": [
-   "./internal/apiserver"
-  ],
-  "protects": "restore settle clears a handoff the store already holds"
- },
- {
-  "id": "G-613",
-  "guard": "settle clears the old address",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "st.SiloIP, st.SiloIPv6 = \"\", \"\" // the old addresses are not the placement's",
-  "replace": "_, _ = st.SiloIP, st.SiloIPv6 // the old addresses are not the placement's",
-  "mutation": "settle keeps the old address",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle clears siloIP"
- },
- {
-  "id": "G-614",
-  "guard": "settle schedules the placement",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "st.Phase = \"Scheduled\"",
-  "replace": "st.Phase = \"Running\"",
-  "mutation": "settle marks the silo Running before it is placed",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle sets the phase to Scheduled"
- },
- {
-  "id": "G-615",
-  "guard": "settle marks this history settled",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "st.Restore = &v1.SiloRestore{History: history, Phase: v1.RestoreSettled, Holders: []string{host}}",
-  "replace": "st.Restore = &v1.SiloRestore{History: history, Phase: v1.RestoreFrozen, Holders: []string{host}}",
-  "mutation": "settle leaves the silo frozen",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle marks the silo settled for this history"
- },
- {
-  "id": "G-616",
-  "guard": "settle clears Frozen in the same write",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "st.Conditions = dropCondition(st.Conditions, v1.CondFrozen) // Frozen ends in the same write",
-  "replace": "_ = st.Conditions // Frozen ends in the same write",
-  "mutation": "settle leaves Frozen set",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle clears Frozen in the same write as the placement"
- },
- {
-  "id": "G-618",
-  "guard": "the account prints one settle command per holder",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "for _, cmd := range f.cmds { // one settle command per holder",
-  "replace": "for _, cmd := range []string{} { // one settle command per holder",
-  "mutation": "the account prints no settle command",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "the restore account prints one kvoadm restore settle line per holder"
- },
- {
-  "id": "G-619",
-  "guard": "settle waits until every other copy is stopped",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "if len(waiting) == 0 { // every other holder's report says that copy is stopped",
-  "replace": "waiting = nil\n\t\tif len(waiting) == 0 { // every other holder's report says that copy is stopped",
-  "mutation": "settle returns while another holder's copy is still running",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle waits until every other holder's report says that copy is stopped"
- },
- {
-  "id": "G-620",
-  "guard": "restore settle stays frozen until the other copies stop",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "st.Restore = &v1.SiloRestore{History: history, Phase: v1.RestoreFrozen, Holders: holdersOf(st, host), SettlingTo: host} // stays frozen: the chosen host starts nothing until the other copies stop",
-  "replace": "st.Restore = &v1.SiloRestore{History: history, Phase: v1.RestoreSettled, Holders: holdersOf(st, host), SettlingTo: host} // stays frozen: the chosen host starts nothing until the other copies stop",
-  "mutation": "restore settle marks the silo settled while another copy may still be running",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle does not mark the silo settled while another copy may still be running"
- },
- {
-  "id": "G-621",
-  "guard": "a report from before the placement does not count as stopped",
-  "file": "internal/apiserver/restoresettle.go",
-  "find": "silo.Status.Restore.Since = strconv.FormatInt(cur.Revision, 10) // a report at or before this write has not been made since",
-  "replace": "silo.Status.Restore.Since = \"0\" // a report at or before this write has not been made since",
-  "mutation": "the placement's revision is zero, so a report from before it counts as stopped",
-  "packages": [
-   "./internal/apiserver"
-  ],
-  "protects": "a holder's report counts only when it was written after the placement"
- },
- {
-  "id": "G-622",
-  "guard": "a holder that has not reported since the placement has not stopped",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "if err1 != nil || err2 != nil || rv <= bound { // a holder that has not reported since write 1 has not stopped",
-  "replace": "if err1 != nil || err2 != nil || rv <= bound-bound { // a holder that has not reported since write 1 has not stopped",
-  "mutation": "a report from before the placement counts as stopped",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a holder that has not reported since the placement is still running"
- },
- {
-  "id": "G-623",
-  "guard": "a copy still running has not stopped",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "return !c.Running // the report's Running flag: a copy still running has not stopped",
-  "replace": "return true // the report's Running flag: a copy still running has not stopped",
-  "mutation": "a copy the report says is running counts as stopped",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a holder whose report says the copy is running blocks settlement"
- },
- {
-  "id": "G-624",
-  "guard": "a confirmed-off holder does not have to report",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "if ConfirmedOff(g, h) { // a confirmed-off holder starts nothing and will not report",
-  "replace": "if false { // a confirmed-off holder starts nothing and will not report",
-  "mutation": "a confirmed-off holder still has to report its copy stopped",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a holder confirmed off does not block settlement"
- },
- {
-  "id": "G-625",
-  "guard": "a settling silo becomes settled only after the other copies stop",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if r.Phase == v1.RestoreFrozen && r.SettlingTo != \"\" { // write 1 placed it; settled only once every other copy has stopped",
-  "replace": "if false { // write 1 placed it; settled only once every other copy has stopped",
-  "mutation": "a silo placed by restore settle never becomes settled",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "the controller marks a settling silo settled once every other copy has stopped"
- },
- {
-  "id": "G-626",
-  "guard": "the chosen host's own copy does not have to be stopped",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "if h == chosen { // the chosen host is the one that will start; its copy is not required to be stopped",
-  "replace": "if false { // the chosen host is the one that will start; its copy is not required to be stopped",
-  "mutation": "the chosen host has to report its own copy stopped before it may start",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "settlement does not wait for the chosen host to stop the copy it is about to run"
- },
- {
-  "id": "G-627",
-  "guard": "settling never hands the disk off",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "st.MovingFrom = \"\" // settling never hands off: a handoff is what deletes the other disk",
-  "replace": "st.MovingFrom = host // settling never hands off: a handoff is what deletes the other disk",
-  "mutation": "settlement leaves a handoff, which is what deletes the other disk",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "settlement leaves no handoff, so the other disks stay"
- },
- {
-  "id": "G-628",
-  "guard": "status names the host whose copy has not stopped",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "return \"waiting for \" + host + \" to stop its copy\"",
-  "replace": "return \"pending \" + host",
-  "mutation": "status does not say which host it is waiting on",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore status says it is waiting for a host to stop its copy"
- },
- {
-  "id": "G-629",
-  "guard": "the settle wait tells the operator to confirm a cut-off host off",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "return fmt.Errorf(\"%s/%s: %s: bring %s back, or run kvoadm host confirm-off %s\", namespace, name, strings.Join(lines, \"; \"), who, who)",
-  "replace": "return fmt.Errorf(\"%s/%s: %s: bring %s back\", namespace, name, strings.Join(lines, \"; \"), who)",
-  "mutation": "the settle wait does not say to confirm the host off",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "when the wait times out it says to bring that host back or confirm it off"
  },
  {
   "id": "G-630",
@@ -5926,18 +5302,6 @@
   "protects": "what a provider made is deleted through it before it goes"
  },
  {
-  "id": "G-955",
-  "guard": "mayRemove: a restored history that hasn't settled the silo keeps its copies (restore settle's holders)",
-  "file": "internal/agent/agent.go",
-  "find": "case a.restoreBlocksStart(&cur):",
-  "replace": "case false:",
-  "mutation": "restore check dropped",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "restore settle can land on a holder's copy"
- },
- {
   "id": "G-956",
   "guard": "removeEverywhere: local volume data is never this cleanup's to delete",
   "file": "internal/agent/agent.go",
@@ -5963,15 +5327,15 @@
  },
  {
   "id": "G-958",
-  "guard": "provider volumes: a released volume on a Retain class is detached, never deleted",
+  "guard": "volumes controller: a claim's volume is only detached by its silo, never deleted (its data is its claim's Volume's)",
   "file": "internal/controllers/provider/volumes.go",
-  "find": "if c.Plugins.Reclaim(vs.Class) == v1.ReclaimRetain {",
-  "replace": "if false {",
-  "mutation": "Retain ignored",
+  "find": "if vs.Claim != \"\" {\n\t\t// A claim's volume: its data is its Volume's",
+  "replace": "if false {\n\t\t// A claim's volume: its data is its Volume's",
+  "mutation": "a silo's delete deletes its claim's data",
   "packages": [
    "./internal/controllers/provider"
   ],
-  "protects": "reclaimPolicy Retain keeps the data"
+  "protects": "a claim's data outlives its silo"
  },
  {
   "id": "G-959",

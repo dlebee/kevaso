@@ -364,10 +364,15 @@ type UpdatePolicy struct {
 // §0.3): onHostLoss: Recreate (and kvo move --recreate) is refused while the silo has a host-local
 // volume, since a fresh copy elsewhere would leave it behind. Disposable data (a cache, scratch
 // space) lives on the silo's own disk instead; volumes on a class that travels follow the silo.
+//
+// A volume on a provider's class is a claim's (Claim: a VolumeClaim in the silo's namespace, made
+// first); the API server fills Class and Size from that claim on every write, so whatever reads a
+// silo sees them. Only class local is written inline (Class empty or local, with its Size).
 type Volume struct {
 	Name      string `json:"name"`
-	Class     string `json:"class,omitempty"` // default: local
-	Size      string `json:"size,omitempty"`  // e.g. 10Gi (on container runtimes: not enforced yet)
+	Claim     string `json:"claim,omitempty"` // a VolumeClaim in the silo's namespace
+	Class     string `json:"class,omitempty"` // default: local; from the claim when Claim is set
+	Size      string `json:"size,omitempty"`  // e.g. 10Gi (on container runtimes: not enforced yet); from the claim when Claim is set
 	MountPath string `json:"mountPath"`
 }
 
@@ -592,11 +597,6 @@ type SiloStatus struct {
 	// that runs the silo. A disk that travels keeps that key; the next host trusts this
 	// one instead of a key it saved the last time the silo was there.
 	GuestHostKey string `json:"guestHostKey,omitempty"`
-	// Restore is the control plane's mark for a restored history: pending until every host has
-	// reported, settled once the placement is known, frozen when two or more hosts report a
-	// copy (or one does, and the stored host is live and holds nothing). A worker's write of
-	// it is ignored. The operator settles a frozen silo with kvoadm restore settle.
-	Restore *SiloRestore `json:"restore,omitempty"`
 }
 
 // SiloImage is a silo's image: resolved by the control plane (a VMImage's version, an inline
@@ -615,8 +615,11 @@ type SiloImage struct {
 // VolumeStatus is one provider volume of a silo. The control plane creates and attaches it (Handle,
 // Region, AttachedTo, Device); the host's agent formats it once and mounts it (Mounted).
 type VolumeStatus struct {
-	Name       string `json:"name"`
-	Class      string `json:"class"`
+	Name  string `json:"name"`
+	Class string `json:"class"`
+	// Claim is the VolumeClaim whose Volume this is (empty: the silo's own root disk on a plugin
+	// class). Its data is the Volume's: the silo only attaches and mounts it.
+	Claim      string `json:"claim,omitempty"`
 	Handle     string `json:"handle,omitempty"`     // the provider's ID
 	Region     string `json:"region,omitempty"`     // where it is: the silo stays in this region
 	AttachedTo string `json:"attachedTo,omitempty"` // the host it's attached to
@@ -628,7 +631,4 @@ type VolumeStatus struct {
 	// SizeNotEnforced: the class can't hold the volume to its size (a folder with no quota): it can
 	// fill whatever backs it.
 	SizeNotEnforced bool `json:"sizeNotEnforced,omitempty"`
-	// Kept: the volume was taken out of the spec. It is detached and stays, with this handle,
-	// until the silo is deleted. The same name and class in the spec attaches it again.
-	Kept bool `json:"kept,omitempty"`
 }

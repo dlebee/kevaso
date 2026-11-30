@@ -20,8 +20,10 @@ func TestProvidersAndClassesInUseAreNotDeleted(t *testing.T) {
 		Spec: v1.StorageClassSpec{Provider: "juicefs", Driver: "juicefs"}}
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "notes", Namespace: "dev"},
 		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "busybox:1.36"},
-			Volumes: []v1.Volume{{Name: "data", Class: "shared", Size: "1Gi", MountPath: "/data"}}}}
-	for _, o := range []meta.Object{p, sc, s} {
+			Volumes: []v1.Volume{{Name: "data", Claim: "notes-data", MountPath: "/data"}}}}
+	claim := &v1.VolumeClaim{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "VolumeClaim"}, ObjectMeta: meta.ObjectMeta{Name: "notes-data", Namespace: "dev"},
+		Spec: v1.VolumeClaimSpec{Class: "shared", Size: "1Gi"}}
+	for _, o := range []meta.Object{p, sc, claim, s} {
 		if err := c.Create(ctx, o); err != nil {
 			t.Fatal(err)
 		}
@@ -33,6 +35,12 @@ func TestProvidersAndClassesInUseAreNotDeleted(t *testing.T) {
 		t.Fatalf("deleting a class a silo uses: %v", err)
 	}
 	if err := c.Delete(ctx, "Silo", "dev", "notes"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(ctx, "StorageClass", "", "shared"); err == nil || !strings.Contains(err.Error(), "claim dev/notes-data") {
+		t.Fatalf("deleting a class a claim is on: %v", err)
+	}
+	if err := c.Delete(ctx, "VolumeClaim", "dev", "notes-data"); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Delete(ctx, "StorageClass", "", "shared"); err != nil {

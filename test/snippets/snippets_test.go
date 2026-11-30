@@ -357,6 +357,9 @@ func TestEveryHostSnippet(t *testing.T) {
 		if strings.HasPrefix(rel, "internal/cli/kvoadm/check.go") || strings.Contains(rel, "hostpkg") {
 			continue // the host check only asks whether apt-get exists; hostpkg is the lock itself
 		}
+		if strings.HasPrefix(rel, "internal/hostreset/") {
+			continue // the reset runs over SSH after it stopped kevasod, whose installs hostpkg.Lock orders; it waits on dpkg's own lock
+		}
 		if takesLock(files[rel]) {
 			continue
 		}

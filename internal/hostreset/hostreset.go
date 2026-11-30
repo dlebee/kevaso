@@ -408,6 +408,18 @@ type PlanInput struct {
 	Storage    Storage
 }
 
+// DpkgRepairScript finishes what an interrupted dpkg left half done (dpkg --configure -a), when
+// dpkg --audit names something, waiting up to five minutes for the lock. Nothing on a host
+// without dpkg, or with nothing interrupted.
+const DpkgRepairScript = `command -v dpkg >/dev/null || exit 0
+[ -z "$(dpkg --audit 2>/dev/null)" ] && exit 0
+echo "a package install was cut off: finishing it (dpkg --configure -a)"
+for i in $(seq 60); do
+  DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a && exit 0
+  sleep 5
+done
+exit 1`
+
 // Plan is the reset, in order. Pure.
 func Plan(in PlanInput) []Step {
 	var steps []Step
@@ -536,7 +548,11 @@ for d in $(losetup -n -O NAME -j `+StorageImage+`); do losetup -d "$d"; done
 rm -f `+StorageImage)
 	}
 
-	// 5. Packages Kevaso installed, then what came with them.
+	// 5. Packages Kevaso installed, then what came with them. First, a package install that the
+	// stop above cut off (kevasod installing a runtime's packages when the reset killed it) is
+	// finished, or dpkg refuses every purge ("dpkg was interrupted") and the host stays half
+	// installed. Only when dpkg says one was interrupted; it waits for the lock as apt does.
+	add("finish an interrupted package install", DpkgRepairScript)
 	var ok []string
 	for _, p := range in.Purge {
 		if safeWord(p) {

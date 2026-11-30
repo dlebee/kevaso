@@ -828,6 +828,12 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 		head = append(head, "PROVIDER", "SIDE", "HOST", "RUNTIME", "VERSION", "STATE", "ACTIVE", "LAST START")
 	case "Provider":
 		head = append(head, "VERSION", "NODES", "CONTROLLERS", "ACTIVE")
+	case "VolumeClaim":
+		head = append(head, "CLASS", "SIZE", "STATUS", "VOLUME")
+	case "Volume":
+		head = append(head, "CLASS", "SIZE", "RECLAIM", "STATUS", "CLAIM")
+	case "StorageClass":
+		head = append(head, "PROVIDER", "DRIVER", "RECLAIM")
 	}
 	head = append(head, "AGE")
 	_, _ = fmt.Fprintln(tw, strings.Join(head, "\t"))
@@ -979,6 +985,16 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 				latest = diskOf(o.Spec.Versions[n-1])
 			}
 			row = append(row, strings.Join(vs, ","), latest)
+		case *v1.VolumeClaim:
+			row = append(row, o.Spec.Class, o.Spec.Size, dash(o.Status.Phase), dash(o.Status.Volume))
+		case *v1.StorageVolume:
+			claim := "-"
+			if r := o.Spec.ClaimRef; r != nil {
+				claim = r.Namespace + "/" + r.Name
+			}
+			row = append(row, o.Spec.Class, o.Spec.Size, o.Reclaim(), dash(o.Status.Phase), claim)
+		case *v1.StorageClass:
+			row = append(row, dash(o.Spec.Provider), dash(o.Spec.Driver), o.Reclaim())
 		}
 		row = append(row, age(m))
 		_, _ = fmt.Fprintln(tw, strings.Join(row, "\t"))
