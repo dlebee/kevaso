@@ -687,7 +687,7 @@ func growCluster(ctx context.Context, kc *admconfig.Config, c *client.Client, ho
 	for _, name := range stranded {
 		say("%s is declared a system node and never joined the store: set it up (kvoadm system add --host %s=[USER@]ADDRESS --kevasod PATH), or take it out (kvoadm host remove %s)", name, name, name)
 	}
-	return finishGrow(ctx, kc, c, hosts, say)
+	return finishGrow(ctx, kc, c, hosts, promote, say)
 }
 
 // resumeHint says what a stopped command left and how to go on.
@@ -697,8 +697,8 @@ func resumeHint(pending []SystemHost) string {
 
 // finishGrow writes every API address into kvoadm's and kvo's contexts (a host's api=URL, else
 // what the host reports), waits for the new full hosts to serve, and says what the control plane
-// is now.
-func finishGrow(ctx context.Context, kc *admconfig.Config, c *client.Client, hosts []SystemHost, say func(string, ...any)) error {
+// is now. also are the hosts promoted from an earlier command: their APIs go in too.
+func finishGrow(ctx context.Context, kc *admconfig.Config, c *client.Client, hosts []SystemHost, also []string, say func(string, ...any)) error {
 	given := map[string]string{}
 	for _, h := range hosts {
 		if h.dbOnly() {
@@ -737,7 +737,7 @@ func finishGrow(ctx context.Context, kc *admconfig.Config, c *client.Client, hos
 		// The inventory and the contexts are the cluster's: a host promoted from an earlier
 		// command is in them too.
 		_ = kc.Update(func(cfg *admconfig.Config) error { cfg.SetRole(h.Name, role, silos); return nil })
-		if cp := h.Status.ControlPlane; given[h.Name] == "" && role == admconfig.RoleFull && cp != nil && cp.APIURL != "" && !listsHost(kc.Server(), cp.APIURL) {
+		if cp := h.Status.ControlPlane; given[h.Name] == "" && slices.Contains(also, h.Name) && role == admconfig.RoleFull && cp != nil && cp.APIURL != "" {
 			addServer(kc, cp.APIURL, say)
 		}
 	}
@@ -747,24 +747,6 @@ func finishGrow(ctx context.Context, kc *admconfig.Config, c *client.Client, hos
 	}
 	say("the hosts are in %s; kvoadm and kvo fail over between %s", kc.SharedPath(), kc.Server())
 	return nil
-}
-
-// listsHost reports whether a comma-separated server list already has an address on url's host
-// (the first host's --api-server is a published address, not the one it reports).
-func listsHost(servers, url string) bool {
-	host := func(u string) string {
-		u = strings.TrimPrefix(u, "https://")
-		if h, _, err := net.SplitHostPort(u); err == nil {
-			return h
-		}
-		return u
-	}
-	for _, s := range client.SplitServers(servers) {
-		if s == url || host(s) == host(url) {
-			return true
-		}
-	}
-	return false
 }
 
 // joinHeld sets one machine up as a system node that joins the store as a learner and stays one
