@@ -196,8 +196,11 @@ NFT`, w1IP)); err != nil {
 	cut := time.Now()
 	watchHandoff("w2 cut off: stateless", name, "w2", "w1", 4*time.Minute)
 	t.Logf("recreated on w1 %s after w2 was cut off", time.Since(cut).Round(time.Second))
-	j, _ := r.sh("w2", "journalctl -u kevasod --no-pager | grep -i fenc | tail -3")
-	expect(t, "w2's agent says it stopped it", j, "onControlPlaneLoss: Stop")
+	// The agent's own fence says "no contact with the control plane for over 30s: stopping
+	// mv/stateless (onControlPlaneLoss: Stop, after 30s)" (internal/agent/fencing.go); "fence:"
+	// lines are only its faults.
+	j, _ := r.sh("w2", "journalctl -u kevasod --no-pager | grep 'no contact with the control plane' | tail -3")
+	expect(t, "w2's agent says it stopped it", j, "stopping mv/stateless (onControlPlaneLoss: Stop, after 30s)")
 	r.eventually("stateless runs on w1", 2*time.Minute, func() (bool, string) {
 		s := r.silo("mv", "stateless")
 		return s.Status.Host == "w1" && s.Status.Phase == "Running", s.Status.Host + " " + s.Status.Phase
