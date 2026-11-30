@@ -1862,7 +1862,7 @@ func (a *Agent) forgetCopy(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1
 	a.kept.Delete(id.UID)
 	del := rt.Delete
 	if keeper, ok := rt.(kri.VolumeKeeper); ok && a.keepsVolumes(fate) {
-		if own, err := a.hostVolume(ctx, rt, id, s); err != nil || own {
+		if own, err := a.hostVolume(ctx, rt, id, s); err != nil || own || s == nil { // with the silo gone it can't tell: it says so anyway
 			why := "it isn't placed here any more"
 			if fate == volumesByPolicy {
 				why = "the local class's reclaimPolicy is Retain"
