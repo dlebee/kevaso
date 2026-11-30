@@ -646,7 +646,7 @@ type VolumeStatus struct {
 	Class string `json:"class"`
 	// Claim is the VolumeClaim whose Volume this is (empty: the silo's own root disk on a plugin
 	// class). Its data is the Volume's: the silo only attaches and mounts it.
-	Claim string `json:"claim,omitempty"`
+	Claim      string `json:"claim,omitempty"`
 	Handle     string `json:"handle,omitempty"`     // the provider's ID
 	Region     string `json:"region,omitempty"`     // where it is: the silo stays in this region
 	AttachedTo string `json:"attachedTo,omitempty"` // the host it's attached to
