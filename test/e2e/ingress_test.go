@@ -376,7 +376,8 @@ spec:
 		t.Errorf("class status %+v", class.Status)
 	}
 	ps, _ := sh("metal", "docker ps --format '{{.Image}} {{.Names}}' | grep nginx")
-	expect("the controller runs the vendor's image", ps, "docker.io/library/nginx:1.27")
+	// docker ps prints an image in its short form: docker.io/library/nginx:1.27 is nginx:1.27.
+	expect("the controller runs the vendor's image", ps, "nginx:1.27 ")
 	conf, _ := sh("metal", "docker exec $(docker ps -q --filter label=kevaso.com/name=ingress-public | head -1) cat /etc/nginx/nginx.conf")
 	expect("its nginx.conf is the driver's", conf, "Rendered by Kevaso's nginx ingress driver")
 	top, _ := sh("metal", "docker exec $(docker ps -q --filter label=kevaso.com/name=ingress-public | head -1) sh -c 'cat /proc/[0-9]*/comm' | sort -u")

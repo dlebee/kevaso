@@ -146,6 +146,7 @@ func TestSiloSetsAndServices(t *testing.T) {
 		"--name", "a", "--cluster", "e2e", "--api-server", "https://127.0.0.1:6443", "--internal-ip", aIP, "--worker", "--runtime", "docker")...)...))
 	t.Logf("%s", must(kvoadm.Run, "", append(append([]string{"worker", "install", "--host"}, sshArgs("b")...),
 		"--name", "b", "--runtime", "docker", "--internal-ip", bIP, "--server", "https://"+aIP+":6443")...))
+	useAdminKvo(t, "e2e") // kvo's own context is a plain user; these steps are an admin's
 
 	// Both workers' docker Ready first: spread is a preference, and a placed silo never moves.
 	for deadline := time.Now().Add(15 * time.Minute); ; {
