@@ -16,15 +16,11 @@ they are. An operator is a custom kind plus a silo running its controller (brain
 | `cmd/kevaso-operator-session/` | Its program |
 | `sample.yaml` | A template and a session |
 
-Build the image from core's root, push it where the cluster's workers pull from, and put its name
-in `operator.yaml` (IMAGE):
+Nothing publishes the controller's image: build it from core's root, push it where the cluster's
+workers pull from, and name it in `operator.yaml` (IMAGE), by its digest:
 
 ```bash
-docker build -f examples/operator-session/Dockerfile -t REGISTRY/kevaso-operator-session:dev .
-```
-
-```bash
-docker push REGISTRY/kevaso-operator-session:dev
+docker buildx build --platform linux/amd64,linux/arm64 -f examples/operator-session/Dockerfile -t REGISTRY/kevaso-operator-session:dev --push .
 ```
 
 A private registry needs a pull secret on the SiloSet's template (examples/08-images-and-registries.yaml).

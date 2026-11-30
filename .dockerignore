@@ -1,0 +1,13 @@
+# Image builds from this repository (examples/operator-session/Dockerfile) see only the Go module:
+# nothing else of a checkout (lab keys, cluster folders, binaries) reaches a build context.
+*
+!go.mod
+!go.sum
+!api/
+!sdk/
+!examples/operator-session/
+!builtin/
+!internal/
+!cmd/
+**/testdata/
+**/*_test.go

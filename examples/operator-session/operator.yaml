@@ -6,7 +6,8 @@
 #   kvo apply -f examples/operator-session/kinds.yaml -f examples/operator-session/policies.yaml
 #   kvo apply -f examples/operator-session/operator.yaml
 #
-# IMAGE is the controller's image (Dockerfile): replace it with where you pushed it.
+# IMAGE is the controller's image: build it (Dockerfile), push it where the workers pull from, and
+# name it here, pinned by its digest (REGISTRY/kevaso-operator-session@sha256:…).
 apiVersion: kevaso/v1
 kind: Namespace
 metadata: { name: sessions-system }
