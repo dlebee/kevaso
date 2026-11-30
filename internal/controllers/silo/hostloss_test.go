@@ -13,7 +13,7 @@ import (
 	"kevaso.com/core/internal/fence"
 	"kevaso.com/core/internal/moves"
 	"kevaso.com/core/internal/scheduler"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/ksi"
 )
 
 // Brainstorm §0.7: the control plane never restarts a silent host's silos by itself. It can't
@@ -25,7 +25,7 @@ import (
 // The truth table: (opted in or not) x (onHostLoss) x (host silent / back / confirmed fenced),
 // over a fake clock from one second to two days of silence.
 func TestHostLossTruthTable(t *testing.T) {
-	env := scheduler.Env{Classes: map[string]scheduler.Class{"juicefs": {Plugin: "juicefs", Topology: kplugin.TopologyGlobal}}}
+	env := scheduler.Env{Classes: map[string]scheduler.Class{"juicefs": {Plugin: "juicefs", Topology: ksi.TopologyGlobal}}}
 	docker := func(h *v1.Host) *v1.Host {
 		h.Spec.Components.Worker.Runtimes = []v1.RuntimeSpec{{Name: "docker"}}
 		h.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}
@@ -158,7 +158,7 @@ func TestHostLossTruthTable(t *testing.T) {
 // stopped it (FenceStopped), and this control plane's own silence count, not the agent's
 // timestamp, reached after + margin.
 func TestAStopSiloRestartsOnlyWithItsFenceArmedAndOurOwnSilence(t *testing.T) {
-	env := scheduler.Env{Classes: map[string]scheduler.Class{"juicefs": {Plugin: "juicefs", Topology: kplugin.TopologyGlobal}}}
+	env := scheduler.Env{Classes: map[string]scheduler.Class{"juicefs": {Plugin: "juicefs", Topology: ksi.TopologyGlobal}}}
 	mk := func() *v1.Silo {
 		s := newSilo("one")
 		s.Generation = 3

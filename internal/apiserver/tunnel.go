@@ -2,6 +2,7 @@ package apiserver
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/hashicorp/yamux"
 
@@ -210,4 +212,27 @@ func (s *Server) siloStream(w http.ResponseWriter, r *http.Request, ns, name str
 	}
 	defer func() { _ = conn.Close() }()
 	s.relay(conn, rw.Reader, stream, limit, fmt.Sprintf("%s/%s on %s (%s)", ns, name, silo.Status.Host, h.Command[0]))
+}
+
+// DialDriver opens a stream to provider's controller side on host, through the host's tunnel
+// (the agent splices it to the side's socket): the leader's way to a side placed on workers.
+func (s *Server) DialDriver(ctx context.Context, host, provider string) (net.Conn, error) {
+	sess := s.tunnels.get(host)
+	if sess == nil {
+		return nil, fmt.Errorf("host %s's agent isn't connected", host)
+	}
+	stream, err := sess.Open()
+	if err != nil {
+		return nil, fmt.Errorf("host %s: %v", host, err)
+	}
+	hdr, _ := json.Marshal(client.ExecHeader{Op: client.OpDriver, Provider: provider})
+	if d, ok := ctx.Deadline(); ok {
+		_ = stream.SetWriteDeadline(d)
+	}
+	if _, err := stream.Write(append(hdr, '\n')); err != nil {
+		_ = stream.Close()
+		return nil, fmt.Errorf("host %s: %v", host, err)
+	}
+	_ = stream.SetWriteDeadline(time.Time{})
+	return stream, nil
 }

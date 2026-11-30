@@ -7,11 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/driver"
+	"kevaso.com/core/sdk/drivertest"
+	"kevaso.com/core/sdk/provider"
 )
 
-// A plugin's socket appearing registers it over gRPC; it going away drops it, once the hold is over.
+// A provider's socket appearing registers it over gRPC; it going away drops it, once the hold is over.
 func TestRegistryFindsSockets(t *testing.T) {
 	dir, _ := os.MkdirTemp("", "kpr")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
@@ -21,8 +22,8 @@ func TestRegistryFindsSockets(t *testing.T) {
 	r := &Registry{Dir: dir, Every: 20 * time.Millisecond, Hold: 100 * time.Millisecond, OnChange: func() { changes <- struct{}{} }}
 	go r.Run(ctx)
 	pctx, stop := context.WithCancel(ctx)
-	sock := filepath.Join(dir, "fake", "plugin.sock")
-	go func() { _ = kplugin.Serve(pctx, sock, kplugintest.New()) }()
+	sock := filepath.Join(dir, "fake", driver.ControllerSocket)
+	go func() { _ = driver.Serve(pctx, sock, provider.Side("fake", "0.0.0", drivertest.New())) }()
 	select {
 	case <-changes:
 	case <-time.After(5 * time.Second):

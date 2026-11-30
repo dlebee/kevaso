@@ -4,29 +4,32 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"time"
 
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/kai"
+	"kevaso.com/core/sdk/kdi"
+	"kevaso.com/core/sdk/khi"
+	"kevaso.com/core/sdk/klbi"
+	"kevaso.com/core/sdk/ksi"
 )
 
-// Limits bound what one plugin can take from core (K-041). Every call core makes to a plugin goes
+// Limits bound what one provider can take from core (K-041). Every call core makes to a provider goes
 // through its registry's guard, whoever makes it (the control plane's controllers, a worker's
 // agent for node sides):
 //   - each call has a deadline by its kind: Quick for questions (Info, DescribeHosts), Work for
 //     everything that changes something; the contract already says long work answers
 //     ErrInProgress instead of holding the call;
-//   - at most InFlight calls wait on one plugin; a further one waits Wait for a slot, then fails;
-//   - a plugin that let a call run out its deadline is not called (but for Info, which is how the
+//   - at most InFlight calls wait on one provider; a further one waits Wait for a slot, then fails;
+//   - a provider that let a call run out its deadline is not called (but for Info, which is how the
 //     registry sees it) for Pause, doubling up to MaxPause while it keeps not answering, and
 //     back to normal after one answer.
 //
-// So a hung plugin holds a shared worker (one controller's, the agent's) for at most one deadline
+// So a hung provider holds a shared worker (one controller's, the agent's) for at most one deadline
 // per pause, and the calls it refuses meanwhile fail at once with an error that names it, which
 // the caller reports on the object it was for and retries with its usual backoff. That is the
 // smallest change that frees the workers: the queues stay as they are (one per controller, shared
-// by every class), since separating them per plugin means changing every controller.
+// by every class), since separating them per provider means changing every controller.
 type Limits struct {
 	Quick    time.Duration // default 10s
 	Work     time.Duration // default 1m
@@ -53,15 +56,15 @@ func (l Limits) withDefaults() Limits {
 	return l
 }
 
-// ErrUnresponsive: the plugin did not answer in time, or is not being called for a while because
+// ErrUnresponsive: the provider did not answer in time, or is not being called for a while because
 // it did not; or it has as many calls waiting as it may.
-var ErrUnresponsive = errors.New("plugin unresponsive")
+var ErrUnresponsive = errors.New("provider unresponsive")
 
-// ErrBadAnswer: the plugin answered something core refuses to act on (a device path that isn't
+// ErrBadAnswer: the provider answered something core refuses to act on (a device path that isn't
 // one).
-var ErrBadAnswer = errors.New("plugin answer refused")
+var ErrBadAnswer = errors.New("provider answer refused")
 
-// guarded is a plugin's connection behind its Limits.
+// guarded is a provider's connection behind its Limits.
 type guarded struct {
 	name   string
 	conn   Conn
@@ -78,41 +81,31 @@ type guarded struct {
 	awaySince time.Time
 	awayWhy   string
 	hold      time.Duration
-	// manifest is the plugin's manifest on this host, whose device prefixes its AttachVolume
-	// answers must be under ("": a plugin in core's process, not checked against one).
-	manifest string
+	// prefixes are where the provider's attached devices may be (its Provider's devicePrefixes,
+	// K-038); checked false: in core's process, nothing to check against.
+	prefixes func() (prefixes []string, checked bool)
 }
 
-func (g *guarded) setManifest(path string) {
+func (g *guarded) setPrefixes(f func() ([]string, bool)) {
 	g.mu.Lock()
-	g.manifest = path
+	g.prefixes = f
 	g.mu.Unlock()
 }
 
-// devicePrefixes are the device prefixes the plugin's manifest on this host declares; checked:
-// whether there is a manifest to check against at all.
+// devicePrefixes are the device prefixes the provider's Provider declares; checked: whether there
+// is a Provider to check against at all.
 func (g *guarded) devicePrefixes() (prefixes []string, checked bool, err error) {
 	g.mu.Lock()
-	path := g.manifest
+	f := g.prefixes
 	g.mu.Unlock()
-	if path == "" {
+	if f == nil {
 		return nil, false, nil
 	}
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, true, nil // none declared: no device is the plugin's
-	}
-	if err != nil {
-		return nil, true, err
-	}
-	m, err := kplugin.ParseManifest(b)
-	if err != nil {
-		return nil, true, fmt.Errorf("%s: %w", path, err)
-	}
-	return m.DevicePrefixes, true, nil
+	p, ok := f()
+	return p, ok, nil
 }
 
-// setAway marks the plugin away (since now, unless it already is); first: it wasn't.
+// setAway marks the provider away (since now, unless it already is); first: it wasn't.
 func (g *guarded) setAway(why string, hold time.Duration) (since time.Time, first bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -139,7 +132,7 @@ func (g *guarded) away() (time.Time, string) {
 	return g.awaySince, g.awayWhy
 }
 
-// awayErr adds to a call's error that the plugin isn't answering the registry, and how long what
+// awayErr adds to a call's error that the provider isn't answering the registry, and how long what
 // it serves is kept: what the object the call was for shows in its status.
 func (g *guarded) awayErr(err error) error {
 	if err == nil {
@@ -151,7 +144,7 @@ func (g *guarded) awayErr(err error) error {
 	if since.IsZero() {
 		return err
 	}
-	return fmt.Errorf("%w (plugin %s has not answered since %s: %s; what it serves is kept until %s, then dropped unless it answers)",
+	return fmt.Errorf("%w (provider %s has not answered since %s: %s; what it serves is kept until %s, then dropped unless it answers)",
 		err, g.name, since.Format(time.RFC3339), why, since.Add(hold).Format(time.RFC3339))
 }
 
@@ -160,7 +153,7 @@ func guard(name string, c Conn, l Limits) *guarded {
 		if g.name == name {
 			return g
 		}
-		c = g.conn // restarted as another plugin: a guard of its own
+		c = g.conn // restarted as another provider: a guard of its own
 	}
 	l = l.withDefaults()
 	return &guarded{name: name, conn: c, limits: l, slots: make(chan struct{}, l.InFlight)}
@@ -177,7 +170,7 @@ func (g *guarded) paused(call string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if left := time.Until(g.until); left > 0 {
-		return fmt.Errorf("plugin %s: %s not called: its %s had no answer within %s; next try in %s: %w",
+		return fmt.Errorf("provider %s: %s not called: its %s had no answer within %s; next try in %s: %w",
 			g.name, call, g.lastStuck, g.lastD, left.Round(time.Second), ErrUnresponsive)
 	}
 	return nil
@@ -199,7 +192,7 @@ func (g *guarded) answered() {
 	g.mu.Unlock()
 }
 
-// do runs one call within the plugin's limits. quick: a question (its deadline is Quick); info:
+// do runs one call within the provider's limits. quick: a question (its deadline is Quick); info:
 // the registry's own probe, which neither waits for a slot nor is paused.
 func do[T any](ctx context.Context, g *guarded, call string, quick, info bool, f func(context.Context) (T, error)) (T, error) {
 	v, err := call1(ctx, g, call, quick, info, f)
@@ -227,7 +220,7 @@ func call1[T any](ctx context.Context, g *guarded, call string, quick, info bool
 			case g.slots <- struct{}{}:
 				t.Stop()
 			case <-t.C:
-				return zero, fmt.Errorf("plugin %s: %s not called: %d calls already waiting on it: %w", g.name, call, g.limits.InFlight, ErrUnresponsive)
+				return zero, fmt.Errorf("provider %s: %s not called: %d calls already waiting on it: %w", g.name, call, g.limits.InFlight, ErrUnresponsive)
 			case <-ctx.Done():
 				t.Stop()
 				return zero, ctx.Err()
@@ -241,7 +234,7 @@ func call1[T any](ctx context.Context, g *guarded, call string, quick, info bool
 		err error
 	}
 	done := make(chan result, 1)
-	// The call runs on its own: one that ignores its context (a plugin in core's process) keeps
+	// The call runs on its own: one that ignores its context (a provider in core's process) keeps
 	// its slot until it returns, never the caller.
 	go func() {
 		if !info {
@@ -267,86 +260,84 @@ func call1[T any](ctx context.Context, g *guarded, call string, quick, info bool
 	if !info {
 		g.stuck(call, d)
 	}
-	return zero, fmt.Errorf("plugin %s: %s: no answer within %s: %w", g.name, call, d, ErrUnresponsive)
+	return zero, fmt.Errorf("provider %s: %s: no answer within %s: %w", g.name, call, d, ErrUnresponsive)
 }
 
-func (g *guarded) Info(ctx context.Context) (kplugin.Info, error) {
+func (g *guarded) Info(ctx context.Context) (Info, error) {
 	return do(ctx, g, "Info", true, true, g.conn.Info)
 }
 
-func (g *guarded) DescribeHosts(ctx context.Context, hosts []kplugin.Host) ([]kplugin.HostInfo, error) {
-	return do(ctx, g, "DescribeHosts", true, false, func(ctx context.Context) ([]kplugin.HostInfo, error) { return g.conn.DescribeHosts(ctx, hosts) })
+func (g *guarded) DescribeHosts(ctx context.Context, hosts []khi.Host) ([]khi.HostInfo, error) {
+	return do(ctx, g, "DescribeHosts", true, false, func(ctx context.Context) ([]khi.HostInfo, error) { return g.conn.DescribeHosts(ctx, hosts) })
 }
 
-func (g *guarded) EnsureLoadBalancer(ctx context.Context, lb kplugin.LoadBalancer) (kplugin.LoadBalancerStatus, error) {
-	return do(ctx, g, "EnsureLoadBalancer", false, false, func(ctx context.Context) (kplugin.LoadBalancerStatus, error) {
+func (g *guarded) EnsureLoadBalancer(ctx context.Context, lb klbi.LoadBalancer) (klbi.LoadBalancerStatus, error) {
+	return do(ctx, g, "EnsureLoadBalancer", false, false, func(ctx context.Context) (klbi.LoadBalancerStatus, error) {
 		return g.conn.EnsureLoadBalancer(ctx, lb)
 	})
 }
 
-func (g *guarded) DeleteLoadBalancer(ctx context.Context, ref kplugin.LoadBalancerRef) error {
+func (g *guarded) DeleteLoadBalancer(ctx context.Context, ref klbi.LoadBalancerRef) error {
 	return none(ctx, g, "DeleteLoadBalancer", func(ctx context.Context) error { return g.conn.DeleteLoadBalancer(ctx, ref) })
 }
 
-func (g *guarded) ReserveAddress(ctx context.Context, r kplugin.AddressReservation) (kplugin.AddressStatus, error) {
-	return do(ctx, g, "ReserveAddress", false, false, func(ctx context.Context) (kplugin.AddressStatus, error) { return g.conn.ReserveAddress(ctx, r) })
+func (g *guarded) ReserveAddress(ctx context.Context, r kai.AddressReservation) (kai.AddressStatus, error) {
+	return do(ctx, g, "ReserveAddress", false, false, func(ctx context.Context) (kai.AddressStatus, error) { return g.conn.ReserveAddress(ctx, r) })
 }
 
-func (g *guarded) ReleaseAddress(ctx context.Context, ref kplugin.AddressRef) error {
+func (g *guarded) ReleaseAddress(ctx context.Context, ref kai.AddressRef) error {
 	return none(ctx, g, "ReleaseAddress", func(ctx context.Context) error { return g.conn.ReleaseAddress(ctx, ref) })
 }
 
-func (g *guarded) EnsureVolume(ctx context.Context, v kplugin.Volume) (kplugin.VolumeStatus, error) {
-	return do(ctx, g, "EnsureVolume", false, false, func(ctx context.Context) (kplugin.VolumeStatus, error) { return g.conn.EnsureVolume(ctx, v) })
+func (g *guarded) EnsureVolume(ctx context.Context, v ksi.Volume) (ksi.VolumeStatus, error) {
+	return do(ctx, g, "EnsureVolume", false, false, func(ctx context.Context) (ksi.VolumeStatus, error) { return g.conn.EnsureVolume(ctx, v) })
 }
 
 // AttachVolume refuses a device that isn't a clean device path (K-038): it is formatted and
-// mounted as root on the host, so a plugin's answer is checked before it reaches the silo's status.
-func (g *guarded) AttachVolume(ctx context.Context, a kplugin.Attachment) (kplugin.AttachmentStatus, error) {
-	st, err := do(ctx, g, "AttachVolume", false, false, func(ctx context.Context) (kplugin.AttachmentStatus, error) { return g.conn.AttachVolume(ctx, a) })
+// mounted as root on the host, so a provider's answer is checked before it reaches the silo's status.
+func (g *guarded) AttachVolume(ctx context.Context, a ksi.Attachment) (ksi.AttachmentStatus, error) {
+	st, err := do(ctx, g, "AttachVolume", false, false, func(ctx context.Context) (ksi.AttachmentStatus, error) { return g.conn.AttachVolume(ctx, a) })
 	if err != nil {
 		return st, err
 	}
-	perr := kplugin.DevicePathProblem(st.Device)
+	perr := ksi.DevicePathProblem(st.Device)
 	if perr == nil {
-		// K-038: and under the prefix its manifest on this host declares.
+		// K-038: and under the prefixes its Provider declares.
 		prefixes, checked, err := g.devicePrefixes()
 		switch {
 		case err != nil:
-			perr = fmt.Errorf("its manifest can't be read: %w", err)
+			perr = err
 		case checked:
-			if perr = kplugin.DeviceUnder(st.Device, prefixes); perr != nil && len(prefixes) == 0 {
-				perr = fmt.Errorf("%w; reinstall it with kvoadm plugin install --manifest, its manifest declaring devicePrefixes", perr)
-			}
+			perr = ksi.DeviceUnder(st.Device, prefixes)
 		}
 	}
 	if perr != nil {
-		return kplugin.AttachmentStatus{}, fmt.Errorf("plugin %s: AttachVolume %s: refused its answer: %w: %w", g.name, a.Handle, perr, ErrBadAnswer)
+		return ksi.AttachmentStatus{}, fmt.Errorf("provider %s: AttachVolume %s: refused its answer: %w: %w", g.name, a.Handle, perr, ErrBadAnswer)
 	}
 	return st, nil
 }
 
-func (g *guarded) DetachVolume(ctx context.Context, a kplugin.Attachment) error {
+func (g *guarded) DetachVolume(ctx context.Context, a ksi.Attachment) error {
 	return none(ctx, g, "DetachVolume", func(ctx context.Context) error { return g.conn.DetachVolume(ctx, a) })
 }
 
-func (g *guarded) DeleteVolume(ctx context.Context, ref kplugin.VolumeRef) error {
+func (g *guarded) DeleteVolume(ctx context.Context, ref ksi.VolumeRef) error {
 	return none(ctx, g, "DeleteVolume", func(ctx context.Context) error { return g.conn.DeleteVolume(ctx, ref) })
 }
 
-func (g *guarded) EnsureRecord(ctx context.Context, r kplugin.Record) error {
+func (g *guarded) EnsureRecord(ctx context.Context, r kdi.Record) error {
 	return none(ctx, g, "EnsureRecord", func(ctx context.Context) error { return g.conn.EnsureRecord(ctx, r) })
 }
 
-func (g *guarded) DeleteRecord(ctx context.Context, r kplugin.Record) error {
+func (g *guarded) DeleteRecord(ctx context.Context, r kdi.Record) error {
 	return none(ctx, g, "DeleteRecord", func(ctx context.Context) error { return g.conn.DeleteRecord(ctx, r) })
 }
 
-func (g *guarded) MountVolume(ctx context.Context, m kplugin.NodeMount) error {
+func (g *guarded) MountVolume(ctx context.Context, m ksi.NodeMount) error {
 	return none(ctx, g, "MountVolume", func(ctx context.Context) error { return g.conn.MountVolume(ctx, m) })
 }
 
-func (g *guarded) UnmountVolume(ctx context.Context, m kplugin.NodeMount) error {
+func (g *guarded) UnmountVolume(ctx context.Context, m ksi.NodeMount) error {
 	return none(ctx, g, "UnmountVolume", func(ctx context.Context) error { return g.conn.UnmountVolume(ctx, m) })
 }
 
@@ -354,3 +345,29 @@ func none(ctx context.Context, g *guarded, call string, f func(context.Context) 
 	_, err := do(ctx, g, call, false, false, func(ctx context.Context) (struct{}, error) { return struct{}{}, f(ctx) })
 	return err
 }
+
+func (g *guarded) LoadBalancerInfo(ctx context.Context) (klbi.Info, error) {
+	return do(ctx, g, "LoadBalancerInfo", true, true, g.conn.LoadBalancerInfo)
+}
+
+func (g *guarded) StorageClasses(ctx context.Context) ([]ksi.Class, error) {
+	return do(ctx, g, "StorageClasses", true, true, g.conn.StorageClasses)
+}
+
+func (g *guarded) MountClasses(ctx context.Context) ([]ksi.Class, error) {
+	return do(ctx, g, "MountClasses", true, true, g.conn.MountClasses)
+}
+
+func (g *guarded) DNSProviders(ctx context.Context) ([]string, error) {
+	return do(ctx, g, "DNSProviders", true, true, g.conn.DNSProviders)
+}
+
+func (g *guarded) Announce(ctx context.Context, a kai.Announcement) error {
+	return none(ctx, g, "Announce", func(ctx context.Context) error { return g.conn.Announce(ctx, a) })
+}
+
+func (g *guarded) Withdraw(ctx context.Context, a kai.Announcement) error {
+	return none(ctx, g, "Withdraw", func(ctx context.Context) error { return g.conn.Withdraw(ctx, a) })
+}
+
+var _ Conn = (*guarded)(nil)

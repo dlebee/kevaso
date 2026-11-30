@@ -19,8 +19,8 @@ import (
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/drivertest"
+	"kevaso.com/core/sdk/khi"
 )
 
 type k037 struct {
@@ -28,7 +28,7 @@ type k037 struct {
 	t     *testing.T
 	st    store.Store
 	c     *client.Client
-	fake  *kplugintest.Fake
+	fake  *drivertest.Fake
 	reg   *plugins.Registry
 	known *provider.Providers
 }
@@ -45,12 +45,12 @@ func newK037(t *testing.T) *k037 {
 	t.Cleanup(ts.Close)
 	dir, _ := os.MkdirTemp("/tmp", "kvp")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	x := &k037{ctx: ctx, t: t, st: st, c: client.New(ts.URL), fake: kplugintest.New(), reg: &plugins.Registry{Dir: filepath.Join(dir, "plugins")}, known: &provider.Providers{}}
-	x.must(x.reg.Add(ctx, x.fake))
+	x := &k037{ctx: ctx, t: t, st: st, c: client.New(ts.URL), fake: drivertest.New(), reg: &plugins.Registry{Dir: filepath.Join(dir, "plugins")}, known: &provider.Providers{}}
+	x.must(x.reg.Add(ctx, plugins.Local("fake", "0.0.0", x.fake)))
 	x.must(x.c.Create(ctx, &v1.Namespace{TypeMeta: tm037("Namespace"), ObjectMeta: meta.ObjectMeta{Name: "d"}}))
 	for i, n := range []string{"w1", "w2"} {
 		ip := "10.0.0." + string(rune('1'+i))
-		x.fake.Machines[ip] = kplugin.HostInfo{ID: string(rune('1' + i)), Region: "r", PrivateAddress: "192.168.0." + string(rune('1'+i))}
+		x.fake.Machines[ip] = khi.HostInfo{ID: string(rune('1' + i)), Region: "r", PrivateAddress: "192.168.0." + string(rune('1'+i))}
 		h := &v1.Host{TypeMeta: tm037("Host"), ObjectMeta: meta.ObjectMeta{Name: n},
 			Spec: v1.HostSpec{InternalIP: ip, Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "docker"}}}}}}
 		x.must(x.c.Create(ctx, h))
@@ -109,7 +109,7 @@ func (x *k037) get(name string) *v1.Silo {
 func (x *k037) silo(name, host string) *v1.Silo {
 	s := &v1.Silo{TypeMeta: tm037("Silo"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "d"},
 		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
-			Volumes: []v1.Volume{{Name: "data", Class: kplugintest.ClassBlock, Size: "1Gi", MountPath: "/data"}}}}
+			Volumes: []v1.Volume{{Name: "data", Class: drivertest.ClassBlock, Size: "1Gi", MountPath: "/data"}}}}
 	x.must(x.c.Create(x.ctx, s))
 	s.Status.Host, s.Status.Phase = host, "Scheduled"
 	x.must(x.c.UpdateStatus(x.ctx, s))
@@ -197,10 +197,10 @@ func TestK037AnUnrecordedHandleIsNotTrusted(t *testing.T) {
 	victim := other.Status.Volumes[0]
 	s := &v1.Silo{TypeMeta: tm037("Silo"), ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "d"},
 		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
-			Volumes: []v1.Volume{{Name: "data", Class: kplugintest.ClassBlock, Size: "1Gi", MountPath: "/data"}}}}
+			Volumes: []v1.Volume{{Name: "data", Class: drivertest.ClassBlock, Size: "1Gi", MountPath: "/data"}}}}
 	x.must(x.c.Create(x.ctx, s))
 	s.Status.Host, s.Status.Phase = "w1", "Scheduled"
-	s.Status.Volumes = []v1.VolumeStatus{{Name: "data", Class: kplugintest.ClassBlock, Handle: victim.Handle, Region: "r", AttachedTo: "w1", Device: "/dev/sda1"}}
+	s.Status.Volumes = []v1.VolumeStatus{{Name: "data", Class: drivertest.ClassBlock, Handle: victim.Handle, Region: "r", AttachedTo: "w1", Device: "/dev/sda1"}}
 	x.must(x.c.UpdateStatus(x.ctx, s))
 	mark := len(x.fake.CallLog())
 	x.reconcile("db")
@@ -215,7 +215,7 @@ func TestK037AnUnrecordedHandleIsNotTrusted(t *testing.T) {
 
 	// A volume being removed whose handle was never recorded: not deleted on its say-so.
 	s = x.get("db")
-	s.Status.Volumes = append(s.Status.Volumes, v1.VolumeStatus{Name: "old", Class: kplugintest.ClassBlock, Handle: victim.Handle, AttachedTo: "w2"})
+	s.Status.Volumes = append(s.Status.Volumes, v1.VolumeStatus{Name: "old", Class: drivertest.ClassBlock, Handle: victim.Handle, AttachedTo: "w2"})
 	x.must(x.c.UpdateStatus(x.ctx, s))
 	mark = len(x.fake.CallLog())
 	x.reconcile("db")

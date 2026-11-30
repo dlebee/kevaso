@@ -14,8 +14,9 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/controlplane"
 	"kevaso.com/core/internal/plugins"
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/drivertest"
+	"kevaso.com/core/sdk/kdi"
+	"kevaso.com/core/sdk/khi"
 )
 
 // A provider plugin in a real control plane (M11): its machines are recognised among the hosts; a
@@ -29,11 +30,11 @@ func TestProviderPlugin(t *testing.T) {
 	defer cancel()
 	dir, _ := os.MkdirTemp("/tmp", "kvp")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	fake := kplugintest.New()
-	fake.Machines["203.0.113.5"] = kplugin.HostInfo{ID: "42", Region: "ca-central", PrivateAddress: "192.168.130.5"}
+	fake := drivertest.New()
+	fake.Machines["203.0.113.5"] = khi.HostInfo{ID: "42", Region: "ca-central", PrivateAddress: "192.168.130.5"}
 	fake.DetachSlow = 2
 	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
-	if err := reg.Add(ctx, fake); err != nil {
+	if err := reg.Add(ctx, plugins.Local("fake", "0.0.0", fake)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := controlplane.Start(ctx, controlplane.Config{Create: true, ClusterName: "it", HostName: "cp-1", InternalIP: "127.0.0.1",
@@ -273,7 +274,7 @@ func TestProviderPlugin(t *testing.T) {
 	}
 }
 
-func ctrlOK(ip string, r kplugin.Record) bool {
+func ctrlOK(ip string, r kdi.Record) bool {
 	return ip != "" && len(r.Values) == 1 && r.Values[0] == ip
 }
 

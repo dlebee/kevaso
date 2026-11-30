@@ -8,16 +8,16 @@ import (
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/plugins"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/klbi"
 )
 
 // The providers the address tests know: linode (its machines, in its region, two regions served),
 // anycast (an address that reaches anywhere), sticky (an address stays on the host first given it),
 // old (built before the sdk declared networking).
 var nets = plugins.Static{
-	"linode":  {ProviderIPs: true, LoadBalancers: true, Reach: kplugin.FollowsRegion, OwnHostsOnly: true, Regions: []string{"us-ord", "ca-central"}},
-	"anycast": {ProviderIPs: true, Reach: kplugin.FollowsGlobal},
-	"sticky":  {ProviderIPs: true, Reach: kplugin.FollowsHost, OwnHostsOnly: true},
+	"linode":  {ProviderIPs: true, LoadBalancers: true, Reach: klbi.FollowsRegion, OwnHostsOnly: true, Regions: []string{"us-ord", "ca-central"}},
+	"anycast": {ProviderIPs: true, Reach: klbi.FollowsGlobal},
+	"sticky":  {ProviderIPs: true, Reach: klbi.FollowsHost, OwnHostsOnly: true},
 	"old":     nil,
 }
 
@@ -223,7 +223,7 @@ func TestUnschedulableUntilItCanWork(t *testing.T) {
 		{"a provider not installed (yet)", web("a", balancer("linode-work")), cluster(), func(*v1.Silo) []*v1.IP { return nil },
 			"service shop-linode-work: provider linode-work: no such provider: installed are anycast, linode, old, sticky"},
 		{"a provider that declares nothing", web("a", balancer("old")), cluster(), func(*v1.Silo) []*v1.IP { return nil },
-			"service shop-old: provider old declares nothing about networking (built against an sdk before wire revision 2), so Kevaso can't tell whether it makes IPs or load balancers: upgrade the plugin"},
+			"service shop-old: provider old declares no networking in its KLBI GetInfo, so Kevaso can't tell whether it makes IPs or load balancers: fix the driver"},
 		{"no worker with an external IP", web("a", workerExternal()),
 			hosts(host("home1", func(h *v1.Host) { h.Spec.InternalIP = "192.168.1.5" }), host("home2")),
 			func(*v1.Silo) []*v1.IP { return nil },

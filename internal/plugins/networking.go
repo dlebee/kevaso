@@ -7,17 +7,17 @@ import (
 	"strings"
 
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/klbi"
 )
 
 // Networking is what admission asks about providers at apply (networking v2): a provider is an
-// installed plugin, by the name it was installed under (linode, linode-work). The Registry answers
-// from what each registered plugin declared in Info; Static answers from a fixed map (tests).
+// installed provider, by the name it was installed under (linode, linode-work). The Registry answers
+// from what each registered provider declared in Info; Static answers from a fixed map (tests).
 type Networking interface {
 	// ValidateServiceAnnotations checks a service's annotations in provider's domain
 	// (PROVIDER.kevaso.com/…): one error per annotation it doesn't declare or whose value it
 	// refuses, each naming the annotation and, for a misspelling, the one meant
-	// (*kplugin.AnnotationError, joined). ErrNoProvider (wrapped) if no such provider is installed;
+	// (*klbi.AnnotationError, joined). ErrNoProvider (wrapped) if no such provider is installed;
 	// nil, unchecked, for a provider that declares nothing (built before sdk wire revision 2).
 	ValidateServiceAnnotations(provider string, annotations map[string]string) error
 	// ValidateIPAnnotations is the same for an IP of type Provider.
@@ -40,7 +40,7 @@ type Networking interface {
 
 // Reach is where a provider's IPs and balancers can reach a silo.
 type Reach struct {
-	// Scope is host, region or global (kplugin.FollowsHost, …).
+	// Scope is host, region or global (klbi.FollowsHost, …).
 	Scope string
 	// Regions it serves; empty: any.
 	Regions []string
@@ -48,14 +48,14 @@ type Reach struct {
 	OwnHostsOnly bool
 }
 
-// ErrNoProvider: no provider of that name is installed (it may be on its way: a plugin restarting
+// ErrNoProvider: no provider of that name is installed (it may be on its way: a provider restarting
 // is held, not dropped, so this is a name nobody installed).
 var ErrNoProvider = errors.New("no such provider")
 
 // Static is a Networking over a fixed map of provider name → declaration (nil: declares nothing).
-type Static map[string]*kplugin.Networking
+type Static map[string]*klbi.Networking
 
-func (s Static) declared(provider string) (*kplugin.Networking, error) {
+func (s Static) declared(provider string) (*klbi.Networking, error) {
 	n, ok := s[provider]
 	if !ok {
 		names := make([]string, 0, len(s))
@@ -79,12 +79,12 @@ func (s Static) Providers() []string {
 
 // ValidateServiceAnnotations implements Networking.
 func (s Static) ValidateServiceAnnotations(provider string, a map[string]string) error {
-	return validateAnnotations(s.declared, provider, kplugin.OnService, a)
+	return validateAnnotations(s.declared, provider, klbi.OnService, a)
 }
 
 // ValidateIPAnnotations implements Networking.
 func (s Static) ValidateIPAnnotations(provider string, a map[string]string) error {
-	return validateAnnotations(s.declared, provider, kplugin.OnIP, a)
+	return validateAnnotations(s.declared, provider, klbi.OnIP, a)
 }
 
 // ValidateProviderIP implements Networking.
@@ -112,12 +112,12 @@ func (s Static) KeepsClientIP(provider string) bool {
 // Reach implements Networking.
 func (s Static) Reach(provider string) (Reach, error) { return reach(s.declared, provider) }
 
-// The Registry answers Networking from what its plugins declared.
+// The Registry answers Networking from what its providers declared.
 
 var _ Networking = (*Registry)(nil)
 var _ Networking = Static(nil)
 
-func (r *Registry) declared(provider string) (*kplugin.Networking, error) {
+func (r *Registry) declared(provider string) (*klbi.Networking, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	p, ok := r.plugins[provider]
@@ -131,7 +131,7 @@ func (r *Registry) declared(provider string) (*kplugin.Networking, error) {
 	return p.Info.Networking, nil
 }
 
-// Providers implements Networking: every registered plugin.
+// Providers implements Networking: every registered provider.
 func (r *Registry) Providers() []string {
 	var out []string
 	for _, p := range r.All() {
@@ -142,12 +142,12 @@ func (r *Registry) Providers() []string {
 
 // ValidateServiceAnnotations implements Networking.
 func (r *Registry) ValidateServiceAnnotations(provider string, a map[string]string) error {
-	return validateAnnotations(r.declared, provider, kplugin.OnService, a)
+	return validateAnnotations(r.declared, provider, klbi.OnService, a)
 }
 
 // ValidateIPAnnotations implements Networking.
 func (r *Registry) ValidateIPAnnotations(provider string, a map[string]string) error {
-	return validateAnnotations(r.declared, provider, kplugin.OnIP, a)
+	return validateAnnotations(r.declared, provider, klbi.OnIP, a)
 }
 
 // ValidateProviderIP implements Networking.
@@ -175,12 +175,12 @@ func (r *Registry) KeepsClientIP(provider string) bool {
 // Reach implements Networking.
 func (r *Registry) Reach(provider string) (Reach, error) { return reach(r.declared, provider) }
 
-type lookup func(provider string) (*kplugin.Networking, error)
+type lookup func(provider string) (*klbi.Networking, error)
 
 func noProvider(provider string, installed []string) error {
 	sort.Strings(installed)
 	if len(installed) == 0 {
-		return fmt.Errorf("provider %s: %w: none is installed (kvoadm plugin install)", provider, ErrNoProvider)
+		return fmt.Errorf("provider %s: %w: no Provider of that name has registered (kvo get providers)", provider, ErrNoProvider)
 	}
 	return fmt.Errorf("provider %s: %w: installed are %s", provider, ErrNoProvider, strings.Join(installed, ", "))
 }
@@ -196,9 +196,9 @@ func validateAnnotations(get lookup, provider, on string, a map[string]string) e
 	return nil
 }
 
-// undeclared is the error for a capability a plugin that declares nothing can't promise.
+// undeclared is the error for a capability a provider that declares nothing can't promise.
 func undeclared(provider, what string) error {
-	return fmt.Errorf("provider %s declares nothing about networking (built against an sdk before wire revision 2), so Kevaso can't tell whether it makes %s: upgrade the plugin", provider, what)
+	return fmt.Errorf("provider %s declares no networking in its KLBI GetInfo, so Kevaso can't tell whether it makes %s: fix the driver", provider, what)
 }
 
 func validateProviderIP(get lookup, provider, region, family string) error {
@@ -270,7 +270,7 @@ func reach(get lookup, provider string) (Reach, error) {
 	}
 	scope := n.Reach
 	if scope == "" {
-		scope = kplugin.FollowsRegion
+		scope = klbi.FollowsRegion
 	}
 	return Reach{Scope: scope, Regions: append([]string(nil), n.Regions...), OwnHostsOnly: n.OwnHostsOnly}, nil
 }

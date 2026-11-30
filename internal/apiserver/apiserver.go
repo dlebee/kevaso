@@ -761,6 +761,11 @@ func (s *Server) update(ctx context.Context, t target, obj meta.Object) (store.O
 			return store.Object{}, err
 		}
 	}
+	if id, ok := IdentityFrom(ctx); ok && id.Type == "host" && id.Role == "worker" && t.kind.Kind == "Provider" {
+		if why := providerStatusWrite(old.(*v1.Provider).Status, obj.(*v1.Provider).Status, id.Name); why != "" {
+			return store.Object{}, errf(http.StatusForbidden, "Forbidden", "%s: %s", id, why)
+		}
+	}
 	if id, ok := IdentityFrom(ctx); ok && id.Type == "host" && id.Role == "worker" && t.kind.Kind == "IngressClass" {
 		if err := ingress.HostWrite(old.(*v1.IngressClass).Status, obj.(*v1.IngressClass).Status, id.Name); err != nil {
 			return store.Object{}, errf(http.StatusForbidden, "Forbidden", "%v", err)

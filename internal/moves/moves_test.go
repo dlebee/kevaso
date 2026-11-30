@@ -9,12 +9,12 @@ import (
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/scheduler"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/ksi"
 )
 
 var classes = map[string]scheduler.Class{
-	"linode-block": {Plugin: "linode", OwnHostsOnly: true, Topology: kplugin.TopologyRegion},
-	"juicefs":      {Plugin: "juicefs", Topology: kplugin.TopologyGlobal},
+	"linode-block": {Plugin: "linode", OwnHostsOnly: true, Topology: ksi.TopologyRegion},
+	"juicefs":      {Plugin: "juicefs", Topology: ksi.TopologyGlobal},
 	"vague":        {Plugin: "x"}, // says nothing: host-bound
 }
 

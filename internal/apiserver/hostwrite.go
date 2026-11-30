@@ -88,13 +88,13 @@ func largeSteps(oh, nh v1.HostStatus) []string {
 		out = append(out, fmt.Sprintf("allocatable memory %s → %s", oh.Allocatable.Memory, nh.Allocatable.Memory))
 	}
 	var added []string
-	for _, c := range nh.MountClasses {
-		if !slices.Contains(oh.MountClasses, c) {
+	for _, c := range nh.MountDrivers {
+		if !slices.Contains(oh.MountDrivers, c) {
 			added = append(added, c)
 		}
 	}
 	if len(added) > 0 {
-		out = append(out, "mount classes added: "+strings.Join(added, ", "))
+		out = append(out, "mount drivers added: "+strings.Join(added, ", "))
 	}
 	return out
 }

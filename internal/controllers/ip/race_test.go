@@ -20,7 +20,7 @@ import (
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/drivertest"
 )
 
 func tm(k string) meta.TypeMeta { return meta.TypeMeta{APIVersion: v1.APIVersion, Kind: k} }
@@ -112,9 +112,9 @@ func TestProviderIPReservedAndReleased(t *testing.T) {
 	}
 	dir, _ := os.MkdirTemp("/tmp", "kvp")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	fake := kplugintest.New()
+	fake := drivertest.New()
 	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
-	must(reg.Add(ctx, fake))
+	must(reg.Add(ctx, plugins.Local("fake", "0.0.0", fake)))
 	must(c.Create(ctx, &v1.Namespace{TypeMeta: tm("Namespace"), ObjectMeta: meta.ObjectMeta{Name: "d"}}))
 	must(c.Create(ctx, &v1.IP{TypeMeta: tm("IP"), ObjectMeta: meta.ObjectMeta{Name: "eth", Namespace: "d", Finalizers: []string{v1.FinalizerIP}},
 		Spec: v1.IPSpec{Type: v1.IPTypeProvider, Provider: "fake", Region: "r1"}}))
@@ -148,7 +148,7 @@ func TestProviderIPReservedAndReleased(t *testing.T) {
 	if _, err := ctl.Reconcile(ctx, engine.Key{Kind: "IP", Namespace: "d", Name: "eth"}); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(fake.CallLog(), func(s string) bool { return strings.HasPrefix(s, "release-address "+kplugintest.ClassIP) }) {
+	if !slices.ContainsFunc(fake.CallLog(), func(s string) bool { return strings.HasPrefix(s, "release-address "+drivertest.ClassIP) }) {
 		t.Fatalf("not released: %v", fake.CallLog())
 	}
 	if err := c.Get(ctx, "IP", "d", "eth", &x); !client.IsNotFound(err) {

@@ -57,6 +57,7 @@ import (
 	"kevaso.com/core/internal/scheduler"
 	"kevaso.com/core/internal/secrets"
 	"kevaso.com/core/internal/store"
+	"kevaso.com/core/internal/supervisor"
 	"kevaso.com/core/internal/worker"
 	"kevaso.com/core/sdk/kci"
 )
@@ -90,8 +91,11 @@ type Config struct {
 	// (default letsencrypt), Private for private ones (default internal-ca).
 	DefaultIssuers certificate.Defaults
 	// Plugins are the provider plugins (load balancers, volumes, DNS); nil: none. kevasod watches
-	// kplugin.Dir for them.
+	// driver.Dir for them.
 	Plugins *plugins.Registry
+	// Supervise: run the providers' sides this host is picked for (internal/supervisor): through
+	// its worker when it has one, else here (controller sides placed on systemNodes).
+	Supervise bool
 	// Approvals: how long requests for a person's yes wait, and how long access may last (§8.7).
 	Approvals approvals.Limits
 	// Leases: the longest a port may be open on a lease, and the limit when a silo sets none (§7.2d).
@@ -343,7 +347,7 @@ func Start(ctx context.Context, cfg Config) (*Running, error) {
 		if st.etcd != nil {
 			go runMembers(ctx, admin, st, cfg, cfg.MemberEvery)
 		}
-		runControllers(ctx, admin, cfg, certDeps{store: st, kms: localKMS, ca: ca, internal: internalCA})
+		runControllers(ctx, admin, cfg, certDeps{store: st, kms: localKMS, ca: ca, internal: internalCA, dialDriver: srv.DialDriver})
 	})
 	if cfg.Mesh {
 		m := &mesh.Agent{Client: admin, HostName: cfg.HostName, Dir: filepath.Join(cfg.DataDir, "mesh"), Log: cfg.Log}
@@ -356,6 +360,10 @@ func Start(ctx context.Context, cfg Config) (*Running, error) {
 	if cfg.Worker != nil {
 		wc := *cfg.Worker
 		wc.HostName, wc.Clock, wc.Log, wc.MeshSubnet, wc.Contact = cfg.HostName, cfg.Clock, cfg.Log, cfg.Mesh, contact
+		wc.System = true
+		if reg := cfg.Plugins; reg != nil {
+			wc.ControllerRegistered = reg.Interfaces
+		}
 		if len(wc.InternalCA) == 0 && internalCA != nil {
 			wc.InternalCA = internalCA.PEM
 		}
@@ -379,6 +387,21 @@ func Start(ctx context.Context, cfg Config) (*Running, error) {
 			closeWorker()
 		}()
 		go worker.Run(hbCtx, wcl, wc, rts)
+	}
+	if cfg.Supervise && cfg.Worker == nil {
+		// A system node without a worker runs only the controller sides placed on systemNodes; the
+		// leader's registry finds this one's socket like any local side.
+		providers, hostsInf := informer.New(admin, "Provider"), informer.New(admin, "Host")
+		go providers.Run(hbCtx)
+		go hostsInf.Run(hbCtx)
+		sup := &supervisor.Supervisor{Client: admin, Host: cfg.HostName, System: true, Providers: providers, Hosts: hostsInf, Log: cfg.Log,
+			Registered: func(name, _ string) map[string]string {
+				if cfg.Plugins == nil {
+					return nil
+				}
+				return cfg.Plugins.Interfaces(name)
+			}}
+		go sup.Run(hbCtx)
 	}
 
 	go func() {
@@ -460,6 +483,8 @@ type certDeps struct {
 	kms      kms.KMS
 	ca       *pki.CA
 	internal *pki.CA // what internal-ca signs with; not ca
+	// dialDriver reaches a provider's controller side on a worker, through its tunnel.
+	dialDriver func(ctx context.Context, host, provider string) (net.Conn, error)
 }
 
 func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDeps) {
@@ -488,6 +513,7 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 	// How long each host has been silent, on this leader's clock, from its own start (K-014).
 	contacts := hostcontroller.NewContacts(cfg.Clock.Now())
 	gates := newInf("RestoreGate")
+	storageClasses, providers := newInf("StorageClass"), newInf("Provider")
 	ipSets := newInf("IPSet")
 	sc := &silocontroller.Controller{Client: c, Silos: silos, Hosts: hosts, IPs: ipInf, Images: images, Gates: gates, Clock: cfg.Clock, Claims: uniq, Contacts: contacts,
 		IPSets: ipSets, SiloSets: sets}
@@ -556,7 +582,25 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 		}
 	})
 	if reg := cfg.Plugins; reg != nil {
-		// What the plugins said about each host, and the volumes controller's own records: what
+		reg.FromAPI(c, storageClasses, providers)
+		if cd.dialDriver != nil {
+			relays := &plugins.Relays{Dial: cd.dialDriver, Placed: func() map[string][]string {
+				var hs []*v1.Host
+				for _, o := range hosts.List() {
+					hs = append(hs, o.(*v1.Host))
+				}
+				out := map[string][]string{}
+				for _, o := range providers.List() {
+					p := o.(*v1.Provider)
+					if on := supervisor.ControllerHosts(p, hs); len(on) > 0 {
+						out[p.Name] = on
+					}
+				}
+				return out
+			}}
+			reg.Remote = relays.Remote
+		}
+		// What the providers said about each host, and the volumes controller's own records: what
 		// those controllers act on, never what a worker may have written in a status (K-037).
 		known := &provider.Providers{}
 		ipCtl.HostProvider = known.Of // before the engine runs: a Provider IP is shared with its holder's host
@@ -599,6 +643,8 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 	go services.Run(ctx)
 	go namespaces.Run(ctx)
 	go ipSets.Run(ctx)
+	go storageClasses.Run(ctx)
+	go providers.Run(ctx)
 	e.WaitFor(caches...)
 	e.OnWait = func(kinds []string) { cfg.Log("controllers wait for their caches: %s", strings.Join(kinds, ", ")) }
 	e.Run(ctx)

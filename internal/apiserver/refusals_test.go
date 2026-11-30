@@ -37,6 +37,8 @@ var base = map[string]string{
 	"IPSet":              `{"metadata":{"name":"ips","namespace":"d"},"spec":{"type":"Static","members":[{"ip":"a"},{"hostAddress":"b"}]}}`,
 	"Host":               `{"metadata":{"name":"h"},"spec":{"internalIP":"10.0.0.5","components":{"worker":{}}}}`,
 	"Namespace":          `{"metadata":{"name":"d"}}`,
+	"StorageClass":       `{"metadata":{"name":"shared"},"spec":{"provider":"juicefs","driver":"juicefs","secretRef":{"name":"juicefs-store"}}}`,
+	"Provider":           `{"metadata":{"name":"juicefs"},"spec":{"version":"1.0.0","drivers":["ksi"],"nodeSide":{"sources":[{"os":"linux","arch":"amd64","url":"https://example.com/n","sha256":"abababababababababababababababababababababababababababababababab"}]}}}`,
 }
 
 // refusal is one rule broken: set (path=JSON; path! deletes) applied to the kind's base object.
@@ -206,6 +208,23 @@ var refusals = []refusal{
 	{"Grant", []string{`spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/run/s,src=/,dst=/run/q/f"}]`}, `secret k: path "/run/s,src=/,dst=/run/q/f" must be under /run/`},
 	{"Grant", []string{`spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/run/s/a:b"}]`}, `secret k: path "/run/s/a:b" must be under /run/`},
 	{"Grant", []string{`spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/etc/k"}]`}, `secret k: path "/etc/k" must be under /run/`},
+	// StorageClass
+	{"StorageClass", []string{`metadata.name="local"`}, "local is the built-in class"},
+	{"StorageClass", []string{`metadata.name="Shared"`}, "a StorageClass's name is lower-case letters"},
+	{"StorageClass", []string{`spec.provider="Juice"`}, "spec.provider is a Provider's name"},
+	{"StorageClass", []string{`spec.driver=""`}, "spec.driver is a storage driver its provider serves"},
+	{"StorageClass", []string{`spec.secretRef={"name":"Bad"}`}, "spec.secretRef.name is a Secret's name in kevaso-system"},
+	// Provider
+	{"Provider", []string{`metadata.name="9juice"`}, "a Provider's name is a lower-case letter"},
+	{"Provider", []string{`spec.version=""`}, "spec.version is needed"},
+	{"Provider", []string{`spec.drivers=["csi"]`}, "spec.drivers lists the interfaces it brings"},
+	{"Provider", []string{`spec.nodeSide!`}, "a Provider has a node side, a controller side, or both"},
+	{"Provider", []string{`spec.secretRef={"name":"Bad"}`}, "spec.secretRef.name is a Secret's name in kevaso-system"},
+	{"Provider", []string{`spec.nodeSide={"sources":[{"os":"linux","arch":"amd64","url":"https://example.com/n","sha256":"abc"}]}`}, "each side has sources, one per OS"},
+	{"Provider", []string{`spec.controllerSide={"placement":{"on":"anywhere"},"sources":[{"os":"linux","arch":"amd64","url":"https://example.com/c","sha256":"abababababababababababababababababababababababababababababababab"}]}`}, "controllerSide.placement.on is workers"},
+	{"Provider", []string{`spec.devicePrefixes=["/dev/sd"]`}, "spec.devicePrefixes:"},
+	{"Provider", []string{`spec.nodeSide={"needs":{"hostMounts":true},"sources":[{"os":"linux","arch":"amd64","url":"https://example.com/n","sha256":"abababababababababababababababababababababababababababababababab"}]}`}, "nodeSide.needs: hostMounts needs root"},
+	{"Provider", []string{`spec.nodeSide={"sources":[{"os":"linux","arch":"amd64","url":"ftp://example.com/n","sha256":"abababababababababababababababababababababababababababababababab"}]}`}, "nodeSide.sources[linux/amd64].url"},
 	// IngressClass
 	{"IngressClass", []string{`spec.controller.driver=""`}, "spec.controller.driver names the proxy's driver"},
 	{"IngressClass", []string{`spec.controller.siloSet="ingress"`}, "spec.controller needs its namespace and one of silo or siloSet"},

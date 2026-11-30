@@ -1,0 +1,29 @@
+// KDI, the Kevaso DNS Interface (the controller side): record sets for Ingress host names and
+// ACME dns01.
+syntax = "proto3";
+
+package kevaso.kdi.v1;
+
+option go_package = "kevaso.com/core/sdk/kdi/kdipb";
+
+service DNS {
+  rpc GetInfo(GetInfoRequest) returns (DNSInfo);
+  rpc EnsureRecord(Record) returns (EnsureRecordResponse);
+  rpc DeleteRecord(Record) returns (DeleteRecordResponse);
+}
+
+message GetInfoRequest {}
+
+message DNSInfo { repeated string names = 1; } // the DNS providers it serves
+
+message Record {
+  string provider = 1;
+  string name = 2; // fully qualified, no trailing dot
+  string type = 3; // A | AAAA | TXT
+  repeated string values = 4;
+  int32 ttl = 5;
+  string owner = 6; // a driver never changes a record set someone else owns
+}
+
+message EnsureRecordResponse {}
+message DeleteRecordResponse {}

@@ -51,6 +51,9 @@ type Agent struct {
 	Client   *client.Client
 	HostName string
 	Runtimes map[string]kri.Runtime // by name, e.g. "cloud-hypervisor"
+	// ProvidersDir is where the providers' sides put their sockets (default driver.Dir): the
+	// leader's streams to a controller side here are spliced to it.
+	ProvidersDir string
 	// RuntimeReady says whether a runtime has finished installing (nil: all are). Until it has, its
 	// silos are neither made nor started: a microVM started before its runtime's storage is up
 	// fails, and a failed one stays failed.

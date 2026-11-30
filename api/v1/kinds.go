@@ -50,6 +50,8 @@ func init() {
 	register(KindInfo{Kind: "ValidationPolicy", Plural: "validationpolicies", Scope: Cluster, HasSpec: true, New: func() meta.Object { return &ValidationPolicy{} }})
 	register(KindInfo{Kind: "MutationPolicy", Plural: "mutationpolicies", Scope: Cluster, HasSpec: true, New: func() meta.Object { return &MutationPolicy{} }})
 	register(KindInfo{Kind: "ServiceAccount", Plural: "serviceaccounts", ShortNames: []string{"sa"}, Scope: Namespaced, New: func() meta.Object { return &ServiceAccount{} }})
+	register(KindInfo{Kind: "Provider", Plural: "providers", Scope: Cluster, HasSpec: true, New: func() meta.Object { return &Provider{} }})
+	register(KindInfo{Kind: "StorageClass", Plural: "storageclasses", ShortNames: []string{"sc"}, Scope: Cluster, HasSpec: true, New: func() meta.Object { return &StorageClass{} }})
 	register(KindInfo{Kind: "RestoreGate", Plural: "restoregates", Scope: Cluster, HasSpec: true, New: func() meta.Object { return &RestoreGate{} }})
 }
 

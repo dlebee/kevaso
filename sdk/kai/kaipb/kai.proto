@@ -1,0 +1,55 @@
+// KAI, the Kevaso Address Interface. Addresses (the controller side) holds an address apart from
+// any load balancer, for one IP object (classes with reserve). Announcer (the node side, on a
+// worker) announces an address while kevasod has it on the host for a silo there, and withdraws it
+// when the silo leaves: kevasod calls it, the driver never watches the host.
+syntax = "proto3";
+
+package kevaso.kai.v1;
+
+option go_package = "kevaso.com/core/sdk/kai/kaipb";
+
+service Addresses {
+  rpc ReserveAddress(AddressReservation) returns (AddressStatus);
+  rpc ReleaseAddress(AddressRef) returns (ReleaseAddressResponse);
+}
+
+service Announcer {
+  rpc Announce(Announcement) returns (AnnounceResponse);
+  rpc Withdraw(Announcement) returns (WithdrawResponse);
+}
+
+message AddressReservation {
+  string class = 1;
+  string id = 2; // the IP's UID
+  string namespace = 3;
+  string name = 4;
+  string region = 5;
+  string address = 6; // one you already own; empty: any
+  map<string, string> annotations = 7;
+  string family = 8; // IPv4 ("", default) | IPv6
+}
+
+message AddressStatus {
+  string address = 1;
+  string region = 2;
+  string handle = 3;
+}
+
+message AddressRef {
+  string class = 1;
+  string id = 2;
+  string address = 3;
+  string handle = 4;
+}
+
+message ReleaseAddressResponse {}
+
+// Announcement is one address on this host: announce it while it's here.
+message Announcement {
+  string address = 1; // e.g. 203.0.113.7
+  string class = 2;   // its class
+  string region = 3;  // the host's region (Host status.provider)
+}
+
+message AnnounceResponse {}
+message WithdrawResponse {}

@@ -163,12 +163,13 @@ type HostStatus struct {
 	// Network is the host's place on the mesh: its index and addresses (assigned by the control
 	// plane) and its WireGuard public keys (published by the host; private keys never leave it).
 	Network NetworkStatus `json:"network,omitempty"`
-	// Provider is what a provider plugin knows about this machine, if it's one of its own (a
-	// Linode): the plugin's classes (volumes, load balancers) only reach such hosts.
+	// Provider is what a provider knows about this machine, if it's one of its own (a Linode,
+	// KHI): the provider's classes (volumes, load balancers) only reach such hosts.
 	Provider *HostProvider `json:"provider,omitempty"`
-	// MountClasses are the storage classes whose plugin's node side runs on this host (reach
-	// mount, e.g. juicefs): only such hosts can take a silo with a volume on one.
-	MountClasses []string `json:"mountClasses,omitempty"`
+	// MountDrivers are the storage drivers whose provider's node side runs on this host, as
+	// PROVIDER/DRIVER (reach mount, e.g. juicefs/juicefs): only such hosts can take a silo with a
+	// volume of a StorageClass that names one.
+	MountDrivers []string `json:"mountDrivers,omitempty"`
 	// Version is the kevasod version reporting (kvoadm upgrade reads it; ADR 0006 has the skew rule).
 	Version string `json:"version,omitempty"`
 	// ControlPlane is what a system node reports about its control-plane component.

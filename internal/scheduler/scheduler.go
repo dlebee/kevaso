@@ -80,9 +80,9 @@ type Class struct {
 	Reserve      bool   // load balancers: it holds an address apart from a load balancer
 	Follows      string // load balancers: where an address goes with its silo (host | region | global)
 	SendsFrom    bool   // load balancers: the address is on the silo's host, so it can send from it
-	Exclusive    bool   // load balancers: one host has the address at a time: never shared
 	Topology     string // storage: host (default) | zone | region | global
-	Mount        bool   // storage: the plugin's node side mounts it, so only hosts running that can take it
+	Mount        bool   // storage: the provider's node side mounts it, so only hosts running that can take it
+	Driver       string // storage: PROVIDER/DRIVER, as hosts list it in status.mountDrivers
 }
 
 // Env is the rest of the cluster a decision depends on.
@@ -393,8 +393,8 @@ func classFilter(silo *v1.Silo, h *v1.Host, classes map[string]Class) string {
 		if c.OwnHostsOnly && (h.Status.Provider == nil || h.Status.Provider.Name != c.Plugin) {
 			return "class " + name + " needs a " + c.Plugin + " machine"
 		}
-		if c.Mount && !slices.Contains(h.Status.MountClasses, name) {
-			return "class " + name + " needs the " + c.Plugin + " plugin's node side on the host"
+		if c.Mount && !slices.Contains(h.Status.MountDrivers, c.Driver) {
+			return "class " + name + " needs the " + c.Plugin + " provider's node side on the host"
 		}
 	}
 	for _, v := range silo.Status.Volumes {

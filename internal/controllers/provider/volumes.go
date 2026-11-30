@@ -18,7 +18,9 @@ import (
 	"kevaso.com/core/internal/moves"
 	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/driver"
+	"kevaso.com/core/sdk/khi"
+	"kevaso.com/core/sdk/ksi"
 )
 
 // Volumes creates a silo's volumes on a plugin's storage class and attaches them to its host; the
@@ -400,9 +402,9 @@ func (c *Volumes) ensure(ctx context.Context, s *v1.Silo, h *v1.Host, spec v1.Vo
 			vs.Message = err.Error()
 			return vs, 0, nil
 		}
-		st, err := p.Conn.EnsureVolume(ctx, kplugin.Volume{Class: spec.Class, ID: VolumeID(s, spec.Name),
+		st, err := p.Conn.EnsureVolume(ctx, ksi.Volume{Class: spec.Class, ID: VolumeID(s, spec.Name),
 			Name: label, SizeBytes: size, Region: hi.Region})
-		if errors.Is(err, kplugin.ErrInProgress) {
+		if errors.Is(err, driver.ErrInProgress) {
 			vs.Message = err.Error()
 			return vs, c.poll(), nil
 		}
@@ -423,13 +425,13 @@ func (c *Volumes) ensure(ctx context.Context, s *v1.Silo, h *v1.Host, spec v1.Vo
 		return vs, 0, nil
 	}
 	if finishingDetach {
-		err := p.Conn.DetachVolume(ctx, kplugin.Attachment{Class: spec.Class, Handle: vs.Handle, Host: hi})
-		if errors.Is(err, kplugin.ErrInProgress) {
+		err := p.Conn.DetachVolume(ctx, ksi.Attachment{Class: spec.Class, Handle: vs.Handle, Host: hi})
+		if errors.Is(err, driver.ErrInProgress) {
 			vs.Device = ""
 			vs.Message = "detaching from " + vs.AttachedTo
 			return vs, c.poll(), nil
 		}
-		if err != nil && !errors.Is(err, kplugin.ErrNotFound) {
+		if err != nil && !errors.Is(err, driver.ErrNotFound) {
 			return vs, 0, err
 		}
 		vs.AttachedTo, vs.Device = "", ""
@@ -466,8 +468,8 @@ func (c *Volumes) ensure(ctx context.Context, s *v1.Silo, h *v1.Host, spec v1.Vo
 				old = info(vs.AttachedTo, ohp)
 			}
 		}
-		err := p.Conn.DetachVolume(ctx, kplugin.Attachment{Class: spec.Class, Handle: vs.Handle, Host: old})
-		if errors.Is(err, kplugin.ErrInProgress) {
+		err := p.Conn.DetachVolume(ctx, ksi.Attachment{Class: spec.Class, Handle: vs.Handle, Host: old})
+		if errors.Is(err, driver.ErrInProgress) {
 			vs.Message = "detaching from " + vs.AttachedTo
 			return vs, c.poll(), nil
 		}
@@ -476,8 +478,8 @@ func (c *Volumes) ensure(ctx context.Context, s *v1.Silo, h *v1.Host, spec v1.Vo
 		}
 		vs.AttachedTo, vs.Device = "", ""
 	}
-	at, err := p.Conn.AttachVolume(ctx, kplugin.Attachment{Class: spec.Class, Handle: vs.Handle, Host: hi})
-	if errors.Is(err, kplugin.ErrInProgress) {
+	at, err := p.Conn.AttachVolume(ctx, ksi.Attachment{Class: spec.Class, Handle: vs.Handle, Host: hi})
+	if errors.Is(err, driver.ErrInProgress) {
 		vs.Message = "attaching to " + h.Name
 		return vs, c.poll(), nil
 	}
@@ -490,7 +492,7 @@ func (c *Volumes) ensure(ctx context.Context, s *v1.Silo, h *v1.Host, spec v1.Vo
 
 // ensureMounted creates a mount-reach volume and points it at the silo's host once the host it
 // was on has let go.
-func (c *Volumes) ensureMounted(ctx context.Context, s *v1.Silo, h *v1.Host, p *plugins.Plugin, cls kplugin.Class, spec v1.Volume, vs v1.VolumeStatus) (v1.VolumeStatus, time.Duration, error) {
+func (c *Volumes) ensureMounted(ctx context.Context, s *v1.Silo, h *v1.Host, p *plugins.Plugin, cls ksi.Class, spec v1.Volume, vs v1.VolumeStatus) (v1.VolumeStatus, time.Duration, error) {
 	var size int64
 	if spec.Size != "" {
 		var err error
@@ -501,9 +503,9 @@ func (c *Volumes) ensureMounted(ctx context.Context, s *v1.Silo, h *v1.Host, p *
 	// Created once; asked again when the size grows (a quota grows online).
 	if vs.Handle == "" || size > vs.SizeBytes {
 		region := ""
-		if hp, known := c.Providers.Of(h); cls.Topology != kplugin.TopologyGlobal && known && hp != nil {
+		if hp, known := c.Providers.Of(h); cls.Topology != ksi.TopologyGlobal && known && hp != nil {
 			region = hp.Region
-		} else if cls.Topology != kplugin.TopologyGlobal && !known {
+		} else if cls.Topology != ksi.TopologyGlobal && !known {
 			vs.Message = "waiting for the plugins to describe " + h.Name
 			return vs, c.poll(), nil
 		}
@@ -512,9 +514,9 @@ func (c *Volumes) ensureMounted(ctx context.Context, s *v1.Silo, h *v1.Host, p *
 			vs.Message = err.Error()
 			return vs, 0, nil
 		}
-		st, err := p.Conn.EnsureVolume(ctx, kplugin.Volume{Class: spec.Class, ID: VolumeID(s, spec.Name),
+		st, err := p.Conn.EnsureVolume(ctx, ksi.Volume{Class: spec.Class, ID: VolumeID(s, spec.Name),
 			Name: label, SizeBytes: size, Region: region})
-		if errors.Is(err, kplugin.ErrInProgress) {
+		if errors.Is(err, driver.ErrInProgress) {
 			vs.Message = err.Error()
 			return vs, c.poll(), nil
 		}
@@ -526,7 +528,7 @@ func (c *Volumes) ensureMounted(ctx context.Context, s *v1.Silo, h *v1.Host, p *
 		}
 		vs.Handle, vs.Region = st.Handle, st.Region
 		vs.SizeBytes, vs.SizeNotEnforced = size, size > 0 && !st.SizeEnforced
-		if cls.Topology == kplugin.TopologyGlobal {
+		if cls.Topology == ksi.TopologyGlobal {
 			vs.Region = "" // anywhere: nothing holds the silo to a region
 		}
 	}
@@ -636,7 +638,7 @@ func (c *Volumes) detachKept(ctx context.Context, s *v1.Silo, names []string) (t
 				continue
 			}
 			if !cls.Mounted() {
-				hi := kplugin.HostInfo{Name: vs.AttachedTo}
+				hi := khi.HostInfo{Name: vs.AttachedTo}
 				if c.Hosts != nil {
 					if oh, ok := c.Hosts.Get("", vs.AttachedTo); ok {
 						if ohp, known := c.Providers.Of(oh.(*v1.Host)); known && ohp != nil {
@@ -644,14 +646,14 @@ func (c *Volumes) detachKept(ctx context.Context, s *v1.Silo, names []string) (t
 						}
 					}
 				}
-				err := p.Conn.DetachVolume(ctx, kplugin.Attachment{Class: vs.Class, Handle: vs.Handle, Host: hi})
-				if errors.Is(err, kplugin.ErrInProgress) {
+				err := p.Conn.DetachVolume(ctx, ksi.Attachment{Class: vs.Class, Handle: vs.Handle, Host: hi})
+				if errors.Is(err, driver.ErrInProgress) {
 					vs.Message = "detaching from " + vs.AttachedTo
 					changed = true
 					wait = c.poll()
 					continue
 				}
-				if err != nil && !errors.Is(err, kplugin.ErrNotFound) {
+				if err != nil && !errors.Is(err, driver.ErrNotFound) {
 					return 0, err
 				}
 			}
@@ -729,7 +731,7 @@ func (c *Volumes) remove(ctx context.Context, s *v1.Silo, vs v1.VolumeStatus) (v
 		vs.AttachedTo, vs.Device = "", "" // nothing attached: unmounted is let go
 	}
 	if vs.AttachedTo != "" {
-		hi := kplugin.HostInfo{Name: vs.AttachedTo}
+		hi := khi.HostInfo{Name: vs.AttachedTo}
 		if oh, ok := c.Hosts.Get("", vs.AttachedTo); ok {
 			ohp, known := c.Providers.Of(oh.(*v1.Host))
 			if !known {
@@ -740,22 +742,22 @@ func (c *Volumes) remove(ctx context.Context, s *v1.Silo, vs v1.VolumeStatus) (v
 				hi = info(vs.AttachedTo, ohp)
 			}
 		}
-		err := p.Conn.DetachVolume(ctx, kplugin.Attachment{Class: vs.Class, Handle: vs.Handle, Host: hi})
-		if errors.Is(err, kplugin.ErrInProgress) {
+		err := p.Conn.DetachVolume(ctx, ksi.Attachment{Class: vs.Class, Handle: vs.Handle, Host: hi})
+		if errors.Is(err, driver.ErrInProgress) {
 			vs.Message = "detaching from " + vs.AttachedTo
 			return vs, false, c.poll(), nil
 		}
-		if err != nil && !errors.Is(err, kplugin.ErrNotFound) {
+		if err != nil && !errors.Is(err, driver.ErrNotFound) {
 			return vs, false, 0, err
 		}
 		vs.AttachedTo, vs.Device = "", ""
 	}
-	err := p.Conn.DeleteVolume(ctx, kplugin.VolumeRef{Class: vs.Class, Handle: vs.Handle})
-	if errors.Is(err, kplugin.ErrInProgress) {
+	err := p.Conn.DeleteVolume(ctx, ksi.VolumeRef{Class: vs.Class, Handle: vs.Handle})
+	if errors.Is(err, driver.ErrInProgress) {
 		vs.Message = "deleting"
 		return vs, false, c.poll(), nil
 	}
-	if err != nil && !errors.Is(err, kplugin.ErrNotFound) {
+	if err != nil && !errors.Is(err, driver.ErrNotFound) {
 		return vs, false, 0, err
 	}
 	_ = s

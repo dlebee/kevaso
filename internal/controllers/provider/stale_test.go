@@ -19,8 +19,8 @@ import (
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/drivertest"
+	"kevaso.com/core/sdk/ksi"
 )
 
 // K-033: the volumes controller decides from its cached silo and writes onto the fresh one. A
@@ -47,9 +47,9 @@ func TestK033StaleReconcileLeavesAMountedVolumeAlone(t *testing.T) {
 	}
 	dir, _ := os.MkdirTemp("/tmp", "kvp")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	fake := kplugintest.New()
+	fake := drivertest.New()
 	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
-	must(reg.Add(ctx, fake))
+	must(reg.Add(ctx, plugins.Local("fake", "0.0.0", fake)))
 
 	must(c.Create(ctx, &v1.Namespace{TypeMeta: tm("Namespace"), ObjectMeta: meta.ObjectMeta{Name: "d"}}))
 	for i, n := range []string{"w1", "w2"} {
@@ -62,13 +62,13 @@ func TestK033StaleReconcileLeavesAMountedVolumeAlone(t *testing.T) {
 	}
 	s := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "d", Finalizers: []string{provider.FinalizerVolumes}},
 		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
-			Volumes: []v1.Volume{{Name: "data", Class: kplugintest.ClassBlock, Size: "1Gi", MountPath: "/data"}}}}
+			Volumes: []v1.Volume{{Name: "data", Class: drivertest.ClassBlock, Size: "1Gi", MountPath: "/data"}}}}
 	must(c.Create(ctx, s))
 	// Moved from w1 to w2; w1 has let go of the volume (unmounted), still attached there.
 	s.Status.Host, s.Status.Phase = "w2", "Scheduled"
-	s.Status.Volumes = []v1.VolumeStatus{{Name: "data", Class: kplugintest.ClassBlock, Handle: "vol-1", Region: "r", AttachedTo: "w1", Device: "/dev/old"}}
+	s.Status.Volumes = []v1.VolumeStatus{{Name: "data", Class: drivertest.ClassBlock, Handle: "vol-1", Region: "r", AttachedTo: "w1", Device: "/dev/old"}}
 	must(c.UpdateStatus(ctx, s))
-	fake.Volumes["vol-1"] = &kplugintest.FakeVolume{Volume: kplugin.Volume{Class: kplugintest.ClassBlock, Region: "r"}, Handle: "vol-1", AttachedTo: "1"}
+	fake.Volumes["vol-1"] = &drivertest.FakeVolume{Volume: ksi.Volume{Class: drivertest.ClassBlock, Region: "r"}, Handle: "vol-1", AttachedTo: "1"}
 
 	frozen := func(kind string) *informer.Informer {
 		ictx, stop := context.WithCancel(ctx)

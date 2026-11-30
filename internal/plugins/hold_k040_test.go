@@ -10,17 +10,19 @@ import (
 	"testing"
 	"time"
 
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/driver"
+	"kevaso.com/core/sdk/drivertest"
+	"kevaso.com/core/sdk/ksi"
+	"kevaso.com/core/sdk/provider"
 )
 
-// serveFake serves a fake plugin at sock until the returned stop is called (which, as a plugin's
+// serveFake serves a fake provider at sock until the returned stop is called (which, as a provider's
 // restart does, removes the socket).
-func serveFake(t *testing.T, sock string, f *kplugintest.Fake) (stop func()) {
+func serveFake(t *testing.T, sock string, f *drivertest.Fake) (stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { defer close(done); _ = kplugin.Serve(ctx, sock, f) }()
+	go func() { defer close(done); _ = driver.Serve(ctx, sock, provider.Side("fake", "0.0.0", f)) }()
 	for i := 0; i < 200; i++ {
 		if _, err := os.Stat(sock); err == nil {
 			break
@@ -38,9 +40,9 @@ func serveFake(t *testing.T, sock string, f *kplugintest.Fake) (stop func()) {
 	return stop
 }
 
-// K-040: one missed Info (a plugin restarting, being upgraded) dropped the plugin and everything
+// K-040: one missed Info (a provider restarting, being upgraded) dropped the provider and everything
 // it serves at once; the scheduler then wrote its load-balancer addresses and node ports away. Now
-// a plugin that stops answering, or whose socket is gone, keeps its last answer for Hold (ten
+// a provider that stops answering, or whose socket is gone, keeps its last answer for Hold (ten
 // minutes by default), says so in the log and in every error a call to it returns, and is dropped
 // only when it hasn't answered for that long.
 func TestAPluginThatMissesInfoIsKeptForTheHold(t *testing.T) {
@@ -49,24 +51,24 @@ func TestAPluginThatMissesInfoIsKeptForTheHold(t *testing.T) {
 	}
 	dir, _ := os.MkdirTemp("", "kph")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "fake", "plugin.sock")
+	sock := filepath.Join(dir, "fake", driver.ControllerSocket)
 	var changes atomic.Int32
 	var l logs
 	r := &Registry{Dir: dir, Hold: 3 * time.Second, Log: l.logf, OnChange: func() { changes.Add(1) }}
 	ctx := context.Background()
 
-	stop := serveFake(t, sock, kplugintest.New())
+	stop := serveFake(t, sock, drivertest.New())
 	r.scan(ctx, dir)
-	if _, _, ok := r.Storage(kplugintest.ClassBlock); !ok || changes.Load() != 1 {
+	if _, _, ok := r.Storage(drivertest.ClassBlock); !ok || changes.Load() != 1 {
 		t.Fatalf("never registered (changes %d): %s", changes.Load(), l.all())
 	}
 
-	// The plugin restarts: its socket goes away for a moment. It is kept, marked away.
+	// The provider restarts: its socket goes away for a moment. It is kept, marked away.
 	stop()
 	r.scan(ctx, dir)
-	p, _, ok := r.Storage(kplugintest.ClassBlock)
+	p, _, ok := r.Storage(drivertest.ClassBlock)
 	if !ok {
-		t.Fatalf("one missed Info dropped the plugin: %s", l.all())
+		t.Fatalf("one missed Info dropped the provider: %s", l.all())
 	}
 	if since, why := p.Away(); since.IsZero() || why == "" {
 		t.Fatalf("not marked away: %v %q", since, why)
@@ -74,26 +76,26 @@ func TestAPluginThatMissesInfoIsKeptForTheHold(t *testing.T) {
 	if changes.Load() != 1 {
 		t.Fatalf("a missed Info changed what is served (%d changes)", changes.Load())
 	}
-	if got := l.all(); !strings.Contains(got, "plugin fake") || !strings.Contains(got, "kept until") {
+	if got := l.all(); !strings.Contains(got, "provider fake") || !strings.Contains(got, "kept until") {
 		t.Fatalf("the log doesn't say it is kept:\n%s", got)
 	}
 	// A call to it fails (nothing answers) and says how long it is kept.
-	_, err := p.Conn.EnsureVolume(ctx, kplugin.Volume{Class: kplugintest.ClassBlock, ID: "u/v"})
+	_, err := p.Conn.EnsureVolume(ctx, ksi.Volume{Class: drivertest.ClassBlock, ID: "u/v"})
 	if err == nil || !strings.Contains(err.Error(), "has not answered since") || !strings.Contains(err.Error(), "kept until") {
-		t.Fatalf("a call to an away plugin: %v", err)
+		t.Fatalf("a call to an away provider: %v", err)
 	}
 
 	// It comes back within the hold: answering again, nothing dropped, nothing changed.
-	stop = serveFake(t, sock, kplugintest.New())
+	stop = serveFake(t, sock, drivertest.New())
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		r.scan(ctx, dir) // gRPC reconnects on its own backoff
-		if p, _, _ := r.Storage(kplugintest.ClassBlock); p != nil {
+		if p, _, _ := r.Storage(drivertest.ClassBlock); p != nil {
 			if since, _ := p.Away(); since.IsZero() {
 				break
 			}
 		}
 	}
-	p, _, ok = r.Storage(kplugintest.ClassBlock)
+	p, _, ok = r.Storage(drivertest.ClassBlock)
 	if since, _ := p.Away(); !ok || !since.IsZero() || changes.Load() != 1 {
 		t.Fatalf("back: ok %v, away since %v, changes %d", ok, since, changes.Load())
 	}
@@ -104,41 +106,41 @@ func TestAPluginThatMissesInfoIsKeptForTheHold(t *testing.T) {
 	// Gone for good: kept until the hold has passed, then dropped.
 	stop()
 	r.scan(ctx, dir)
-	if _, _, ok := r.Storage(kplugintest.ClassBlock); !ok {
+	if _, _, ok := r.Storage(drivertest.ClassBlock); !ok {
 		t.Fatal("dropped before the hold")
 	}
 	time.Sleep(3100 * time.Millisecond)
 	r.scan(ctx, dir)
-	if _, _, ok := r.Storage(kplugintest.ClassBlock); ok || changes.Load() != 2 {
+	if _, _, ok := r.Storage(drivertest.ClassBlock); ok || changes.Load() != 2 {
 		t.Fatalf("still served after the hold (changes %d):\n%s", changes.Load(), l.all())
 	}
-	if !strings.Contains(l.all(), "plugin fake gone") {
+	if !strings.Contains(l.all(), "provider fake gone") {
 		t.Fatalf("the drop isn't logged:\n%s", l.all())
 	}
 }
 
-// failingInfo is a plugin whose socket is there but whose Info fails (a plugin stuck starting up).
+// failingInfo is a provider whose socket is there but whose GetInfo fails (a provider stuck starting up).
 type failingInfo struct {
-	*kplugintest.Fake
+	*drivertest.Fake
 	fail atomic.Bool
 }
 
-func (f *failingInfo) Info(ctx context.Context) (kplugin.Info, error) {
+func (f *failingInfo) StorageClasses(ctx context.Context) ([]ksi.Class, error) {
 	if f.fail.Load() {
-		return kplugin.Info{}, errors.New("starting up")
+		return nil, errors.New("starting up")
 	}
-	return f.Fake.Info(ctx)
+	return f.Fake.StorageClasses(ctx)
 }
 
 // The same when the socket is there and Info fails.
 func TestAPluginWhoseInfoFailsIsKeptForTheHold(t *testing.T) {
 	dir, _ := os.MkdirTemp("", "kph")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "fake", "plugin.sock")
+	sock := filepath.Join(dir, "fake", driver.ControllerSocket)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	f := &failingInfo{Fake: kplugintest.New()}
-	go func() { _ = kplugin.Serve(ctx, sock, f) }()
+	f := &failingInfo{Fake: drivertest.New()}
+	go func() { _ = driver.Serve(ctx, sock, provider.Side("fake", "0.0.0", f)) }()
 	var l logs
 	r := &Registry{Dir: dir, Hold: 300 * time.Millisecond, Log: l.logf}
 	for i := 0; i < 100; i++ {
@@ -152,7 +154,7 @@ func TestAPluginWhoseInfoFailsIsKeptForTheHold(t *testing.T) {
 	}
 	f.fail.Store(true)
 	r.scan(ctx, dir)
-	if _, _, ok := r.Storage(kplugintest.ClassBlock); !ok {
+	if _, _, ok := r.Storage(drivertest.ClassBlock); !ok {
 		t.Fatalf("one failed Info dropped it: %s", l.all())
 	}
 	if !strings.Contains(l.all(), "starting up") {

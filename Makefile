@@ -70,11 +70,13 @@ mutate:                     ## prove the safety guards cannot be removed without
 workspace:                  ## write ../go.work for core and any sibling provider repos
 	hack/workspace.sh
 
-proto:                      ## regenerate sdk/kplugin/kpluginpb from its .proto (protoc + the pinned generators in ./bin)
+PROTOS := driver khi ksi klbi kai kdi
+
+proto:                      ## regenerate every interface's protobuf (sdk/driver, khi, ksi, klbi, kai, kdi) with protoc + the pinned generators in ./bin
 	GOBIN=$(CURDIR)/bin go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.10
 	GOBIN=$(CURDIR)/bin go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
-	cd sdk/kplugin/kpluginpb && PATH=$(CURDIR)/bin:$$PATH protoc --go_out=. --go_opt=paths=source_relative \
-		--go-grpc_out=. --go-grpc_opt=paths=source_relative kplugin.proto
+	for d in $(PROTOS); do (cd sdk/$$d/$${d}pb && PATH=$(CURDIR)/bin:$$PATH protoc -I . -I ../../khi/khipb \
+		--go_out=. --go_opt=paths=source_relative --go-grpc_out=. --go-grpc_opt=paths=source_relative $$d.proto) || exit 1; done
 
 plugins:                    ## a local, signed kvo plugin index in ./bin/plugins (whoami for every platform; panes on macOS)
 	hack/plugins.sh

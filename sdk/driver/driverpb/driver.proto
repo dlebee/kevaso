@@ -1,0 +1,43 @@
+// Driver registration (tools-and-extensions, "Interfaces, drivers and providers"; brainstorm §6,
+// copied from the kubelet's plugin registration): a provider's side serves this on its socket,
+// /run/kevaso/providers/PROVIDER/{node,controller}.sock, beside the interfaces it implements.
+// kevasod connects, asks GetInfo, picks the highest version of each interface both speak, and
+// answers NotifyRegistrationStatus (accepted, or refused with why).
+//
+// Errors of every interface are gRPC status codes, as CSI uses them: NOT_FOUND (it isn't there:
+// deleting it is done), UNIMPLEMENTED (not served), FAILED_PRECONDITION (someone else's: a DNS
+// record set with another owner, a volume attached elsewhere), ABORTED (in progress: call again).
+//
+// Generate with `make proto` in kevaso.com/core.
+syntax = "proto3";
+
+package kevaso.driver.v1;
+
+option go_package = "kevaso.com/core/sdk/driver/driverpb";
+
+service Registration {
+  rpc GetInfo(GetInfoRequest) returns (DriverInfo);
+  rpc NotifyRegistrationStatus(RegistrationStatus) returns (RegistrationStatusResponse);
+}
+
+message GetInfoRequest {}
+
+message DriverInfo {
+  string name = 1;    // the provider's name, e.g. linode
+  string version = 2;
+  repeated Interface interfaces = 3;
+}
+
+// Interface is one interface the side implements: ksi, ksi.node, klbi, kai, kai.node, kdi, khi.
+message Interface {
+  string name = 1;
+  repeated string versions = 2; // e.g. v1
+}
+
+message RegistrationStatus {
+  bool accepted = 1;
+  string error = 2;                  // why not, when refused
+  map<string, string> versions = 3;  // interface → the version kevasod speaks with it
+}
+
+message RegistrationStatusResponse {}

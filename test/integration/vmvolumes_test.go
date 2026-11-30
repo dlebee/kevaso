@@ -18,7 +18,7 @@ import (
 	"kevaso.com/core/internal/controlplane"
 	"kevaso.com/core/internal/moves"
 	"kevaso.com/core/internal/plugins"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/drivertest"
 	"kevaso.com/core/sdk/kri"
 	"kevaso.com/core/sdk/kri/fake"
 )
@@ -33,9 +33,9 @@ func TestVMVolumesFollowTheSilo(t *testing.T) {
 	defer cancel()
 	dir, _ := os.MkdirTemp("/tmp", "kvv")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	share := kplugintest.New()
+	share := drivertest.New()
 	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
-	if err := reg.Add(ctx, share); err != nil {
+	if err := reg.Add(ctx, plugins.Local("fake", "0.0.0", share)); err != nil {
 		t.Fatal(err)
 	}
 	cp, err := controlplane.Start(ctx, controlplane.Config{Create: true, ClusterName: "it", HostName: "cp-1", InternalIP: "127.0.0.1",
@@ -66,7 +66,7 @@ func TestVMVolumesFollowTheSilo(t *testing.T) {
 		h.Status.LastHeartbeat = &now
 		h.Status.Runtimes = map[string]v1.RuntimeStatus{"cloud-hypervisor": {State: "Ready"}}
 		h.Status.Allocatable = v1.Resources{CPU: 8, Memory: "16Gi"}
-		h.Status.MountClasses = []string{kplugintest.ClassShare}
+		h.Status.MountDrivers = []string{"fake/" + drivertest.ClassShare}
 	}
 	for _, name := range hosts {
 		h := &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"}, ObjectMeta: meta.ObjectMeta{Name: name},
@@ -79,7 +79,7 @@ func TestVMVolumesFollowTheSilo(t *testing.T) {
 		runtimes[name] = rt
 		a := &agent.Agent{Client: hostClient(t, ctx, admin, cp, name), HostName: name, Runtimes: map[string]kri.Runtime{"cloud-hypervisor": rt}, Clock: clock.Real{},
 			Nodes: &plugins.Registry{}}
-		if err := a.Nodes.Add(ctx, share.Node(name)); err != nil {
+		if err := a.Nodes.Add(ctx, plugins.Local("fake", "0.0.0", share.Node(name))); err != nil {
 			t.Fatal(err)
 		}
 		defer runAgent(ctx, a)()
@@ -102,9 +102,9 @@ func TestVMVolumesFollowTheSilo(t *testing.T) {
 	}
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "vm", Namespace: "notes"},
 		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
-			Disk:         v1.Disk{Class: kplugintest.ClassShare, Size: "20Gi"},
+			Disk:         v1.Disk{Class: drivertest.ClassShare, Size: "20Gi"},
 			Availability: v1.Availability{OnHostLoss: v1.OnHostLossMove}, // admitted: disk and volume go anywhere
-			Volumes:      []v1.Volume{{Name: "home", Class: kplugintest.ClassShare, Size: "5Gi", MountPath: "/home"}}}}
+			Volumes:      []v1.Volume{{Name: "home", Class: drivertest.ClassShare, Size: "5Gi", MountPath: "/home"}}}}
 	if err := admin.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestVMVolumesFollowTheSilo(t *testing.T) {
 
 	// A new volume: the VM restarts with it (no hot-add).
 	x := get()
-	x.Spec.Volumes = append(x.Spec.Volumes, v1.Volume{Name: "logs", Class: kplugintest.ClassShare, Size: "1Gi", MountPath: "/var/log/app"})
+	x.Spec.Volumes = append(x.Spec.Volumes, v1.Volume{Name: "logs", Class: drivertest.ClassShare, Size: "1Gi", MountPath: "/var/log/app"})
 	if err := admin.Update(ctx, x); err != nil {
 		t.Fatal(err)
 	}

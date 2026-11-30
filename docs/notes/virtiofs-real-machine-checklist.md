@@ -9,7 +9,7 @@ happened) in a research experiment, never here.
 
 **Status (2026-11-13, Lima on an M-series Mac, Ubuntu 24.04, virtiofsd 1.10, Cloud Hypervisor
 v54.1):** §2 and §3 ran end to end as `test/e2e` `TestVMVolumes` and `TestVMMoves`, with the test
-plugin `test/plugins/hostdir` (a folder as a mount class, bind-mounted by its node side; shared
+provider `test/providers/hostdir` (a folder as a mount class, bind-mounted by its node side; shared
 between two hosts over NFS 4.2 for §2d and §3) in place of JuiceFS. Each line below is marked
 **✓** (passed as written), **corrected** (what real hosts did instead, and the fix), or
 **not run here** (JuiceFS itself, proven on Linode by another branch). What the runs did is in

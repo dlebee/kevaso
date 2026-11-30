@@ -10,7 +10,7 @@ import (
 	"kevaso.com/core/internal/controllers/provider"
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/drivertest"
 )
 
 // A removal recorded under one restore history is not resumed under another: the record is
@@ -27,7 +27,7 @@ func TestARemovalFromAnotherHistoryIsDroppedAndTheVolumeKept(t *testing.T) {
 	o, err := x.st.Get(x.ctx, store.Key{Kind: provider.VolumeRecordKind, Namespace: "d", Name: kept.UID + ".data"})
 	x.must(err)
 	rec, err := json.Marshal(map[string]any{
-		"name": "data", "class": kplugintest.ClassBlock, "handle": handle, "region": "r",
+		"name": "data", "class": drivertest.ClassBlock, "handle": handle, "region": "r",
 		"attachedTo": "w1", "removing": true, "history": "h1",
 	})
 	x.must(err)
