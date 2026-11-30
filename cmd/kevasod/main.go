@@ -91,9 +91,9 @@ import (
 
 const defaultAdminSocket = "/run/kevaso/admin.sock"
 
-func usage() {
-	fmt.Fprintln(os.Stderr, `usage:
-  kevasod control-plane --name HOST --address ADDR [--listen 0.0.0.0:6443] [--data /var/lib/kevaso]
+// usageText is kevasod's usage: every flag it names is one kevasod defines (main_test.go).
+const usageText = `usage:
+  kevasod control-plane --name HOST [--internal-ip IP] [--external-ip IP] [--listen 0.0.0.0:6443] [--data /var/lib/kevaso]
                         [--store sqlite|etcd] [--etcd-peer-listen HOST:PORT] [--cluster-dns NAME]
                         [--join https://CP:6443]… [--join-token-file F] [--ca-file F] [--state-only]
   kevasod version
@@ -103,7 +103,10 @@ func usage() {
   kevasod admin hosts | recovery-key | kms-rotate [--new-recovery-key] | backup
   kevasod admin create-cluster --cluster NAME [--data /var/lib/kevaso]
   kevasod admin restore [--data /var/lib/kevaso] < {"backup":…,"recoveryKey":…}
-  kevasod dev [--listen 127.0.0.1:8080] [--data PATH]`)
+  kevasod dev [--listen 127.0.0.1:8080] [--data PATH]`
+
+func usage() {
+	fmt.Fprintln(os.Stderr, usageText)
 	os.Exit(2)
 }
 
