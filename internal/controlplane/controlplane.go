@@ -611,8 +611,14 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 		e.Register(&provider.Volumes{Client: c, Silos: silos, Hosts: hosts, Plugins: reg, Records: cd.store, Providers: known, Gates: gates}, engine.Options{Workers: 2})
 		e.Register(&provider.IngressDNS{Client: c, Ingresses: ingresses, Classes: classes, Plugins: reg, Cluster: cfg.ClusterName, Clock: cfg.Clock}, engine.Options{Workers: 1})
 		classes.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "IngressClass", Name: k.Name}) })
+		// Which controller side the registry uses, in each Provider's status (active).
+		e.Register(&provider.ActiveSides{Client: c, Providers: providers, Plugins: reg, Host: cfg.HostName}, engine.Options{Workers: 1})
+		providers.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "Provider", Name: k.Name}) })
 		// A plugin came or went: everything that may use it looks again.
 		reg.OnChange = func() {
+			for _, o := range providers.List() {
+				e.Changed(engine.Key{Kind: "Provider", Name: o.(*v1.Provider).Name})
+			}
 			for _, o := range hosts.List() {
 				e.Changed(engine.Key{Kind: "Host", Name: o.(*v1.Host).Name})
 			}
