@@ -14,8 +14,8 @@ import (
 // A silo that runs as a service account (spec.serviceAccount) gets its identity for the cluster
 // API from its host: the broker hands the host a token bound to the silo, the CA, the namespace and
 // the API's address from inside the silo. The token is the account's (what its roles allow) and
-// stops working when the silo goes; a silo of another account, or of none, gets nothing; a host
-// gets nothing for a silo placed elsewhere.
+// stops working when the silo goes; a silo of no account gets nothing; a host gets nothing for a
+// silo placed elsewhere. (Admission refuses a silo naming an account that isn't there.)
 func TestSiloRunsAsItsServiceAccount(t *testing.T) {
 	c := newCluster(t)
 	_ = c.admin.Create(c.ctx, ns("web3"))
@@ -44,7 +44,6 @@ func TestSiloRunsAsItsServiceAccount(t *testing.T) {
 	ctl := place("ctl", "hv1", "ctl")
 	plain := place("plain", "hv1", "")
 	away := place("away", "hv2", "ctl")
-	ghost := place("ghost", "hv1", "nobody") // names an account that isn't there (yet)
 	hv1 := c.host(t, "hv1")
 	deliveries := func(s *v1.Silo, op string) client.BrokerResponse {
 		t.Helper()
@@ -68,7 +67,7 @@ func TestSiloRunsAsItsServiceAccount(t *testing.T) {
 	if l := deliveries(ctl, client.OpDeliveries).Deliveries; len(l) != 4 || l[0].Value != nil {
 		t.Fatalf("the list without values: %+v", l)
 	}
-	for _, s := range []*v1.Silo{plain, ghost} {
+	for _, s := range []*v1.Silo{plain} {
 		if got := deliveries(s, client.OpDeliveryValues).Deliveries; len(got) != 0 {
 			t.Fatalf("%s got an identity: %+v", s.Name, got)
 		}
