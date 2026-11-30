@@ -104,7 +104,9 @@ func TestMetalModel(t *testing.T) {
 	if c.cfg.InternalIP == "" {
 		c.eventually("worker: internal without an internal IP: refused, saying why", 2*time.Minute, func() (bool, string) {
 			d, _ := c.kvo("", "describe", "silo", "inner", "-n", ns)
-			return strings.Contains(d, "no internal IP") && c.silo(ns, "inner").Status.Phase != "Running", d
+			// The scheduler names a host without one ("hv1: no internal IP, …"), or, when no worker has
+			// one (this machine alone), says so: "no worker with an internal IP, …".
+			return (strings.Contains(d, "no internal IP") || strings.Contains(d, "no worker with an internal IP")) && c.silo(ns, "inner").Status.Phase != "Running", d
 		})
 	} else {
 		c.waitRunning(ns, 10*time.Minute, "inner")
