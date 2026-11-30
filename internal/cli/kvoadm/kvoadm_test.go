@@ -208,7 +208,7 @@ func TestFenceUnit(t *testing.T) {
 }
 
 // init --store etcd starts the first system node on the embedded etcd member with a peer listener,
-// so more system nodes can join without kvoadm store migrate.
+// so more system nodes can join with no store to move first.
 func TestInitWithEtcdStore(t *testing.T) {
 	o, err := parseInit([]string{"root@203.0.113.10", "--kevasod", "/k", "--ssh-key", "/key", "--name", "cp-1", "--store", "etcd"})
 	if err != nil {
@@ -217,10 +217,10 @@ func TestInitWithEtcdStore(t *testing.T) {
 	if u := Unit(o); !strings.Contains(u, "--store etcd --etcd-peer-listen 203.0.113.10:2380") {
 		t.Fatalf("unit:\n%s", u)
 	}
-	if o, _ := parseInit([]string{"root@a", "--kevasod", "/k", "--ssh-key", "/key"}); strings.Contains(Unit(o), "--store") {
+	if o, _ := parseInit([]string{"root@203.0.113.9", "--kevasod", "/k", "--ssh-key", "/key"}); strings.Contains(Unit(o), "--store") {
 		t.Fatal("SQLite is still the default")
 	}
-	if _, err := parseInit([]string{"root@a", "--kevasod", "/k", "--ssh-key", "/key", "--store", "mysql"}); err == nil {
+	if _, err := parseInit([]string{"root@203.0.113.9", "--kevasod", "/k", "--ssh-key", "/key", "--store", "mysql"}); err == nil {
 		t.Fatal("--store mysql accepted")
 	}
 }
@@ -381,7 +381,7 @@ func TestUnitsFor(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	init1, _ := parseInit([]string{"root@a", "--kevasod", "/k", "--ssh-key", "/key", "--worker", "--runtime", "docker"})
+	init1, _ := parseInit([]string{"root@203.0.113.9", "--kevasod", "/k", "--ssh-key", "/key", "--worker", "--runtime", "docker"})
 	for _, c := range []struct {
 		name string
 		us   []UnitFile

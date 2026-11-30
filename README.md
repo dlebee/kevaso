@@ -15,9 +15,13 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   check the machine's fingerprint, `kvoadm init` makes the cluster's folder and records the key in it
   (it touches no machine; no later command needs `--ssh-key`), `kvoadm system install --host ADDRESS` first looks without changing anything (`--dry-run` stops there), then
   installs the control plane (signed `kevasod` verified on the host) and gives you `kvo` access, and
-  `kvoadm host enable-worker` lets the same machine run silos. Running `kvoadm system install` again keeps
-  the installed host name, addresses, etcd peer listen and join flags; a value you pass that
-  differs is refused unless `--replace-unit`;
+  `kvoadm host enable-worker` lets the same machine run silos. With several `--host` it sets up the
+  whole control plane (`--host a=ADDR --host b=ADDR --host c=ADDR,db-only`): one host or three and
+  more, never two; every machine is looked at before any is changed, the others join the store as
+  learners and are promoted one after the other, and `kvoadm system add --host …` grows a cluster
+  later the same way. Running the same command again goes on from what's done and never installs
+  a finished host twice (`--replace-unit` writes one host's unit again; without it a value that
+  differs from the installed unit's is refused);
 - `kevasod control-plane`: the API over TLS with client certificates from the cluster's private CA,
   a root-only admin socket, one-time join tokens for hosts, SQLite storage, a Ready heartbeat;
 - `kvoadm system install … --worker`: the same host also runs silos. The worker installs pinned, digest-checked

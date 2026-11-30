@@ -222,7 +222,7 @@ func runControlPlane(ctx context.Context, args []string) error {
 	fs.Var(&join, "join", "first start of a new system node: a control plane of the cluster to join (repeatable, or comma-separated)")
 	joinToken := fs.String("join-token-file", "/etc/kevaso/join-token", "with --join: the one-time join token (role system-node)")
 	joinCA := fs.String("ca-file", "/etc/kevaso/ca.crt", "with --join: the cluster CA to pin")
-	fs.BoolVar(&cfg.StateOnly, "state-only", false, "a light system node: run the etcd member only (no API, no controllers); needs --store etcd")
+	fs.BoolVar(&cfg.StateOnly, "state-only", false, "a db-only system node: run the etcd member only (no API, no controllers); needs --store etcd")
 	fs.StringVar(&cfg.ClusterDNS, "cluster-dns", "", "the control plane's DNS name (one record per system node): in the API certificate and the OIDC issuer")
 	_ = fs.Parse(args)
 	if len(join) > 0 {

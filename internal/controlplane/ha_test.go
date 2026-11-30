@@ -136,7 +136,7 @@ func newCluster(t *testing.T) *cluster {
 }
 
 // join declares a system node, gives it a one-time token, and starts it with --join, the way
-// kvoadm host add --install control-plane does on a real machine.
+// kvoadm system add does on a real machine.
 func (c *cluster) join(name string, stateOnly bool) *node {
 	ctx := context.Background()
 	cfg, n := c.config(name, stateOnly)
@@ -506,6 +506,124 @@ func TestLightNodeIsTheThirdVoteOfTwo(t *testing.T) {
 	ctx := context.Background()
 	if err := c.admin.Create(ctx, &v1.Namespace{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Namespace"}, ObjectMeta: meta.ObjectMeta{Name: "still-writable"}}); err != nil {
 		t.Fatalf("a write with one full node and the light node left: %v", err)
+	}
+}
+
+// kvoadm system install and system add join several hosts before any votes: each is held a
+// learner (etcd.AnnotationHoldLearner), two can be learners at once, none is promoted on its own,
+// and each becomes a voter when its hold is taken off, in the order asked. So a cluster that
+// grows from one voter to three is at two only between the two promotions.
+func TestHeldLearnersJoinTogetherAndArePromotedOneAfterTheOther(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts three etcd members")
+	}
+	c := newCluster(t)
+	ctx := context.Background()
+	type started struct {
+		n    *node
+		cfg  Config
+		r    *Running
+		err  error
+		stop context.CancelFunc
+	}
+	joinHeld := func(name string, stateOnly bool) chan started {
+		cfg, n := c.config(name, stateOnly)
+		h := &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"},
+			ObjectMeta: meta.ObjectMeta{Name: name, Annotations: map[string]string{etcd.AnnotationPeerURL: "https://" + n.peer, etcd.AnnotationHoldLearner: "true"}},
+			Spec:       v1.HostSpec{InternalIP: "127.0.0.1", Components: v1.HostComponents{ControlPlane: &v1.ControlPlaneSpec{StateOnly: stateOnly}}}}
+		if err := c.admin.Create(ctx, h); err != nil {
+			t.Fatal(err)
+		}
+		var tok client.JoinTokenResponse
+		if err := c.admin.Call(ctx, http.MethodPost, "/admin/join-tokens", client.JoinTokenRequest{Host: name, Roles: []string{apiserver.RoleSystemNode}}, &tok); err != nil {
+			t.Fatal(err)
+		}
+		cfg.Join = &JoinConfig{Servers: c.urls(), CA: c.ca, Token: tok.Token}
+		cfg.Store, cfg.Etcd.PeerListen = "", ""
+		cfg.Etcd.ClientListen = "127.0.0.1:0"
+		cfg.Etcd.UnsafeNoFsync = true
+		done := make(chan started, 1)
+		sctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		go func() { // Start returns once the node is promoted: not before its hold is taken off
+			r, err := Start(sctx, cfg)
+			done <- started{n: n, cfg: cfg, r: r, err: err, stop: cancel}
+		}()
+		return done
+	}
+	member := func(want string) func(*v1.Host) bool {
+		return func(h *v1.Host) bool { return h.Status.ControlPlane != nil && h.Status.ControlPlane.Member == want }
+	}
+	// The third joins while the second is still a learner: two learners at once.
+	two := joinHeld("cp-2", false)
+	c.waitHost(c.admin, "cp-2", member("learner"))
+	three := joinHeld("cp-3", true)
+	c.waitHost(c.admin, "cp-3", member("learner"))
+	// Held: many rounds of the member controller later, neither votes.
+	time.Sleep(10 * 150 * time.Millisecond)
+	for _, name := range []string{"cp-2", "cp-3"} {
+		var h v1.Host
+		if err := c.admin.Get(ctx, "Host", "", name, &h); err != nil || !member("learner")(&h) {
+			c.dump()
+			t.Fatalf("%s was promoted while held: %+v %v", name, h.Status.ControlPlane, err)
+		}
+	}
+	select {
+	case s := <-two:
+		t.Fatalf("cp-2 started as a voter while held: %v", s.err)
+	default:
+	}
+	release := func(name string) {
+		t.Helper()
+		for {
+			var h v1.Host
+			if err := c.admin.Get(ctx, "Host", "", name, &h); err != nil {
+				t.Fatal(err)
+			}
+			delete(h.Annotations, etcd.AnnotationHoldLearner)
+			err := c.admin.Update(ctx, &h)
+			if err == nil {
+				return
+			}
+			if !client.IsConflict(err) {
+				t.Fatal(err)
+			}
+		}
+	}
+	register := func(ch chan started) {
+		t.Helper()
+		select {
+		case s := <-ch:
+			if s.err != nil {
+				c.dump()
+				t.Fatalf("start %s: %v", s.n.name, s.err)
+			}
+			s.n.run, s.n.cancel, s.n.data = s.r, s.stop, s.cfg.DataDir
+			if s.r.APIAddr != "" {
+				s.n.url = "https://" + s.r.APIAddr
+			}
+			c.nodes[s.n.name] = s.n
+			t.Cleanup(func() { s.stop(); _ = s.r.Wait() })
+		case <-time.After(time.Minute):
+			c.dump()
+			t.Fatal("a released learner never started as a voter")
+		}
+	}
+	// The first hold off: cp-2 votes, cp-3 is still a learner.
+	release("cp-2")
+	c.waitHost(c.admin, "cp-2", member("voter"))
+	var h3 v1.Host
+	if err := c.admin.Get(ctx, "Host", "", "cp-3", &h3); err != nil || !member("learner")(&h3) {
+		t.Fatalf("cp-3 was promoted with cp-2: %+v %v", h3.Status.ControlPlane, err)
+	}
+	register(two)
+	// The second: three voters.
+	release("cp-3")
+	c.waitHost(c.admin, "cp-3", member("voter"))
+	register(three)
+	c.refreshAdmin()
+	for _, n := range []string{"cp-1", "cp-2", "cp-3"} {
+		c.waitHost(c.admin, n, voter)
 	}
 }
 

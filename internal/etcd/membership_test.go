@@ -43,6 +43,9 @@ func TestDesiredMembers(t *testing.T) {
 
 func d(name string) Desired { return Desired{Name: name, PeerURL: "https://" + name + ":2380"} }
 
+// held is a host kvoadm joined and hasn't promoted yet (AnnotationHoldLearner).
+func held(name string) Desired { h := d(name); h.Hold = true; return h }
+
 func voter(id uint64, name string, healthy bool) Member {
 	return Member{ID: id, Name: name, PeerURLs: []string{"https://" + name + ":2380"}, Healthy: healthy}
 }
@@ -85,6 +88,22 @@ func TestNextStep(t *testing.T) {
 			[]Member{voter(1, "cp1", true), voter(2, "cp2", false), voter(3, "cp3", true)}, Step{Action: Blocked, ID: 3, Name: "cp3"}},
 		{"a learner nobody wants goes", []Desired{d("cp1")}, []Member{voter(1, "cp1", true), learner(5, "old", true)}, Step{Action: Remove, ID: 5, Name: "old"}},
 		{"no voter healthy", []Desired{d("cp1")}, []Member{voter(1, "cp1", false)}, Step{Action: Blocked}},
+		// Held learners (kvoadm system install and system add): several join, none is promoted until
+		// its hold is taken off, and a held one stands in nobody's way.
+		{"a held learner is up: it stays a learner", []Desired{d("cp1"), held("cp2")}, []Member{voter(1, "cp1", true), learner(2, "cp2", true)},
+			Step{Action: None}},
+		{"a held learner, and another host to join: add it", []Desired{d("cp1"), held("cp2"), held("light")}, []Member{voter(1, "cp1", true), learner(2, "cp2", true)},
+			Step{Action: AddLearner, Name: "light", PeerURL: "https://light:2380"}},
+		{"a held learner that hasn't started doesn't hold up the next join", []Desired{d("cp1"), held("cp2"), held("light")}, []Member{voter(1, "cp1", true), unstarted},
+			Step{Action: AddLearner, Name: "light", PeerURL: "https://light:2380"}},
+		{"two held learners: nothing to do", []Desired{d("cp1"), held("cp2"), held("light")},
+			[]Member{voter(1, "cp1", true), learner(2, "cp2", true), learner(3, "light", true)}, Step{Action: None}},
+		{"the first hold is taken off: that one is promoted, the other stays", []Desired{d("cp1"), d("cp2"), held("light")},
+			[]Member{voter(1, "cp1", true), learner(2, "cp2", true), learner(3, "light", true)}, Step{Action: Promote, ID: 2, Name: "cp2"}},
+		{"the second hold is taken off: the third vote", []Desired{d("cp1"), d("cp2"), d("light")},
+			[]Member{voter(1, "cp1", true), voter(2, "cp2", true), learner(3, "light", true)}, Step{Action: Promote, ID: 3, Name: "light"}},
+		{"a held learner nobody wants any more still goes", []Desired{d("cp1")}, []Member{voter(1, "cp1", true), learner(2, "cp2", true)},
+			Step{Action: Remove, ID: 2, Name: "cp2"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

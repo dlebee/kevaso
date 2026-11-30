@@ -59,8 +59,8 @@ func parseHostAdd(args []string) (HostAddOptions, error) {
 				err = errors.New("--install worker or --install control-plane")
 			}
 			o.Install = v
-		case "--state-only":
-			o.StateOnly = true
+		case "--state-only", "--db-only":
+			return o, errors.New(a + " isn't a host add flag: a db-only system node is added with kvoadm system add --host [NAME=][USER@]ADDRESS,db-only")
 		case "--cluster-dns":
 			o.ClusterDNS, err = val()
 		case "--label":
@@ -106,9 +106,6 @@ func parseHostAdd(args []string) (HostAddOptions, error) {
 		o.Runtimes = []string{"cloud-hypervisor"} // a Mac's default (tart) is set once the machine is read
 	case len(o.Runtimes) == 1 && o.Runtimes[0] == "none":
 		o.Runtimes = nil // a worker with no runtime yet (e.g. a box without KVM, for now)
-	}
-	if o.StateOnly && o.Install != "control-plane" {
-		return o, errors.New("--state-only goes with --install control-plane")
 	}
 	return o, nil
 }
@@ -343,7 +340,7 @@ func hostList(ctx context.Context, kctx string, out io.Writer) error {
 	var all []v1.Host
 	defer func() { noteUnlisted(kc, all, out) }()
 	tw := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "NAME\tINTERNAL IP\tEXTERNAL IP\tREGION\tZONE\tLABELS\tCOMPONENTS\tSTATUS")
+	_, _ = fmt.Fprintln(tw, "NAME\tINTERNAL IP\tEXTERNAL IP\tREGION\tZONE\tLABELS\tROLE\tSTATUS")
 	for _, raw := range l.Items {
 		obj, _, err := v1.Decode(raw)
 		if err != nil {
@@ -351,14 +348,13 @@ func hostList(ctx context.Context, kctx string, out io.Writer) error {
 		}
 		h := obj.(*v1.Host)
 		all = append(all, *h)
-		var comps []string
 		labels := ""
-		if h.Spec.Components.ControlPlane != nil {
-			comps = append(comps, "control-plane")
-		}
 		if h.Spec.Components.Worker != nil {
-			comps = append(comps, "worker")
 			labels = labelList(h.Spec.Components.Worker.Labels)
+		}
+		role := roleText(hostRole(h))
+		if cp := h.Status.ControlPlane; cp != nil && cp.Member == "learner" {
+			role += " (a learner: no vote yet)"
 		}
 		st := "NotReady"
 		if c := meta.FindCondition(h.Status.Conditions, "Ready"); c != nil {
@@ -370,7 +366,7 @@ func hostList(ctx context.Context, kctx string, out io.Writer) error {
 		if h.Spec.Unschedulable {
 			st += " · cordoned"
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", h.Name, dashOr(h.Internal()), dashOr(h.External()), dashOr(h.Spec.Region), dashOr(h.Spec.Zone), dashOr(labels), strings.Join(comps, ", "), st)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", h.Name, dashOr(h.Internal()), dashOr(h.External()), dashOr(h.Spec.Region), dashOr(h.Spec.Zone), dashOr(labels), role, st)
 	}
 	return tw.Flush()
 }
@@ -386,11 +382,10 @@ func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer)
 		if err != nil {
 			return err
 		}
-		add := hostAdd
 		if o.Install == "control-plane" {
-			add = hostAddSystemNode
+			return errors.New("system nodes are added with kvoadm system add --host [NAME=][USER@]ADDRESS[,db-only] --kevasod PATH (host add sets up workers)")
 		}
-		if err := add(ctx, o, stdin, out); !errors.Is(err, ErrDryRun) {
+		if err := hostAdd(ctx, o, stdin, out); !errors.Is(err, ErrDryRun) {
 			return err
 		}
 		_, _ = fmt.Fprintln(out, "Dry run: nothing was changed.")
@@ -399,12 +394,12 @@ func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer)
 		return enableWorker(ctx, args[1:], stdin, out)
 	case "install", "uninstall":
 		if len(args) < 3 || args[2] != "control-plane" {
-			return fmt.Errorf("host %s HOST control-plane [--state-only] (workers: kvoadm host add / enable-worker)", args[0])
+			return fmt.Errorf("host %s HOST control-plane [--db-only] (workers: kvoadm host add / enable-worker)", args[0])
 		}
 		o, kctx := HostAddOptions{}, ""
 		for i := 3; i < len(args); i++ {
 			switch {
-			case args[i] == "--state-only":
+			case args[i] == "--db-only":
 				o.StateOnly = true
 			case args[i] == "--ssh-key" && i+1 < len(args):
 				o.SSHKey = args[i+1]

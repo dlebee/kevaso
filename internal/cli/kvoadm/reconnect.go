@@ -314,15 +314,6 @@ func firstLine(s string) string {
 	return l
 }
 
-// sshAddress is the address kvoadm reaches a host at over SSH: the one the operator typed when
-// adding it (its kevaso.com/ssh annotation), else where other hosts reach it.
-func sshAddress(h *v1.Host) string {
-	if _, addr, _, ok := sshTarget(h); ok {
-		return addr
-	}
-	return h.Reach()
-}
-
 // hostNamed finds the Host the target names, when it is a host's name (no user, no port) rather
 // than an address.
 func hostNamed(ctx context.Context, c *client.Client, args []string, o InitOptions) (*v1.Host, bool) {

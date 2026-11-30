@@ -287,7 +287,7 @@ func TestTakeClusterForAddressCommands(t *testing.T) {
 		t.Fatal("--cluster with no value")
 	}
 	for args, want := range map[string]bool{
-		"reset h": true, "backup h": true, "kms rotate h": true, "plugin install h": true, "store migrate h": true,
+		"reset h": true, "backup h": true, "kms rotate h": true, "plugin install h": true, "system install": true, "system add": true,
 		"host kept h": true, "host trust-control-plane h": true, "host enable-worker h": true,
 		"init h": false, "host add h": false, "host list": false, "upgrade": false, "users resign h": false,
 	} {

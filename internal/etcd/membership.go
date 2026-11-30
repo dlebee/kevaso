@@ -23,12 +23,25 @@ const DefaultPeerPort = "2380"
 // host whose etcd listens elsewhere, or several members on one machine (tests).
 const AnnotationPeerURL = "kevaso.com/etcd-peer-url"
 
+// AnnotationHoldLearner on a Host keeps its store member a learner: the member controller doesn't
+// promote it while the annotation is "true". kvoadm system install and system add set it on every
+// host they join, and take it off one host after the other once all of them have joined, so a
+// cluster that grows by two or more hosts spends as little time as it can with an even number of
+// voters. A command that stops half-way leaves its hosts learners (no vote: safe) until it's run
+// again.
+const AnnotationHoldLearner = "kevaso.com/hold-as-learner"
+
+// MaxLearners is how many learners the store takes at once: the hosts one kvoadm command joins
+// before it promotes any. (etcd's own default is one.)
+const MaxLearners = 4
+
 // Desired is a host that should be an etcd member: every Host with the control-plane component,
 // a light system node (stateOnly: store member only, no API server or controllers) included.
 type Desired struct {
 	Name      string
 	PeerURL   string
 	StateOnly bool
+	Hold      bool // AnnotationHoldLearner: joined as a learner, not promoted until it's taken off
 }
 
 // DesiredMembers is the member list the Hosts ask for, sorted by name.
@@ -44,7 +57,7 @@ func DesiredMembers(hosts []v1.Host) []Desired {
 		if u := h.Annotations[AnnotationPeerURL]; u != "" {
 			peer = u
 		}
-		out = append(out, Desired{Name: h.Name, PeerURL: peer, StateOnly: cp.StateOnly})
+		out = append(out, Desired{Name: h.Name, PeerURL: peer, StateOnly: cp.StateOnly, Hold: h.Annotations[AnnotationHoldLearner] == "true"})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -85,9 +98,11 @@ type Step struct {
 //
 //  1. nothing changes without a healthy majority now (etcd couldn't commit it);
 //  2. a learner no longer desired is removed (learners don't vote: always safe);
-//  3. a desired learner is promoted once healthy (etcd also refuses until it caught up);
+//  3. a desired learner is promoted once healthy (etcd also refuses until it caught up), unless
+//     it's held (Desired.Hold): a held learner stays one, and stands in nobody's way;
 //  4. an unhealthy voter no longer desired is removed, if the rest keep a majority;
-//  5. a desired host that isn't a member is added as a learner, one at a time;
+//  5. a desired host that isn't a member is added as a learner (held learners may be there
+//     already: several hosts join, then are promoted one after the other);
 //  6. a healthy voter no longer desired is removed, if the rest keep a majority, never the last.
 //
 // Adding before removing healthy members means a replacement joins before the old one leaves.
@@ -140,6 +155,9 @@ func NextStep(desired []Desired, current []Member) Step {
 		d, ok := match(m)
 		if !ok {
 			return Step{Action: Remove, ID: m.ID, Name: m.Name, Reason: "learner not desired"}
+		}
+		if d.Hold { // held: it stays a learner until its Host says otherwise
+			continue
 		}
 		if !m.Healthy {
 			return Step{Action: Wait, ID: m.ID, Name: d.Name, Reason: "learner " + d.Name + " isn't up yet"}

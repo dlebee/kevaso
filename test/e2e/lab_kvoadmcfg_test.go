@@ -126,10 +126,11 @@ func TestLabKvoadmClusterFolder(t *testing.T) {
 		t.Fatalf("users list:\n%s", out)
 	}
 
-	// 7. A system node: sys's store to etcd (sys by name), then w1 gets the control plane through
-	// its list, and its API is added to cluster.yaml; then uninstalled.
-	run("store", "migrate", "sys")
-	run("host", "install", "w1", "control-plane")
+	// 7. A system node: w1 gets the control plane through its list (sys's store is moved to etcd
+	// first, sys reached by name), and its API is added to cluster.yaml; then uninstalled.
+	if out := run("host", "install", "w1", "control-plane"); !strings.Contains(out, "moving it to etcd first") {
+		t.Fatalf("host install on a SQLite cluster didn't move the store first:\n%s", out)
+	}
 	kc2, _ := admconfig.Load(root, lab)
 	if !strings.Contains(kc2.Server(), ",") {
 		t.Fatalf("w1's API not added to cluster.yaml's server list: %q", kc2.Server())

@@ -250,26 +250,6 @@ func TestTakeClusterDir(t *testing.T) {
 	}
 }
 
-func TestParseSystemInstall(t *testing.T) {
-	o, err := parseSystemInstall([]string{"--host", "ubuntu@203.0.113.10", "--kevasod", "/k", "--name", "cp-1", "--ssh-port", "2222"})
-	if err != nil || o.User != "ubuntu" || o.Address != "203.0.113.10" || o.Name != "cp-1" || o.SSHPort != 2222 || o.SSHKey != "" {
-		t.Fatalf("%+v %v", o, err)
-	}
-	_, err = parseSystemInstall([]string{"--kevasod", "/k"})
-	if err == nil || !strings.Contains(err.Error(), "which machine? give --host [USER@]ADDRESS") {
-		t.Fatalf("no --host: %v", err)
-	}
-	_, err = parseSystemInstall([]string{"--host", "a", "--host", "b", "--kevasod", "/k"})
-	if err == nil || !strings.Contains(err.Error(), "one --host for now (got a, b)") {
-		t.Fatalf("two hosts: %v", err)
-	}
-	for _, bad := range [][]string{{"--host"}, {"--host", "--kevasod", "/k"}, {"--host", "a", "b", "--kevasod", "/k"}} {
-		if _, err := parseSystemInstall(bad); err == nil {
-			t.Errorf("%v accepted", bad)
-		}
-	}
-}
-
 // system install starts from the folder: without one it says to run kvoadm init, and with one
 // that records no key it says how to give one. Neither reaches a machine.
 func TestSystemInstallNeedsTheFolderAndAKey(t *testing.T) {

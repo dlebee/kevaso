@@ -30,7 +30,7 @@ func TestAWipedSystemNodeIsToldTheFixThatMatchesWhatItWas(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	member := []string{"kvoadm host remove cp-1", "kvoadm reset", "kvoadm host add cp-1 --install control-plane", "kvoadm system install --restore"}
+	member := []string{"kvoadm host remove cp-1", "kvoadm reset", "kvoadm system add --host cp-1=ADDRESS", "kvoadm system install --restore"}
 	for _, tc := range []struct {
 		name   string
 		cfg    func(*testing.T, string) Config
@@ -93,7 +93,7 @@ func TestAJoiningSystemNodeWhoseDataWasWipedRefusesOnce(t *testing.T) {
 	if !errors.As(err, &ce) {
 		t.Fatalf("not a refusal (exit %d): %v", ExitCode(err), err)
 	}
-	for _, w := range []string{"not starting", "kvoadm host remove cp2", "kvoadm reset", "kvoadm host add cp2 --install control-plane"} {
+	for _, w := range []string{"not starting", "kvoadm host remove cp2", "kvoadm reset", "kvoadm system add --host cp2=ADDRESS"} {
 		if !strings.Contains(err.Error(), w) {
 			t.Errorf("the refusal doesn't say %q:\n%v", w, err)
 		}
