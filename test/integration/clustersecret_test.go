@@ -519,7 +519,7 @@ func TestClusterSecretStatusIsServerSet(t *testing.T) {
 	}
 }
 
-// Grants' secrets and container.pull.secretRef resolve a Secret in the namespace. A ClusterSecret
+// Grants' secrets and container.pull.secrets resolve a Secret in the namespace. A ClusterSecret
 // of the same name is not that secret.
 func TestClusterSecretIsNotANamespacedSecret(t *testing.T) {
 	c := newCluster(t)
@@ -534,7 +534,7 @@ func TestClusterSecretIsNotANamespacedSecret(t *testing.T) {
 	}
 	puller := containerSilo("puller", "web3", "docker")
 	puller.Spec.Container.Image = "ghcr.io/acme/api:v1"
-	puller.Spec.Container.Pull = &v1.ImagePull{SecretRef: "regcred"}
+	puller.Spec.Container.Pull = &v1.ImagePull{Secrets: []string{"regcred"}}
 	if err := c.admin.Create(c.ctx, puller); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), `no secret "regcred" in namespace web3`) {
 		t.Fatalf("pull resolved a ClusterSecret: want no namespaced secret, got %v", err)
 	}

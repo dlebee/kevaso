@@ -6,16 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"text/tabwriter"
 
-	"kevaso.com/core/api/client"
 	"kevaso.com/core/internal/admconfig"
 	"kevaso.com/core/internal/invite"
 	"kevaso.com/core/internal/kvoconfig"
+	"kevaso.com/core/internal/users"
 )
 
 // usersCmd runs kvoadm users invite|list|disable, as the cluster-admin of a cluster folder (--cluster).
@@ -81,33 +79,12 @@ func usersCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Wri
 		}
 		return invite.Create(ctx, c, kc.Server(), invite.Request{User: rest[0], Groups: groups, Namespace: namespace, Role: role, ClusterRole: clusterRole, TTL: ttl}, stdout)
 	case "list":
-		var out struct{ Items []client.User }
-		if err := c.Call(ctx, http.MethodGet, "/admin/users", nil, &out); err != nil {
-			return err
-		}
-		tw := tabwriter.NewWriter(stdout, 0, 0, 3, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "NAME\tGROUPS\tSTATUS\tCREATED")
-		for _, u := range out.Items {
-			st := "active"
-			if u.Disabled {
-				st = "disabled"
-			}
-			g := strings.Join(u.Groups, ",")
-			if g == "" {
-				g = "-"
-			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", u.Name, g, st, u.Created.Local().Format("2006-01-02"))
-		}
-		return tw.Flush()
+		return users.List(ctx, c, stdout)
 	case "disable":
 		if len(rest) != 1 {
 			return errors.New("users disable needs NAME")
 		}
-		if err := c.Call(ctx, http.MethodPost, "/admin/users/"+rest[0]+"/disable", nil, nil); err != nil {
-			return err
-		}
-		_, _ = fmt.Fprintf(stdout, "→ %s is disabled; their sessions ended\n", rest[0])
-		return nil
+		return users.Disable(ctx, c, rest[0], stdout)
 	}
 	return fmt.Errorf("unknown users command %q", args[0])
 }

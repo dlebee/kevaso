@@ -58,9 +58,8 @@ func TestProviderPlugin(t *testing.T) {
 	}
 	// Two workers: w1 is one of the plugin's machines, home isn't.
 	for name, addr := range map[string]string{"w1": "203.0.113.5", "home": "198.51.100.9"} {
-		h := &v1.Host{TypeMeta: tm("Host"), ObjectMeta: meta.ObjectMeta{Name: name},
-			Spec: v1.HostSpec{ExternalIP: addr, Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "docker"}},
-				Labels: map[string]string{"site": name}}}}}
+		h := &v1.Host{TypeMeta: tm("Host"), ObjectMeta: meta.ObjectMeta{Name: name, Labels: map[string]string{"site": name}},
+			Spec: v1.HostSpec{ExternalIP: addr, Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "docker"}}}}}}
 		if err := admin.Create(ctx, h); err != nil {
 			t.Fatal(err)
 		}
@@ -91,10 +90,18 @@ func TestProviderPlugin(t *testing.T) {
 		_ = admin.Get(ctx, "Host", "", "w1", &h)
 		return h.Status.Provider != nil && h.Status.Provider.ID == "42" && h.Status.Provider.Region == "ca-central", ""
 	})
+	var w1 v1.Host
+	_ = admin.Get(ctx, "Host", "", "w1", &w1)
+	if w1.Labels[v1.LabelProvider] != w1.Status.Provider.Name || w1.Labels["site"] != "w1" { // kept by the API from status.provider
+		t.Fatalf("w1's labels: %v (provider %s)", w1.Labels, w1.Status.Provider.Name)
+	}
 	var home v1.Host
 	_ = admin.Get(ctx, "Host", "", "home", &home)
 	if home.Status.Provider != nil {
 		t.Fatalf("home isn't the plugin's: %+v", home.Status.Provider)
+	}
+	if _, ok := home.Labels[v1.LabelProvider]; ok {
+		t.Fatalf("home has a provider label: %v", home.Labels)
 	}
 
 	for _, n := range []string{"kevaso-system", "payments"} {

@@ -7,10 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"kevaso.com/core/api/client"
@@ -18,7 +16,7 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/admconfig"
 	"kevaso.com/core/internal/fence"
-	"kevaso.com/core/internal/moves"
+	"kevaso.com/core/internal/hostops"
 	"kevaso.com/core/internal/sshboot"
 )
 
@@ -72,6 +70,9 @@ func parseHostAdd(args []string) (HostAddOptions, error) {
 				o.Labels[k] = lv
 				if errs := v1.HostLabelProblems("--label", map[string]string{k: lv}); ok && len(errs) > 0 {
 					err = errors.New(errs[0])
+				}
+				if ok && v1.IsSystemLabel(k) {
+					err = fmt.Errorf("--label %s: kevaso.com/ labels are Kevaso's own, kept from the host (--region, --zone, its name): use a key of your own", k)
 				}
 			}
 		case "--region":
@@ -243,9 +244,9 @@ func hostAdd(ctx context.Context, o HostAddOptions, stdin io.Reader, out io.Writ
 	for _, r := range o.Runtimes {
 		runtimes = append(runtimes, v1.RuntimeSpec{Name: r})
 	}
-	h := &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"}, ObjectMeta: meta.ObjectMeta{Name: o.Name},
+	h := &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"}, ObjectMeta: meta.ObjectMeta{Name: o.Name, Labels: o.Labels},
 		Spec: v1.HostSpec{InternalIP: o.InternalIP, ExternalIP: o.ExternalIP, Region: o.Region, Zone: o.Zone, Network: v1.HostNetwork{BehindNAT: o.BehindNAT},
-			Components: v1.HostComponents{Worker: &v1.WorkerSpec{Labels: o.Labels, Runtimes: runtimes}}}}
+			Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: runtimes}}}}
 	if err := c.Create(ctx, h); err != nil && !client.IsAlreadyExists(err) {
 		return fmt.Errorf("register host %s: %w", o.Name, err)
 	}
@@ -330,55 +331,25 @@ func dashOr(s string) string {
 	return s
 }
 
-// hostList prints the cluster's hosts, the way design §3.4 shows them.
+// hostList prints the cluster's hosts (hostops.PrintList), and the folder's hosts the cluster
+// doesn't know.
 func hostList(ctx context.Context, kctx string, out io.Writer) error {
 	c, kc, err := adminClient(ctx, kctx)
 	if err != nil {
 		return err
 	}
-	l, err := c.List(ctx, "Host", "")
+	all, err := hostops.List(ctx, c)
 	if err != nil {
 		return err
 	}
-	var all []v1.Host
-	defer func() { noteUnlisted(kc, all, out) }()
-	tw := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "NAME\tINTERNAL IP\tEXTERNAL IP\tREGION\tZONE\tLABELS\tCOMPONENTS\tSTATUS")
-	for _, raw := range l.Items {
-		obj, _, err := v1.Decode(raw)
-		if err != nil {
-			return err
-		}
-		h := obj.(*v1.Host)
-		all = append(all, *h)
-		var comps []string
-		labels := ""
-		if h.Spec.Components.ControlPlane != nil {
-			comps = append(comps, "control-plane")
-		}
-		if h.Spec.Components.Worker != nil {
-			comps = append(comps, "worker")
-			labels = labelList(h.Spec.Components.Worker.Labels)
-		}
-		st := "NotReady"
-		if c := meta.FindCondition(h.Status.Conditions, "Ready"); c != nil {
-			st = map[meta.ConditionStatus]string{meta.ConditionTrue: "Ready", meta.ConditionFalse: "NotReady", meta.ConditionUnknown: "Unknown"}[c.Status]
-			if c.Status != meta.ConditionTrue && c.Message != "" {
-				st += " (" + c.Message + ")"
-			}
-		}
-		if h.Spec.Unschedulable {
-			st += " · cordoned"
-		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", h.Name, dashOr(h.Internal()), dashOr(h.External()), dashOr(h.Spec.Region), dashOr(h.Spec.Zone), dashOr(labels), strings.Join(comps, ", "), st)
-	}
-	return tw.Flush()
+	defer noteUnlisted(kc, all, out)
+	return hostops.PrintList(all, out)
 }
 
 // hostCmd dispatches kvoadm host add|list|… .
 func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("host needs add, install, uninstall, remove, confirm-off, enable-worker, reconnect, list, sync, label, drain, uncordon, addresses, ssh, trust-control-plane or kept")
+		return errors.New("host needs add, install, uninstall, remove, confirm-off, enable-worker, reconnect, list, sync, drain, uncordon, addresses, ssh, trust-control-plane or kept")
 	}
 	switch args[0] {
 	case "add":
@@ -456,7 +427,7 @@ func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer)
 	case "sync":
 		return hostSync(ctx, args[1:], out)
 	case "label":
-		return hostLabel(ctx, args[1:], out)
+		return errors.New("a host's labels are kvo's: kvoadm kvo label host NAME KEY=VALUE … (KEY- removes one), or kvo label host … as a cluster admin")
 	case "list":
 		kctx := ""
 		if len(args) == 3 && args[1] == "--cluster" {
@@ -471,128 +442,11 @@ func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer)
 		if len(args) == 4 && args[2] == "--cluster" {
 			kctx = args[3]
 		}
-		return hostDrain(ctx, args[1], kctx, args[0] == "uncordon", out)
+		c, _, err := adminClient(ctx, kctx)
+		if err != nil {
+			return err
+		}
+		return hostops.Drain(ctx, c, args[1], args[0] == "uncordon", out)
 	}
 	return fmt.Errorf("unknown host command %q", args[0])
-}
-
-// DrainPlan splits the silos on a host into the ones drain moves off (onHostLoss: Recreate: a
-// fresh instance elsewhere) and the ones that stay (Wait: pinned to it by their local disk). Pure.
-//
-// A silo in a handoff (moving here from another host that hasn't let go: moves.HandingOff) is in
-// neither (K-070): rewriting its movingFrom would lose the source, and the next host wouldn't wait
-// for it. DrainHandoffs lists them.
-func DrainPlan(host string, silos []*v1.Silo) (move, stay []*v1.Silo) {
-	for _, s := range silos {
-		if s.Status.Host != host || s.DeletionTimestamp != nil || moves.HandingOff(s.Status) {
-			continue
-		}
-		if s.Policy() == v1.OnHostLossRecreate {
-			move = append(move, s)
-		} else {
-			stay = append(stay, s)
-		}
-	}
-	return move, stay
-}
-
-// DrainHandoffs are the silos on host that drain leaves alone because a handoff to it is under way
-// (K-070). Pure.
-func DrainHandoffs(host string, silos []*v1.Silo) []*v1.Silo {
-	var out []*v1.Silo
-	for _, s := range silos {
-		if s.Status.Host == host && s.DeletionTimestamp == nil && moves.HandingOff(s.Status) {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
-// hostDrain cordons a host and moves off what can move. uncordon undoes the cordon.
-// DrainStatus is the status kvoadm host drain writes for a silo it moves off host: placed
-// afresh, and handed off as kvo move does (movingFrom: host). The host it lands on may start it
-// only once host has stopped it and let go (its agent clears movingFrom), so it never runs
-// twice. Pure.
-func DrainStatus(s *v1.Silo, host string, now time.Time) v1.SiloStatus {
-	st := s.Status
-	st.Conditions = slices.Clone(st.Conditions)
-	st.Host, st.Phase, st.SiloIP, st.SiloIPv6, st.Init = "", "Pending", "", "", nil
-	st.MovingFrom = host
-	meta.SetCondition(&st.Conditions, meta.Condition{Type: "Ready", Status: meta.ConditionFalse, Reason: "Drained",
-		Message: "moved off " + host + " by kvoadm host drain: a fresh instance from its image (onHostLoss: Recreate)", ObservedGeneration: s.Generation}, now)
-	return st
-}
-
-func hostDrain(ctx context.Context, name, kctx string, uncordon bool, out io.Writer) error {
-	say := func(f string, a ...any) { _, _ = fmt.Fprintf(out, "→ "+f+"\n", a...) }
-	c, _, err := adminClient(ctx, kctx)
-	if err != nil {
-		return err
-	}
-	for attempt := 0; ; attempt++ {
-		var h v1.Host
-		if err := c.Get(ctx, "Host", "", name, &h); err != nil {
-			return err
-		}
-		h.Spec.Unschedulable = !uncordon
-		err := c.Update(ctx, &h)
-		if err == nil {
-			break
-		}
-		if !client.IsConflict(err) || attempt > 5 {
-			return err
-		}
-	}
-	if uncordon {
-		say("%s is schedulable again", name)
-		return nil
-	}
-	say("%s is cordoned: no new silos land on it", name)
-	l, err := c.List(ctx, "Silo", "")
-	if err != nil {
-		return err
-	}
-	var silos []*v1.Silo
-	for _, raw := range l.Items {
-		obj, _, err := v1.Decode(raw)
-		if err != nil {
-			return err
-		}
-		silos = append(silos, obj.(*v1.Silo))
-	}
-	move, stay := DrainPlan(name, silos)
-	now := time.Now().UTC().Truncate(time.Second)
-	later := func(s *v1.Silo, from string) {
-		say("%s/%s: a move from %s is under way: left as it is; drain again once it has landed", s.Namespace, s.Name, from)
-	}
-	for _, s := range DrainHandoffs(name, silos) {
-		later(s, s.Status.MovingFrom)
-	}
-	for _, s := range move {
-		// Read afresh and written at that version, refused while a handoff is under way (K-070):
-		// one that began after the list is left alone, never overwritten.
-		_, err := c.StartHandoff(ctx, s, func(cur *v1.Silo) (v1.SiloStatus, error) {
-			if cur.Status.Host != name {
-				return v1.SiloStatus{}, fmt.Errorf("placed on %q now, not on %s", cur.Status.Host, name)
-			}
-			return DrainStatus(cur, name, now), nil
-		})
-		if errors.Is(err, client.ErrHandoffUnderWay) {
-			var cur v1.Silo
-			_ = c.Get(ctx, "Silo", s.Namespace, s.Name, &cur)
-			later(s, cur.Status.MovingFrom)
-			continue
-		}
-		if err != nil {
-			return fmt.Errorf("move %s/%s: %w", s.Namespace, s.Name, err)
-		}
-		say("%s/%s: recreated elsewhere (onHostLoss: Recreate)", s.Namespace, s.Name)
-	}
-	for _, s := range stay {
-		say("%s/%s stays: onHostLoss %s pins it to %s (its disk is local). Delete it, or change its policy, to empty the host", s.Namespace, s.Name, s.Policy(), name)
-	}
-	if len(stay) == 0 {
-		say("%s is empty of silos once the moved ones are gone", name)
-	}
-	return nil
 }

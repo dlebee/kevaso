@@ -61,7 +61,7 @@ func TestK058OnlyAClusterAdminCreatesInvites(t *testing.T) {
 	}
 }
 
-// kvo invite: a cluster-admin signed in with kvo login (a person's session, no admin certificate,
+// kvo users invite: a cluster-admin signed in with kvo login (a person's session, no admin certificate,
 // no SSH) invites someone with a role in a namespace, and that person signs in with the code.
 func TestAClusterAdminSignedInWithKvoInvitesSomeone(t *testing.T) {
 	c := newCluster(t)
@@ -91,7 +91,7 @@ func TestAClusterAdminSignedInWithKvoInvitesSomeone(t *testing.T) {
 
 	var out strings.Builder
 	if err := invite.Create(c.ctx, ann, c.url, invite.Request{User: "bob", Namespace: "payments", Role: "clusterrole/editor"}, &out); err != nil {
-		t.Fatalf("a cluster-admin's kvo invite: %v", err)
+		t.Fatalf("a cluster-admin's kvo users invite: %v", err)
 	}
 	printed := out.String()
 	code := ""
@@ -114,8 +114,8 @@ func TestAClusterAdminSignedInWithKvoInvitesSomeone(t *testing.T) {
 	if !errors.As(err, &ce) || ce.Code != http.StatusForbidden {
 		t.Fatalf("bob (not a cluster-admin) invites: %v, want 403", err)
 	}
-	if !strings.Contains(ce.Message, "kvo invite") {
-		t.Errorf("the refusal doesn't name kvo invite: %q", ce.Message)
+	if !strings.Contains(ce.Message, "kvo users invite NAME") {
+		t.Errorf("the refusal doesn't name kvo users invite: %q", ce.Message)
 	}
 }
 

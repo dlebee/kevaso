@@ -18,7 +18,6 @@ Names answered on:  its silos and the mesh
 Region:             ca-central
 Zone:               -
 Components:         worker
-Worker labels:      -
 Taints:             -
 Allocatable:        0 CPU, - memory
 Addresses:
@@ -44,7 +43,6 @@ Names answered on:  its silos and the mesh
 Region:             ca-central
 Zone:               -
 Components:         control-plane, worker
-Worker labels:      -
 Taints:             gpu=yes:NoSchedule
 Allocatable:        3 CPU, 4886Mi memory
 Last heartbeat:     <age> ago

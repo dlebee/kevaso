@@ -21,7 +21,6 @@
 //	             [--internal-ip IP] [--external-ip IP]
 //	kvoadm host list | sync | drain NAME | uncordon NAME              list: both IPs of every host;
 //	                                                                    sync: the folder's hosts, from the cluster
-//	kvoadm host label HOST [KEY=VALUE …] [KEY- …]                     a worker's labels, for placement.hostSelector
 //	kvoadm users invite NAME [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] | list | disable NAME | resign [USER@]ADDRESS --name USER
 //	kvoadm kms rotate [USER@]ADDRESS [--new-recovery-key]
 //	kvoadm reset HOST|[USER@]ADDRESS [--yes] [--force] [--wipe-storage]
@@ -179,13 +178,6 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 		return 0
 	}
-	if len(args) > 0 && args[0] == "ingress" {
-		if err := ingressCmd(ctx, args[1:], stdout); err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
-			return 1
-		}
-		return 0
-	}
 	if len(args) > 0 && args[0] == "users" {
 		if err := usersCmd(ctx, args[1:], stdin, stdout); err != nil {
 			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
@@ -232,7 +224,6 @@ const usage = `usage:
   kvoadm host install HOST control-plane [--state-only] | uninstall HOST control-plane | remove HOST | confirm-off NAME
   kvoadm host list | drain NAME | uncordon NAME
   kvoadm host sync                                                 refresh the folder's hosts (cluster.yaml) from the cluster; it only writes the file
-  kvoadm host label HOST [KEY=VALUE …] [KEY- …]                    a worker's labels (KEY- removes one; none: list them); silos choose workers by them (placement.hostSelector)
   kvoadm host ssh NAME [list | add [USER@]ADDRESS[:PORT]… [--local] | remove ADDRESS…]
   kvoadm host addresses HOST add NAME ADDRESS --external|--internal | remove NAME | list   a host's extra addresses (an IP of type Host reserves one)
   kvoadm admins [list] | add NAME KEY.pub… | remove NAME | sync [--dry-run]
@@ -244,8 +235,6 @@ const usage = `usage:
   kvoadm reset HOST|[USER@]ADDRESS [--host-key SHA256:…] [--dry-run] [--yes] [--force] [--wipe-storage]
   kvoadm plugin install HOST|[USER@]ADDRESS --name NAME --binary PATH [--cluster-secret NAME]… [--side controller|node]
   kvoadm plugin remove HOST|[USER@]ADDRESS --name NAME
-  kvoadm ingress install [--class public] [--driver nginx|caddy|kong] [--public] [--host-port internal|external | --provider PROVIDER] [--host NAME=NAMESPACE[,NAMESPACE]]… [--image REF] [--option K=V]…
-  kvoadm ingress assign CLASS --host NAME=NAMESPACE[,NAMESPACE]…
   kvoadm restore status [--cluster NAME]
   kvoadm restore settle SILO -n NS --to HOST [--cluster NAME]
 

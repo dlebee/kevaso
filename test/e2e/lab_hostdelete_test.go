@@ -135,11 +135,5 @@ func TestLabHostDelete(t *testing.T) {
 	if h.Spec.Components.Worker == nil {
 		t.Fatalf("%s came back without a worker", metalHost2)
 	}
-	if h.Spec.Components.Worker.Labels == nil {
-		h.Spec.Components.Worker.Labels = map[string]string{}
-	}
-	h.Spec.Components.Worker.Labels["kvt/host"] = metalHost2
-	h.Status = v1.HostStatus{}
-	b, _ := json.Marshal(&h)
-	c.apply(string(b))
+	c.must("", "label", "host", metalHost2, "kvt/host="+metalHost2)
 }

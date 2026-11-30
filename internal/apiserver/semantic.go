@@ -132,9 +132,7 @@ func semantic(obj meta.Object) []string {
 	case *v1.OpenShellPolicy:
 		errs = append(errs, openShellPolicyProblems(o)...)
 	case *v1.Host:
-		if w := o.Spec.Components.Worker; w != nil {
-			errs = append(errs, v1.HostLabelProblems("spec.components.worker.labels", w.Labels)...)
-		}
+		errs = append(errs, v1.HostLabelProblems("metadata.labels", v1.UserLabels(o.Labels))...) // the kevaso.com/ ones are the host's own
 		for _, f := range []struct{ field, v string }{{"spec.internalIP", o.Spec.InternalIP}, {"spec.externalIP", o.Spec.ExternalIP}} {
 			a, err := netip.ParseAddr(f.v)
 			switch {

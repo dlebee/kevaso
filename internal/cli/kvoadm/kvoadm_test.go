@@ -242,18 +242,6 @@ func TestUnitAdvertisesAnotherAddress(t *testing.T) {
 	}
 }
 
-func TestDrainPlan(t *testing.T) {
-	mk := func(name, host, policy string) *v1.Silo {
-		s := &v1.Silo{}
-		s.Name, s.Namespace, s.Status.Host, s.Spec.Availability.OnHostLoss = name, "d", host, policy
-		return s
-	}
-	move, stay := DrainPlan("hv1", []*v1.Silo{mk("runner", "hv1", "Recreate"), mk("db", "hv1", ""), mk("web", "hv1", "Wait"), mk("other", "hv2", "Recreate")})
-	if len(move) != 1 || move[0].Name != "runner" || len(stay) != 2 {
-		t.Fatalf("move %v stay %v", move, stay)
-	}
-}
-
 func TestAssess(t *testing.T) {
 	good := map[string]string{"os": "Ubuntu 24.04.1 LTS", "os_id": "ubuntu", "os_version": "24.04", "arch": "x86_64", "uid": "0", "systemd": "yes", "openssl": "yes", "apt": "yes",
 		"kvm": "yes", "cpus": "4", "memory_mib": "8000", "disk_free_gib": "70", "password_login": "no", "kevasod": "absent", "port_6443": "free"}

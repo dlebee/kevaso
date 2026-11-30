@@ -51,7 +51,7 @@ status:
   account (its controller renews the token it runs as, and nothing else). A RoleBinding in another namespace does
   not apply: a namespaced binding reaches only its own namespace. get and list stay with RBAC. kevasod's own
   controllers, and a worker writing a status it may already write, are not these callers.
-- No namespaced object may reference a ClusterSecret (grants' secrets, container pull secretRef).
+- No namespaced object may reference a ClusterSecret (grants' secrets, container pull secrets, imagePullSecrets).
 
 ## Delivery to plugins on a host
 

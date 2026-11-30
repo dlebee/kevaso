@@ -226,19 +226,17 @@ func TestWorkerReadsOnlyWhatIsOnIt(t *testing.T) {
 		mustCreate(t, e, &v1.Secret{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Secret"},
 			ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"}})
 	}
-	for _, name := range []string{"pull", "defaultpull"} {
-		labels := map[string]string{}
-		if name == "defaultpull" {
-			labels[v1.LabelDefaultPull] = "true"
-		}
+	for _, name := range []string{"pull", "sapull", "otherpull"} {
 		mustCreate(t, e, &v1.Secret{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Secret"},
-			ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev", Labels: labels},
+			ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
 			Spec:       v1.SecretSpec{Type: v1.SecretRegistry, Server: "ghcr.io", Username: "u"}})
 	}
+	mustCreate(t, e, &v1.ServiceAccount{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "ServiceAccount"},
+		ObjectMeta: meta.ObjectMeta{Name: "builder", Namespace: "dev"}, ImagePullSecrets: []string{"sapull"}})
 
 	place(t, e, "web", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor", Grants: []string{"use"}})
 	place(t, e, "puller", "dev", "hv2", v1.SiloSpec{Runtime: "docker",
-		Container: &v1.ContainerSource{Image: "ghcr.io/acme/web:1", Pull: &v1.ImagePull{SecretRef: "pull"}},
+		ServiceAccount: "builder", Container: &v1.ContainerSource{Image: "ghcr.io/acme/web:1", Pull: &v1.ImagePull{Secrets: []string{"pull"}}},
 		Resources: v1.Resources{CPU: 1, Memory: "1Gi"}})
 	place(t, e, "far", "dev", "hv3", v1.SiloSpec{Runtime: "cloud-hypervisor", Grants: []string{"far"}})
 	moving := place(t, e, "moving", "dev", "hv3", v1.SiloSpec{Runtime: "cloud-hypervisor", Grants: []string{"leave"}})
@@ -309,12 +307,12 @@ func TestWorkerReadsOnlyWhatIsOnIt(t *testing.T) {
 	}
 
 	secrets := namesOf(t, worker, e.ctx, "Secret", "")
-	for _, want := range []string{"db", "signing", "pull"} {
+	for _, want := range []string{"db", "signing", "pull", "sapull"} { // its own pull secret and its service account's
 		if !hasName(secrets, "dev", want) {
 			t.Errorf("secret %s not listed: %v", want, secrets)
 		}
 	}
-	for _, ban := range []string{"other", "defaultpull"} {
+	for _, ban := range []string{"other", "otherpull"} {
 		if hasName(secrets, "dev", ban) {
 			t.Errorf("secret %s listed: %v", ban, secrets)
 		}

@@ -117,11 +117,11 @@ type ControlPlaneSpec struct {
 	StateOnly bool `json:"stateOnly,omitempty"` // a light system node: store member only
 }
 
-// WorkerSpec is what a worker offers and what it repels.
+// WorkerSpec is what a worker offers and what it repels. Its labels are the Host's own
+// (metadata.labels).
 type WorkerSpec struct {
-	Labels   map[string]string `json:"labels,omitempty"`
-	Runtimes []RuntimeSpec     `json:"runtimes,omitempty"`
-	Taints   []Taint           `json:"taints,omitempty"`
+	Runtimes []RuntimeSpec `json:"runtimes,omitempty"`
+	Taints   []Taint       `json:"taints,omitempty"`
 }
 
 // RuntimeSpec is one runtime installed on a worker, with its options.
@@ -314,6 +314,8 @@ type SiloSpec struct {
 	// Grants are the Grant objects (in this namespace) the silo uses: what it may reach outside
 	// the cluster and which secrets it gets, and how (design §8).
 	Grants []string `json:"grants,omitempty"`
+	// Protected: a SiloSet's scale-in never removes this instance (kvo protect silo NAME).
+	Protected bool `json:"protected,omitempty"`
 	// ServiceAccount is the ServiceAccount (in this namespace) the silo runs as: its identity,
 	// and its imagePullSecrets. None named: none (there is no implicit default).
 	ServiceAccount string `json:"serviceAccount,omitempty"`
@@ -484,12 +486,16 @@ type Resources struct {
 
 // Placement narrows where a silo may run.
 type Placement struct {
-	// HostSelector: only workers that carry every one of these labels, with these values
-	// (kvoadm host add --label, kvoadm host label). A worker's labels changing later never moves
-	// a silo that is placed: they count the next time it is placed (a move, a failover, a drain).
+	// HostSelector: only workers whose Host carries every one of these labels, with these
+	// values: its metadata.labels (kvo label host, kvoadm host add --label) and the kevaso.com/
+	// ones Kevaso keeps from the host (kevaso.com/hostname, region, zone, provider). A host's
+	// labels changing later never moves a silo that is placed: they count the next time it is
+	// placed (a move, a failover, a drain).
 	HostSelector map[string]string `json:"hostSelector,omitempty"`
-	Region       string            `json:"region,omitempty"` // only hosts in this region
-	Zone         string            `json:"zone,omitempty"`   // only hosts in this zone
+	// Region and Zone: only hosts in this region or zone (the Host's spec.region, spec.zone).
+	// The same as hostSelector kevaso.com/region or kevaso.com/zone, kept as fields of their own.
+	Region string `json:"region,omitempty"`
+	Zone   string `json:"zone,omitempty"`
 	// Spread prefers hosts (or zones, regions) with fewer of the silos it selects: a SiloSet's
 	// instances, kept apart where possible. A preference, never a reason to stay Pending.
 	Spread *Spread `json:"spread,omitempty"`
@@ -497,7 +503,7 @@ type Placement struct {
 
 var hostLabelPart = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$`)
 
-// HostLabelProblems is what's wrong with a worker's labels or a hostSelector (field says which),
+// HostLabelProblems is what's wrong with labels (kvo label, a Host's) or a hostSelector (field says which),
 // sorted by key: each key and each value is 1 to 63 letters, digits, and - _ . / between them.
 func HostLabelProblems(field string, labels map[string]string) []string {
 	keys := make([]string, 0, len(labels))

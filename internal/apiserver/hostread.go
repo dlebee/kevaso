@@ -192,10 +192,10 @@ func (s *Server) secretRelations(ctx context.Context, host, namespace string) (m
 				bump(out, objKey(p.silo.Namespace, sn), rev)
 			}
 		}
-		// The pull secret the silo names. A namespace default pull secret is resolved by the
-		// broker at pull time; the worker does not read that object.
-		if p.silo.Spec.Container != nil && p.silo.Spec.Container.Pull != nil && p.silo.Spec.Container.Pull.SecretRef != "" {
-			bump(out, objKey(p.silo.Namespace, p.silo.Spec.Container.Pull.SecretRef), p.rev)
+		// The pull secrets it may use: its own, then its service account's (the broker picks one
+		// at pull time).
+		for _, n := range v1.PullSecrets(p.silo.Spec, s.serviceAccountNamed(ctx, p.silo.Namespace, p.silo.Spec.ServiceAccount)) {
+			bump(out, objKey(p.silo.Namespace, n), p.rev)
 		}
 	}
 	return out, nil

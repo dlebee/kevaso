@@ -341,13 +341,7 @@ func (p *pair) ensureTwoWorkers() {
 		if h.Spec.Components.Worker == nil {
 			p.t.Fatalf("%s has no worker component", name)
 		}
-		if h.Spec.Components.Worker.Labels == nil {
-			h.Spec.Components.Worker.Labels = map[string]string{}
-		}
-		h.Spec.Components.Worker.Labels["kvt/host"] = name
-		h.Status = v1.HostStatus{}
-		b, _ := json.Marshal(&h)
-		c.apply(string(b))
+		c.must("", "label", "host", name, "kvt/host="+name)
 	}
 	p.m1Worker = true
 }

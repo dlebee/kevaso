@@ -463,6 +463,9 @@ func unstructuredMaps(u, old *v1.Unstructured) (map[string]any, map[string]any, 
 // admitDefined checks the object against its definition's schema and rules, then the validation
 // policies, and returns what to store.
 func (s *Server) admitDefined(ctx context.Context, t target, old, u *v1.Unstructured) ([]byte, error) {
+	if err := s.holdSystemLabels(ctx, labelsOf(old), u); err != nil { // after mutation policies (prepareDefined)
+		return nil, err
+	}
 	u.ResourceVersion = ""
 	b, err := json.Marshal(u)
 	if err != nil {
