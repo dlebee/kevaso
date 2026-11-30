@@ -41,8 +41,8 @@ func TestUnitDefaultsAreHardened(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"ExecStart=/opt/kevaso/providers/juicefs/controller-abc controller --socket /run/kevaso/providers/juicefs/controller.sock --config %d/config\n",
-		"DynamicUser=yes", "RuntimeDirectory=kevaso/providers/juicefs\n", "RuntimeDirectoryPreserve=yes",
+		"ExecStart=/opt/kevaso/providers/juicefs/controller-abc controller --socket /run/kevaso-providers/juicefs/controller.sock --config %d/config\n",
+		"DynamicUser=yes", "RuntimeDirectory=kevaso-providers/juicefs\n", "RuntimeDirectoryPreserve=yes",
 		"LoadCredential=config:/etc/kevaso/providers/juicefs/config.json\n",
 		"LoadCredential=access-key:/etc/kevaso/providers/juicefs/secret/access-key\nLoadCredential=token:/etc/kevaso/providers/juicefs/secret/token\n",
 		"CapabilityBoundingSet=\n", "AmbientCapabilities=\n", "NoNewPrivileges=yes", "ProtectSystem=strict", "PrivateDevices=yes",

@@ -5,7 +5,7 @@ import "testing"
 // ServedFrom says which copy the registry uses: a worker's through its tunnel, or its own socket.
 func TestServedFrom(t *testing.T) {
 	r := &Registry{plugins: map[string]*Plugin{"linode": {}, "juicefs": {}, "builtin": {}},
-		keys: map[string]string{"relay:w2/linode": "linode", "/run/kevaso/providers/juicefs/controller.sock": "juicefs"}}
+		keys: map[string]string{"relay:w2/linode": "linode", "/run/kevaso-providers/juicefs/controller.sock": "juicefs"}}
 	if h, remote, ok := r.ServedFrom("linode"); h != "w2" || !remote || !ok {
 		t.Errorf("linode: %q %v %v, want w2 through its tunnel", h, remote, ok)
 	}

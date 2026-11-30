@@ -17,6 +17,10 @@ func TestASideThatIsntRootCanReachItsBinary(t *testing.T) {
 	if strings.HasPrefix(BinDir, "/var/lib/kevaso/") {
 		t.Fatalf("BinDir %s is in kevasod's data folder, which a dynamic user can't enter", BinDir)
 	}
+	// Nor can it enter /run/kevaso (the agent's secrets, the admin socket) to listen on its socket.
+	if s := Socket("p", v1.SideNode); strings.HasPrefix(s, "/run/kevaso/") {
+		t.Fatalf("a side's socket %s is in /run/kevaso, which a dynamic user can't enter", s)
+	}
 	p := juicefs()
 	p.Spec.NodeSide.Needs = v1.ProviderNeeds{} // the hardened default
 	s, _, _ := supervisor(t, "w1", p, worker("w1"))

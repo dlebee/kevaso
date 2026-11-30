@@ -1,8 +1,8 @@
 // Package provider is what a provider's binaries are built on. kevasod runs each side of a
 // Provider as a systemd unit:
 //
-//	BINARY node       --socket /run/kevaso/providers/NAME/node.sock       --config FILE
-//	BINARY controller --socket /run/kevaso/providers/NAME/controller.sock --config FILE
+//	BINARY node       --socket /run/kevaso-providers/NAME/node.sock       --config FILE
+//	BINARY controller --socket /run/kevaso-providers/NAME/controller.sock --config FILE
 //
 // FILE is the Provider's spec.config as JSON (an object of strings). The controller side also gets
 // the Provider's secret (spec.secretRef), one systemd credential per key: Credential reads one.
