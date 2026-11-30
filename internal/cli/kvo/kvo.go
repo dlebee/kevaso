@@ -136,6 +136,9 @@ func parse(args []string, env func(string) string) (opts, error) {
 		case "-o", "--output":
 			o.output, err = val()
 		case "-f", "--filename":
+			if o.file != "" { // only one is read: a second would be dropped without a word
+				return o, fmt.Errorf("one -f per command (kvo applies one file, or - for stdin): apply each file on its own, or put them in one file with --- between")
+			}
 			o.file, err = val()
 		case "-A", "--all-namespaces":
 			o.all = true
@@ -258,9 +261,14 @@ func parse(args []string, env func(string) string) (opts, error) {
 }
 
 // Run runs one kvo command and returns its exit code.
+// Commands are kvo's commands, as its usage lists them: each is one Run knows (kvo_test.go).
+var Commands = []string{"apply", "get", "describe", "label", "top", "delete", "watch", "exec", "ssh", "cp", "ui", "scale", "reset",
+	"protect", "move", "pane", "create", "secret", "ip", "approve", "deny", "open", "close", "ingress", "host", "users", "login",
+	"logout", "ctx", "ns", "auth", "plugin"}
+
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(stderr, "usage: kvo apply|get|describe|label|top|delete|watch|exec|ssh|cp|ui|scale|reset|protect|move|pane|create|secret|set|ip|approve|deny|open|close|ingress|host|users|login|logout|ctx|ns|auth …")
+		_, _ = fmt.Fprintln(stderr, "usage: kvo "+strings.Join(Commands, "|")+" …")
 		return 2
 	}
 	if code, ok := pluginDispatch(ctx, args, stdin, stdout, stderr); ok { // kvo plugin …, kvo NAME (plugins.go)

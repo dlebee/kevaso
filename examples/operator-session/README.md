@@ -28,7 +28,15 @@ A private registry needs a pull secret on the SiloSet's template (examples/08-im
 Apply it, try it, and remove it:
 
 ```bash
-kvo apply -f examples/operator-session/kinds.yaml -f examples/operator-session/policies.yaml -f examples/operator-session/operator.yaml
+kvo apply -f examples/operator-session/kinds.yaml
+```
+
+```bash
+kvo apply -f examples/operator-session/policies.yaml
+```
+
+```bash
+kvo apply -f examples/operator-session/operator.yaml
 ```
 
 ```bash
@@ -47,6 +55,29 @@ kvo scale session fix-login-bug --replicas 2 -n dev
 kvo delete session fix-login-bug -n dev
 ```
 
+Then the operator itself: its namespace (the SiloSet, the service account, its Role and binding go
+with it), its cluster role and binding, its policy and its kinds.
+
 ```bash
-kvo delete -f examples/operator-session/operator.yaml
+kvo delete namespace sessions-system --yes
+```
+
+```bash
+kvo delete clusterrolebinding sessions-controller
+```
+
+```bash
+kvo delete clusterrole sessions-controller
+```
+
+```bash
+kvo delete validationpolicy sessions-not-in-system
+```
+
+```bash
+kvo delete kinddefinition sessions.example.dev
+```
+
+```bash
+kvo delete kinddefinition sessiontemplates.example.dev
 ```

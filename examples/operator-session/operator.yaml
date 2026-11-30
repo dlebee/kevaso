@@ -3,7 +3,8 @@
 # what it may do, and the SiloSet running the controller. Two copies: one acts at a time (its
 # LeaderLease), the other takes over.
 #
-#   kvo apply -f examples/operator-session/kinds.yaml -f examples/operator-session/policies.yaml
+#   kvo apply -f examples/operator-session/kinds.yaml
+#   kvo apply -f examples/operator-session/policies.yaml
 #   kvo apply -f examples/operator-session/operator.yaml
 #
 # IMAGE is the controller's image: build it (Dockerfile), push it where the workers pull from, and
