@@ -1,0 +1,17 @@
+NAME     DRIVER    PROVISIONER   TOPOLOGY   AGE
+shared   juicefs   juicefs       global     -
+
+NAME     DRIVER    PROVISIONER   TOPOLOGY   AGE
+shared   juicefs   juicefs       global     -
+
+Name:         shared
+Labels:       -
+Driver:       juicefs
+Provisioner:  juicefs
+Topology:     global
+Metadata:     postgres://juicefs@10.0.0.9:5432/juicefs
+Storage:      s3 https://s3.example.com/kevaso-volumes
+File system:  -
+Secret:       kevaso-system/juicefs-shared
+Cache:        1024 MiB per host
+---

@@ -261,7 +261,7 @@ func TestWorkerReportsItsIPv6(t *testing.T) {
 	states := map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}
 	check := func(what, want string) {
 		t.Helper()
-		if _, err := worker.UpdateHost(ctx, w1, cfg, states, nil); err != nil {
+		if _, err := worker.UpdateHost(ctx, w1, cfg, states, worker.StorageReport{}); err != nil {
 			t.Fatalf("%s: the worker's report: %v", what, err)
 		}
 		var h v1.Host

@@ -246,6 +246,14 @@ func (s *Server) authorizeRequest(ctx context.Context, id pki.Identity, groups [
 			}
 			return true, false, "host worker", nil
 		}
+		if id.Role == "worker" && r.Method == http.MethodGet && t.value && t.kind.Kind == "Secret" && t.namespace == v1.SystemNamespace {
+			// The JuiceFS driver on every worker mounts every JuiceFS class: it reads each class's
+			// secret, and no other secret of kevaso-system.
+			if s.juicefsSecret(ctx, t.name) {
+				return true, false, "a worker reads a JuiceFS class's secret (its driver mounts the class)", nil
+			}
+			return false, false, "a worker reads a secret of " + v1.SystemNamespace + " only when a JuiceFS StorageClass names it", nil
+		}
 		if hostAuthorize(id, r, t) {
 			return true, false, "host " + id.Role, nil
 		}
@@ -378,7 +386,7 @@ func hostAuthorize(id pki.Identity, r *http.Request, t target) bool {
 		// Its own Host's status; a Silo's status only if the silo is placed on it, and an
 		// IngressClass's only for the controller silos on it (checked in update, which has the
 		// stored object).
-		return (t.kind.Kind == "Host" && t.name == id.Name) || t.kind.Kind == "Silo" || t.kind.Kind == "IngressClass"
+		return (t.kind.Kind == "Host" && t.name == id.Name) || t.kind.Kind == "Silo" || t.kind.Kind == "IngressClass" || t.kind.Kind == "Volume"
 	}
 	return false
 }

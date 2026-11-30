@@ -371,7 +371,12 @@ func (s *Server) secretValue(ctx context.Context, w http.ResponseWriter, t targe
 		return
 	}
 	sec := obj.(*v1.Secret)
-	if !sec.Readable() {
+	read := s.vaultPersonValue
+	if id, ok := IdentityFrom(ctx); ok && id.Type == "host" {
+		// Authorized only for a JuiceFS class's secret in kevaso-system (authorizeRequest): the
+		// driver uses it like a silo uses a delivered secret, write-only or not.
+		read = s.vaultValue
+	} else if !sec.Readable() {
 		writeErr(w, errf(http.StatusForbidden, "Forbidden", "secret %s/%s is write-only: nobody can read its value back, only silos can use it", sec.Namespace, sec.Name))
 		return
 	}
@@ -379,7 +384,7 @@ func (s *Server) secretValue(ctx context.Context, w http.ResponseWriter, t targe
 		writeErr(w, errf(http.StatusServiceUnavailable, "Unavailable", "this server has no KMS"))
 		return
 	}
-	data, ver, err := s.vault.PersonValue(ctx, sec)
+	data, ver, err := read(ctx, sec)
 	if errors.Is(err, secrets.ErrWriteOnly) {
 		writeErr(w, errf(http.StatusForbidden, "Forbidden", "secret %s/%s: this value was written while it was write-only, so nobody can read it back; write a new value to make it readable", sec.Namespace, sec.Name))
 		return
@@ -947,4 +952,12 @@ func (s *Server) vmVolumeProblems(silo *v1.Silo) []string {
 		}
 	}
 	return problems
+}
+
+func (s *Server) vaultPersonValue(ctx context.Context, sec *v1.Secret) (map[string][]byte, int64, error) {
+	return s.vault.PersonValue(ctx, sec)
+}
+
+func (s *Server) vaultValue(ctx context.Context, sec *v1.Secret) (map[string][]byte, int64, error) {
+	return s.vault.Value(ctx, sec)
 }

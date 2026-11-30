@@ -28,16 +28,14 @@ import (
 // FinalizerVolumes holds a silo until its plugin volumes are deleted.
 const FinalizerVolumes = "kevaso.com/volumes"
 
-// Classes are the registered plugins' classes, for the scheduler.
+// Classes are the registered plugins' load-balancer classes, for the scheduler (storage classes are
+// StorageClass objects: ClassSet.Scheduler).
 func Classes(r *plugins.Registry) map[string]scheduler.Class {
 	out := map[string]scheduler.Class{}
 	for _, p := range r.All() {
 		for _, c := range p.Info.LoadBalancers {
 			out[c.Name] = scheduler.Class{Plugin: p.Info.Name, OwnHostsOnly: c.OwnHostsOnly, NodePorts: c.NodePorts,
 				Reserve: c.Reserve, Follows: c.Follows, SendsFrom: c.SendsFrom, Exclusive: c.Exclusive}
-		}
-		for _, c := range p.Info.Storage {
-			out[c.Name] = scheduler.Class{Plugin: p.Info.Name, OwnHostsOnly: c.OwnHostsOnly, Topology: c.Topology, Mount: c.Mounted()}
 		}
 	}
 	return out

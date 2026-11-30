@@ -25,7 +25,6 @@ import (
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/jointoken"
 	"kevaso.com/core/internal/pki"
-	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/routing"
 	"kevaso.com/core/internal/store"
 	"kevaso.com/core/sdk/kplugin"
@@ -228,14 +227,10 @@ func TestATravellingDiskWithAHostLocalVolumeIsKept(t *testing.T) {
 // trusting the guest host key the silo reports, not the copy that was left here.
 func TestAKeptTravellingCopyIsNotResumedWhenTheSiloReturns(t *testing.T) {
 	share := kplugintest.New()
-	reg := &plugins.Registry{}
 	g := newGuardRig(t, nil, func(a *Agent) {
 		a.Runtimes = map[string]kri.Runtime{"cloud-hypervisor": a.Runtimes["docker"]}
-		a.Nodes = reg
+		a.Drivers = testDrivers{nodes: map[string]kplugin.Node{kplugintest.ClassShare: share.Node("hv1")}}
 	})
-	if err := reg.Add(g.ctx, share.Node("hv1")); err != nil {
-		t.Fatal(err)
-	}
 	const reported = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIReportedGuestKey000000000"
 	s := g.create(travellingSilo("web", ""), "hv1", "")
 	st, err := share.EnsureVolume(g.ctx, kplugin.Volume{Class: kplugintest.ClassShare, ID: s.UID + "/disk.root"})
@@ -317,15 +312,11 @@ func TestAKeptLocalVolumeAdoptsTheReportedGuestKey(t *testing.T) {
 	inner := fake.New()
 	rt := &adoptRT{Runtime: inner}
 	share := kplugintest.New()
-	reg := &plugins.Registry{}
 	g := newGuardRig(t, rt, func(a *Agent) {
 		a.Runtimes = map[string]kri.Runtime{"cloud-hypervisor": rt}
-		a.Nodes = reg
+		a.Drivers = testDrivers{nodes: map[string]kplugin.Node{kplugintest.ClassShare: share.Node("hv1")}}
 	})
 	g.rt = inner
-	if err := reg.Add(g.ctx, share.Node("hv1")); err != nil {
-		t.Fatal(err)
-	}
 	const reported = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIReportedGuestKey000000000"
 	s := g.create(travellingSilo("web", "data"), "hv1", "")
 	st, err := share.EnsureVolume(g.ctx, kplugin.Volume{Class: kplugintest.ClassShare, ID: s.UID + "/disk.root"})

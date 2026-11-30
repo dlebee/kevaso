@@ -381,7 +381,7 @@ func TestUpdateHostDetectsIPv6(t *testing.T) {
 		{"c", "", ""},
 	} {
 		cfg := Config{HostName: x.host, Log: t.Logf, DetectIPv6: func(context.Context) string { return x.detected }}
-		h, err := UpdateHost(ctx, c, cfg, nil, nil)
+		h, err := UpdateHost(ctx, c, cfg, nil, StorageReport{})
 		if err != nil {
 			t.Fatal(err)
 		}

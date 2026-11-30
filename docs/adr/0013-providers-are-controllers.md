@@ -36,6 +36,9 @@ agents, control planes and runtimes, and nothing else.
 
 ## Status of the build
 
-Done in the first change: 1, the `ClusterSecret` half of 3, and the read protection of
-`kevaso-system`. The rest waits on open questions sent to the owner (the controller-to-API contract
-for volumes, addresses, balancers and DNS; token delivery; leader leases; StorageClass field names).
+- Removed: host plugins, `--package` operators, `Plugin`, `ClusterSecret`; `kevaso-system` protected.
+- `StorageClass` and `Volume` (hack/design/storage-classes.md): volumes go through Volume objects
+  their provisioner answers; the JuiceFS driver is built into the worker.
+- Next: a silo's identity and `LeaderLease`; balancers, provider IPs and DNS through objects
+  (`LoadBalancerClass`, `DNSProvider`); the BGP driver and `BGPPeering`; the plugin registry and
+  `sdk/kplugin` removed.

@@ -26,7 +26,7 @@ const (
 // workerReadScope is the read scope of one kind for a worker certificate.
 func workerReadScope(kind string) workerScope {
 	switch kind {
-	case "Host", "Silo", "Service", "IngressClass", "IP":
+	case "Host", "Silo", "Service", "IngressClass", "IP", "StorageClass", "Volume":
 		// Silo is cluster-wide on purpose: allowFrom, DNS and the egress denylist need every
 		// silo's addresses, and mayRemove reads a silo that has moved to another host. The API
 		// returns the whole object. IP too (networking v2): a HostPort on an IP opens on its
@@ -584,4 +584,30 @@ func (w *workerWatch) onKind(ev store.Event) error {
 	}
 	w.shown[key] = shownState{rev: cur.Revision, raw: raw}
 	return w.send(string(store.Added), raw)
+}
+
+// driverClass reports whether StorageClass name exists with that driver.
+func (s *Server) driverClass(ctx context.Context, name, driver string) bool {
+	o, err := s.store.Get(ctx, store.Key{Kind: "StorageClass", Name: name})
+	if err != nil {
+		return false
+	}
+	obj, _, err := v1.Decode(o.Data)
+	c, ok := obj.(*v1.StorageClass)
+	return err == nil && ok && c.Spec.Driver == driver
+}
+
+// juicefsSecret reports whether a JuiceFS StorageClass names secret (in kevaso-system).
+func (s *Server) juicefsSecret(ctx context.Context, secret string) bool {
+	objs, _, err := s.store.List(ctx, store.Selector{Kind: "StorageClass"})
+	if err != nil {
+		return false
+	}
+	for _, o := range objs {
+		obj, _, err := v1.Decode(o.Data)
+		if c, ok := obj.(*v1.StorageClass); err == nil && ok && c.Spec.JuiceFS != nil && c.Spec.JuiceFS.SecretRef.Name == secret {
+			return true
+		}
+	}
+	return false
 }

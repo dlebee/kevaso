@@ -17,34 +17,32 @@ import (
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/controlplane"
 	"kevaso.com/core/internal/moves"
-	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/sdk/kplugin/kplugintest"
 	"kevaso.com/core/sdk/kri"
 	"kevaso.com/core/sdk/kri/fake"
 )
 
-// A mount-reach storage class (M14: juicefs) in a real control plane with two real agents: the
-// class is global, so the container silo is movable Anywhere and only goes to hosts running the
-// plugin's node side; nothing is attached, the node side on the silo's host mounts the volume; a
-// move unmounts it on the old host before the new host's node side mounts the same volume; and
-// deleting the silo unmounts and deletes it.
+// A JuiceFS StorageClass in a real control plane with real agents: the class is global, so the
+// container silo is movable Anywhere and only goes to hosts whose driver has the class ready; the
+// volume is a Volume object its provisioner answers; nothing is attached, the driver on the silo's
+// host mounts the volume; a move unmounts it on the old host before the new host mounts the same
+// volume; and deleting the silo unmounts it and deletes its Volume.
 func TestMountClassFollowsTheSilo(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	dir, _ := os.MkdirTemp("/tmp", "kvm")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	share := kplugintest.New() // the plugin: its controller side on the control plane…
-	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
-	if err := reg.Add(ctx, share); err != nil {
-		t.Fatal(err)
-	}
+	share := kplugintest.New() // the class's provisioner, answering its Volume objects…
 	cp, err := controlplane.Start(ctx, controlplane.Config{Create: true, ClusterName: "it", HostName: "cp-1", InternalIP: "127.0.0.1",
-		DataDir: filepath.Join(dir, "cp"), Listen: "127.0.0.1:0", AdminSocket: filepath.Join(dir, "a.sock"), Heartbeat: 100 * time.Millisecond,
-		Plugins: reg})
+		DataDir: filepath.Join(dir, "cp"), Listen: "127.0.0.1:0", AdminSocket: filepath.Join(dir, "a.sock"), Heartbeat: 100 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
 	admin := client.NewUnix(filepath.Join(dir, "a.sock"))
+	if err := admin.Create(ctx, juicefsClass(kplugintest.ClassShare)); err != nil {
+		t.Fatal(err)
+	}
+	provisionWith(t, ctx, admin, share)
 	eventually := func(what string, cond func() (bool, string)) {
 		t.Helper()
 		last := ""
@@ -95,10 +93,7 @@ func TestMountClassFollowsTheSilo(t *testing.T) {
 		runtimes[name] = rt
 		a := &agent.Agent{Client: hostClient(t, ctx, admin, cp, name), HostName: name, Runtimes: map[string]kri.Runtime{"docker": rt}, Clock: clock.Real{}}
 		if name != "hv3" {
-			a.Nodes = &plugins.Registry{}
-			if err := a.Nodes.Add(ctx, share.Node(name)); err != nil {
-				t.Fatal(err)
-			}
+			a.Drivers = mountDrivers{kplugintest.ClassShare: share.Node(name)} // …and its driver on each
 		}
 		defer runAgent(ctx, a)()
 	}
@@ -172,8 +167,8 @@ func TestMountClassFollowsTheSilo(t *testing.T) {
 		var out v1.Silo
 		return admin.Call(ctx, http.MethodPost, "/apis/kevaso/v1/namespaces/notes/silos/pad/move", moves.Request{To: to, Recreate: true}, &out)
 	}
-	if err := mv("hv3"); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "node side") {
-		t.Fatalf("moving to a host without the node side: %v", err)
+	if err := mv("hv3"); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "driver has it ready") {
+		t.Fatalf("moving to a host whose driver lacks the class: %v", err)
 	}
 	second := map[string]string{"hv1": "hv2", "hv2": "hv1"}[first]
 	if err := mv(second); err != nil {
@@ -210,4 +205,7 @@ func TestMountClassFollowsTheSilo(t *testing.T) {
 		err := admin.Get(ctx, "Silo", "notes", "pad", &x)
 		return len(vols) == 0 && len(share.MountsOf(handle)) == 0 && client.IsNotFound(err), volMsgs(x.Status.Volumes) + strings.Join(x.Finalizers, ",")
 	})
+	if l, err := admin.List(ctx, "Volume", "notes"); err != nil || len(l.Items) != 0 {
+		t.Fatalf("Volume objects left after the silo: %v %d", err, len(l.Items))
+	}
 }

@@ -42,16 +42,22 @@ func (a *Agent) run(ctx context.Context, name string, args ...string) (string, i
 	return out.String(), 0, nil
 }
 
-// nodeFor is the plugin node side on this host that mounts a storage class (reach mount).
+// Drivers are a worker's built-in storage drivers (internal/worker.Storage).
+type Drivers interface {
+	// Mounter is the driver that mounts a class's volumes on this host (a JuiceFS class it has
+	// ready), if any.
+	Mounter(class string) (kplugin.Node, bool)
+	// DevicePrefixes are where a block class's devices may be (K-038); checked is false when the
+	// class has none to check.
+	DevicePrefixes(class string) (prefixes []string, checked bool, err error)
+}
+
+// nodeFor is the driver on this host that mounts a storage class (reach mount).
 func (a *Agent) nodeFor(class string) (kplugin.Node, bool) {
-	if a.Nodes == nil {
+	if a.Drivers == nil {
 		return nil, false
 	}
-	p, c, ok := a.Nodes.Storage(class)
-	if !ok || !c.Mounted() {
-		return nil, false
-	}
-	return p.Conn, true
+	return a.Drivers.Mounter(class)
 }
 
 // nodeMount is what the node side is asked to mount, or unmount, for a silo's volume.
@@ -87,7 +93,7 @@ func (a *Agent) mountVolumes(ctx context.Context, s *v1.Silo) (vols []kri.Volume
 		switch {
 		case ok && vs.AttachedTo == a.HostName && vs.Handle != "" && vs.Device == "":
 			// The control plane says it's here, with nothing attached: a mount class.
-			return nil, false, "no plugin on " + a.HostName + " mounts storage class " + v.Class + " (is its node side running?)", nil
+			return nil, false, "the " + v.Class + " driver on " + a.HostName + " doesn't have the class ready (kvo describe host " + a.HostName + ")", nil
 		case a.Host == nil:
 			return nil, false, "this host can't mount provider volumes", nil
 		case !ok || vs.AttachedTo != a.HostName || vs.Device == "":
@@ -259,10 +265,10 @@ func diskTags(out string) (fs, pt string) {
 // /dev/disk/by-id/ is not enough: the host's own disks are named there too. With no plugin
 // manifest on this host there is nothing further to check.
 func (a *Agent) deviceUnderPlugin(class, dev string) error {
-	if a.Nodes == nil || class == "" {
+	if a.Drivers == nil || class == "" {
 		return nil
 	}
-	prefixes, checked, err := a.Nodes.VolumeDevicePrefixes(class)
+	prefixes, checked, err := a.Drivers.DevicePrefixes(class)
 	if err != nil {
 		return fmt.Errorf("not mounting %s: %w", dev, err)
 	}

@@ -128,6 +128,13 @@ func internal(ctx context.Context) bool {
 	return ok && id == Component
 }
 
+// notControlPlane is an authenticated request by anyone but kevasod itself and the admin socket
+// (kvoadm's break-glass). A server without authentication (kevasod dev, tests) has nobody else.
+func notControlPlane(ctx context.Context) bool {
+	id, ok := IdentityFrom(ctx)
+	return ok && id != Component && id != LocalAdmin
+}
+
 // approvalCall is the approvals.Call for a broker request.
 func approvalCall(call *brokerCall, req client.BrokerRequest, use, grant string) approvals.Call {
 	c := approvals.Call{Namespace: call.silo.Namespace, Silo: call.silo.Name, SiloUID: call.silo.UID,

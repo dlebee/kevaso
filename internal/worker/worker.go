@@ -27,6 +27,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"kevaso.com/core/api/client"
+	"kevaso.com/core/api/informer"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/builtin/kri/cloudhypervisor"
 	"kevaso.com/core/builtin/kri/container"
@@ -35,10 +36,9 @@ import (
 	"kevaso.com/core/builtin/kri/tart"
 	"kevaso.com/core/internal/agent"
 	"kevaso.com/core/internal/clock"
+	"kevaso.com/core/internal/drivers/juicefs"
 	"kevaso.com/core/internal/fence"
 	"kevaso.com/core/internal/gate"
-	"kevaso.com/core/internal/plugins"
-	"kevaso.com/core/sdk/kplugin"
 	"kevaso.com/core/sdk/kri"
 )
 
@@ -75,9 +75,6 @@ type Config struct {
 	// already the judge of the client's answers: while it holds, the agent and the network change
 	// nothing (§0.7). Nil: nothing is judged (a system node's own worker: it is the control plane).
 	Watermark *agent.Watermark
-	// PluginsDir is where the plugins' node sides put their sockets, DIR/NAME/node.sock (default
-	// kplugin.Dir): they mount the volumes of mount-reach storage classes (juicefs).
-	PluginsDir string
 	// InternalCA is the PEM of the CA that signs private certificates (internal-ca). Silos trust
 	// it. Empty: Run fetches /internal-ca.crt. It is not the cluster CA the API client pins.
 	InternalCA []byte
@@ -224,8 +221,10 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 	for name, rt := range rts {
 		states[name] = v1.RuntimeStatus{State: "Installing", Version: rt.Info().Version}
 	}
-	// The plugins' node sides on this host: the storage classes it can mount are on its Host.
-	nodes := &plugins.Registry{Dir: cfg.PluginsDir, Socket: kplugin.NodeSocket, Log: cfg.Log}
+	// The built-in storage drivers: the classes this host mounts are on its Host.
+	storage := &Storage{Client: c, HostName: cfg.HostName, Log: cfg.Log,
+		Classes: informer.New(c, "StorageClass"), Volumes: informer.New(c, "Volume"), Hosts: informer.New(c, "Host"),
+		JuiceFS: &juicefs.Driver{Run: juicefs.Exec{Binary: juicefs.DefaultBinary}, Log: cfg.Log}}
 	report := func() {
 		mu.Lock()
 		snap := map[string]v1.RuntimeStatus{}
@@ -233,7 +232,7 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 			snap[k] = v
 		}
 		mu.Unlock()
-		h, err := UpdateHost(ctx, c, cfg, snap, nodes.MountClasses())
+		h, err := UpdateHost(ctx, c, cfg, snap, storage.Report())
 		if err != nil && ctx.Err() == nil {
 			cfg.Log("worker status: %v", err)
 		}
@@ -277,8 +276,13 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 		}
 	}
 	report()
-	nodes.OnChange = func() { go report() }
-	go nodes.Run(ctx)
+	storage.OnChange = func() { go report() }
+	if runtime.GOOS == "linux" {
+		for _, inf := range []*informer.Informer{storage.Classes, storage.Volumes, storage.Hosts} {
+			go inf.Run(ctx)
+		}
+		go storage.Run(ctx)
+	}
 	// The egress gate's CA: made on this host, its silos trust it (design §8.1, E025).
 	var egressCA *gate.CA
 	var upstream *x509.CertPool
@@ -363,7 +367,7 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 	for name, rt := range rts {
 		runtimes[name] = rt
 	}
-	a := &agent.Agent{Client: c, HostName: cfg.HostName, Runtimes: runtimes, Clock: cfg.Clock, Log: cfg.Log, Nodes: nodes, Watermark: cfg.Watermark, Bound: bindings.Port,
+	a := &agent.Agent{Client: c, HostName: cfg.HostName, Runtimes: runtimes, Clock: cfg.Clock, Log: cfg.Log, Drivers: storage, Watermark: cfg.Watermark, Bound: bindings.Port,
 		Subnet6: func() string { v, _ := subnet6.Load().(string); return v },
 		RuntimeReady: func(name string) bool {
 			mu.Lock()
@@ -490,7 +494,7 @@ func upstreamCAFile(dir, extra string, internal []byte) (string, error) {
 // UpdateHost makes sure the Host declares the worker component and reports its runtimes,
 // allocatable resources, mount classes and the IPv6 address it found (cfg.DetectIPv6), retrying on
 // conflicts with the control plane's own heartbeat. It returns the Host as written.
-func UpdateHost(ctx context.Context, c *client.Client, cfg Config, states map[string]v1.RuntimeStatus, mountClasses []string) (*v1.Host, error) {
+func UpdateHost(ctx context.Context, c *client.Client, cfg Config, states map[string]v1.RuntimeStatus, mounts StorageReport) (*v1.Host, error) {
 	detected := ""
 	if cfg.DetectIPv6 != nil {
 		detected = cfg.DetectIPv6(ctx)
@@ -531,7 +535,8 @@ func UpdateHost(ctx context.Context, c *client.Client, cfg Config, states map[st
 		}
 		h.Status.Runtimes = states
 		h.Status.Allocatable = allocatable()
-		h.Status.MountClasses = mountClasses
+		h.Status.MountClasses = mounts.Classes
+		mounts.condition(&h.Status.Conditions, cfg.Clock)
 		err := c.UpdateStatus(ctx, &h)
 		if client.IsConflict(err) {
 			continue

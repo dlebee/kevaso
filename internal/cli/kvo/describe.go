@@ -453,6 +453,40 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 			}
 			kv(0, "Expires", note)
 		}
+	case *v1.StorageClass:
+		kv(0, "Driver", o.Spec.Driver)
+		kv(0, "Provisioner", o.Provisioner())
+		kv(0, "Topology", o.TopologyOf())
+		if j := o.Spec.JuiceFS; j != nil {
+			kv(0, "Metadata", j.MetadataURL)
+			kv(0, "Storage", dash(j.Storage)+" "+j.Bucket)
+			kv(0, "File system", dash(j.FileSystem))
+			kv(0, "Secret", v1.SystemNamespace+"/"+j.SecretRef.Name)
+			if j.CacheSizeMiB > 0 {
+				kv(0, "Cache", fmt.Sprintf("%d MiB per host", j.CacheSizeMiB))
+			}
+		}
+		if b := o.Spec.Block; b != nil {
+			kv(0, "Devices", b.DevicePrefix+"…")
+		}
+	case *v1.VolumeObject:
+		kv(0, "Silo", o.Spec.Silo)
+		kv(0, "Volume", o.Spec.Name)
+		kv(0, "Class", o.Spec.Class)
+		kv(0, "ID", o.Spec.ID)
+		kv(0, "Size", fmt.Sprintf("%d bytes asked, %d held (enforced: %v)", o.Spec.SizeBytes, o.Status.SizeBytes, o.Status.SizeEnforced))
+		kv(0, "Region", dash(o.Spec.Region))
+		kv(0, "Attach to", dash(o.Spec.AttachTo))
+		kv(0, "Phase", dash(o.Status.Phase))
+		kv(0, "Handle", dash(o.Status.Handle))
+		kv(0, "Attached to", dash(o.Status.AttachedTo))
+		kv(0, "Device", dash(o.Status.Device))
+		kv(0, "Message", dash(o.Status.Message))
+		answered := "no: its provisioner hasn't answered this spec yet"
+		if o.Status.ObservedGeneration >= o.Generation {
+			answered = "yes"
+		}
+		kv(0, "Answered", answered)
 	case *v1.OpenShellPolicy:
 		for i, rule := range o.Spec.NetworkPolicies {
 			label := ""

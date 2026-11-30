@@ -31,10 +31,22 @@ import (
 func (s *Server) SetClasses(f func() map[string]scheduler.Class) { s.classes = f }
 
 func (s *Server) classMap() map[string]scheduler.Class {
-	if s.classes == nil {
-		return nil
+	m := map[string]scheduler.Class{}
+	if objs, _, err := s.store.List(context.Background(), store.Selector{Kind: "StorageClass"}); err == nil {
+		var list []*v1.StorageClass
+		for _, o := range objs {
+			if obj, _, err := v1.Decode(o.Data); err == nil {
+				list = append(list, obj.(*v1.StorageClass))
+			}
+		}
+		m = scheduler.StorageClasses(list)
 	}
-	return s.classes()
+	if s.classes != nil {
+		for k, v := range s.classes() {
+			m[k] = v
+		}
+	}
+	return m
 }
 
 // checkMovability: onHostLoss must be one the silo's storage allows (and a SiloSet's instances').

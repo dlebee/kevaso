@@ -493,9 +493,21 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 		IPSets: ipSets, SiloSets: sets}
 	e.Register(&restorecontroller.Controller{Client: c, Silos: silos, Hosts: hosts, Gates: gates}, engine.Options{Workers: 1})
 	gates.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "RestoreGate", Name: k.Name}) })
-	if cfg.Plugins != nil {
-		reg := cfg.Plugins
-		sc.Classes = func() map[string]scheduler.Class { return provider.Classes(reg) }
+	// Storage classes are StorageClass objects; each volume of one is a Volume object its
+	// provisioner acts on (ADR 0013). Load-balancer classes still come from the plugins.
+	storageClasses, volumeObjects := newInf("StorageClass"), newInf("Volume")
+	classSet := &provider.ClassSet{Client: c, Classes: storageClasses, Volumes: volumeObjects}
+	reg := cfg.Plugins
+	sc.Classes = func() map[string]scheduler.Class {
+		m := classSet.Scheduler()
+		if reg != nil {
+			for k, v := range provider.Classes(reg) {
+				m[k] = v
+			}
+		}
+		return m
+	}
+	if reg != nil {
 		sc.Networking = reg
 	}
 	e.Register(sc, engine.Options{Workers: 1})
@@ -555,16 +567,34 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 			}
 		}
 	})
-	if reg := cfg.Plugins; reg != nil {
-		// What the plugins said about each host, and the volumes controller's own records: what
-		// those controllers act on, never what a worker may have written in a status (K-037).
-		known := &provider.Providers{}
+	// What the plugins said about each host, and the volumes controller's own records: what
+	// those controllers act on, never what a worker may have written in a status (K-037).
+	var known *provider.Providers
+	if reg != nil {
+		known = &provider.Providers{}
+	}
+	e.Register(&provider.Volumes{Client: c, Silos: silos, Hosts: hosts, Storage: classSet, Records: cd.store, Providers: known, Gates: gates}, engine.Options{Workers: 2})
+	// A Volume's status changed (its provisioner acted) or a class came or went: its silos look again.
+	volumeObjects.AddHandler(func(k informer.Key) {
+		if o, ok := volumeObjects.Get(k.Namespace, k.Name); ok {
+			e.Changed(engine.Key{Kind: "Silo", Namespace: k.Namespace, Name: o.(*v1.VolumeObject).Spec.Silo})
+		}
+	})
+	storageClasses.AddHandler(func(informer.Key) {
+		for _, o := range silos.List() {
+			if s := o.(*v1.Silo); len(v1.PluginVolumes(s)) > 0 {
+				e.Changed(engine.Key{Kind: "Silo", Namespace: s.Namespace, Name: s.Name})
+			}
+		}
+	})
+	go storageClasses.Run(ctx)
+	go volumeObjects.Run(ctx)
+	if reg != nil {
 		ipCtl.HostProvider = known.Of // before the engine runs: a Provider IP is shared with its holder's host
 		e.Register(&provider.Hosts{Client: c, Hosts: hosts, Plugins: reg, Providers: known}, engine.Options{Workers: 1})
 		balancers := &provider.Balancers{Client: c, IPs: ipInf, Silos: silos, Services: services, Hosts: hosts, Plugins: reg, Clock: cfg.Clock, Providers: known}
 		e.Register(balancers, engine.Options{Workers: 2})
 		e.Register(provider.ServiceBalancers{Balancers: balancers}, engine.Options{Workers: 2})
-		e.Register(&provider.Volumes{Client: c, Silos: silos, Hosts: hosts, Plugins: reg, Records: cd.store, Providers: known, Gates: gates}, engine.Options{Workers: 2})
 		e.Register(&provider.IngressDNS{Client: c, Ingresses: ingresses, Classes: classes, Plugins: reg, Cluster: cfg.ClusterName, Clock: cfg.Clock}, engine.Options{Workers: 1})
 		classes.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "IngressClass", Name: k.Name}) })
 		// A plugin came or went: everything that may use it looks again.

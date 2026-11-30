@@ -85,6 +85,17 @@ type Class struct {
 	Mount        bool   // storage: the plugin's node side mounts it, so only hosts running that can take it
 }
 
+// StorageClasses are StorageClass objects as the scheduler needs them, by name: a JuiceFS class is
+// mounted by the workers' driver (only hosts reporting it in status.mountClasses take its
+// volumes) and global; a block class is its provisioner's machines' alone.
+func StorageClasses(list []*v1.StorageClass) map[string]Class {
+	out := make(map[string]Class, len(list))
+	for _, sc := range list {
+		out[sc.Name] = Class{Plugin: sc.Provisioner(), OwnHostsOnly: !sc.Mounted(), Topology: sc.TopologyOf(), Mount: sc.Mounted()}
+	}
+	return out
+}
+
 // Env is the rest of the cluster a decision depends on.
 type Env struct {
 	// IPs are the IP objects; Hosts every host, for their named extra addresses (default: the
@@ -366,13 +377,13 @@ func classFilter(silo *v1.Silo, h *v1.Host, classes map[string]Class) string {
 	for _, name := range used {
 		c, ok := classes[name]
 		if !ok {
-			return "class " + name + ": no plugin serves it (is its plugin installed and running?)"
+			return "class " + name + ": no StorageClass of that name (kvo get storageclasses)"
 		}
 		if c.OwnHostsOnly && (h.Status.Provider == nil || h.Status.Provider.Name != c.Plugin) {
 			return "class " + name + " needs a " + c.Plugin + " machine"
 		}
 		if c.Mount && !slices.Contains(h.Status.MountClasses, name) {
-			return "class " + name + " needs the " + c.Plugin + " plugin's node side on the host"
+			return "class " + name + " needs a host whose " + c.Plugin + " driver has it ready (status.mountClasses)"
 		}
 	}
 	for _, v := range silo.Status.Volumes {

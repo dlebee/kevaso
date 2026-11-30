@@ -280,6 +280,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, errf(http.StatusMethodNotAllowed, "MethodNotAllowed", "approvals are made by the broker when a silo asks; answer one with kvo approve or kvo deny"))
 	case t.kind.Kind == "Lease" && (r.Method == http.MethodPost || r.Method == http.MethodPut) && !internal(ctx):
 		writeErr(w, errf(http.StatusMethodNotAllowed, "MethodNotAllowed", "leases are made when a silo or a person asks; use kvo open / kvo close"))
+	case t.kind.Kind == "Volume" && !t.status && (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete) && notControlPlane(ctx):
+		writeErr(w, errf(http.StatusMethodNotAllowed, "MethodNotAllowed", "volumes are the control plane's: they follow a silo's spec.volumes and go with the silo; their provisioner writes only their status"))
 	case t.kind.Kind == "Pane" && (r.Method == http.MethodPost || r.Method == http.MethodPut) && !internal(ctx):
 		writeErr(w, errf(http.StatusMethodNotAllowed, "MethodNotAllowed", "panes are reported by their silo (spec.panes); they can't be written through the API"))
 	case t.value:
@@ -759,6 +761,12 @@ func (s *Server) update(ctx context.Context, t target, obj meta.Object) (store.O
 		// The rest per field (review batch 3; the table is in hostwrite.go).
 		if err := boundHostWrite(oh, nh, id.Name, s.clock.Now()); err != nil {
 			return store.Object{}, err
+		}
+	}
+	if id, ok := IdentityFrom(ctx); ok && id.Type == "host" && id.Role == "worker" && t.kind.Kind == "Volume" {
+		// The workers' JuiceFS driver provisions the volumes of JuiceFS classes; nothing else.
+		if !s.driverClass(ctx, old.(*v1.VolumeObject).Spec.Class, v1.StorageDriverJuiceFS) {
+			return store.Object{}, errf(http.StatusForbidden, "Forbidden", "%s: a worker writes the status of a JuiceFS class's volumes only; class %s is served by its provisioner", id, old.(*v1.VolumeObject).Spec.Class)
 		}
 	}
 	if id, ok := IdentityFrom(ctx); ok && id.Type == "host" && id.Role == "worker" && t.kind.Kind == "IngressClass" {

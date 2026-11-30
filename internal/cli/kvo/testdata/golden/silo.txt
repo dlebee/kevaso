@@ -1,4 +1,5 @@
 NAMESPACE   NAME         RUNTIME            PHASE      READY               HOST          AGE
+default     notes        docker             -          -                   -             -
 demo        hello        cloud-hypervisor   -          -                   -             -
 demo        hello        cloud-hypervisor   Starting   no (Initializing)   hv1           <age>
 mail        far          docker             -          -                   -             <age>
@@ -9,6 +10,7 @@ payments    ledger       cloud-hypervisor   -          -                   -    
 web3        eth-node-a   cloud-hypervisor   -          -                   -             -
 
 NAMESPACE   NAME         RUNTIME            PHASE      READY               HOST          SILO IP     SILO IPV6             MOVABLE                                                      ON-CP-LOSS       AGE
+default     notes        docker             -          -                   -             -           -                     -                                                            -                -
 demo        hello        cloud-hypervisor   -          -                   -             -           -                     -                                                            -                -
 demo        hello        cloud-hypervisor   Starting   no (Initializing)   hv1           10.64.2.7   fd12:3456:789a:2::7   -                                                            stops after <age>   <age>
 mail        far          docker             -          -                   -             -           -                     -                                                            -                <age>
@@ -18,6 +20,30 @@ payments    api          docker             -          -                   -    
 payments    ledger       cloud-hypervisor   -          -                   -             -           -                     -                                                            -                -
 web3        eth-node-a   cloud-hypervisor   -          -                   -             -           -                     -                                                            -                -
 
+Name:                   notes
+Namespace:              default
+Labels:                 -
+Runtime:                docker
+Container image:        docker.io/library/busybox:1.36
+Command:                sleep 1000000
+Pinned:                 no: tag 1.36 is mutable (it can move to another image); pin it by digest, docker.io/library/busybox@sha256:…
+Resources:              1 CPU, 256Mi memory
+Disk:                   -
+Phase:                  -
+Host:                   -
+Can move:               unknown
+On host loss:           Recreate
+On control-plane loss:  keeps running (onControlPlaneLoss: Continue)
+Silo IP:                -
+Silo IPv6:              -
+Services:               none: no name, nothing reachable (a silo IP for its own traffic only)
+Grants:                 -
+OpenShell policies:     -
+Assurance:              host (kevasod on its host vouches for it; no vTPM or confidential VM)
+Volumes:
+  NAME  CLASS   SIZE  MOUNT  WHERE        STATE
+  data  shared  10Gi  /data  on the host  -
+---
 Name:                   hello
 Namespace:              demo
 Labels:                 -

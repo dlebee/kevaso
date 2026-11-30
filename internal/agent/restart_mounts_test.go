@@ -16,7 +16,6 @@ import (
 	"kevaso.com/core/internal/agent"
 	"kevaso.com/core/internal/apiserver"
 	"kevaso.com/core/internal/clock"
-	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/store"
 	"kevaso.com/core/sdk/kplugin"
 	"kevaso.com/core/sdk/kplugin/kplugintest"
@@ -62,11 +61,9 @@ func TestALostNodeMountIsMountedAgain(t *testing.T) {
 	var handle string
 	rt := fake.New()
 	a := &agent.Agent{Client: c, HostName: "hv1", Runtimes: map[string]kri.Runtime{"docker": rt}, Clock: clock.Real{},
-		Nodes: &plugins.Registry{}, Host: mountTable{share, &handle}}
+		Host: mountTable{share, &handle}}
 	node := share.Node("hv1")
-	if err := a.Nodes.Add(ctx, node); err != nil {
-		t.Fatal(err)
-	}
+	a.Drivers = mountDrivers{kplugintest.ClassShare: node}
 	vs, _ := share.EnsureVolume(ctx, kplugin.Volume{Class: kplugintest.ClassShare, ID: "u/home"})
 	handle = vs.Handle
 	agent.RunForTest(t, ctx, a)

@@ -33,13 +33,13 @@ Silo spec.availability={"onControlPlaneLoss":"Stop","after":"10s"}
 Silo spec.availability={"onControlPlaneLoss":"Stop","after":"soon"}
   Silo s: availability.after "soon": want a duration from 30s to 24h0m0s (e.g. 2m)
 Silo spec.volumes=[{"name":"Data","mountPath":"/d"}]
-  Silo s: every volume needs a name (lower-case letters, digits, -), an absolute mountPath of letters, digits, . _ - and / (no . or .. part), and a class: local, or a plugin's (e.g. linode-block)
+  Silo s: every volume needs a name (lower-case letters, digits, -), an absolute mountPath of letters, digits, . _ - and / (no . or .. part), and a class: local, or a StorageClass's name
 Silo spec.volumes=[{"name":"d","mountPath":"/d:rw,z"}]
-  Silo s: every volume needs a name (lower-case letters, digits, -), an absolute mountPath of letters, digits, . _ - and / (no . or .. part), and a class: local, or a plugin's (e.g. linode-block)
+  Silo s: every volume needs a name (lower-case letters, digits, -), an absolute mountPath of letters, digits, . _ - and / (no . or .. part), and a class: local, or a StorageClass's name
 Silo spec.volumes=[{"name":"d","mountPath":"/a/../b"}]
-  Silo s: every volume needs a name (lower-case letters, digits, -), an absolute mountPath of letters, digits, . _ - and / (no . or .. part), and a class: local, or a plugin's (e.g. linode-block)
+  Silo s: every volume needs a name (lower-case letters, digits, -), an absolute mountPath of letters, digits, . _ - and / (no . or .. part), and a class: local, or a StorageClass's name
 Silo spec.volumes=[{"name":"d","class":"linode-block","mountPath":"/d"}]
-  Silo s: a volume on a plugin's storage class needs a size (e.g. 10Gi)
+  Silo s: a volume on a StorageClass needs a size (e.g. 10Gi)
 Silo spec.volumes=[{"name":"d","mountPath":"/a"},{"name":"d","mountPath":"/b"}]
   Silo s: volume names must be unique
 Silo spec.update={"strategy":"Yolo"}
@@ -304,6 +304,26 @@ Grant spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/run/s/a:b"}]
   Grant g: secret k: path "/run/s/a:b" must be under /run/ (tmpfs: a secret file never reaches the silo's disk), a clean path of letters, digits, . _ - and /
 Grant spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/etc/k"}]
   Grant g: secret k: path "/etc/k" must be under /run/ (tmpfs: a secret file never reaches the silo's disk), a clean path of letters, digits, . _ - and /
+StorageClass metadata.name="local"
+  StorageClass local: local is the built-in class (the host's own disk): give this class another name
+StorageClass metadata.name="Shared_1"
+  StorageClass Shared_1: a StorageClass's name is lower-case letters, digits and -, at most 63 (volumes name it)
+StorageClass spec.driver="nfs"
+  StorageClass shared: spec.driver must be juicefs or block; spec has the settings of its driver alone: juicefs: {…} for driver juicefs, block: {…} for driver block
+StorageClass spec.block={"provisioner":"linode","devicePrefix":"/dev/disk/by-id/x-"}
+  StorageClass shared: spec has the settings of its driver alone: juicefs: {…} for driver juicefs, block: {…} for driver block
+StorageClass spec.juicefs.bucket=""
+  StorageClass shared: juicefs needs metadataURL, bucket and secretRef.name (a Secret in kevaso-system with access-key and secret-key)
+StorageClass spec.juicefs.cacheSizeMiB=-1
+  StorageClass shared: juicefs.cacheSizeMiB can't be negative
+StorageClass spec.driver="block" spec.juicefs=null spec.block={"provisioner":"","devicePrefix":"/dev/disk/by-id/x-"}
+  StorageClass shared: block needs its provisioner (the provider serving it, e.g. linode) and devicePrefix (where its devices appear under /dev/disk/by-id/); block.provisioner "": lower-case letters, digits and - (a provider's name)
+StorageClass spec.driver="block" spec.juicefs=null spec.block={"provisioner":"linode","devicePrefix":"/dev/disk/by-id/x-","topology":"planet"}
+  StorageClass shared: block.topology must be host, zone, region or global
+Volume spec.silo=""
+  Volume v: a Volume names its class, id, silo and name
+Volume spec.sizeBytes=-1
+  Volume v: spec.sizeBytes can't be negative
 IngressClass spec.controller.driver=""
   IngressClass public: spec.controller.driver names the proxy's driver (nginx, caddy, kong…)
 IngressClass spec.controller.siloSet="ingress"

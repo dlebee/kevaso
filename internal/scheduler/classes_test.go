@@ -57,7 +57,7 @@ func TestPluginClasses(t *testing.T) {
 		{"another provider's machine won't do", silo("a", volume("linode-block")),
 			hosts(host("fra", provider("hetzner", "fsn1"))), "", "fra: class linode-block needs a linode machine"},
 		{"a class no plugin serves", silo("a", volume("ebs")),
-			hosts(host("tor", provider("linode", "ca-central"))), "", "class ebs: no plugin serves it"},
+			hosts(host("tor", provider("linode", "ca-central"))), "", "class ebs: no StorageClass of that name"},
 		{"an existing volume keeps the silo in its region", silo("a", volume("linode-block"), func(s *v1.Silo) {
 			s.Status.Volumes = []v1.VolumeStatus{{Name: "data", Class: "linode-block", Handle: "9", Region: "us-ord"}}
 		}), hosts(host("tor", provider("linode", "ca-central")), host("chi", provider("linode", "us-ord"))), "chi", ""},
@@ -65,7 +65,7 @@ func TestPluginClasses(t *testing.T) {
 		{"a mount class needs its node side on the host, any provider or none", silo("a", volume("juicefs")),
 			hosts(host("tor", provider("linode", "ca-central"), mem("64Gi")), host("home", mounts("juicefs"))), "home", ""},
 		{"no node side anywhere: nothing fits, saying why", silo("a", volume("juicefs")),
-			hosts(host("home", mounts("other"))), "", "home: class juicefs needs the juicefs plugin's node side on the host"},
+			hosts(host("home", mounts("other"))), "", "home: class juicefs needs a host whose juicefs driver has it ready"},
 		{"a global volume holds no region", silo("a", volume("juicefs"), func(s *v1.Silo) {
 			s.Status.Volumes = []v1.VolumeStatus{{Name: "data", Class: "juicefs", Handle: "volumes/u/data"}}
 		}), hosts(host("fra", provider("hetzner", "fsn1"), mounts("juicefs"))), "fra", ""},

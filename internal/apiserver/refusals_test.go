@@ -37,6 +37,8 @@ var base = map[string]string{
 	"IPSet":              `{"metadata":{"name":"ips","namespace":"d"},"spec":{"type":"Static","members":[{"ip":"a"},{"hostAddress":"b"}]}}`,
 	"Host":               `{"metadata":{"name":"h"},"spec":{"internalIP":"10.0.0.5","components":{"worker":{}}}}`,
 	"Namespace":          `{"metadata":{"name":"d"}}`,
+	"StorageClass":       `{"metadata":{"name":"shared"},"spec":{"driver":"juicefs","juicefs":{"metadataURL":"redis://10.0.0.9:6379/1","bucket":"https://s3.example.com/b","secretRef":{"name":"jfs"}}}}`,
+	"Volume":             `{"metadata":{"name":"v","namespace":"d"},"spec":{"class":"shared","id":"u/data","silo":"s","name":"data","sizeBytes":1}}`,
 }
 
 // refusal is one rule broken: set (path=JSON; path! deletes) applied to the kind's base object.
@@ -68,7 +70,7 @@ var refusals = []refusal{
 	{"Silo", []string{`spec.volumes=[{"name":"Data","mountPath":"/d"}]`}, "every volume needs a name"},
 	{"Silo", []string{`spec.volumes=[{"name":"d","mountPath":"/d:rw,z"}]`}, "every volume needs a name"},
 	{"Silo", []string{`spec.volumes=[{"name":"d","mountPath":"/a/../b"}]`}, "every volume needs a name"},
-	{"Silo", []string{`spec.volumes=[{"name":"d","class":"linode-block","mountPath":"/d"}]`}, "a volume on a plugin's storage class needs a size"},
+	{"Silo", []string{`spec.volumes=[{"name":"d","class":"linode-block","mountPath":"/d"}]`}, "a volume on a StorageClass needs a size"},
 	{"Silo", []string{`spec.volumes=[{"name":"d","mountPath":"/a"},{"name":"d","mountPath":"/b"}]`}, "volume names must be unique"},
 	{"Silo", []string{`spec.update={"strategy":"Yolo"}`}, "update.strategy must be StopFirst or StartFirst"},
 	{"Silo", []string{`spec.update={"strategy":"StartFirst"}`}, "update.strategy StartFirst on a single silo"},
@@ -208,6 +210,16 @@ var refusals = []refusal{
 	{"Grant", []string{`spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/run/s/a:b"}]`}, `secret k: path "/run/s/a:b" must be under /run/`},
 	{"Grant", []string{`spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/etc/k"}]`}, `secret k: path "/etc/k" must be under /run/`},
 	// IngressClass
+	{"StorageClass", []string{`metadata.name="local"`}, "local is the built-in class"},
+	{"StorageClass", []string{`metadata.name="Shared_1"`}, "a StorageClass's name is lower-case letters"},
+	{"StorageClass", []string{`spec.driver="nfs"`}, "spec.driver must be juicefs or block"},
+	{"StorageClass", []string{`spec.block={"provisioner":"linode","devicePrefix":"/dev/disk/by-id/x-"}`}, "spec has the settings of its driver alone"},
+	{"StorageClass", []string{`spec.juicefs.bucket=""`}, "juicefs needs metadataURL, bucket and secretRef.name"},
+	{"StorageClass", []string{`spec.juicefs.cacheSizeMiB=-1`}, "juicefs.cacheSizeMiB can't be negative"},
+	{"StorageClass", []string{`spec.driver="block"`, `spec.juicefs=null`, `spec.block={"provisioner":"","devicePrefix":"/dev/disk/by-id/x-"}`}, "block needs its provisioner"},
+	{"StorageClass", []string{`spec.driver="block"`, `spec.juicefs=null`, `spec.block={"provisioner":"linode","devicePrefix":"/dev/disk/by-id/x-","topology":"planet"}`}, "block.topology must be host, zone, region or global"},
+	{"Volume", []string{`spec.silo=""`}, "a Volume names its class, id, silo and name"},
+	{"Volume", []string{`spec.sizeBytes=-1`}, "spec.sizeBytes can't be negative"},
 	{"IngressClass", []string{`spec.controller.driver=""`}, "spec.controller.driver names the proxy's driver"},
 	{"IngressClass", []string{`spec.controller.siloSet="ingress"`}, "spec.controller needs its namespace and one of silo or siloSet"},
 	// Ingress

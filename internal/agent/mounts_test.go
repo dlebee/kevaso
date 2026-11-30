@@ -16,7 +16,6 @@ import (
 	"kevaso.com/core/internal/agent"
 	"kevaso.com/core/internal/apiserver"
 	"kevaso.com/core/internal/clock"
-	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/store"
 	"kevaso.com/core/sdk/kplugin"
 	"kevaso.com/core/sdk/kplugin/kplugintest"
@@ -26,7 +25,7 @@ import (
 
 // A mount-reach volume: the node side on this host mounts it once the control plane says it's
 // this host's, the container gets that path, and the silo leaving unmounts it. Without a node
-// side for the class, the silo waits, saying so.
+// side (driver) for the class, the silo waits, saying so.
 func TestNodeSideMountsAVolume(t *testing.T) {
 	for _, withNode := range []bool{true, false} {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -38,10 +37,7 @@ func TestNodeSideMountsAVolume(t *testing.T) {
 		rt := fake.New()
 		a := &agent.Agent{Client: c, HostName: "hv1", Runtimes: map[string]kri.Runtime{"docker": rt}, Clock: clock.Real{}}
 		if withNode {
-			a.Nodes = &plugins.Registry{}
-			if err := a.Nodes.Add(ctx, share.Node("hv1")); err != nil {
-				t.Fatal(err)
-			}
+			a.Drivers = mountDrivers{kplugintest.ClassShare: share.Node("hv1")}
 		}
 		agent.RunForTest(t, ctx, a)
 
@@ -73,7 +69,7 @@ func TestNodeSideMountsAVolume(t *testing.T) {
 		if !withNode {
 			wait("waits for a node side", func(x *v1.Silo) bool {
 				c := meta.FindCondition(x.Status.Conditions, "Ready")
-				return c != nil && c.Reason == "VolumesPending" && strings.Contains(c.Message, "no plugin on hv1 mounts storage class fake-share")
+				return c != nil && c.Reason == "VolumesPending" && strings.Contains(c.Message, "the fake-share driver on hv1 doesn't have the class ready")
 			})
 			cancel()
 			ts.Close()
@@ -121,7 +117,7 @@ func TestVolumeNotAnsweringIsSaid(t *testing.T) {
 	mode := "ok"                // ok | hang | fail
 	back := make(chan struct{}) // closed: hanging calls return
 	a := &agent.Agent{Client: c, HostName: "hv1", Runtimes: map[string]kri.Runtime{"docker": fake.New()}, Clock: clock.Real{},
-		Nodes: &plugins.Registry{}, ProbeTimeout: 300 * time.Millisecond, ProbeEvery: 100 * time.Millisecond, Probe: func(string) error {
+		Drivers: mountDrivers{kplugintest.ClassShare: share.Node("hv1")}, ProbeTimeout: 300 * time.Millisecond, ProbeEvery: 100 * time.Millisecond, Probe: func(string) error {
 			mu.Lock()
 			m := mode
 			mu.Unlock()
@@ -141,9 +137,6 @@ func TestVolumeNotAnsweringIsSaid(t *testing.T) {
 		mu.Lock()
 		mode = m
 		mu.Unlock()
-	}
-	if err := a.Nodes.Add(ctx, share.Node("hv1")); err != nil {
-		t.Fatal(err)
 	}
 	agent.RunForTest(t, ctx, a)
 	vs, _ := share.EnsureVolume(ctx, kplugintestVolume())

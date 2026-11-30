@@ -80,7 +80,7 @@ func TestK033StaleReconcileLeavesAMountedVolumeAlone(t *testing.T) {
 		stop()
 		return inf
 	}
-	ctl := &provider.Volumes{Client: c, Silos: frozen("Silo"), Hosts: frozen("Host"), Plugins: reg}
+	ctl := &provider.Volumes{Client: c, Silos: frozen("Silo"), Hosts: frozen("Host"), Storage: fakeStorage{fake}}
 	key := engine.Key{Kind: "Silo", Namespace: "d", Name: "db"}
 	if _, err := ctl.Reconcile(ctx, key); err != nil {
 		t.Fatal(err)

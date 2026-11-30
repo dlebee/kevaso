@@ -42,6 +42,12 @@ func TestProviderPlugin(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin := client.NewUnix(filepath.Join(dir, "a.sock"))
+	// Its block class, a StorageClass; the plugin answers the class's Volume objects as its
+	// controller would.
+	if err := admin.Create(ctx, blockClass(kplugintest.ClassBlock, "fake", "fake-")); err != nil {
+		t.Fatal(err)
+	}
+	provisionWith(t, ctx, admin, fake)
 	tm := func(k string) meta.TypeMeta { return meta.TypeMeta{APIVersion: v1.APIVersion, Kind: k} }
 	eventually := func(what string, cond func() (bool, string)) {
 		t.Helper()

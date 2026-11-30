@@ -17,7 +17,6 @@ import (
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/controlplane"
 	"kevaso.com/core/internal/moves"
-	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/sdk/kplugin/kplugintest"
 	"kevaso.com/core/sdk/kri"
 	"kevaso.com/core/sdk/kri/fake"
@@ -34,17 +33,16 @@ func TestVMVolumesFollowTheSilo(t *testing.T) {
 	dir, _ := os.MkdirTemp("/tmp", "kvv")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	share := kplugintest.New()
-	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
-	if err := reg.Add(ctx, share); err != nil {
-		t.Fatal(err)
-	}
 	cp, err := controlplane.Start(ctx, controlplane.Config{Create: true, ClusterName: "it", HostName: "cp-1", InternalIP: "127.0.0.1",
-		DataDir: filepath.Join(dir, "cp"), Listen: "127.0.0.1:0", AdminSocket: filepath.Join(dir, "a.sock"), Heartbeat: 100 * time.Millisecond,
-		Plugins: reg})
+		DataDir: filepath.Join(dir, "cp"), Listen: "127.0.0.1:0", AdminSocket: filepath.Join(dir, "a.sock"), Heartbeat: 100 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
 	admin := client.NewUnix(filepath.Join(dir, "a.sock"))
+	if err := admin.Create(ctx, juicefsClass(kplugintest.ClassShare)); err != nil {
+		t.Fatal(err)
+	}
+	provisionWith(t, ctx, admin, share)
 	eventually := func(what string, cond func() (bool, string)) {
 		t.Helper()
 		last := ""
@@ -78,10 +76,7 @@ func TestVMVolumesFollowTheSilo(t *testing.T) {
 		rt := fake.NewVM()
 		runtimes[name] = rt
 		a := &agent.Agent{Client: hostClient(t, ctx, admin, cp, name), HostName: name, Runtimes: map[string]kri.Runtime{"cloud-hypervisor": rt}, Clock: clock.Real{},
-			Nodes: &plugins.Registry{}}
-		if err := a.Nodes.Add(ctx, share.Node(name)); err != nil {
-			t.Fatal(err)
-		}
+			Drivers: mountDrivers{kplugintest.ClassShare: share.Node(name)}}
 		defer runAgent(ctx, a)()
 	}
 	go func() {

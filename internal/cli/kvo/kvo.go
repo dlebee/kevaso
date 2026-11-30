@@ -790,6 +790,10 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 		head = append(head, "STATUS")
 	case "Secret":
 		head = append(head, "TYPE", "VERSION", "UPDATED", "READABLE")
+	case "StorageClass":
+		head = append(head, "DRIVER", "PROVISIONER", "TOPOLOGY")
+	case "Volume":
+		head = append(head, "SILO", "VOLUME", "CLASS", "SIZE", "PHASE", "ATTACHED")
 	case "Grant":
 		head = append(head, "EGRESS", "SECRETS")
 	case "OpenShellPolicy":
@@ -877,6 +881,14 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 			row = append(row, typ, ver, updated, readable)
 		case *v1.OpenShellPolicy:
 			row = append(row, fmt.Sprint(len(o.Spec.NetworkPolicies)))
+		case *v1.StorageClass:
+			row = append(row, o.Spec.Driver, o.Provisioner(), o.TopologyOf())
+		case *v1.VolumeObject:
+			size := "-"
+			if o.Spec.SizeBytes > 0 {
+				size = fmt.Sprintf("%dGi", (o.Spec.SizeBytes+1<<30-1)>>30)
+			}
+			row = append(row, o.Spec.Silo, o.Spec.Name, o.Spec.Class, size, dash(o.Status.Phase), dash(o.Status.AttachedTo))
 		case *v1.Grant:
 			var eg, secs []string
 			for _, e := range o.Spec.Egress {

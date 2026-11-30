@@ -32,7 +32,6 @@ import (
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/fence"
 	"kevaso.com/core/internal/moves"
-	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/policy"
 	"kevaso.com/core/internal/probes"
 	"kevaso.com/core/internal/routing"
@@ -113,9 +112,9 @@ type Agent struct {
 	// can't mount them. VolumesDir is where they go (default DefaultVolumesDir).
 	Host       hostexec.Runner
 	VolumesDir string
-	// Nodes are the plugins' node sides on this host (NAME/node.sock), which mount the volumes of
-	// mount-reach storage classes (juicefs) and hold their credentials; nil: none.
-	Nodes *plugins.Registry
+	// Drivers are this worker's built-in storage drivers: they mount the volumes of mounted classes
+	// (JuiceFS) and say where a block class's devices may be. nil: none.
+	Drivers Drivers
 	// Probe looks at a mount-reach volume's folder; it's not answering while it hasn't returned
 	// (default: a lookup in it). Tests replace it.
 	Probe func(dir string) error

@@ -16,7 +16,6 @@ import (
 	"kevaso.com/core/internal/controllers/restore"
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/moves"
-	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/store"
 	"kevaso.com/core/sdk/kplugin"
 )
@@ -30,10 +29,11 @@ import (
 // which host should mount it (attachedTo); that host's agent asks the plugin's node side to mount
 // it. When the silo moves, the old host unmounts it first, then attachedTo moves on.
 type Volumes struct {
-	Client  *client.Client
-	Silos   *informer.Informer
-	Hosts   *informer.Informer
-	Plugins *plugins.Registry
+	Client *client.Client
+	Silos  *informer.Informer
+	Hosts  *informer.Informer
+	// Storage says what serves each class (the StorageClass objects; Classes).
+	Storage StorageClasses
 	// Records is the store the controller keeps its own record of each volume in (K-037): what
 	// it acts on, whatever a silo's status says. Nil: status is trusted (tests only).
 	Records store.Store
@@ -368,9 +368,9 @@ func (c *Volumes) ensure(ctx context.Context, s *v1.Silo, h *v1.Host, spec v1.Vo
 	detachStarted := strings.HasPrefix(priorMessage, "detaching from ")
 	vs.Kept = false
 	vs.Class, vs.Message = spec.Class, ""
-	p, cls, ok := c.Plugins.Storage(spec.Class)
+	p, cls, ok := c.Storage.Storage(spec.Class)
 	if !ok {
-		vs.Message = "no plugin serves storage class " + spec.Class
+		vs.Message = "no StorageClass " + spec.Class
 		return vs, 30 * time.Second, nil
 	}
 	if h == nil {
@@ -385,8 +385,8 @@ func (c *Volumes) ensure(ctx context.Context, s *v1.Silo, h *v1.Host, spec v1.Vo
 		vs.Message = "waiting for the plugins to describe " + h.Name
 		return vs, c.poll(), nil
 	}
-	if hp == nil || hp.Name != p.Info.Name {
-		vs.Message = h.Name + " isn't a " + p.Info.Name + " machine"
+	if hp == nil || hp.Name != p.Name {
+		vs.Message = h.Name + " isn't a " + p.Name + " machine"
 		return vs, time.Minute, nil
 	}
 	hi := info(h.Name, hp)
@@ -400,7 +400,7 @@ func (c *Volumes) ensure(ctx context.Context, s *v1.Silo, h *v1.Host, spec v1.Vo
 			vs.Message = err.Error()
 			return vs, 0, nil
 		}
-		st, err := p.Conn.EnsureVolume(ctx, kplugin.Volume{Class: spec.Class, ID: VolumeID(s, spec.Name),
+		st, err := p.Conn.EnsureVolume(ctx, s, spec.Name, kplugin.Volume{Class: spec.Class, ID: VolumeID(s, spec.Name),
 			Name: label, SizeBytes: size, Region: hi.Region})
 		if errors.Is(err, kplugin.ErrInProgress) {
 			vs.Message = err.Error()
@@ -423,7 +423,7 @@ func (c *Volumes) ensure(ctx context.Context, s *v1.Silo, h *v1.Host, spec v1.Vo
 		return vs, 0, nil
 	}
 	if finishingDetach {
-		err := p.Conn.DetachVolume(ctx, kplugin.Attachment{Class: spec.Class, Handle: vs.Handle, Host: hi})
+		err := p.Conn.DetachVolume(ctx, s, spec.Name, kplugin.Attachment{Class: spec.Class, Handle: vs.Handle, Host: hi})
 		if errors.Is(err, kplugin.ErrInProgress) {
 			vs.Device = ""
 			vs.Message = "detaching from " + vs.AttachedTo
@@ -466,7 +466,7 @@ func (c *Volumes) ensure(ctx context.Context, s *v1.Silo, h *v1.Host, spec v1.Vo
 				old = info(vs.AttachedTo, ohp)
 			}
 		}
-		err := p.Conn.DetachVolume(ctx, kplugin.Attachment{Class: spec.Class, Handle: vs.Handle, Host: old})
+		err := p.Conn.DetachVolume(ctx, s, spec.Name, kplugin.Attachment{Class: spec.Class, Handle: vs.Handle, Host: old})
 		if errors.Is(err, kplugin.ErrInProgress) {
 			vs.Message = "detaching from " + vs.AttachedTo
 			return vs, c.poll(), nil
@@ -476,7 +476,7 @@ func (c *Volumes) ensure(ctx context.Context, s *v1.Silo, h *v1.Host, spec v1.Vo
 		}
 		vs.AttachedTo, vs.Device = "", ""
 	}
-	at, err := p.Conn.AttachVolume(ctx, kplugin.Attachment{Class: spec.Class, Handle: vs.Handle, Host: hi})
+	at, err := p.Conn.AttachVolume(ctx, s, spec.Name, kplugin.Attachment{Class: spec.Class, Handle: vs.Handle, Host: hi})
 	if errors.Is(err, kplugin.ErrInProgress) {
 		vs.Message = "attaching to " + h.Name
 		return vs, c.poll(), nil
@@ -490,7 +490,7 @@ func (c *Volumes) ensure(ctx context.Context, s *v1.Silo, h *v1.Host, spec v1.Vo
 
 // ensureMounted creates a mount-reach volume and points it at the silo's host once the host it
 // was on has let go.
-func (c *Volumes) ensureMounted(ctx context.Context, s *v1.Silo, h *v1.Host, p *plugins.Plugin, cls kplugin.Class, spec v1.Volume, vs v1.VolumeStatus) (v1.VolumeStatus, time.Duration, error) {
+func (c *Volumes) ensureMounted(ctx context.Context, s *v1.Silo, h *v1.Host, p *StorageBackend, cls kplugin.Class, spec v1.Volume, vs v1.VolumeStatus) (v1.VolumeStatus, time.Duration, error) {
 	var size int64
 	if spec.Size != "" {
 		var err error
@@ -512,7 +512,7 @@ func (c *Volumes) ensureMounted(ctx context.Context, s *v1.Silo, h *v1.Host, p *
 			vs.Message = err.Error()
 			return vs, 0, nil
 		}
-		st, err := p.Conn.EnsureVolume(ctx, kplugin.Volume{Class: spec.Class, ID: VolumeID(s, spec.Name),
+		st, err := p.Conn.EnsureVolume(ctx, s, spec.Name, kplugin.Volume{Class: spec.Class, ID: VolumeID(s, spec.Name),
 			Name: label, SizeBytes: size, Region: region})
 		if errors.Is(err, kplugin.ErrInProgress) {
 			vs.Message = err.Error()
@@ -628,9 +628,9 @@ func (c *Volumes) detachKept(ctx context.Context, s *v1.Silo, names []string) (t
 			continue
 		}
 		if vs.Handle != "" {
-			p, cls, ok := c.Plugins.Storage(vs.Class)
+			p, cls, ok := c.Storage.Storage(vs.Class)
 			if !ok {
-				vs.Message = "detaching it needs the plugin serving " + vs.Class
+				vs.Message = "detaching it needs StorageClass " + vs.Class
 				changed = true
 				wait = 30 * time.Second
 				continue
@@ -644,7 +644,7 @@ func (c *Volumes) detachKept(ctx context.Context, s *v1.Silo, names []string) (t
 						}
 					}
 				}
-				err := p.Conn.DetachVolume(ctx, kplugin.Attachment{Class: vs.Class, Handle: vs.Handle, Host: hi})
+				err := p.Conn.DetachVolume(ctx, s, vs.Name, kplugin.Attachment{Class: vs.Class, Handle: vs.Handle, Host: hi})
 				if errors.Is(err, kplugin.ErrInProgress) {
 					vs.Message = "detaching from " + vs.AttachedTo
 					changed = true
@@ -716,9 +716,9 @@ func (c *Volumes) remove(ctx context.Context, s *v1.Silo, vs v1.VolumeStatus) (v
 	if vs.Handle == "" {
 		return vs, true, 0, nil
 	}
-	p, cls, ok := c.Plugins.Storage(vs.Class)
+	p, cls, ok := c.Storage.Storage(vs.Class)
 	if !ok {
-		vs.Message = "deleting it needs the plugin serving " + vs.Class
+		vs.Message = "deleting it needs StorageClass " + vs.Class
 		return vs, false, 30 * time.Second, nil
 	}
 	if vs.Mounted {
@@ -740,7 +740,7 @@ func (c *Volumes) remove(ctx context.Context, s *v1.Silo, vs v1.VolumeStatus) (v
 				hi = info(vs.AttachedTo, ohp)
 			}
 		}
-		err := p.Conn.DetachVolume(ctx, kplugin.Attachment{Class: vs.Class, Handle: vs.Handle, Host: hi})
+		err := p.Conn.DetachVolume(ctx, s, vs.Name, kplugin.Attachment{Class: vs.Class, Handle: vs.Handle, Host: hi})
 		if errors.Is(err, kplugin.ErrInProgress) {
 			vs.Message = "detaching from " + vs.AttachedTo
 			return vs, false, c.poll(), nil
@@ -750,7 +750,7 @@ func (c *Volumes) remove(ctx context.Context, s *v1.Silo, vs v1.VolumeStatus) (v
 		}
 		vs.AttachedTo, vs.Device = "", ""
 	}
-	err := p.Conn.DeleteVolume(ctx, kplugin.VolumeRef{Class: vs.Class, Handle: vs.Handle})
+	err := p.Conn.DeleteVolume(ctx, s, vs.Name, kplugin.VolumeRef{Class: vs.Class, Handle: vs.Handle})
 	if errors.Is(err, kplugin.ErrInProgress) {
 		vs.Message = "deleting"
 		return vs, false, c.poll(), nil

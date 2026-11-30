@@ -89,7 +89,7 @@ func (x *k037) frozen(kind string) *informer.Informer {
 }
 
 func (x *k037) volumes() *provider.Volumes {
-	return &provider.Volumes{Client: x.c, Silos: x.frozen("Silo"), Hosts: x.frozen("Host"), Plugins: x.reg, Records: x.st, Providers: x.known}
+	return &provider.Volumes{Client: x.c, Silos: x.frozen("Silo"), Hosts: x.frozen("Host"), Storage: fakeStorage{x.fake}, Records: x.st, Providers: x.known}
 }
 
 func (x *k037) reconcile(name string) {

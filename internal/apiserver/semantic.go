@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"reflect"
 	"regexp"
 	"strings"
@@ -86,6 +87,8 @@ func semantic(obj meta.Object) []string {
 				errs = append(errs, fmt.Sprintf("secret %s: path %q must be under /run/ (tmpfs: a secret file never reaches the silo's disk), a clean path of letters, digits, . _ - and /", sec.Name, sec.Path))
 			}
 		}
+	case *v1.StorageClass:
+		errs = append(errs, storageClassProblems(o)...)
 	case *v1.IngressClass:
 		seen := map[string]bool{}
 		for _, a := range o.Spec.Hosts {
@@ -253,6 +256,24 @@ func transition(old, next meta.Object) []string {
 	if o, ok := old.(*v1.IPSet); ok {
 		errs = append(errs, ipSetTransition(o, next.(*v1.IPSet))...)
 	}
+	if o, ok := old.(*v1.StorageClass); ok {
+		n := next.(*v1.StorageClass)
+		if o.Spec.Driver != n.Spec.Driver || o.Provisioner() != n.Provisioner() {
+			errs = append(errs, "a StorageClass's driver and provisioner can't change: its volumes were made by them (make a new class)")
+		}
+		if o.Spec.JuiceFS != nil && n.Spec.JuiceFS != nil && (o.Spec.JuiceFS.MetadataURL != n.Spec.JuiceFS.MetadataURL || o.Spec.JuiceFS.Bucket != n.Spec.JuiceFS.Bucket || o.Spec.JuiceFS.FileSystem != n.Spec.JuiceFS.FileSystem) {
+			errs = append(errs, "a JuiceFS class's metadataURL, bucket and fileSystem can't change: its volumes are in that file system (make a new class)")
+		}
+	}
+	if o, ok := old.(*v1.VolumeObject); ok {
+		n := next.(*v1.VolumeObject)
+		if o.Spec.Class != n.Spec.Class || o.Spec.ID != n.Spec.ID || o.Spec.Silo != n.Spec.Silo || o.Spec.Name != n.Spec.Name {
+			errs = append(errs, "a Volume's class, id, silo and name can't change")
+		}
+		if n.Spec.SizeBytes < o.Spec.SizeBytes {
+			errs = append(errs, "a Volume can't shrink")
+		}
+	}
 	if o, ok := old.(*v1.VMImage); ok {
 		n := next.(*v1.VMImage)
 		for _, ov := range o.Spec.Versions {
@@ -313,4 +334,35 @@ func volumeClass(c string) string {
 		return v1.VolumeLocal
 	}
 	return c
+}
+
+// storageClassProblems: what CEL can't say about a StorageClass.
+func storageClassProblems(c *v1.StorageClass) []string {
+	var errs []string
+	if j := c.Spec.JuiceFS; j != nil {
+		u, err := url.Parse(j.MetadataURL)
+		switch {
+		case err != nil || u.Scheme == "":
+			errs = append(errs, fmt.Sprintf("juicefs.metadataURL %q isn't a URL (redis://, postgres://, mysql://, sqlite3://…)", j.MetadataURL))
+		case u.User != nil:
+			if _, has := u.User.Password(); has {
+				errs = append(errs, "juicefs.metadataURL has a password in it: put the password in the class's secret, key "+v1.JuiceFSMetaPassword+", and leave it out of the URL (a class is readable by anyone who can list classes)")
+			}
+		}
+		if !hostAssignNS.MatchString(j.SecretRef.Name) {
+			errs = append(errs, fmt.Sprintf("juicefs.secretRef.name %q isn't a Secret's name", j.SecretRef.Name))
+		}
+		if f := j.FileSystem; f != "" && !hostAssignNS.MatchString(f) {
+			errs = append(errs, fmt.Sprintf("juicefs.fileSystem %q: lower-case letters, digits and -", f))
+		}
+	}
+	if b := c.Spec.Block; b != nil {
+		if !hostAssignNS.MatchString(b.Provisioner) {
+			errs = append(errs, fmt.Sprintf("block.provisioner %q: lower-case letters, digits and - (a provider's name)", b.Provisioner))
+		}
+		if !strings.HasPrefix(b.DevicePrefix, "/dev/disk/by-id/") || len(b.DevicePrefix) <= len("/dev/disk/by-id/") || strings.Contains(b.DevicePrefix, "..") || strings.Contains(strings.TrimPrefix(b.DevicePrefix, "/dev/disk/by-id/"), "/") {
+			errs = append(errs, fmt.Sprintf("block.devicePrefix %q must be a name prefix under /dev/disk/by-id/ (e.g. /dev/disk/by-id/scsi-0Linode_Volume_)", b.DevicePrefix))
+		}
+	}
+	return errs
 }
