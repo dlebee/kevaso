@@ -403,10 +403,10 @@ func ingressInstallAs(r *roleRig, c *client.Client) (string, error) {
 	return out.String(), err
 }
 
-// What stays kvoadm's is gone from kvo: restore status and settle; invite is kvo users invite.
+// What stays kvoadm's is gone from kvo: restore status; invite is kvo users invite.
 func TestKvoadmOnlyCommandsAreGone(t *testing.T) {
 	t.Setenv("KVO_SERVER", "http://127.0.0.1:1")
-	for _, args := range [][]string{{"restore", "status"}, {"restore", "settle", "db", "--to", "hv1"}, {"invite", "bob"}} {
+	for _, args := range [][]string{{"restore", "status"}, {"invite", "bob"}} {
 		var errb bytes.Buffer
 		if code := Run(t.Context(), args, nil, &bytes.Buffer{}, &errb); code != 1 || errb.String() != `kvo: unknown command "`+args[0]+"\"\n" {
 			t.Errorf("kvo %s: exit %d %q", strings.Join(args, " "), code, errb.String())

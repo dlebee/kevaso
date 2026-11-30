@@ -13,7 +13,6 @@ import (
 	"kevaso.com/core/api/informer"
 	v1 "kevaso.com/core/api/v1"
 	hostctl "kevaso.com/core/internal/controllers/host"
-	"kevaso.com/core/internal/controllers/restore"
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/moves"
 	"kevaso.com/core/internal/plugins"
@@ -356,10 +355,6 @@ func find(vs []v1.VolumeStatus, name string) int {
 
 // ensure creates the volume (in the host's region) and attaches it to the silo's host.
 func (c *Volumes) ensure(ctx context.Context, s *v1.Silo, h *v1.Host, spec v1.Volume, vs v1.VolumeStatus) (v1.VolumeStatus, time.Duration, error) {
-	if s.DeletionTimestamp == nil && restore.BlocksPlacement(s, c.restoreGate()) { // restored history: do not attach until the silo is settled
-		vs.Message = "waiting until the restored history settles this silo"
-		return vs, c.poll(), nil
-	}
 	if vs.Handle != "" && !sameVolumeClass(vs.Class, spec.Class) { // a kept handle stays on its class
 		vs.Message = fmt.Sprintf("volume %s stays on class %s: its handle is not used under %s", vs.Name, volumeClassName(vs.Class), volumeClassName(spec.Class))
 		return vs, 0, nil

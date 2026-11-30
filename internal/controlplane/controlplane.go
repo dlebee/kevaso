@@ -39,7 +39,6 @@ import (
 	ipcontroller "kevaso.com/core/internal/controllers/ip"
 	nscontroller "kevaso.com/core/internal/controllers/namespace"
 	"kevaso.com/core/internal/controllers/provider"
-	restorecontroller "kevaso.com/core/internal/controllers/restore"
 	servicecontroller "kevaso.com/core/internal/controllers/service"
 	silocontroller "kevaso.com/core/internal/controllers/silo"
 	"kevaso.com/core/internal/controllers/siloset"
@@ -522,9 +521,8 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 	gates := newInf("RestoreGate")
 	storageClasses, providers := newInf("StorageClass"), newInf("Provider")
 	ipSets := newInf("IPSet")
-	sc := &silocontroller.Controller{Client: c, Silos: silos, Hosts: hosts, IPs: ipInf, Images: images, Gates: gates, Clock: cfg.Clock, Claims: uniq, Contacts: contacts,
+	sc := &silocontroller.Controller{Client: c, Silos: silos, Hosts: hosts, IPs: ipInf, Images: images, Clock: cfg.Clock, Claims: uniq, Contacts: contacts,
 		IPSets: ipSets, SiloSets: sets}
-	e.Register(&restorecontroller.Controller{Client: c, Silos: silos, Hosts: hosts, Gates: gates}, engine.Options{Workers: 1})
 	gates.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "RestoreGate", Name: k.Name}) })
 	if cfg.Plugins != nil {
 		reg := cfg.Plugins
