@@ -285,5 +285,9 @@ spec:
 	} else {
 		t.Log("silo without a grant → the client: refused")
 	}
-	expect("names still resolve without a grant (DNS on the gateway)", inside("ops", "metrics", "getent hosts ubuntu.com && echo sees"), "sees")
+	// Names outside the cluster's zone are forwarded only for a silo with a grant (ADR 0010 §5): a
+	// silo without one is refused the forward, so DNS isn't a way out (private names still resolve:
+	// "private name" above).
+	refused("a public name from a silo without a grant (not forwarded)", inside("ops", "metrics", "getent hosts ubuntu.com && echo sees"))
+	expect("a public name from a silo with a grant (forwarded)", inside("web3", "eth-node", "getent hosts ubuntu.com && echo sees"), "sees")
 }
