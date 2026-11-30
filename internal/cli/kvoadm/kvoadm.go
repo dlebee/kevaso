@@ -248,7 +248,7 @@ const usage = `usage:
                         [--region R] [--zone Z] [--label KEY=VALUE]… [--behind-nat] [--server URL] [--internal-ip IP] [--external-ip IP] [--host-key SHA256:…] [--dry-run]
                                                                    a machine that runs silos. It looks at the machine first and proposes the runtimes it can
                                                                    run and where silo disks go; in a terminal it asks for what the flags leave out, without
-                                                                   one it takes what it proposes; it ends with the full command that asks nothing
+                                                                   one it never asks and takes what it proposes; it prints the full command that asks nothing
   kvoadm host uninstall HOST control-plane | remove HOST | confirm-off NAME
   kvoadm host list | drain NAME | uncordon NAME
   kvoadm host sync                                                 refresh the folder's hosts (cluster.yaml) from the cluster; it only writes the file
@@ -283,9 +283,10 @@ after a failure: it goes on from what's done, and never installs a finished host
 worker install proposes from what the machine has: a Mac runs tart and nothing else; Linux with
 /dev/kvm gets cloud-hypervisor (openshell, docker, podman and openshell-container are there to
 choose); Linux without it gets docker and podman. A runtime the machine can't run is listed with
-why and never proposed. Silo disks go on an empty disk if there is one, else in a file at
-/var/lib/kevaso-storage.img (only microVM runtimes need either). Runtimes: --runtime NAME, once
-each (none: no runtime yet); storage: --storage-device or --loop-storage; the name: NAME= in --host.
+why, never proposed, and refused when asked for. Silo disks (only microVM runtimes need them set
+up) go in a file at /var/lib/kevaso-storage.img; an empty disk is found and named, and taken only
+with --storage-device or a yes in the terminal. Runtimes: --runtime NAME, once each (none: no
+runtime yet); storage: --storage-device or --loop-storage; the name: NAME= in --host.
 
 Which folder a command acts on, in this order:
   1. --cluster-dir PATH
