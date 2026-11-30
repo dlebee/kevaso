@@ -20,9 +20,9 @@ import (
 	"kevaso.com/core/testbed"
 )
 
-// TestBackupAndRestore: the control plane's machine is lost. kvoadm init made a cluster and printed
+// TestBackupAndRestore: the control plane's machine is lost. kvoadm system install made a cluster and printed
 // the recovery key, kvoadm host add gave it a worker, kvoadm backup took a backup; the machine is
-// deleted; kvoadm init --restore on a fresh machine (another address) brings the cluster back, its
+// deleted; kvoadm system install --restore on a fresh machine (another address) brings the cluster back, its
 // secrets opening with the master key rebuilt from the recovery key, and reconnects the worker to
 // it, mesh included.
 func TestBackupAndRestore(t *testing.T) {
@@ -97,8 +97,8 @@ func TestBackupAndRestore(t *testing.T) {
 
 	// 1. A cluster, with a secret.
 	a, target, ipA := machine("cpa")
-	initOut := kvoadmRun("", append(append([]string{"init"}, target...), "--kevasod", bin, "--name", "cp-1", "--cluster", "e2e",
-		"--api-server", "https://127.0.0.1:6443", "--internal-ip", ipA)...)
+	initOut := kvoadmRun("", systemInstall(append(target, "--kevasod", bin, "--name", "cp-1", "--cluster", "e2e",
+		"--api-server", "https://127.0.0.1:6443", "--internal-ip", ipA)...)...)
 	useAdminKvo(t, "e2e") // kvo's own context is a plain user; these steps are an admin's
 	rk := regexp.MustCompile(`KVR1-[A-Z0-9-]+`).FindString(initOut)
 	if rk == "" {
@@ -134,15 +134,15 @@ func TestBackupAndRestore(t *testing.T) {
 	// 4. A fresh machine; the wrong key is refused before anything changes, the right one restores.
 	_, targetB, ipB := machine("cpb")
 	var o, e bytes.Buffer
-	if code := kvoadm.Run(ctx, append(append([]string{"init"}, targetB...), "--kevasod", bin, "--restore", file, "--no-hosts-added",
-		"--api-server", "https://127.0.0.1:6443", "--internal-ip", ipB),
+	if code := kvoadm.Run(ctx, systemInstall(append(targetB, "--kevasod", bin, "--restore", file, "--no-hosts-added",
+		"--api-server", "https://127.0.0.1:6443", "--internal-ip", ipB)...),
 		strings.NewReader(kms.NewRecoveryKey().String()+"\n"), &o, &e); code == 0 {
 		t.Fatal("restored with a wrong recovery key")
 	}
 	t.Logf("wrong key: %s", strings.TrimSpace(e.String()))
-	restoreOut := kvoadmRun(rk+"\n", append(append([]string{"init"}, targetB...), "--kevasod", bin, "--restore", file, "--no-hosts-added",
-		"--api-server", "https://127.0.0.1:6443", "--internal-ip", ipB)...)
-	t.Logf("kvoadm init --restore:\n%s", restoreOut)
+	restoreOut := kvoadmRun(rk+"\n", systemInstall(append(targetB, "--kevasod", bin, "--restore", file, "--no-hosts-added",
+		"--api-server", "https://127.0.0.1:6443", "--internal-ip", ipB)...)...)
+	t.Logf("kvoadm system install --restore:\n%s", restoreOut)
 	if strings.Contains(restoreOut, "KVR1-") {
 		t.Error("restore printed a recovery key")
 	}

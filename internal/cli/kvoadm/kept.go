@@ -15,7 +15,7 @@ import (
 	"kevaso.com/core/internal/agent"
 )
 
-const keptUsage = "usage: kvoadm host kept [USER@]ADDRESS --ssh-key PATH [--host-key SHA256:…] [--ssh-port N] [--data DIR] [--remove NAMESPACE/NAME/UID [--yes]]"
+const keptUsage = "usage: kvoadm host kept [USER@]ADDRESS [--host-key SHA256:…] [--ssh-port N] [--data DIR] [--remove NAMESPACE/NAME/UID [--yes]]"
 
 // KeptOptions are kvoadm host kept's flags.
 type KeptOptions struct {

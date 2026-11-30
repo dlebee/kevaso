@@ -2,9 +2,9 @@ package kvoadm
 
 // More than one system node (design §3, ADR 0006):
 //
-//	kvoadm store migrate [USER@]ADDRESS --ssh-key PATH            the first control plane onto etcd, peers on
+//	kvoadm store migrate [USER@]ADDRESS            the first control plane onto etcd, peers on
 //	kvoadm host add [USER@]ADDRESS --install control-plane [--state-only] …   a second, third system node
-//	kvoadm host install HOST control-plane [--state-only] --ssh-key PATH      an existing host becomes one
+//	kvoadm host install HOST control-plane [--state-only]      an existing host becomes one
 //	kvoadm host uninstall HOST control-plane | remove HOST      membership first, never below a majority
 //
 // A cluster on SQLite isn't switched by host add: switching restarts the only API server (every
@@ -59,10 +59,10 @@ func JoinReady(hosts []v1.Host) error {
 		}
 		n++
 		if cp.Store != "etcd" {
-			return fmt.Errorf("the cluster keeps its state in SQLite on %s: switch it to etcd first, once:\n    kvoadm store migrate %s --ssh-key PATH\n(the API restarts once; silos keep running)", h.Name, sshAddress(&h))
+			return fmt.Errorf("the cluster keeps its state in SQLite on %s: switch it to etcd first, once:\n    kvoadm store migrate %s\n(the API restarts once; silos keep running)", h.Name, sshAddress(&h))
 		}
 		if cp.PeerURL == "" {
-			return fmt.Errorf("%s's etcd member listens for no peers: run kvoadm store migrate %s --ssh-key PATH (it adds the peer listener)", h.Name, sshAddress(&h))
+			return fmt.Errorf("%s's etcd member listens for no peers: run kvoadm store migrate %s (it adds the peer listener)", h.Name, sshAddress(&h))
 		}
 		if cp.Member == "learner" {
 			return fmt.Errorf("%s is still joining (a learner): one system node joins at a time", h.Name)
@@ -202,7 +202,7 @@ func WithEtcd(unit, peerListen, advertisePeer string) (string, bool, error) {
 		lines[i] = next
 		return strings.Join(lines, "\n"), changed, nil
 	}
-	return "", false, errors.New("no kevasod ExecStart in the unit: is the control plane installed here (kvoadm init)?")
+	return "", false, errors.New("no kevasod ExecStart in the unit: is the control plane installed here (kvoadm system install)?")
 }
 
 func listHosts(ctx context.Context, c *client.Client) ([]v1.Host, error) {
@@ -237,7 +237,7 @@ func apiServers(hosts []v1.Host) []string {
 // promoted once caught up, and then serves the API (or, state-only, just votes).
 func hostAddSystemNode(ctx context.Context, o HostAddOptions, stdin io.Reader, out io.Writer) error {
 	say := func(f string, a ...any) { _, _ = fmt.Fprintf(out, "→ "+f+"\n", a...) }
-	c, kc, err := adminClient(o.AdminCluster)
+	c, kc, err := adminClient(ctx, o.AdminCluster)
 	if err != nil {
 		return err
 	}
@@ -250,6 +250,7 @@ func hostAddSystemNode(ctx context.Context, o HostAddOptions, stdin io.Reader, o
 	if err != nil {
 		return err
 	}
+	noteUnlisted(kc, hosts, out)
 	if err := JoinReady(hosts); err != nil {
 		return err
 	}
@@ -292,7 +293,7 @@ func hostAddSystemNode(ctx context.Context, o HostAddOptions, stdin io.Reader, o
 	if err := annotateSSH(ctx, c, o.Name, target, conn.Fingerprint); err != nil {
 		say("couldn't record how to reach %s (%v)", o.Name, err)
 	}
-	recordHostAddress(kc, o.Name, target, conn.Fingerprint, say)
+	recordHost(kc, o.Name, systemRole(o.StateOnly), false, target, conn.Fingerprint, say)
 	syncAdminsTo(ctx, kc, conn, o.InitOptions, say)
 	return finishSystemNode(ctx, c, conn, o, kc, say)
 }
@@ -375,7 +376,7 @@ func addServer(kc *admconfig.Config, url string, say func(string, ...any)) {
 // kvoadm used before, the unit rewritten to join the store, its worker part kept.
 func hostInstallControlPlane(ctx context.Context, name string, o HostAddOptions, stdin io.Reader, out io.Writer) error {
 	say := func(f string, a ...any) { _, _ = fmt.Fprintf(out, "→ "+f+"\n", a...) }
-	c, kc, err := adminClient(o.AdminCluster)
+	c, kc, err := adminClient(ctx, o.AdminCluster)
 	if err != nil {
 		return err
 	}
@@ -432,7 +433,16 @@ func hostInstallControlPlane(ctx context.Context, name string, o HostAddOptions,
 		return err
 	}
 	say("%s restarted as a system node: joining the store as a learner", name)
+	recordHost(kc, name, systemRole(o.StateOnly), worker, "", conn.Fingerprint, say)
 	return finishSystemNode(ctx, c, conn, o, kc, say)
+}
+
+// systemRole is a system node's role in the inventory.
+func systemRole(stateOnly bool) string {
+	if stateOnly {
+		return admconfig.RoleDBOnly
+	}
+	return admconfig.RoleFull
 }
 
 func runtimesOf(h *v1.Host) []string {
@@ -450,16 +460,22 @@ func runtimesOf(h *v1.Host) []string {
 // first (the leader's member controller removes it, keeping the majority), refused when it
 // would lose the majority. remove also deletes the Host when nothing else is installed.
 func hostRemoveSystemNode(ctx context.Context, name, kctx string, deleteHost, confirmOff bool, stdin io.Reader, out io.Writer) error {
-	c, kc, err := adminClient(kctx)
+	c, kc, err := adminClient(ctx, kctx)
 	if err != nil {
 		return err
 	}
 	if err := removeSystemNode(ctx, c, name, deleteHost, confirmOff, stdin, out); err != nil {
 		return err
 	}
+	// The inventory follows: a removed host leaves it, and one that only stopped being a system
+	// node is the worker it still is.
 	var h v1.Host
-	if deleteHost && client.IsNotFound(c.Get(ctx, "Host", "", name, &h)) {
-		_ = kc.Update(func(c *admconfig.Config) error { c.ForgetHost(name); return nil }) // its addresses go with it
+	switch err := c.Get(ctx, "Host", "", name, &h); {
+	case deleteHost && client.IsNotFound(err):
+		_ = kc.Update(func(c *admconfig.Config) error { c.ForgetHost(name); return nil })
+	case err == nil && !deleteHost:
+		role, silos := hostRole(&h)
+		_ = kc.Update(func(c *admconfig.Config) error { c.SetRole(name, role, silos); return nil })
 	}
 	return nil
 }
@@ -700,7 +716,10 @@ func storeMigrate(ctx context.Context, args []string, stdin io.Reader, out io.Wr
 	if err != nil {
 		return err
 	}
-	c, kc, err := adminClient(kctx)
+	if kctx == "" {
+		kctx = clusterName(ctx)
+	}
+	c, kc, err := adminClient(ctx, kctx)
 	if err != nil {
 		return err
 	}

@@ -3698,7 +3698,7 @@
   "packages": [
    "./internal/cli/kvoadm"
   ],
-  "protects": "kvoadm init --restore requires a statement about hosts joined since the backup"
+  "protects": "kvoadm system install --restore requires a statement about hosts joined since the backup"
  },
  {
   "id": "G-579",
@@ -3710,7 +3710,7 @@
   "packages": [
    "./internal/cli/kvoadm"
   ],
-  "protects": "kvoadm init --restore takes one statement about hosts, not both"
+  "protects": "kvoadm system install --restore takes one statement about hosts, not both"
  },
  {
   "id": "G-580",
@@ -3818,7 +3818,7 @@
   "packages": [
    "./internal/cli/kvoadm"
   ],
-  "protects": "kvoadm init --restore refuses a host name the backup does not have before anything is written"
+  "protects": "kvoadm system install --restore refuses a host name the backup does not have before anything is written"
  },
  {
   "id": "G-589",
@@ -3830,7 +3830,7 @@
   "packages": [
    "./internal/cli/kvoadm"
   ],
-  "protects": "kvoadm init refuses a host name, address, peer listen or join that differs from the installed unit unless --replace-unit"
+  "protects": "kvoadm system install refuses a host name, address, peer listen or join that differs from the installed unit unless --replace-unit"
  },
  {
   "id": "G-590",
@@ -3842,7 +3842,7 @@
   "packages": [
    "./internal/cli/kvoadm"
   ],
-  "protects": "kvoadm init without --name keeps the installed host name"
+  "protects": "kvoadm system install without --name keeps the installed host name"
  },
  {
   "id": "G-591",
@@ -3854,7 +3854,7 @@
   "packages": [
    "./internal/cli/kvoadm"
   ],
-  "protects": "kvoadm init without --internal-ip keeps the installed internal address"
+  "protects": "kvoadm system install without --internal-ip keeps the installed internal address"
  },
  {
   "id": "G-592",
@@ -3866,7 +3866,7 @@
   "packages": [
    "./internal/cli/kvoadm"
   ],
-  "protects": "kvoadm init without --external-ip keeps the installed external address"
+  "protects": "kvoadm system install without --external-ip keeps the installed external address"
  },
  {
   "id": "G-593",
@@ -3878,7 +3878,7 @@
   "packages": [
    "./internal/cli/kvoadm"
   ],
-  "protects": "kvoadm init keeps the installed etcd peer listen unless that flag is given"
+  "protects": "kvoadm system install keeps the installed etcd peer listen unless that flag is given"
  },
  {
   "id": "G-594",
@@ -3890,7 +3890,7 @@
   "packages": [
    "./internal/cli/kvoadm"
   ],
-  "protects": "kvoadm init keeps a joined unit's --join, --join-token-file and --ca-file"
+  "protects": "kvoadm system install keeps a joined unit's --join, --join-token-file and --ca-file"
  },
  {
   "id": "G-595",

@@ -67,7 +67,7 @@ func mustContain(t *testing.T, err error, want ...string) {
 func TestANodeWithoutAClusterRecordCreatesNoCluster(t *testing.T) {
 	data := t.TempDir()
 	err := refused(t, cpConfig(t, data))
-	mustContain(t, err, "kvoadm init")
+	mustContain(t, err, "kvoadm system install")
 	if _, err := os.Stat(filepath.Join(data, "pki", "ca.key")); err == nil {
 		t.Fatal("a CA was made anyway")
 	}
@@ -101,7 +101,7 @@ func TestCreateModeWritesTheRecordAndTheStoreIdentity(t *testing.T) {
 }
 
 // kevasod admin create-cluster writes a record that asks the next start to create the cluster
-// (kvoadm init runs it before installing the unit): the unit itself never carries create mode.
+// (kvoadm system install runs it before installing the unit): the unit itself never carries create mode.
 func TestCreateClusterThenAPlainStart(t *testing.T) {
 	data := t.TempDir()
 	if err := CreateCluster(data, "home", time.Now()); err != nil {
@@ -151,7 +151,7 @@ func TestARecordWithAnEmptyStoreRefusesToStart(t *testing.T) {
 		cfg := cpConfig(t, data)
 		cfg.Create = create
 		err := refused(t, cfg)
-		mustContain(t, err, "store", "restore", "kvoadm init")
+		mustContain(t, err, "store", "restore", "kvoadm system install")
 	}
 	if rec, _ := ReadClusterRecord(data); rec == nil || rec.State != RecordInitialized || rec.ID != before.ID {
 		t.Fatalf("record changed by the refused starts: %+v, was %+v", rec, before)
@@ -197,7 +197,7 @@ func TestALostPKIIsNotReplaced(t *testing.T) {
 	}
 }
 
-// A restore (kevasod admin restore, which kvoadm init --restore runs) keeps the cluster's
+// A restore (kevasod admin restore, which kvoadm system install --restore runs) keeps the cluster's
 // identity and starts a new history: the epoch goes up, so workers can tell a deliberate restore
 // from a control plane that lost its data.
 func TestARestoredBackupStartsANewHistoryOfTheSameCluster(t *testing.T) {

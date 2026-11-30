@@ -571,7 +571,7 @@ func DestroyScript(name string) (string, error) {
 }
 
 // Env is the file the metal tests source. The variable names are the ones test/e2e reads
-// (KEVASO_METAL_*), plus LAB_NAME. KVO_CONFIG is the lab admin's kvo config (kvoadm init's
+// (KEVASO_METAL_*), plus LAB_NAME. KVO_CONFIG is the lab admin's kvo config (kvoadm system install's
 // kvo-admin.yaml in the cluster folder; kvo's own context there is a plain user), LAB_DIR the lab's
 // folder and KVOADM_HOME its .kevaso, so kvo and kvoadm talk to this lab.
 type Env struct {

@@ -21,7 +21,7 @@ limactl create --name=kevaso-demo --vm-type=vz --nested-virt --cpus=4 --memory=6
 ```
 
 ```bash
-eval "$(awk '/^ *(Hostname|Port|User|IdentityFile) /{gsub(/"/,"",$2); print "SSH_"toupper($1)"="$2}' ~/.lima/kevaso-demo/ssh.config)" && PIN=$(limactl shell kevaso-demo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}') && bin/kvoadm init "$SSH_USER@$SSH_HOSTNAME" --ssh-port "$SSH_PORT" --ssh-key "$SSH_IDENTITYFILE" --host-key "$PIN" --kevasod bin/kevasod-linux-arm64 --name hv1 --cluster demo --api-server https://127.0.0.1:6443 --worker --loop-storage 40G
+eval "$(awk '/^ *(Hostname|Port|User|IdentityFile) /{gsub(/"/,"",$2); print "SSH_"toupper($1)"="$2}' ~/.lima/kevaso-demo/ssh.config)" && PIN=$(limactl shell kevaso-demo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}') && bin/kvoadm init --ssh-key "$SSH_IDENTITYFILE" --cluster demo && bin/kvoadm system install --host "$SSH_USER@$SSH_HOSTNAME" --ssh-port "$SSH_PORT" --host-key "$PIN" --kevasod bin/kevasod-linux-arm64 --name hv1 --api-server https://127.0.0.1:6443 --worker --loop-storage 40G
 ```
 
 At the end it prints a **recovery key** (`KVR1-…`), once. It's what restores secrets from a backup;

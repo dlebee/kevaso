@@ -666,7 +666,7 @@ func (s *Server) backupEndpoint(w http.ResponseWriter, r *http.Request, caller p
 	}
 	pub := secrets.EscrowPublic(r.Context(), s.store)
 	if pub == nil {
-		writeErr(w, errf(http.StatusConflict, "NoRecoveryKey", "no recovery key yet: kvoadm init makes it, and backups are sealed to it"))
+		writeErr(w, errf(http.StatusConflict, "NoRecoveryKey", "no recovery key yet: kvoadm system install makes it, and backups are sealed to it"))
 		return
 	}
 	b, err := s.backup(r.Context(), pub)
@@ -698,7 +698,7 @@ func (s *Server) kmsEndpoints(w http.ResponseWriter, r *http.Request, caller pki
 	switch r.URL.Path {
 	case "/admin/kms/recovery-key":
 		if secrets.HasEscrow(ctx, s.store) {
-			writeErr(w, errf(http.StatusConflict, "AlreadyExists", "the recovery key was already made (kvoadm init printed it); it's never shown again"))
+			writeErr(w, errf(http.StatusConflict, "AlreadyExists", "the recovery key was already made (kvoadm system install printed it); it's never shown again"))
 			return
 		}
 		rk := kms.NewRecoveryKey()

@@ -21,7 +21,7 @@ import (
 )
 
 // Annotations kvoadm host add leaves on a worker's Host: how kvoadm reaches the machine over SSH.
-// They're in the store, so a backup carries them, and kvoadm init --restore can reconnect each
+// They're in the store, so a backup carries them, and kvoadm system install --restore can reconnect each
 // worker to the restored control plane without asking.
 const (
 	AnnotationSSH        = v1.AnnotationSSH          // USER@ADDRESS:PORT
@@ -39,7 +39,7 @@ func RepointWorkerUnit(unit, server string) (string, bool, error) {
 		}
 		f := strings.Fields(rest)
 		if len(f) == 0 || f[0] != "worker" {
-			return "", false, errors.New("this machine's kevasod isn't a worker (a control-plane host is restored with kvoadm init --restore)")
+			return "", false, errors.New("this machine's kevasod isn't a worker (a control-plane host is restored with kvoadm system install --restore)")
 		}
 		for j := 1; j < len(f); j++ {
 			if f[j] == "--server" && j+1 < len(f) {
@@ -170,7 +170,7 @@ func hostReconnect(ctx context.Context, args []string, stdin io.Reader, out io.W
 	if err != nil {
 		return err
 	}
-	c, kc, err := adminClient(kctx)
+	c, kc, err := adminClient(ctx, kctx)
 	if err != nil {
 		return err
 	}
@@ -250,7 +250,7 @@ func sshTarget(h *v1.Host) (user, addr string, port int, ok bool) {
 	return user, addr, port, err == nil && user != "" && addr != ""
 }
 
-// reconnectWorkers is the last step of kvoadm init --restore, and of an init that found the
+// reconnectWorkers is the last step of kvoadm system install --restore, and of an init that found the
 // cluster's data already on the machine (a data volume moved to it): every worker in the cluster,
 // pointed at the new control plane, over SSH with the key you gave init (or kvoadm's own).
 // What it can't reach is listed with the command to run.

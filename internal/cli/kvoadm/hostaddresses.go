@@ -83,7 +83,7 @@ func hostAddresses(ctx context.Context, args []string, out io.Writer) error {
 	if len(rest) < 2 {
 		return errors.New(addressesUsage)
 	}
-	c, _, err := adminClient(kctx)
+	c, _, err := adminClient(ctx, kctx)
 	if err != nil {
 		return err
 	}

@@ -40,7 +40,7 @@ func TestKvoLoginAndRBACFromTheCLI(t *testing.T) {
 		_ = c.admin.Create(c.ctx, ns(n))
 	}
 	_ = c.admin.Create(c.ctx, silo("ledger", "other"))
-	// The admin's context, like kvoadm init writes (a cluster-admin certificate).
+	// The admin's context, like kvoadm system install writes (a cluster-admin certificate).
 	key, csr, _ := clientKeyCSR(t)
 	cert, ca, err := c.admin.SignUserCSR(c.ctx, "david", csr)
 	if err != nil {

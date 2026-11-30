@@ -38,7 +38,7 @@ func adminsCmd(ctx context.Context, args []string, stdin io.Reader, out io.Write
 	if err != nil {
 		return err
 	}
-	kc, err := loadCluster(cluster)
+	kc, err := loadCluster(ctx, cluster)
 	if err != nil {
 		return err
 	}
@@ -117,6 +117,7 @@ func syncAdmins(ctx context.Context, kc *admconfig.Config, dry bool, stdin io.Re
 	if err != nil {
 		return err
 	}
+	noteUnlisted(kc, hosts, out)
 	block := AdminsBlock(kc.Shared.Admins)
 	var failed []string
 	for i := range hosts {

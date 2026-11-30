@@ -20,7 +20,7 @@ import (
 // userRole is a kvo user's certificate role: no power of its own, only what RBAC binds to the name.
 const userRole = "user"
 
-// kvoUserRole is the built-in role kvoadm init binds kvo's user to, in every namespace.
+// kvoUserRole is the built-in role kvoadm system install binds kvo's user to, in every namespace.
 const kvoUserRole = "editor"
 
 // kvoUser sets up daily kvo for name: a namespace to start in (default), a ClusterRoleBinding of
@@ -85,7 +85,7 @@ func kvoAsAdmin(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	if len(rest) == 0 {
 		return errors.New("kvoadm kvo [--cluster NAME] ARGS… (any kvo command, as the cluster's admin)")
 	}
-	kc, err := loadCluster(cluster)
+	kc, err := loadCluster(ctx, cluster)
 	if err != nil {
 		return err
 	}

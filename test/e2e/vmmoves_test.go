@@ -56,9 +56,9 @@ mount -t nfs4 -o vers=4.2,hard %[2]s:%[1]s %[1]s && findmnt -n %[1]s`, hostdirRo
 			t.Logf("NFS on %s:\n%s", s.machine, out)
 		}
 	}
-	r.must(kvoadm.Run, "", append(append([]string{"init"}, r.sshArgs("w1")...),
+	r.must(kvoadm.Run, "", systemInstall(append(r.sshArgs("w1"),
 		"--name", "w1", "--cluster", "e2e", "--api-server", "https://127.0.0.1:6443", "--internal-ip", w1IP, "--worker",
-		"--runtime", "cloud-hypervisor", "--loop-storage", "20G")...)
+		"--runtime", "cloud-hypervisor", "--loop-storage", "20G")...)...)
 	r.must(kvoadm.Run, "", append(append([]string{"host", "add"}, r.sshArgs("w2")...),
 		"--name", "w2", "--install", "worker", "--internal-ip", w2IP, "--server", "https://"+w1IP+":6443", "--runtime", "cloud-hypervisor",
 		"--loop-storage", "20G")...)

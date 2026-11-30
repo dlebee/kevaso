@@ -27,7 +27,7 @@ import (
 	"kevaso.com/core/testbed"
 )
 
-// TestASecondUserOnlySeesTheirNamespace is M4's "done when", on a real machine: kvoadm init, the
+// TestASecondUserOnlySeesTheirNamespace is M4's "done when", on a real machine: kvoadm system install, the
 // admin invites bob into one namespace, bob signs in with kvo login (browser + invite code, against
 // the control plane's own issuer behind its private CA), works there, is refused everywhere else,
 // and the host's audit log has it all.
@@ -98,8 +98,8 @@ func TestASecondUserOnlySeesTheirNamespace(t *testing.T) {
 		}
 		return o
 	}
-	must(kvoadm.Run, "", "init", info.User+"@"+info.Host, "--ssh-port", strconv.Itoa(info.Port), "--ssh-key", info.KeyFile,
-		"--host-key", pin, "--kevasod", bin, "--name", "cp-1", "--cluster", "e2e", "--api-server", "https://127.0.0.1:6443")
+	must(kvoadm.Run, "", systemInstall(info.User+"@"+info.Host, "--ssh-port", strconv.Itoa(info.Port), "--ssh-key", info.KeyFile,
+		"--host-key", pin, "--kevasod", bin, "--name", "cp-1", "--cluster", "e2e", "--api-server", "https://127.0.0.1:6443")...)
 
 	// The admin (kvoadm's certificate context) sets up two namespaces and invites bob into one.
 	must(kvo.Run, `

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"kevaso.com/core/internal/admconfig"
 )
 
 // workerFlags are the control-plane unit's worker settings (replaced as a whole by enable-worker).
@@ -53,7 +55,7 @@ func WithWorker(unit string, o InitOptions) (string, error) {
 		lines[i] = "ExecStart=/usr/local/bin/kevasod " + strings.Join(keep, " ")
 		return strings.Join(lines, "\n"), nil
 	}
-	return "", errors.New("no kevasod ExecStart in the unit: is the control plane installed here (kvoadm init)?")
+	return "", errors.New("no kevasod ExecStart in the unit: is the control plane installed here (kvoadm system install)?")
 }
 
 // workerArgs are kevasod's worker flags for o.
@@ -89,14 +91,15 @@ func workerHostArgs(o InitOptions) []string {
 	return args
 }
 
-// enableWorker: kvoadm host enable-worker [USER@]ADDRESS --ssh-key PATH [--host-key …] [--runtime R]…
+// enableWorker: kvoadm host enable-worker [USER@]ADDRESS [--host-key …] [--runtime R]…
 // [--loop-storage SIZE] — the control-plane host also runs silos (a one-host cluster, or a small one).
 func enableWorker(ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
 	o, err := parseTarget(args)
 	if err != nil {
 		return err
 	}
-	prepareTarget(targetCluster(ctx), &o) // the cluster folder's SSH key
+	kc := targetCluster(ctx)
+	prepareTarget(kc, &o) // the cluster folder's SSH key
 	if err := needCredential(o); err != nil {
 		return err
 	}
@@ -107,7 +110,7 @@ func enableWorker(ctx context.Context, args []string, stdin io.Reader, out io.Wr
 	defer func() { _ = conn.Close() }()
 	unit, err := conn.Run(ctx, "cat /etc/systemd/system/kevasod.service", nil)
 	if err != nil {
-		return fmt.Errorf("reading kevasod.service: %w (is the control plane installed? kvoadm init)", err)
+		return fmt.Errorf("reading kevasod.service: %w (is the control plane installed? kvoadm system install)", err)
 	}
 	next, err := WithWorker(string(unit), o)
 	if err != nil {
@@ -121,5 +124,8 @@ func enableWorker(ctx context.Context, args []string, stdin io.Reader, out io.Wr
 		return err
 	}
 	_, _ = fmt.Fprintf(out, "→ kevasod restarted with the worker (%s), and its fence (%s). Its runtimes install now: kvoadm kvo watch hosts\n", strings.Join(rts, ", "), FenceUnitName)
+	if name := unitFlag(next, "--name"); name != "" && kc != nil { // the inventory: this control plane runs silos too
+		recordHost(kc, name, admconfig.RoleFull, true, "", conn.Fingerprint, func(f string, a ...any) { _, _ = fmt.Fprintf(out, "→ "+f+"\n", a...) })
+	}
 	return nil
 }

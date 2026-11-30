@@ -17,14 +17,14 @@ import (
 // kmsCmd: the master key for secrets, on a control-plane host, over SSH (the KMS is managed only
 // through the host's root-only admin socket, never over the API):
 //
-//	kvoadm kms rotate [USER@]ADDRESS [--ssh-key PATH] [--ssh-port N] [--host-key SHA256:…] [--new-recovery-key]
+//	kvoadm kms rotate HOST|[USER@]ADDRESS [--ssh-port N] [--host-key SHA256:…] [--new-recovery-key]
 //
 // rotate makes a new master key, re-wraps every secret's data key (values aren't re-encrypted) and
 // retires the old key; the recovery key stays the same. --new-recovery-key also replaces the
 // recovery key, for when it leaked: the new master key is escrowed only to the new one, so the
 // leaked key opens nothing backed up from then on.
 func kmsCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
-	usage := errors.New("usage: kvoadm kms rotate [USER@]ADDRESS [--ssh-key PATH] [--ssh-port N] [--host-key SHA256:…] [--new-recovery-key]")
+	usage := errors.New("usage: kvoadm kms rotate HOST|[USER@]ADDRESS [--ssh-port N] [--host-key SHA256:…] [--new-recovery-key]")
 	if len(args) < 2 || args[0] != "rotate" {
 		return usage
 	}

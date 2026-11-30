@@ -199,7 +199,7 @@ func (w *Watermark) Judged(sentAt int64, seen client.ControlPlaneSeen, stamped b
 	next, v := client.JudgeStamp(w.kept, keptAtSend, seen, stamped)
 	if v == client.Accept && w.kept.Held && seen.ClusterID == w.kept.ClusterID && seen.History == w.kept.History {
 		// K-107: a hold within one history is a store rolled back (a healthy member never answers
-		// lower in one history). It ends only on a new history (kvoadm init --restore) or a
+		// lower in one history). It ends only on a new history (kvoadm system install --restore) or a
 		// person's command (kvoadm host trust-control-plane), never by the rolled-back store's
 		// revision passing what this worker kept: workers pass it at different times, and a silo
 		// moved since the backup would run on two of them.
@@ -410,7 +410,7 @@ func (a *Agent) controlPlaneCondition(kept client.Watermark, seen client.Control
 	if why := w.Unreadable(); why != "" {
 		return meta.Condition{Type: ConditionControlPlaneBehind, Status: meta.ConditionTrue, Reason: "WatermarkUnreadable",
 			Message: fmt.Sprintf("this worker's record of its control plane (%s) is unreadable (%s): it can't tell whether this control plane is older than one it saw. %s. "+
-				"Check that this host's control plane is the one it last used (not one restored from an older backup outside kvoadm init --restore), "+
+				"Check that this host's control plane is the one it last used (not one restored from an older backup outside kvoadm system install --restore), "+
 				"then run kvoadm host trust-control-plane [USER@]ADDRESS (the address of %s)", w.path, why, meanwhile, a.HostName)}
 	}
 	if why := w.NotSaved(); why != "" {
@@ -420,7 +420,7 @@ func (a *Agent) controlPlaneCondition(kept client.Watermark, seen client.Control
 	if kept.Held {
 		return meta.Condition{Type: ConditionControlPlaneBehind, Status: meta.ConditionTrue, Reason: "Held",
 			Message: fmt.Sprintf("the control plane is older than what this worker saw: kept history %s revision %d (epoch %d), seen history %s revision %d (epoch %d). "+
-				"Every silo keeps running as it is and nothing is applied until a deliberate restore (kvoadm init --restore) starts a new history, "+
+				"Every silo keeps running as it is and nothing is applied until a deliberate restore (kvoadm system install --restore) starts a new history, "+
 				"or a person who checked the control plane runs kvoadm host trust-control-plane [USER@]ADDRESS for this host (it doesn't end by itself)",
 				kept.History, kept.Revision, kept.Epoch, seen.History, seen.Revision, seen.Epoch)}
 	}

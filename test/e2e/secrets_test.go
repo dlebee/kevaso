@@ -174,15 +174,15 @@ func TestSecretsInASilo(t *testing.T) {
 		t.Fatal(err)
 	}
 	hk, _ := d.Exec(ctx, machines["metal"], "ssh-keygen", "-lf", "/etc/ssh/ssh_host_ed25519_key.pub")
-	initOut := must(kvoadm.Run, "", "init", info.User+"@"+info.Host, "--ssh-port", strconv.Itoa(info.Port), "--ssh-key", info.KeyFile,
+	initOut := must(kvoadm.Run, "", systemInstall(info.User+"@"+info.Host, "--ssh-port", strconv.Itoa(info.Port), "--ssh-key", info.KeyFile,
 		"--host-key", strings.Fields(hk)[1], "--kevasod", bin, "--name", "metal-1", "--cluster", "e2e",
 		"--api-server", "https://127.0.0.1:6443", "--internal-ip", metalIP, "--worker", "--loop-storage", "30G",
-		"--egress-extra-ca", "/etc/kevaso/test-internet-ca.pem")
+		"--egress-extra-ca", "/etc/kevaso/test-internet-ca.pem")...)
 	useAdminKvo(t, "e2e") // kvo's own context is a plain user; these steps are an admin's
 	if !strings.Contains(initOut, "Recovery key for secrets") || !strings.Contains(initOut, "KVR1-") {
-		t.Fatal("kvoadm init didn't print the recovery key")
+		t.Fatal("kvoadm system install didn't print the recovery key")
 	}
-	t.Log("kvoadm init printed the recovery key once")
+	t.Log("kvoadm system install printed the recovery key once")
 
 	// Secrets, from stdin: never on a command line.
 	apiKey, dbPassword, tlsValue := randomToken(t), randomToken(t), "-----TLS "+randomToken(t)+"-----"

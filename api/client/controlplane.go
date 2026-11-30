@@ -9,7 +9,7 @@ import (
 // how far its store has come (brainstorm §0.7): a worker uses them to ignore another cluster's
 // control plane and to hold when a control plane is older than what it last saw.
 const (
-	HeaderClusterID = "Kevaso-Cluster-Id" // the cluster's identity: made once, at kvoadm init
+	HeaderClusterID = "Kevaso-Cluster-Id" // the cluster's identity: made once, at kvoadm system install
 	HeaderHistory   = "Kevaso-History"    // the history: made at creation and at each deliberate restore
 	HeaderEpoch     = "Kevaso-Epoch"      // 1 at creation, +1 at each deliberate restore
 	HeaderRevision  = "Kevaso-Revision"   // the store's revision when the answer was made
@@ -70,7 +70,7 @@ type Verdict string
 const (
 	// Accept: act on the answer as usual.
 	Accept Verdict = "Accept"
-	// NewHistory: a deliberate restore (kvoadm init --restore): accept it, and keep and list
+	// NewHistory: a deliberate restore (kvoadm system install --restore): accept it, and keep and list
 	// anything this worker runs that the restored state doesn't know, never delete it.
 	NewHistory Verdict = "NewHistory"
 	// Hold: the control plane is older than what this worker saw. Keep running everything, delete

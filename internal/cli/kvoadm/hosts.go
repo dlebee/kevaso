@@ -175,23 +175,21 @@ func installUnits(ctx context.Context, conn *sshboot.Conn, us []UnitFile) error 
 	return nil
 }
 
-// loadCluster reads kvoadm's config for a cluster: the --cluster flag, else $KVOADM_CLUSTER,
-// else the only cluster folder there is. Never kvo's current context.
-func loadCluster(cluster string) (*admconfig.Config, error) {
-	root, err := admconfig.Root()
+// loadCluster reads kvoadm's config for the cluster a command acts on (admconfig.Locate):
+// --cluster-dir, else $KVOADM_CLUSTER_DIR, else a cluster.yaml in the current directory or a
+// parent, else ~/.kevaso/clusters/NAME (--cluster, else $KVOADM_CLUSTER, else the only one).
+// Never kvo's current context.
+func loadCluster(ctx context.Context, cluster string) (*admconfig.Config, error) {
+	dir, err := admconfig.Locate(admconfig.Where{Dir: clusterDir(ctx), Cluster: cluster})
 	if err != nil {
 		return nil, err
 	}
-	name, err := admconfig.Pick(root, cluster)
-	if err != nil {
-		return nil, err
-	}
-	return admconfig.Load(root, name)
+	return admconfig.LoadDir(dir)
 }
 
 // adminClient connects as the admin of a cluster (loadCluster picks it).
-func adminClient(cluster string) (*client.Client, *admconfig.Config, error) {
-	cfg, err := loadCluster(cluster)
+func adminClient(ctx context.Context, cluster string) (*client.Client, *admconfig.Config, error) {
+	cfg, err := loadCluster(ctx, cluster)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -207,13 +205,16 @@ func adminClient(cluster string) (*client.Client, *admconfig.Config, error) {
 // then on only dials out.
 func hostAdd(ctx context.Context, o HostAddOptions, stdin io.Reader, out io.Writer) error {
 	say := func(f string, a ...any) { _, _ = fmt.Fprintf(out, "→ "+f+"\n", a...) }
-	c, kc, err := adminClient(o.AdminCluster)
+	c, kc, err := adminClient(ctx, o.AdminCluster)
 	if err != nil {
 		return err
 	}
 	prepareTarget(kc, &o.InitOptions) // the cluster folder's SSH key, before the first login
 	if err := needCredential(o.InitOptions); err != nil {
 		return err
+	}
+	if hosts, err := listHosts(ctx, c); err == nil {
+		noteUnlisted(kc, hosts, out)
 	}
 	facts, err := lookFirst(ctx, o.InitOptions, stdin, out)
 	if err != nil {
@@ -283,13 +284,13 @@ func hostAdd(ctx context.Context, o HostAddOptions, stdin io.Reader, out io.Writ
 		}
 		say("worker started (kevasod.service), joining %s; fence started (%s)", server, FenceUnitName)
 	}
-	// How kvoadm reaches it, kept on its Host (and so in backups): kvoadm init --restore uses it to
+	// How kvoadm reaches it, kept on its Host (and so in backups): kvoadm system install --restore uses it to
 	// reconnect the worker to a restored control plane.
 	target := fmt.Sprintf("%s@%s", o.User, net.JoinHostPort(o.Address, strconv.Itoa(o.SSHPort)))
 	if err := annotateSSH(ctx, c, o.Name, target, conn.Fingerprint); err != nil {
 		say("couldn't record how to reach %s (%v): after a restore, reconnect it with kvoadm host reconnect", o.Name, err)
 	}
-	recordHostAddress(kc, o.Name, target, conn.Fingerprint, say)
+	recordHost(kc, o.Name, admconfig.RoleWorker, false, target, conn.Fingerprint, say)
 	syncAdminsTo(ctx, kc, conn, o.InitOptions, say)
 
 	// 4. It joins and reports.
@@ -331,7 +332,7 @@ func dashOr(s string) string {
 
 // hostList prints the cluster's hosts, the way design §3.4 shows them.
 func hostList(ctx context.Context, kctx string, out io.Writer) error {
-	c, _, err := adminClient(kctx)
+	c, kc, err := adminClient(ctx, kctx)
 	if err != nil {
 		return err
 	}
@@ -339,6 +340,8 @@ func hostList(ctx context.Context, kctx string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	var all []v1.Host
+	defer func() { noteUnlisted(kc, all, out) }()
 	tw := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "NAME\tINTERNAL IP\tEXTERNAL IP\tREGION\tZONE\tLABELS\tCOMPONENTS\tSTATUS")
 	for _, raw := range l.Items {
@@ -347,6 +350,7 @@ func hostList(ctx context.Context, kctx string, out io.Writer) error {
 			return err
 		}
 		h := obj.(*v1.Host)
+		all = append(all, *h)
 		var comps []string
 		labels := ""
 		if h.Spec.Components.ControlPlane != nil {
@@ -374,7 +378,7 @@ func hostList(ctx context.Context, kctx string, out io.Writer) error {
 // hostCmd dispatches kvoadm host add|list|… .
 func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("host needs add, install, uninstall, remove, confirm-off, enable-worker, reconnect, list, label, drain, uncordon, addresses, ssh, trust-control-plane or kept")
+		return errors.New("host needs add, install, uninstall, remove, confirm-off, enable-worker, reconnect, list, sync, label, drain, uncordon, addresses, ssh, trust-control-plane or kept")
 	}
 	switch args[0] {
 	case "add":
@@ -449,6 +453,8 @@ func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer)
 		return hostAddresses(ctx, args[1:], out)
 	case "ssh":
 		return hostSSH(ctx, args[1:], out)
+	case "sync":
+		return hostSync(ctx, args[1:], out)
 	case "label":
 		return hostLabel(ctx, args[1:], out)
 	case "list":
@@ -519,7 +525,7 @@ func DrainStatus(s *v1.Silo, host string, now time.Time) v1.SiloStatus {
 
 func hostDrain(ctx context.Context, name, kctx string, uncordon bool, out io.Writer) error {
 	say := func(f string, a ...any) { _, _ = fmt.Fprintf(out, "→ "+f+"\n", a...) }
-	c, _, err := adminClient(kctx)
+	c, _, err := adminClient(ctx, kctx)
 	if err != nil {
 		return err
 	}

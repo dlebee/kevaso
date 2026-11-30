@@ -48,7 +48,7 @@
 //
 // The cluster comes from --server or $KVO_SERVER (plain HTTP, for `kevasod dev`), otherwise from the
 // kvo config's current context (or --context): TLS with a pinned CA and a client certificate, as
-// `kvoadm init` writes it. With neither, it's http://127.0.0.1:8080. M4 adds `kvo login`.
+// `kvoadm system install` writes it. With neither, it's http://127.0.0.1:8080. M4 adds `kvo login`.
 package kvo
 
 import (

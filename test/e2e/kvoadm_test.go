@@ -18,10 +18,10 @@ import (
 	"kevaso.com/core/testbed"
 )
 
-// TestKvoadmInitMakesAReadyHost is M2's "done when": a fresh machine, `kvoadm init` over SSH,
+// TestKvoadmInitMakesAReadyHost is M2's "done when": a fresh machine, `kvoadm system install` over SSH,
 // and `kvo get hosts` over TLS shows it Ready.
 //
-//  1. create machine   2. kvoadm init   3. kvo get hosts → Ready   4. tear down
+//  1. create machine   2. kvoadm system install   3. kvo get hosts → Ready   4. tear down
 func TestKvoadmInitMakesAReadyHost(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
@@ -82,17 +82,17 @@ func TestKvoadmInitMakesAReadyHost(t *testing.T) {
 		t.Fatalf("build kevasod: %v\n%s", err, b)
 	}
 
-	// 2. kvoadm init (a key login with sudo, as on most cloud images; the host key pinned).
+	// 2. kvoadm system install (a key login with sudo, as on most cloud images; the host key pinned).
 	var stdout, stderr bytes.Buffer
-	code := kvoadm.Run(ctx, []string{"init", info.User + "@" + info.Host,
+	code := kvoadm.Run(ctx, systemInstall(info.User+"@"+info.Host,
 		"--ssh-port", strconv.Itoa(info.Port), "--ssh-key", info.KeyFile, "--host-key", pin,
 		"--kevasod", bin, "--name", "cp-1", "--cluster", "e2e",
 		// Lima forwards the guest's 6443 to the Mac's loopback.
 		"--api-server", "https://127.0.0.1:6443",
-	}, strings.NewReader(""), &stdout, &stderr)
-	t.Logf("kvoadm init:\n%s", stdout.String())
+	), strings.NewReader(""), &stdout, &stderr)
+	t.Logf("kvoadm system install:\n%s", stdout.String())
 	if code != 0 {
-		t.Fatalf("kvoadm init exit %d: %s", code, stderr.String())
+		t.Fatalf("kvoadm system install exit %d: %s", code, stderr.String())
 	}
 
 	// 3. kvo, from the context kvoadm wrote, over TLS: a plain user, who works in namespaces and

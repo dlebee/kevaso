@@ -93,7 +93,7 @@ func operatorCmd(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 	if err != nil {
 		return err
 	}
-	in, err := installer(o, out)
+	in, err := installer(ctx, o, out)
 	if err != nil {
 		return err
 	}
@@ -161,8 +161,8 @@ func controllerState(x operators.Listed, now time.Time) string {
 }
 
 // installer connects as the cluster's admin (--cluster, or the only cluster folder).
-func installer(o operatorOptions, out io.Writer) (*operators.Installer, error) {
-	c, kc, err := adminClient(o.kctx)
+func installer(ctx context.Context, o operatorOptions, out io.Writer) (*operators.Installer, error) {
+	c, kc, err := adminClient(ctx, o.kctx)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +220,7 @@ func (h *sshHost) dial(ctx context.Context) (*sshboot.Conn, error) {
 }
 
 func (h *sshHost) Start(ctx context.Context, c operators.Controller) error {
-	kc, err := loadCluster(h.o.kctx)
+	kc, err := loadCluster(ctx, h.o.kctx)
 	if err != nil {
 		return err
 	}

@@ -22,10 +22,10 @@ import (
 
 // backupCmd: a backup of a control plane, over SSH, to a file here:
 //
-//	kvoadm backup [USER@]ADDRESS --output FILE [--ssh-key PATH] [--ssh-port N] [--host-key SHA256:…]
+//	kvoadm backup HOST|[USER@]ADDRESS --output FILE [--ssh-port N] [--host-key SHA256:…]
 //
 // The file is sealed to the recovery key: it opens nothing without it, so it can sit in ordinary
-// storage. kvoadm init --restore FILE puts it on a fresh machine.
+// storage. kvoadm system install --restore FILE puts it on a fresh machine.
 func backupCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
 	o, output, err := parseBackup(args)
 	if err != nil {
@@ -64,7 +64,7 @@ func backupCmd(ctx context.Context, args []string, stdin io.Reader, out io.Write
 func readRecoveryKey(stdin io.Reader, out io.Writer) (kms.RecoveryKey, error) {
 	var s string
 	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-		in := huh.NewInput().Title("Recovery key").Description("The KVR1-… key kvoadm init printed. It opens the backup.").
+		in := huh.NewInput().Title("Recovery key").Description("The KVR1-… key kvoadm system install printed. It opens the backup.").
 			EchoMode(huh.EchoModePassword).Value(&s)
 		if err := huh.NewForm(huh.NewGroup(in)).WithInput(f).WithOutput(out).Run(); err != nil {
 			return nil, err
@@ -91,7 +91,7 @@ func readRecoveryKey(stdin io.Reader, out io.Writer) (kms.RecoveryKey, error) {
 }
 
 // prepareRestore opens the backup here, before touching the machine: a wrong key or a damaged file
-// stops kvoadm init --restore before anything changes. The cluster and host name come from it
+// stops kvoadm system install --restore before anything changes. The cluster and host name come from it
 // unless given.
 func prepareRestore(o *InitOptions, stdin io.Reader, out io.Writer) ([]byte, error) {
 	blob, err := os.ReadFile(o.Restore)
@@ -131,7 +131,7 @@ func prepareRestore(o *InitOptions, stdin io.Reader, out io.Writer) ([]byte, err
 // parseBackup reads kvoadm backup's arguments: the target (its login, root by default), the
 // output file (which must not exist) and the SSH options.
 func parseBackup(args []string) (InitOptions, string, error) {
-	usage := errors.New("usage: kvoadm backup [USER@]ADDRESS --output FILE [--ssh-key PATH] [--ssh-port N] [--host-key SHA256:…]")
+	usage := errors.New("usage: kvoadm backup HOST|[USER@]ADDRESS --output FILE [--ssh-port N] [--host-key SHA256:…]")
 	o := InitOptions{SSHPort: 22}
 	var target, output string
 	for i := 0; i < len(args); i++ {

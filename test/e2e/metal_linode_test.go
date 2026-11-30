@@ -16,7 +16,7 @@ package e2e
 //  1. Reset the metal machine to clean (remote.Driver.Reset, the checklist passing), and make one
 //     Linode (Bed, tag kvt-mx-<run>, the smallest plan, Ubuntu 24.04). The provider tests accept a
 //     throwaway Linode's host key on first use (Bed.SSHFlags); the metal machine keeps its pin.
-//  2. kvoadm init on the Linode (control plane only, --external-ip its public IPv4, --store
+//  2. kvoadm system install on the Linode (control plane only, --external-ip its public IPv4, --store
 //     etcd), then kvoadm host add on the metal machine with --install worker, --runtime
 //     cloud-hypervisor --runtime docker, --external-ip KEVASO_METAL_EXTERNAL_IP (and
 //     --internal-ip when set). The mesh joins over the external IPs (Reach()).

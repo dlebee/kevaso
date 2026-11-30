@@ -23,7 +23,7 @@ import (
 //	kvoadm users invite NAME [--group G]… [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--ttl 15m] [--cluster NAME]
 //	kvoadm users list
 //	kvoadm users disable NAME
-//	kvoadm users resign [USER@]ADDRESS --name USER [--kvo] [--cluster NAME] [--ssh-key PATH]
+//	kvoadm users resign [USER@]ADDRESS --name USER [--kvo] [--cluster NAME]
 //	  (the admin certificate in the cluster folder; --kvo: kvo's plain user certificate)
 func usersCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
@@ -69,7 +69,7 @@ func usersCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Wri
 			return err
 		}
 	}
-	c, kc, err := adminClient(kctx)
+	c, kc, err := adminClient(ctx, kctx)
 	if err != nil {
 		return err
 	}
@@ -145,7 +145,7 @@ func usersResign(ctx context.Context, args []string, stdin io.Reader, stdout io.
 	if err != nil {
 		return err
 	}
-	kc, err := loadCluster(kctx)
+	kc, err := loadCluster(ctx, kctx)
 	if err != nil {
 		return err
 	}
@@ -172,7 +172,7 @@ func usersResign(ctx context.Context, args []string, stdin io.Reader, stdout io.
 			return err
 		}
 		c, ok := cfg.Contexts[kc.Cluster()]
-		if !ok { // a second admin's first kvo: set it up as kvoadm init does for the first
+		if !ok { // a second admin's first kvo: set it up as kvoadm system install does for the first
 			admin, err := kc.Client()
 			if err != nil {
 				return fmt.Errorf("%w (run kvoadm users resign %s --name %s first, for your admin certificate)", err, o.Address, name)

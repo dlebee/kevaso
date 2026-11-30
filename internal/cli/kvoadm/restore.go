@@ -51,7 +51,7 @@ func restoreCmd(ctx context.Context, args []string, out io.Writer) error {
 				return fmt.Errorf("unknown flag %s", args[i])
 			}
 		}
-		c, _, err := adminClient(kctx)
+		c, _, err := adminClient(ctx, kctx)
 		if err != nil {
 			return err
 		}
@@ -95,7 +95,7 @@ func restoreSettle(ctx context.Context, args []string, out io.Writer) error {
 	if ns == "" || host == "" {
 		return errors.New("restore settle SILO -n NS --to HOST [--cluster NAME]")
 	}
-	c, _, err := adminClient(kctx)
+	c, _, err := adminClient(ctx, kctx)
 	if err != nil {
 		return err
 	}
@@ -160,7 +160,7 @@ func hostConfirmOff(ctx context.Context, args []string, stdin io.Reader, out io.
 			return fmt.Errorf("unknown flag %s", args[i])
 		}
 	}
-	c, _, err := adminClient(kctx)
+	c, _, err := adminClient(ctx, kctx)
 	if err != nil {
 		return err
 	}

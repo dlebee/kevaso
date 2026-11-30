@@ -41,10 +41,10 @@ func TestApprovals(t *testing.T) {
 	if _, err := r.sh("metal", fmt.Sprintf("mkdir -p /etc/kevaso && printf '%%s' '%s' > /etc/kevaso/test-internet-ca.pem", ca)); err != nil {
 		t.Fatal(err)
 	}
-	r.must(kvoadm.Run, "", append(append([]string{"init"}, r.sshArgs("metal")...),
+	r.must(kvoadm.Run, "", systemInstall(append(r.sshArgs("metal"),
 		"--name", "metal-1", "--cluster", "e2e", "--api-server", "https://127.0.0.1:6443", "--internal-ip", metalIP, "--worker",
 		"--runtime", "cloud-hypervisor", "--runtime", "docker", "--loop-storage", "30G",
-		"--egress-extra-ca", "/etc/kevaso/test-internet-ca.pem")...)
+		"--egress-extra-ca", "/etc/kevaso/test-internet-ca.pem")...)...)
 	useAdminKvo(t, "e2e") // kvo's own context is a plain user; these steps are an admin's
 
 	ghToken, deployPw, dbPassword, apiKey := randomToken(t), randomToken(t), randomToken(t), randomToken(t)

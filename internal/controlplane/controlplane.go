@@ -1,7 +1,7 @@
 // Package controlplane is the control-plane component of kevasod: the API over TLS, the local admin
 // socket, the cluster CA, and this host's own Host object with a Ready heartbeat.
 //
-// `kvoadm init` installs it as a systemd service on the first host; it creates the CA on first start
+// `kvoadm system install` installs it as a systemd service on the first host; it creates the CA on first start
 // and keeps everything under DataDir (store.db, pki/).
 package controlplane
 
@@ -117,7 +117,7 @@ type Config struct {
 	MemberEvery time.Duration
 	// Create is the explicit create mode (brainstorm §0.7): on a node with no cluster record, make a
 	// new cluster. Without it, a node with no record never creates one. kevasod itself never sets
-	// it: kvoadm init writes the record first (kevasod admin create-cluster, CreateCluster).
+	// it: kvoadm system install writes the record first (kevasod admin create-cluster, CreateCluster).
 	Create bool
 }
 

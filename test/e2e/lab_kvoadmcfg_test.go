@@ -21,7 +21,7 @@ import (
 )
 
 // TestLabKvoadmClusterFolder is kvoadm's per-cluster folder on a worktree lab (testbed/lab), as
-// lab-up's kvoadm init and host add left it: the shared cluster.yaml and the local local.yaml,
+// lab-up's kvoadm system install and host add left it: the shared cluster.yaml and the local local.yaml,
 // hosts reached by name through their address list (a dead address and another machine's first),
 // admins' keys put on every host and taken off again, a teammate's clone without credentials, a
 // system node installed and uninstalled through the list, and a worker reset by name and removed.
@@ -47,7 +47,7 @@ func TestLabKvoadmClusterFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	shared, _ := os.ReadFile(kc.SharedPath())
-	for _, s := range []string{"PRIVATE KEY", "admin.key", "sshKey:", "hostKey:", "certificate:"} {
+	for _, s := range []string{"PRIVATE KEY", "admin.key", "sshKey:", "certificate:"} {
 		if strings.Contains(string(shared), s) {
 			t.Fatalf("cluster.yaml holds %q:\n%s", s, shared)
 		}
@@ -58,8 +58,9 @@ func TestLabKvoadmClusterFolder(t *testing.T) {
 		}
 	}
 	for _, h := range []string{"sys", "w1", "w2"} {
-		if len(kc.Shared.Hosts[h].Addresses) == 0 || kc.HostKey(h) == "" {
-			t.Fatalf("host %s: shared addresses %v, pinned key %q", h, kc.Shared.Hosts[h].Addresses, kc.HostKey(h))
+		want := map[string]string{"sys": admconfig.RoleFull, "w1": admconfig.RoleWorker, "w2": admconfig.RoleWorker}[h]
+		if got := kc.Shared.Hosts[h]; len(got.Addresses) == 0 || got.HostKey == "" || got.Role != want {
+			t.Fatalf("host %s in the inventory: %+v, want role %s, an address and its host key", h, got, want)
 		}
 	}
 	if len(kc.Shared.Admins) != 1 || kc.Local.Admin == "" || kc.Shared.Admins[0].Name != kc.Local.Admin {

@@ -125,9 +125,9 @@ func TestVMLeases(t *testing.T) {
 		"client": {Role: "client", CPUs: 1, Memory: "1GiB", Disk: "10GiB", Shared: true},
 	})
 	metalIP := r.ip("metal")
-	r.must(kvoadm.Run, "", append(append([]string{"init"}, r.sshArgs("metal")...),
+	r.must(kvoadm.Run, "", systemInstall(append(r.sshArgs("metal"),
 		"--name", "metal-1", "--cluster", "e2e", "--api-server", "https://127.0.0.1:6443", "--internal-ip", metalIP, "--worker",
-		"--runtime", "cloud-hypervisor", "--loop-storage", "20G")...)
+		"--runtime", "cloud-hypervisor", "--loop-storage", "20G")...)...)
 	b64 := base64.StdEncoding.EncodeToString([]byte(bannerPy))
 	silo := func(name, lease string, web, debug int) string {
 		return fmt.Sprintf(`---

@@ -3,7 +3,7 @@
 //	kevasod control-plane --name HOST [--internal-ip IP] [--external-ip IP] [--listen 0.0.0.0:6443] [--data /var/lib/kevaso]
 //	        [--admin-socket /run/kevaso/admin.sock] [--cluster NAME] [--extra-name NAME]…
 //	        [--store sqlite|etcd] [--etcd-peer-listen HOST:PORT]
-//	    the control-plane component (installed by `kvoadm init` as a systemd service)
+//	    the control-plane component (installed by `kvoadm system install` as a systemd service)
 //
 //	kevasod worker --name HOST --server https://CP:6443 [--ca-file /etc/kevaso/ca.crt]
 //	        [--token-file /etc/kevaso/join-token] [--data /var/lib/kevaso] [--runtime NAME]…
@@ -20,7 +20,7 @@
 //	    {certificate, ca}. kvoadm runs it over SSH, so the user's key never leaves their machine.
 //
 //	kevasod admin create-cluster --cluster NAME [--data /var/lib/kevaso]
-//	    the explicit create (kvoadm init runs it before installing the unit): the next start of
+//	    the explicit create (kvoadm system install runs it before installing the unit): the next start of
 //	    the control plane here makes cluster NAME. Without it, a control plane never creates a
 //	    cluster (brainstorm §0.7); on a node that already belongs to NAME it changes nothing
 //
@@ -29,7 +29,7 @@
 //	    (a new epoch), which workers accept as a deliberate restore
 //
 //	kevasod admin recovery-key
-//	    the recovery key for secrets, made once (kvoadm init prints it); refused after that
+//	    the recovery key for secrets, made once (kvoadm system install prints it); refused after that
 //
 //	kevasod admin kms-rotate [--new-recovery-key]
 //	    a new master key: every secret's data key re-wrapped, the old key retired; with

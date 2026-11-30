@@ -439,7 +439,7 @@ func pluginInstall(ctx context.Context, o PluginOptions, stdin io.Reader, out io
 			return err
 		}
 	}
-	kc, err := loadCluster(clusterName(ctx))
+	kc, err := loadCluster(ctx, clusterName(ctx))
 	if err != nil {
 		return err
 	}
@@ -448,7 +448,7 @@ func pluginInstall(ctx context.Context, o PluginOptions, stdin io.Reader, out io
 		return err
 	}
 	if len(o.ClusterSecrets) > 0 {
-		c, _, err := adminClient(kc.Cluster())
+		c, _, err := adminClient(ctx, kc.Cluster())
 		if err != nil {
 			return err
 		}
@@ -567,7 +567,7 @@ func pluginRemove(ctx context.Context, o PluginOptions, stdin io.Reader, out io.
 	if _, err := conn.Run(ctx, PluginRemoveScript(o.Name, o.side()), nil); err != nil {
 		return err
 	}
-	if c, _, err := adminClient(clusterName(ctx)); err != nil {
+	if c, _, err := adminClient(ctx, clusterName(ctx)); err != nil {
 		return err
 	} else if err := deletePluginServiceAccount(ctx, c, o.Name, o.side()); err != nil {
 		return fmt.Errorf("service account %s: %w", operators.ServiceAccountForSide(o.Name, o.side()), err)

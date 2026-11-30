@@ -38,7 +38,7 @@ type metalPair struct {
 	m1, m2   *metalSuite
 	m1Worker bool // machine 1 runs silos too (ensureTwoWorkers)
 	bin      string
-	// recoveryKey is what kvoadm init printed for the cluster (in memory only, never logged):
+	// recoveryKey is what kvoadm system install printed for the cluster (in memory only, never logged):
 	// TestMetal2RestoreKeepsWhatItDoesntKnow restores with it. Empty on a reused cluster.
 	recoveryKey string
 	// apiPort is the port the Mac and the tests dial for machine 1's API. A pair lab sets
@@ -225,8 +225,8 @@ func setUpPair() (p *metalPair, skip string, err error) {
 		return []string{c.SSHTarget(), "--ssh-port", strconv.Itoa(c.Port), "--ssh-key", c.KeyFile, "--host-key", c.HostKey, "--kevasod", p.bin, "--no-extra-hardening"}
 	}
 	// Machine 1: the system node, no worker.
-	if err := run(append(append([]string{"init"}, ssh(cfg1)...), "--name", metalHost, "--cluster", "metal2",
-		"--api-server", metalAPIServerFor(cfg1.ExternalIP, cfg1.Address, p.apiPort), "--external-ip", cfg1.ExternalIP)...); err != nil {
+	if err := run(systemInstall(append(ssh(cfg1), "--name", metalHost, "--cluster", "metal2",
+		"--api-server", metalAPIServerFor(cfg1.ExternalIP, cfg1.Address, p.apiPort), "--external-ip", cfg1.ExternalIP)...)...); err != nil {
 		return nil, "", err
 	}
 	p.recoveryKey = regexp.MustCompile(`KVR1-[A-Z0-9-]+`).FindString(lastOut)
@@ -234,7 +234,7 @@ func setUpPair() (p *metalPair, skip string, err error) {
 	if err := os.Setenv("KVO_CONFIG", metalAdminKvo(os.Getenv("HOME"), "metal2")); err != nil {
 		return nil, "", err
 	}
-	say("kvoadm init: %s, the system node", metalHost)
+	say("kvoadm system install: %s, the system node", metalHost)
 	// Machine 2: a worker, joining over the external IPs.
 	storage := []string{"--loop-storage", metalLoop}
 	if cfg2.SpareDisk != "" {

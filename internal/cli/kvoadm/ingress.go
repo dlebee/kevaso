@@ -204,7 +204,7 @@ func ingressCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	c, _, err := adminClient(o.Context)
+	c, _, err := adminClient(ctx, o.Context)
 	if err != nil {
 		return err
 	}
@@ -274,7 +274,7 @@ func ingressAssign(ctx context.Context, args []string, stdout io.Writer) error {
 	if len(o.Hosts) == 0 {
 		return errors.New("ingress assign CLASS --host NAME=NAMESPACE[,NAMESPACE]… [--cluster NAME]")
 	}
-	c, _, err := adminClient(o.Context)
+	c, _, err := adminClient(ctx, o.Context)
 	if err != nil {
 		return err
 	}

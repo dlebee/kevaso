@@ -21,7 +21,7 @@ import (
 	"kevaso.com/core/internal/upgrade"
 )
 
-// kvoadm upgrade --kevasod PATH [--kevasod PATH…] [--ssh-key PATH] [--batch N] [--version V] [--dry-run]
+// kvoadm upgrade --kevasod PATH [--kevasod PATH…] [--batch N] [--version V] [--dry-run]
 //
 // One --kevasod per OS and CPU the cluster has (a Linux build for the Linux hosts, a macOS one for
 // the Macs): each host gets the build for its own, and the roll is refused before any host is
@@ -202,7 +202,7 @@ func upgradeCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writ
 	if err != nil {
 		return err
 	}
-	c, kc, err := adminClient(kctx)
+	c, kc, err := adminClient(ctx, kctx)
 	if err != nil {
 		return err
 	}
@@ -210,6 +210,7 @@ func upgradeCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writ
 	if err != nil {
 		return err
 	}
+	noteUnlisted(kc, hosts, out)
 	plan, err := upgrade.MakePlan(UpgradeNodes(hosts), target, batch)
 	if err != nil {
 		return err

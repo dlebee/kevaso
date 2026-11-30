@@ -718,14 +718,18 @@ func installKevaso(ctx context.Context, h *labHost, name string, slot int, ports
 		fmt.Print(scrub(text))
 		printMu.Unlock()
 		if err != nil {
-			return fmt.Errorf("kvoadm %s: %w", args[0], err)
+			return fmt.Errorf("kvoadm %s: %w", strings.Join(args[:min(2, len(args))], " "), err)
 		}
 		return nil
 	}
 	api := "https://" + net.JoinHostPort(h.cfg.ExternalIP, strconv.Itoa(ports.API))
-	if err := run("init", "ubuntu@"+h.cfg.ExternalIP,
-		"--ssh-port", strconv.Itoa(ports.SysSSH), "--ssh-key", keyPath, "--host-key", pins["sys"],
-		"--kevasod", kevasod, "--name", "sys", "--cluster", name, "--api-server", api,
+	// The folder first: it records the SSH key, so no later command is given one.
+	if err := run("init", "--ssh-key", keyPath, "--cluster", name); err != nil {
+		return err
+	}
+	if err := run("system", "install", "--host", "ubuntu@"+h.cfg.ExternalIP,
+		"--ssh-port", strconv.Itoa(ports.SysSSH), "--host-key", pins["sys"],
+		"--kevasod", kevasod, "--name", "sys", "--api-server", api,
 		"--internal-ip", lab.IP(slot, 10), "--no-extra-hardening"); err != nil {
 		return err
 	}
@@ -737,7 +741,7 @@ func installKevaso(ctx context.Context, h *labHost, name string, slot int, ports
 		n := n
 		go func() {
 			errc <- run("host", "add", "ubuntu@"+h.cfg.ExternalIP,
-				"--ssh-port", strconv.Itoa(ports.SSH(n.Role)), "--ssh-key", keyPath, "--host-key", pins[n.Role],
+				"--ssh-port", strconv.Itoa(ports.SSH(n.Role)), "--host-key", pins[n.Role],
 				"--kevasod", kevasod, "--name", n.Role, "--install", "worker",
 				"--runtime", "cloud-hypervisor", "--runtime", "docker",
 				"--internal-ip", lab.IP(slot, n.Octet),
@@ -792,7 +796,7 @@ func waitRuntimes(ctx context.Context, kvoBin, local string) error {
 
 func kvoCmd(ctx context.Context, bin, local string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
-	// As the lab's admin: kvo's own context is a plain user (kvoadm init's kvo-admin.yaml is the
+	// As the lab's admin: kvo's own context is a plain user (kvoadm system install's kvo-admin.yaml is the
 	// admin's, in the cluster folder; the lab's folder is named after the lab, and so is its cluster).
 	cmd.Env = childEnv(local, filepath.Join(local, ".kevaso", "clusters", filepath.Base(local), "kvo-admin.yaml"))
 	var stdout, stderr bytes.Buffer

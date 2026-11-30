@@ -142,16 +142,6 @@ func reachable(ctx context.Context, addr string) error {
 	return c.Close()
 }
 
-// recordHostAddress notes in the cluster folder how this laptop reached a host.
-func recordHostAddress(cfg *admconfig.Config, name, target, hostKey string, say func(string, ...any)) {
-	if cfg == nil {
-		return
-	}
-	if err := cfg.Update(func(c *admconfig.Config) error { c.RecordHost(name, target, hostKey); return nil }); err != nil {
-		say("couldn't record %s's address in %s (%v): kvoadm host ssh %s add %s", name, cfg.Folder(), err, name, target)
-	}
-}
-
 // hostSSH: kvoadm host ssh NAME [add ADDR… [--local] | remove ADDR… | list] [--cluster NAME].
 // add puts addresses in the team's list (cluster.yaml); --local in this machine's (local.yaml),
 // tried first.
@@ -172,7 +162,7 @@ func hostSSH(ctx context.Context, args []string, out io.Writer) error {
 	if len(rest) == 0 || (len(rest) > 1 && rest[1] != "add" && rest[1] != "remove" && rest[1] != "list") {
 		return errors.New("host ssh NAME [list | add ADDR… [--local] | remove ADDR…] [--cluster NAME]")
 	}
-	cfg, err := loadCluster(cluster)
+	cfg, err := loadCluster(ctx, cluster)
 	if err != nil {
 		return err
 	}
@@ -277,7 +267,7 @@ func takeCluster(args []string) ([]string, string, error) {
 // targetCluster is the cluster folder for a command given an address: --cluster, else
 // $KVOADM_CLUSTER, else the only one. nil when there is none (a machine before any init).
 func targetCluster(ctx context.Context) *admconfig.Config {
-	kc, err := loadCluster(clusterName(ctx))
+	kc, err := loadCluster(ctx, clusterName(ctx))
 	if err != nil {
 		return nil
 	}

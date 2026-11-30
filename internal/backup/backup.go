@@ -52,7 +52,7 @@ const (
 // copy of the live store to a path; recoveryPublic is the recovery key's public half.
 func Make(ctx context.Context, dataDir string, snapshot func(ctx context.Context, path string) error, m Manifest, recoveryPublic []byte) ([]byte, error) {
 	if len(recoveryPublic) == 0 {
-		return nil, errors.New("no recovery key yet (kvoadm init makes it): a backup would have no key")
+		return nil, errors.New("no recovery key yet (kvoadm system install makes it): a backup would have no key")
 	}
 	tmp, err := os.MkdirTemp(dataDir, ".backup-")
 	if err != nil {

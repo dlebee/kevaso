@@ -148,7 +148,7 @@ func (c Config) Resolve(name string) (string, Context, error) {
 	}
 	ctx, ok := c.Contexts[name]
 	if !ok {
-		return name, ctx, fmt.Errorf("no context %q in the kvo config (kvo login or kvoadm init writes one)", name)
+		return name, ctx, fmt.Errorf("no context %q in the kvo config (kvo login or kvoadm system install writes one)", name)
 	}
 	return name, ctx, nil
 }
@@ -260,7 +260,7 @@ func renewContextCert(name string, ctx Context, ca, cert, key []byte) ([]byte, [
 }
 
 // CertRecovery is the command that signs a new client certificate over SSH, the way
-// kvoadm init does: the key stays here, and only the request goes to the control plane.
+// kvoadm system install does: the key stays here, and only the request goes to the control plane.
 func CertRecovery(user, server string) string {
 	return "kvoadm users resign root@" + serverHost(server) + " --name " + user + " --kvo"
 }

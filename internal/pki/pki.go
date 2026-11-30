@@ -1,6 +1,6 @@
 // Package pki is the cluster's private certificate authority (research E019).
 //
-// `kvoadm init` creates the CA; it never leaves the control plane. Every client certificate carries
+// `kvoadm system install` creates the CA; it never leaves the control plane. Every client certificate carries
 // exactly one identity, as a URI SAN, and that identity is all authorization looks at:
 //
 //	kevaso://host/<name>/role/<role>     a machine's agent (role: control-plane, worker)

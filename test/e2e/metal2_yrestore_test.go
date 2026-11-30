@@ -20,7 +20,7 @@ import (
 
 // TestMetal2RestoreKeepsWhatItDoesntKnow is §0.7's worker side of a restore, on the machines:
 // a backup of the cluster, then a microVM with a volume made on machine 2, then machine 1's
-// control plane reset and restored from that backup (kvoadm init --restore: a new history).
+// control plane reset and restored from that backup (kvoadm system install --restore: a new history).
 // Machine 2 accepts the restored control plane (it isn't held), and the silo the restored
 // state doesn't know keeps running there with its volume, listed on its Host (KeptSilos).
 // It re-makes machine 1's control plane, so it runs late (before the disk reset).
@@ -62,9 +62,9 @@ func TestMetal2RestoreKeepsWhatItDoesntKnow(t *testing.T) {
 	// Machine 1's control plane, reset and restored from the backup.
 	_ = p.m1.d.Close()
 	t.Log(kvoadmRun("", append(append([]string{"reset"}, sshArgs...), "--force", "--yes", "--wipe-storage")...))
-	out := kvoadmRun(p.recoveryKey+"\n", append(append([]string{"init"}, sshArgs...), "--kevasod", p.bin, "--no-extra-hardening", "--restore", file, "--no-hosts-added",
-		"--api-server", metalAPIServerFor(cfg1.ExternalIP, cfg1.Address, p.apiPort), "--external-ip", cfg1.ExternalIP)...)
-	t.Logf("kvoadm init --restore:\n%s", out)
+	out := kvoadmRun(p.recoveryKey+"\n", systemInstall(append(sshArgs, "--kevasod", p.bin, "--no-extra-hardening", "--restore", file, "--no-hosts-added",
+		"--api-server", metalAPIServerFor(cfg1.ExternalIP, cfg1.Address, p.apiPort), "--external-ip", cfg1.ExternalIP)...)...)
+	t.Logf("kvoadm system install --restore:\n%s", out)
 	p.mu.Lock()
 	p.m1Worker = false // restored as the system node only
 	p.mu.Unlock()

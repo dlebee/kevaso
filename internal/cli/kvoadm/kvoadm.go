@@ -1,35 +1,42 @@
-// Package kvoadm is the operator CLI. Setting up a machine is a few explicit steps
-// (https://dlebee.github.io/kevaso-docs/setup/prepare/), each one doing one thing:
+// Package kvoadm is the operator CLI. Setting up a cluster starts from a folder
+// (https://dlebee.github.io/kevaso-docs/setup/prepare/), then a few explicit steps, each one doing
+// one thing:
 //
-//	kvoadm init [USER@]ADDRESS --ssh-key PATH --host-key SHA256:… --kevasod PATH [--name NAME]
-//	             [--api-server URL] [--cluster NAME] [--user NAME]      the control plane, your kvo
-//	                                                                    context, the recovery key
+//	kvoadm init [--ssh-key PATH] [--cluster NAME] [--cluster-dir PATH]  the cluster folder, with your SSH
+//	                                                                    key in it. It touches no machine.
+//	kvoadm system install --host [USER@]ADDRESS --kevasod PATH [--host-key SHA256:…] [--name NAME]
+//	             [--api-server URL] [--user NAME]                       the first machine: the control plane,
+//	                                                                    your kvo context, the recovery key
 //	             [--store sqlite|etcd]                                  etcd: ready for more system nodes
 //	             [--replace-unit]                                       write the unit from this run's flags only.
-//	                                                                    Without it, a second init keeps the installed
-//	                                                                    --name, addresses, --etcd-peer-listen and
-//	                                                                    --join, and refuses a different value.
+//	                                                                    Without it, a second install keeps the
+//	                                                                    installed --name, addresses,
+//	                                                                    --etcd-peer-listen and --join, and
+//	                                                                    refuses a different value.
 //	             [--internal-ip IP] [--external-ip IP]                  the machine's addresses (neither:
 //	                                                                    the SSH address, as internal)
-//	kvoadm host enable-worker [USER@]ADDRESS --ssh-key PATH [--runtime R]… [--loop-storage SIZE]
+//	kvoadm host enable-worker HOST|[USER@]ADDRESS [--runtime R]… [--loop-storage SIZE]
 //	                                                                    the same machine runs silos too
-//	kvoadm host add [USER@]ADDRESS --ssh-key PATH --kevasod PATH --install worker …   another machine
+//	kvoadm host add [USER@]ADDRESS --kevasod PATH --install worker …    another machine
 //	             [--internal-ip IP] [--external-ip IP]
-//	kvoadm host list | drain NAME | uncordon NAME                     list: both IPs of every host
+//	kvoadm host list | sync | drain NAME | uncordon NAME              list: both IPs of every host;
+//	                                                                    sync: the folder's hosts, from the cluster
 //	kvoadm host label HOST [KEY=VALUE …] [KEY- …]                     a worker's labels, for placement.hostSelector
 //	kvoadm users invite NAME [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] | list | disable NAME | resign [USER@]ADDRESS --name USER
 //	kvoadm kms rotate [USER@]ADDRESS [--new-recovery-key]
-//	kvoadm reset [USER@]ADDRESS --ssh-key PATH [--yes] [--force] [--wipe-storage]
+//	kvoadm reset HOST|[USER@]ADDRESS [--yes] [--force] [--wipe-storage]
 //	                                                                    take Kevaso off a machine again
 //
-// kvoadm logs in with the SSH key you made for it (--ssh-key), checking the machine's host key
-// against the fingerprint you give (--host-key) or asking you to confirm it. --password instead
-// logs in with a password once and adds kvoadm's own key for next time. It changes nothing else
-// about logging in unless asked: --disable-password-login (keys only), --change-root-password (a
-// random one nobody knows), or, in a terminal without those flags, a question for each
-// (--no-extra-hardening: don't ask). Before changing anything, init and host add read the machine
-// and show what they found, stopping on anything that won't work; --dry-run stops right there. kevasod is installed only after its signature verifies on the host
-// (E018). init --worker is init and enable-worker in one go.
+// kvoadm logs in with the SSH key the cluster folder records (kvoadm init; --ssh-key PATH on a
+// command overrides it), checking the machine's host key against the fingerprint you give
+// (--host-key), the one the folder holds for the host, or asking you to confirm it. --password
+// instead logs in with a password once and adds kvoadm's own key for next time. It changes
+// nothing else about logging in unless asked: --disable-password-login (keys only),
+// --change-root-password (a random one nobody knows), or, in a terminal without those flags, a
+// question for each (--no-extra-hardening: don't ask). Before changing anything, system install
+// and host add read the machine and show what they found, stopping on anything that won't work;
+// --dry-run stops right there. kevasod is installed only after its signature verifies on the host
+// (E018). system install --worker is system install and enable-worker in one go.
 package kvoadm
 
 import (
@@ -70,8 +77,17 @@ import (
 
 // Run runs one kvoadm command and returns its exit code.
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	// --cluster picks the cluster folder (admconfig). Commands that take a machine's address carry
-	// it in ctx; the rest parse it themselves, and init's --cluster names the new cluster.
+	// --cluster-dir is the cluster folder itself, on any command (admconfig.Locate has the order).
+	if len(args) == 0 || args[0] != "init" {
+		rest, dir, err := takeClusterDir(args)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			return 2
+		}
+		args, ctx = rest, withClusterDir(ctx, dir)
+	}
+	// --cluster picks the cluster folder by name. Commands that take a machine's address carry it
+	// in ctx; the rest parse it themselves, and init's --cluster names the new cluster.
 	if addressCommand(args) {
 		rest, name, err := takeCluster(args)
 		if err != nil {
@@ -127,6 +143,16 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 		return 0
 	}
+	if len(args) > 0 && args[0] == "system" {
+		if err := systemCmd(ctx, args[1:], stdin, stdout); errors.Is(err, ErrDryRun) {
+			_, _ = fmt.Fprintln(stdout, "Dry run: nothing was changed.")
+			return 0
+		} else if err != nil {
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			return 1
+		}
+		return 0
+	}
 	if len(args) > 0 && (args[0] == "store" || args[0] == "upgrade") {
 		var err error
 		switch {
@@ -135,7 +161,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		case len(args) > 1 && args[1] == "migrate":
 			err = storeMigrate(ctx, args[2:], stdin, stdout)
 		default:
-			err = errors.New("store migrate [USER@]ADDRESS --ssh-key PATH")
+			err = errors.New("store migrate HOST|[USER@]ADDRESS")
 		}
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
@@ -175,51 +201,15 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return 0
 	}
 	if len(args) == 0 || args[0] != "init" {
-		_, _ = fmt.Fprintln(stderr, `usage:
-  kvoadm init [USER@]ADDRESS --ssh-key PATH --host-key SHA256:… --kevasod PATH [--name NAME] [--api-server URL] [--store sqlite|etcd] [--restore BACKUP (--no-hosts-added | --host-added NAME)] [--internal-ip IP] [--external-ip IP]
-  kvoadm backup [USER@]ADDRESS --output FILE [--ssh-key PATH]
-  kvoadm host enable-worker [USER@]ADDRESS --ssh-key PATH [--runtime NAME]… [--loop-storage SIZE | --storage-device /dev/DISK]
-  kvoadm host reconnect HOST|[USER@]ADDRESS [--ssh-key PATH] [--server URL]
-  kvoadm host trust-control-plane [USER@]ADDRESS --ssh-key PATH [--data DIR] [--yes]
-  kvoadm host kept [USER@]ADDRESS --ssh-key PATH [--data DIR] [--remove NAMESPACE/NAME/UID [--yes]]
-  kvoadm host add [USER@]ADDRESS --ssh-key PATH --kevasod PATH --install worker [--runtime NAME]… [--internal-ip IP] [--external-ip IP]
-  kvoadm host add [USER@]ADDRESS --ssh-key PATH --kevasod PATH --install control-plane [--state-only] [--internal-ip IP] [--external-ip IP]
-  kvoadm host install HOST control-plane [--state-only] | uninstall HOST control-plane | remove HOST | confirm-off NAME
-  kvoadm host list | drain NAME | uncordon NAME
-  kvoadm host label HOST [KEY=VALUE …] [KEY- …]                    a worker's labels (KEY- removes one; none: list them); silos choose workers by them (placement.hostSelector)
-  kvoadm host ssh NAME [list | add [USER@]ADDRESS[:PORT]… [--local] | remove ADDRESS…]
-  kvoadm host addresses HOST add NAME ADDRESS --external|--internal | remove NAME | list   a host's extra addresses (an IP of type Host reserves one)
-  kvoadm admins [list] | add NAME KEY.pub… | remove NAME | sync [--dry-run]
-  kvoadm kvo [--cluster NAME] ARGS…   any kvo command, as the cluster's admin (kvo's own context is a plain user)
-  kvoadm store migrate [USER@]ADDRESS --ssh-key PATH
-  kvoadm upgrade --kevasod PATH [--kevasod PATH…, one per OS and CPU] [--ssh-key PATH] [--batch N] [--version V] [--dry-run]
-  kvoadm users invite NAME [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--group G]… | list | disable NAME | resign [USER@]ADDRESS --name USER
-  kvoadm kms rotate [USER@]ADDRESS [--new-recovery-key]
-  kvoadm reset HOST|[USER@]ADDRESS [--ssh-key PATH] [--host-key SHA256:…] [--dry-run] [--yes] [--force] [--wipe-storage]
-  kvoadm plugin install [USER@]ADDRESS --name NAME --binary PATH [--cluster-secret NAME]… [--side controller|node]
-  kvoadm plugin remove [USER@]ADDRESS --name NAME
-  kvoadm ingress install [--class public] [--driver nginx|caddy|kong] [--public] [--host-port internal|external | --provider PROVIDER] [--host NAME=NAMESPACE[,NAMESPACE]]… [--image REF] [--option K=V]…
-  kvoadm ingress assign CLASS --host NAME=NAMESPACE[,NAMESPACE]…
-  kvoadm restore status [--cluster NAME]
-  kvoadm restore settle SILO -n NS --to HOST [--cluster NAME]
-
-Every command but init acts on one cluster: --cluster NAME, else $KVOADM_CLUSTER, else the only one.
-Each cluster is a folder, ~/.kevaso/clusters/NAME/ ($KVOADM_HOME replaces ~/.kevaso), with two files:
-cluster.yaml, the team's, to commit (the API and CA, each host's SSH addresses in the order to try,
-the admins and their public keys; never a secret), and local.yaml, this machine's alone (who you
-are, your SSH key, your admin credential, addresses only you use). kvo keeps ~/.kevaso/config.yaml.
-The step-by-step guide: https://dlebee.github.io/kevaso-docs/setup/prepare/`)
+		_, _ = fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	o, err := parseInit(args[1:])
+	o, err := parseFolderInit(args[1:])
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
 		return 2
 	}
-	if err := initCluster(ctx, o, stdin, stdout); errors.Is(err, ErrDryRun) {
-		_, _ = fmt.Fprintln(stdout, "Dry run: nothing was changed.")
-		return 0
-	} else if err != nil {
+	if err := initFolder(ctx, o, stdin, stdout); err != nil {
 		_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
 		return 1
 	}
@@ -228,12 +218,57 @@ The step-by-step guide: https://dlebee.github.io/kevaso-docs/setup/prepare/`)
 
 // addressCommand reports whether a command is given a machine's address (or a host's name) and
 // takes --cluster only to pick the cluster folder's keys and addresses.
+// usage is what kvoadm prints when it's run with no command it knows.
+const usage = `usage:
+  kvoadm init [--ssh-key PATH] [--cluster NAME] [--cluster-dir PATH]   the cluster folder, with your SSH key in it; touches no machine
+  kvoadm system install --host [USER@]ADDRESS --kevasod PATH [--host-key SHA256:…] [--name NAME] [--api-server URL] [--store sqlite|etcd] [--worker] [--restore BACKUP (--no-hosts-added | --host-added NAME)] [--internal-ip IP] [--external-ip IP]
+  kvoadm backup HOST|[USER@]ADDRESS --output FILE
+  kvoadm host enable-worker HOST|[USER@]ADDRESS [--runtime NAME]… [--loop-storage SIZE | --storage-device /dev/DISK]
+  kvoadm host reconnect HOST|[USER@]ADDRESS [--server URL]
+  kvoadm host trust-control-plane HOST|[USER@]ADDRESS [--data DIR] [--yes]
+  kvoadm host kept HOST|[USER@]ADDRESS [--data DIR] [--remove NAMESPACE/NAME/UID [--yes]]
+  kvoadm host add [USER@]ADDRESS --kevasod PATH --install worker [--runtime NAME]… [--internal-ip IP] [--external-ip IP]
+  kvoadm host add [USER@]ADDRESS --kevasod PATH --install control-plane [--state-only] [--internal-ip IP] [--external-ip IP]
+  kvoadm host install HOST control-plane [--state-only] | uninstall HOST control-plane | remove HOST | confirm-off NAME
+  kvoadm host list | drain NAME | uncordon NAME
+  kvoadm host sync                                                 refresh the folder's hosts (cluster.yaml) from the cluster; it only writes the file
+  kvoadm host label HOST [KEY=VALUE …] [KEY- …]                    a worker's labels (KEY- removes one; none: list them); silos choose workers by them (placement.hostSelector)
+  kvoadm host ssh NAME [list | add [USER@]ADDRESS[:PORT]… [--local] | remove ADDRESS…]
+  kvoadm host addresses HOST add NAME ADDRESS --external|--internal | remove NAME | list   a host's extra addresses (an IP of type Host reserves one)
+  kvoadm admins [list] | add NAME KEY.pub… | remove NAME | sync [--dry-run]
+  kvoadm kvo [--cluster NAME] ARGS…   any kvo command, as the cluster's admin (kvo's own context is a plain user)
+  kvoadm store migrate HOST|[USER@]ADDRESS
+  kvoadm upgrade --kevasod PATH [--kevasod PATH…, one per OS and CPU] [--batch N] [--version V] [--dry-run]
+  kvoadm users invite NAME [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--group G]… | list | disable NAME | resign HOST|[USER@]ADDRESS --name USER
+  kvoadm kms rotate HOST|[USER@]ADDRESS [--new-recovery-key]
+  kvoadm reset HOST|[USER@]ADDRESS [--host-key SHA256:…] [--dry-run] [--yes] [--force] [--wipe-storage]
+  kvoadm plugin install HOST|[USER@]ADDRESS --name NAME --binary PATH [--cluster-secret NAME]… [--side controller|node]
+  kvoadm plugin remove HOST|[USER@]ADDRESS --name NAME
+  kvoadm ingress install [--class public] [--driver nginx|caddy|kong] [--public] [--host-port internal|external | --provider PROVIDER] [--host NAME=NAMESPACE[,NAMESPACE]]… [--image REF] [--option K=V]…
+  kvoadm ingress assign CLASS --host NAME=NAMESPACE[,NAMESPACE]…
+  kvoadm restore status [--cluster NAME]
+  kvoadm restore settle SILO -n NS --to HOST [--cluster NAME]
+
+Start with kvoadm init: it makes the cluster's folder and records your SSH key there, so no later
+command needs --ssh-key (the flag stays, to use another key once). The folder holds two files:
+cluster.yaml, the team's, to commit (the API and CA, the admins and their public keys, and every
+host with its role, its SSH addresses in the order to try and its host key; never a secret), and
+local.yaml, this machine's alone, kept out of git (who you are, your SSH key's path, your admin
+credential, addresses only you use). kvo keeps ~/.kevaso/config.yaml.
+
+Which folder a command acts on, in this order:
+  1. --cluster-dir PATH
+  2. $KVOADM_CLUSTER_DIR
+  3. a cluster.yaml in the current directory or a parent, as git finds .git (keep the folder in a repo)
+  4. ~/.kevaso/clusters/NAME ($KVOADM_HOME replaces ~/.kevaso): --cluster NAME, else $KVOADM_CLUSTER, else the only one
+The step-by-step guide: https://dlebee.github.io/kevaso-docs/setup/prepare/`
+
 func addressCommand(args []string) bool {
 	if len(args) == 0 {
 		return false
 	}
 	switch args[0] {
-	case "backup", "kms", "plugin", "reset", "store", "check":
+	case "backup", "kms", "plugin", "reset", "store", "check", "system":
 		return true
 	case "host":
 		return len(args) > 1 && (args[1] == "trust-control-plane" || args[1] == "kept" || args[1] == "enable-worker")
@@ -241,15 +276,15 @@ func addressCommand(args []string) bool {
 	return false
 }
 
-// InitOptions are kvoadm init's flags.
+// InitOptions are the flags of a command that sets a machine up (kvoadm system install, host add)
+// or logs in to one.
 type InitOptions struct {
-	// Home replaces ~/.kevaso (tests); a cluster's folder is Home/clusters/CLUSTER (admconfig).
-	User, Address, Name, SSHKey, HostKey, Kevasod, APIServer, Cluster, UserName, Home string
-	SSHPort                                                                           int
-	HostKeyFirstUse                                                                   bool   // trust the host key without asking (tests only)
-	Worker                                                                            bool   // also install the worker component (one-host cluster)
-	LoopStorage                                                                       string // development: back silo disks with a loop file of this size
-	StorageDevice                                                                     string // a whole, empty disk for the silos' volume group
+	User, Address, Name, SSHKey, HostKey, Kevasod, APIServer, Cluster, UserName string
+	SSHPort                                                                     int
+	HostKeyFirstUse                                                             bool   // trust the host key without asking (tests only)
+	Worker                                                                      bool   // also install the worker component (one-host cluster)
+	LoopStorage                                                                 string // development: back silo disks with a loop file of this size
+	StorageDevice                                                               string // a whole, empty disk for the silos' volume group
 	// InternalIP and ExternalIP are the machine's addresses as the operator declares them (design
 	// §7.0): its address on its own network, and the one reachable from outside it. Neither
 	// given: the SSH address, as its internal IP (kvoadm can't know it's reachable from outside).
@@ -265,7 +300,7 @@ type InitOptions struct {
 	Restore              string   // a backup to restore (kvoadm backup), instead of a new cluster
 	NoHostsAdded         bool     // restore: no host joined since the backup
 	HostsAdded           []string // restore: a host that joined since the backup (repeatable)
-	Store                string   // init: sqlite (default) or etcd (the embedded member with a peer listener, ready for more system nodes)
+	Store                string   // system install: sqlite (default) or etcd (the embedded member with a peer listener, ready for more system nodes)
 	ReplaceUnit          bool     // write kevasod.service from this run's flags only
 	keys                 string   // the cluster folder holding kvoadm's signing and SSH keys (admconfig)
 	direct               bool     // dial this address as given (dialHostAt already picked it)
@@ -280,12 +315,13 @@ type InitOptions struct {
 	CAFile               string
 	storeGiven           bool // --store was on the command line (sqlite and omitting it are otherwise the same)
 	clusterGiven         bool
+	userGiven            bool // --user was on the command line
 	looked               bool // the machine was already looked at (host add)
 	hardeningAsked       bool // a hardening flag was given: don't ask
 }
 
-// parseInitNoCredential is parseInit without the login check, for a command whose SSH key may come
-// from the cluster folder (host add): it checks once the folder has been read.
+// parseInitNoCredential reads the flags of a command that sets a machine up. The login isn't
+// checked here: the SSH key may come from the cluster folder, read later.
 func parseInitNoCredential(args []string) (InitOptions, error) {
 	var rest []string
 	store := ""
@@ -322,13 +358,13 @@ func parseInitNoCredential(args []string) (InitOptions, error) {
 	o.ReplaceUnit, o.storeGiven = replace, storeGiven
 	o.NoHostsAdded, o.HostsAdded = noHosts, added
 	if o.Restore != "" && !o.NoHostsAdded && len(o.HostsAdded) == 0 { // a restore names the hosts the backup cannot know
-		return o, errors.New("kvoadm init --restore needs --no-hosts-added, or --host-added NAME for each host joined since the backup")
+		return o, errors.New("kvoadm system install --restore needs --no-hosts-added, or --host-added NAME for each host joined since the backup")
 	}
 	if o.NoHostsAdded && len(o.HostsAdded) > 0 { // one statement, not both
-		return o, errors.New("kvoadm init --restore takes --no-hosts-added or --host-added, not both")
+		return o, errors.New("kvoadm system install --restore takes --no-hosts-added or --host-added, not both")
 	}
 	if o.Restore == "" && (o.NoHostsAdded || len(o.HostsAdded) > 0) {
-		return o, errors.New("--no-hosts-added and --host-added are only for kvoadm init --restore")
+		return o, errors.New("--no-hosts-added and --host-added are only for kvoadm system install --restore")
 	}
 	switch store {
 	case "", "sqlite":
@@ -346,13 +382,45 @@ func parseInitNoCredential(args []string) (InitOptions, error) {
 	return o, nil
 }
 
-// parseInit is kvoadm init's flags: the login is given (no cluster folder exists yet).
-func parseInit(args []string) (InitOptions, error) {
-	o, err := parseInitNoCredential(args)
-	if err != nil {
-		return o, err
+// systemInstallUsage is the one-line form of kvoadm system install.
+const systemInstallUsage = "kvoadm system install --host [USER@]ADDRESS --kevasod PATH [--host-key SHA256:…] [--name NAME]"
+
+// parseSystemInstall reads kvoadm system install's flags: the machine is --host [USER@]ADDRESS,
+// one of them, and the rest are the machine's own. Pure.
+func parseSystemInstall(args []string) (InitOptions, error) {
+	var rest, hosts []string
+	for i := 0; i < len(args); i++ {
+		if args[i] != "--host" {
+			rest = append(rest, args[i])
+			continue
+		}
+		if i+1 >= len(args) {
+			return InitOptions{}, errors.New("--host needs a value: [USER@]ADDRESS")
+		}
+		i++
+		hosts = append(hosts, args[i])
 	}
-	return o, needCredential(o)
+	switch {
+	case len(hosts) == 0:
+		return InitOptions{}, fmt.Errorf("which machine? give --host [USER@]ADDRESS (%s)", systemInstallUsage)
+	case len(hosts) > 1:
+		return InitOptions{}, fmt.Errorf("one --host for now (got %s): install the first machine, then add the others with kvoadm host add … --install control-plane", strings.Join(hosts, ", "))
+	case strings.HasPrefix(hosts[0], "-"):
+		return InitOptions{}, fmt.Errorf("--host %s: want [USER@]ADDRESS", hosts[0])
+	}
+	return parseInitNoCredential(append(rest, hosts[0]))
+}
+
+// systemCmd dispatches kvoadm system install.
+func systemCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
+	if len(args) == 0 || args[0] != "install" {
+		return errors.New(systemInstallUsage)
+	}
+	o, err := parseSystemInstall(args[1:])
+	if err != nil {
+		return err
+	}
+	return systemInstall(ctx, o, stdin, out)
 }
 
 // parseTarget reads the target and the flags every command that logs in to a machine shares.
@@ -388,6 +456,7 @@ func parseTarget(args []string) (InitOptions, error) {
 			o.Restore, err = next()
 		case "--user":
 			o.UserName, err = next()
+			o.userGiven = true
 		case "--ssh-port":
 			var v string
 			if v, err = next(); err == nil {
@@ -507,11 +576,12 @@ func askHardening(o InitOptions, stdin io.Reader, out io.Writer) (sshboot.Harden
 	return h, nil
 }
 
-// needCredential: kvoadm logs in with the SSH key you made for it, or, only if you say so, with a
-// password once (https://dlebee.github.io/kevaso-docs/setup/prepare/ explains both).
+// needCredential: kvoadm logs in with the SSH key the cluster folder records (or --ssh-key), or,
+// only if you say so, with a password once (https://dlebee.github.io/kevaso-docs/setup/prepare/
+// explains both).
 func needCredential(o InitOptions) error {
 	if o.SSHKey == "" && !o.Password {
-		return errors.New("how should kvoadm log in? --ssh-key PATH (a key you made with ssh-keygen and put on the machine: see https://dlebee.github.io/kevaso-docs/setup/prepare/), or --password to type the password once (kvoadm then switches the machine to keys only)")
+		return fmt.Errorf("%w (or --password to type the machine's password once: kvoadm then adds its own key)", errNoSSHKey())
 	}
 	if o.SSHKey != "" && o.Password {
 		return errors.New("--ssh-key or --password, not both")
@@ -724,32 +794,39 @@ func readLine(r *bufio.Reader) (string, error) {
 	return strings.TrimRight(s, "\r\n"), nil
 }
 
-func initCluster(ctx context.Context, o InitOptions, stdin io.Reader, out io.Writer) error {
-	root := o.Home
-	if root == "" {
-		r, err := admconfig.Root()
-		if err != nil {
-			return err
-		}
-		root = r
-	}
+// systemInstall is kvoadm system install: the first machine of the folder's cluster, set up as
+// its control plane.
+func systemInstall(ctx context.Context, o InitOptions, stdin io.Reader, out io.Writer) error {
 	say := func(f string, a ...any) { _, _ = fmt.Fprintf(out, "→ "+f+"\n", a...) }
+	// The cluster's folder: kvoadm's config, its admin credentials, and the keys hosts pin (its
+	// binary-signing key, its own SSH key). Copying the folder is handing the cluster over.
+	kc, err := loadCluster(ctx, clusterName(ctx))
+	if err != nil {
+		return fmt.Errorf("%w\nkvoadm system install starts from the cluster folder: run kvoadm init first", err)
+	}
+	root, err := admconfig.Root()
+	if err != nil {
+		return err
+	}
+	o.Cluster, o.clusterGiven = kc.Cluster(), false
+	if !o.userGiven && kc.Local.Admin != "" {
+		o.UserName = kc.Local.Admin
+	}
+	prepareTarget(kc, &o) // the folder's SSH key
+	if err := needCredential(o); err != nil {
+		return err
+	}
 	var restore []byte
 	existing := false    // the machine already holds this cluster's data (a volume moved over to it)
-	if o.Restore != "" { // first: a restore takes the cluster's name from the backup
+	if o.Restore != "" { // first: a restore says which cluster the backup is of
 		var err error
 		if restore, err = prepareRestore(&o, stdin, out); err != nil {
 			return fmt.Errorf("restore: %w", err)
 		}
-	}
-	// The cluster's folder: kvoadm's config, its admin credentials, and the keys hosts pin (its
-	// binary-signing key, its own SSH key). Copying the folder is handing the cluster over.
-	kc, err := admconfig.Load(root, o.Cluster)
-	if err != nil {
-		kc = admconfig.New(root, o.Cluster)
-	}
-	if err := os.MkdirAll(kc.Folder(), 0o700); err != nil {
-		return err
+		if o.Cluster != kc.Cluster() {
+			return fmt.Errorf("restore: the backup is of cluster %q, and %s is cluster %q's folder: make the backup's folder first (kvoadm init --cluster %s), then run this again with --cluster %s",
+				o.Cluster, kc.Folder(), kc.Cluster(), o.Cluster, o.Cluster)
+		}
 	}
 	o.keys = kc.Folder()
 	home := kc.Folder()
@@ -846,7 +923,7 @@ func initCluster(ctx context.Context, o InitOptions, stdin io.Reader, out io.Wri
 	// 6b. Your kvo: a plain user (editor in every namespace, nothing cluster-wide), never the admin
 	// certificate, which stays in the cluster folder (kvoadm kvo … runs kvo as the admin).
 	cfgPath := filepath.Join(root, "config.yaml")
-	if p := os.Getenv("KVO_CONFIG"); p != "" && o.Home == "" && !inClusterFolders(root, p) { // never a cluster folder's admin file
+	if p := os.Getenv("KVO_CONFIG"); p != "" && !inClusterFolders(root, p) && !inFolder(kc.Folder(), p) { // never a cluster folder's admin file
 		cfgPath = p
 	}
 	if err := kvoUser(ctx, c, conn, o.UserName, o.Cluster, server, o.Name, []byte(cred.CA), cfgPath, say); err != nil {
@@ -855,10 +932,11 @@ func initCluster(ctx context.Context, o InitOptions, stdin io.Reader, out io.Wri
 	if p, err := adminKvoConfig(kc); err == nil {
 		say("kvo as the admin: kvoadm kvo ARGS… (or KVO_CONFIG=%s kvo ARGS…)", p)
 	}
-	// How kvoadm reaches it (kvoadm upgrade, store migrate), as for every host it sets up.
+	// How kvoadm reaches it (kvoadm upgrade, store migrate), as for every host it sets up, and
+	// its line in the folder's inventory.
 	target := fmt.Sprintf("%s@%s", o.User, net.JoinHostPort(o.Address, strconv.Itoa(o.SSHPort)))
 	_ = annotateSSH(ctx, c, o.Name, target, conn.Fingerprint)
-	recordHostAddress(kc, o.Name, target, conn.Fingerprint, say)
+	recordHost(kc, o.Name, admconfig.RoleFull, o.Worker, target, conn.Fingerprint, say)
 	syncAdminsTo(ctx, kc, conn, o, say)
 
 	// 7. The recovery key for secrets: made on the host, shown once, here, and never again.
@@ -964,7 +1042,7 @@ func bootstrap(ctx context.Context, o InitOptions, home string, stdin io.Reader,
 		if err := conn.AuthorizeKey(ctx, ownPub); err != nil {
 			return nil, err
 		}
-		say("added kvoadm's SSH key (%s) to root's authorized_keys; use it as --ssh-key from now on", filepath.Join(home, "ssh", "id_ed25519"))
+		say("added kvoadm's SSH key (%s) to root's authorized_keys; kvoadm logs in with it when the folder records no key of yours", filepath.Join(home, "ssh", "id_ed25519"))
 	}
 	if hostOS == "darwin" {
 		say("a Mac: no SSH hardening, and no install record: kvoadm reset removes Kevaso's own files, never Tart, its images or SSH")
@@ -1126,6 +1204,9 @@ func dialHostUsed(ctx context.Context, o InitOptions, in *bufio.Reader, stdin io
 	}
 	var auth sshboot.Auth
 	usedPassword := false
+	if o.SSHKey == "" && !o.Password {
+		return nil, o, false, errNoSSHKey()
+	}
 	if o.SSHKey != "" {
 		b, err := os.ReadFile(o.SSHKey)
 		if err != nil {
@@ -1198,5 +1279,11 @@ func loadKey(path string, pem []byte, stdin io.Reader, out io.Writer) (ssh.Signe
 // plain-user context never goes).
 func inClusterFolders(root, path string) bool {
 	rel, err := filepath.Rel(filepath.Join(root, "clusters"), path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// inFolder reports whether path is inside the folder dir.
+func inFolder(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

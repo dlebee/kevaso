@@ -9,7 +9,7 @@
 //
 // One cluster on the machine (control plane and worker in one, cloud-hypervisor and docker),
 // made once by the first test that needs it: the machine is reset to clean first (its checklist
-// must pass), then kvoadm init. Each test makes its own namespace and removes it when it ends;
+// must pass), then kvoadm system install. Each test makes its own namespace and removes it when it ends;
 // the suite's last step (TestMain) is the reset again, and its checklist.
 package e2e
 
@@ -234,7 +234,7 @@ func setUpMetal() (s *metalSuite, skip string, err error) {
 		s.home = filepath.Join(base, ".kevaso-metal", cfg.ExternalIP)
 	}
 	kvoConfig := filepath.Join(s.home, ".kevaso", "config.yaml")
-	if reuse { // a kept cluster: kvo as its admin, from the folder kvoadm init wrote
+	if reuse { // a kept cluster: kvo as its admin, from the folder kvoadm system install wrote
 		kvoConfig = metalAdminKvo(s.home, metalCluster)
 	}
 	for k, v := range map[string]string{"HOME": s.home, "KVO_CONFIG": kvoConfig,
@@ -288,22 +288,22 @@ func setUpMetal() (s *metalSuite, skip string, err error) {
 	// 5. The cluster: one machine, control plane and worker, both runtimes, its addresses declared.
 	// --api-server is the URL kvo's config records. On a pair lab that is the lab host
 	// and the slot port; the machine still listens on 6443, which this Mac does not route.
-	args := []string{"init", cfg.SSHTarget(), "--ssh-port", strconv.Itoa(cfg.Port), "--ssh-key", cfg.KeyFile, "--host-key", cfg.HostKey,
+	args := systemInstall(cfg.SSHTarget(), "--ssh-port", strconv.Itoa(cfg.Port), "--ssh-key", cfg.KeyFile, "--host-key", cfg.HostKey,
 		"--kevasod", bin, "--name", metalHost, "--cluster", metalCluster, "--api-server", metalAPIServerFor(cfg.ExternalIP, cfg.Address, apiPort),
 		"--external-ip", cfg.ExternalIP, "--worker", "--runtime", "cloud-hypervisor", "--runtime", "docker",
-		"--loop-storage", metalLoop, "--egress-extra-ca", "/etc/kevaso/test-internet-ca.pem", "--no-extra-hardening"}
+		"--loop-storage", metalLoop, "--egress-extra-ca", "/etc/kevaso/test-internet-ca.pem", "--no-extra-hardening")
 	if cfg.InternalIP != "" {
 		args = append(args, "--internal-ip", cfg.InternalIP)
 	}
 	var o bytes.Buffer
 	if code := kvoadm.Run(ctx, args, strings.NewReader(""), &o, &o); code != 0 {
-		return nil, "", fmt.Errorf("kvoadm init: exit %d\n%s", code, metalRedact(o.String()))
+		return nil, "", fmt.Errorf("kvoadm system install: exit %d\n%s", code, metalRedact(o.String()))
 	}
 	// kvo's own context is a plain user; the suite does an admin's work through kvo.
 	if err := os.Setenv("KVO_CONFIG", metalAdminKvo(s.home, metalCluster)); err != nil {
 		return nil, "", err
 	}
-	say("kvoadm init: %s is Ready (kvo as the admin: KVO_CONFIG=%s)", metalHost, os.Getenv("KVO_CONFIG"))
+	say("kvoadm system install: %s is Ready (kvo as the admin: KVO_CONFIG=%s)", metalHost, os.Getenv("KVO_CONFIG"))
 
 	// 6. Both runtimes installed (the first silo shouldn't wait on apt).
 	if err := s.waitReady(ctx); err != nil {
@@ -369,7 +369,7 @@ func (s *metalSuite) redeploy(ctx context.Context, bin string) error {
 	return nil
 }
 
-// metalRedact keeps the recovery key kvoadm init prints out of the test log.
+// metalRedact keeps the recovery key kvoadm system install prints out of the test log.
 func metalRedact(s string) string {
 	var out []string
 	for _, l := range strings.Split(s, "\n") {
@@ -872,7 +872,7 @@ func (c *mt) approve(ns, name string) string {
 	return c.must("", "approve", name, "-n", ns, "--request", approvals.RequestID(&a))
 }
 
-// metalAdminKvo is the kvo config kvoadm init writes for the cluster's admin, in its folder.
+// metalAdminKvo is the kvo config kvoadm system install writes for the cluster's admin, in its folder.
 func metalAdminKvo(home, cluster string) string {
 	return filepath.Join(home, ".kevaso", "clusters", cluster, "kvo-admin.yaml")
 }

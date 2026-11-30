@@ -85,10 +85,6 @@ func TestTwoFilesSharedAndLocal(t *testing.T) {
 			t.Fatalf("%s: %v %v, want %v", p, st.Mode().Perm(), err, want)
 		}
 	}
-	gi, _ := os.ReadFile(filepath.Join(c.Folder(), ".gitignore"))
-	if !strings.Contains(string(gi), "*\n!cluster.yaml\n") {
-		t.Fatalf(".gitignore:\n%s", gi)
-	}
 	got, err := Load(root, "home")
 	if err != nil {
 		t.Fatal(err)
@@ -238,8 +234,11 @@ func TestUpdatesAtOnceKeepEachOther(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Shared.Hosts) != 12 || len(c.Local.Hosts) != 12 {
-		t.Fatalf("lost updates: %d shared, %d local", len(c.Shared.Hosts), len(c.Local.Hosts))
+	if len(c.Shared.Hosts) != 12 {
+		t.Fatalf("lost updates: %d hosts", len(c.Shared.Hosts))
+	}
+	if h := c.Shared.Hosts["w3"]; h.HostKey != "SHA256:k" || len(h.Addresses) != 1 {
+		t.Fatalf("the address and the host key go in the shared file: %+v", h)
 	}
 	if _, err := os.Stat(filepath.Join(c.Folder(), ".lock")); !os.IsNotExist(err) {
 		t.Fatal("the lock is left behind")

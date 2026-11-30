@@ -22,7 +22,7 @@ import (
 //   - no record: the node creates nothing. A joining node, or a data dir whose store holds a
 //     cluster's identity (a restore from a backup without a record), adopts that identity;
 //     anything else refuses.
-//   - "new" (kevasod admin create-cluster, which kvoadm init runs, or Config.Create): the first
+//   - "new" (kevasod admin create-cluster, which kvoadm system install runs, or Config.Create): the first
 //     start makes the CA if there is none and writes the identity into the store.
 //   - "initialized": the store must hold this cluster's identity. An empty store, or another
 //     cluster's, refuses to start and says what to do.
@@ -140,9 +140,9 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
-// CreateCluster is the explicit create (kevasod admin create-cluster; kvoadm init runs it before
+// CreateCluster is the explicit create (kevasod admin create-cluster; kvoadm system install runs it before
 // it installs the unit): it writes a record that makes the next start create the cluster named
-// name. On a node that already has a record for that name it changes nothing (kvoadm init run
+// name. On a node that already has a record for that name it changes nothing (kvoadm system install run
 // again); a record for another name is refused.
 func CreateCluster(dataDir, name string, now time.Time) error {
 	if name == "" {
@@ -193,7 +193,7 @@ func prepareRecord(cfg Config) (*ClusterRecord, error) {
 	return ReadClusterRecord(cfg.DataDir)
 }
 
-const howToRestore = "restore a backup onto this machine (kvoadm init --restore BACKUP --no-hosts-added, or --host-added NAME for each host joined since the backup)"
+const howToRestore = "restore a backup onto this machine (kvoadm system install --restore BACKUP --no-hosts-added, or --host-added NAME for each host joined since the backup)"
 
 // ExitRefused is kevasod's exit status for a start refused because of what this node is (a
 // ClusterError: its data is gone, or another cluster's): starting it again changes nothing, so
@@ -219,18 +219,18 @@ func mayHavePeers(cfg Config) bool { return cfg.Store == StoreEtcd && cfg.Etcd.P
 
 // howToRecover is the fix for a node that refuses to start because its data is gone, from what is
 // left on it: its unit's flags and whether it has a cluster record. A node that may be one of
-// several system nodes is told to be taken out and added again (kvoadm init there would make a
+// several system nodes is told to be taken out and added again (kvoadm system install there would make a
 // second cluster); only a single system node is told about a restore; making a new cluster is
 // offered only to a node with no record of one.
 func howToRecover(cfg Config, hasRecord bool) string {
 	if mayHavePeers(cfg) {
-		return fmt.Sprintf("if the cluster's other system nodes still run, take this one out and add it again: kvoadm host remove %s (from a machine with kvoadm), kvoadm reset (on this machine), then kvoadm host add %s --install control-plane (with the options it was added with). Only if it was the cluster's only system node, %s. Don't run kvoadm init here: it would make a second cluster",
+		return fmt.Sprintf("if the cluster's other system nodes still run, take this one out and add it again: kvoadm host remove %s (from a machine with kvoadm), kvoadm reset (on this machine), then kvoadm host add %s --install control-plane (with the options it was added with). Only if it was the cluster's only system node, %s. Don't run kvoadm system install here: it would make a second cluster",
 			cfg.HostName, cfg.HostName, howToRestore)
 	}
 	if hasRecord {
 		return howToRestore
 	}
-	return howToRestore + ", or make a new cluster on purpose (kvoadm reset, then kvoadm init)"
+	return howToRestore + ", or make a new cluster on purpose (kvoadm reset, then kvoadm system install)"
 }
 
 // storeOnDisk says whether the configured store has data on this node, before it is opened (an

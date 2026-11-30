@@ -12,19 +12,20 @@ Debian 12) and for Macs (Apple Silicon, macOS 26), signed, with checksums. What'
 each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
 
 - setup in explicit steps ([guide](https://dlebee.github.io/kevaso-docs/setup/prepare/)): you make Kevaso's SSH key and
-  check the machine's fingerprint, `kvoadm init` first looks without changing anything (`--dry-run` stops there), then
+  check the machine's fingerprint, `kvoadm init` makes the cluster's folder and records the key in it
+  (it touches no machine; no later command needs `--ssh-key`), `kvoadm system install --host ADDRESS` first looks without changing anything (`--dry-run` stops there), then
   installs the control plane (signed `kevasod` verified on the host) and gives you `kvo` access, and
-  `kvoadm host enable-worker` lets the same machine run silos. Running `kvoadm init` again keeps
+  `kvoadm host enable-worker` lets the same machine run silos. Running `kvoadm system install` again keeps
   the installed host name, addresses, etcd peer listen and join flags; a value you pass that
   differs is refused unless `--replace-unit`;
 - `kevasod control-plane`: the API over TLS with client certificates from the cluster's private CA,
   a root-only admin socket, one-time join tokens for hosts, SQLite storage, a Ready heartbeat;
-- `kvoadm init … --worker`: the same host also runs silos. The worker installs pinned, digest-checked
+- `kvoadm system install … --worker`: the same host also runs silos. The worker installs pinned, digest-checked
   Cloud Hypervisor + firmware + an Ubuntu 24.04 image, thin-LVM disks, a bridge with NAT and
   silo↔silo isolation, and boots each silo as a locked-down VMM (own user, no capabilities, seccomp);
 - a scheduler (runtime, labels, taints, CPU/memory) and the silo's **init steps**, run inside the VM;
 - `kvo apply / get / describe / delete / watch` for Namespaces, Hosts and Silos, using the context
-  `kvoadm init` writes (`~/.kevaso/config.yaml`), and `kvo exec silo NAME -- CMD` through the
+  `kvoadm system install` writes (`~/.kevaso/config.yaml`), and `kvo exec silo NAME -- CMD` through the
   agent's dial-out tunnel (hosts need no inbound port);
 - people: `kvoadm users invite bob --namespace payments` gives a one-time code; bob runs
   `kvo login SERVER --ca sha256:…` (browser sign-in; the control plane is its own OIDC issuer behind
@@ -57,7 +58,7 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   grant is not forwarded names outside the cluster (silos and services in the cluster's zone still
   resolve). Exposing publicly needs its own permission;
 - secrets: `Secret` values sealed with envelope encryption under a local KMS (a recovery key printed
-  once by `kvoadm init`), never returned by reads; `Grant`s say what a silo may reach and use.
+  once by `kvoadm system install`), never returned by reads; `Grant`s say what a silo may reach and use.
   Silos reach nothing outside the cluster without one. API keys are **injected** at the host's
   egress gate, so they never enter the silo; other secrets are written into the silo's tmpfs by its
   host (files, env for legacy apps) or fetched on demand from a plain HTTP endpoint only that silo
@@ -93,11 +94,11 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   DNS provider program, wildcards) and `internal-ca`; anything else (certbot…) is a program on the
   control-plane host that Issuers can only name;
 - backups: `kvoadm backup` writes the control plane's state sealed to the recovery key, and
-  `kvoadm init --restore FILE` brings it back on a fresh machine, the master key rebuilt from the
+  `kvoadm system install --restore FILE` brings it back on a fresh machine, the master key rebuilt from the
   recovery key. The host name is checked against the backup before anything is written, so a name
   the backup does not have leaves the machine unchanged. A silo that two hosts report a copy of,
   or whose only copy is on a live host the backup does not already name, stays frozen (`Frozen`,
-  reason `RestoreConflict`). `kvoadm init --restore` and `kvoadm restore status` print one
+  reason `RestoreConflict`). `kvoadm system install --restore` and `kvoadm restore status` print one
   `kvoadm restore settle SILO -n NS --to HOST` per holder once hosts have reported. That command
   (cluster-admin only; the same through `kvo restore settle` when kvo has the context) places it
   there with no handoff, so every other copy stays stopped with its disk;

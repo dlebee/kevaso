@@ -608,7 +608,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 }
 
 // issueUserCert: only through the admin socket (root on a control-plane host) can a user
-// certificate be minted. That's how `kvoadm init` hands you credentials for `kvo`.
+// certificate be minted. That's how `kvoadm system install` hands you credentials for `kvo`.
 // UserRole is a user certificate's role with no power of its own: what the user may do is what RBAC
 // binds to their name.
 const UserRole = "user"
@@ -624,7 +624,7 @@ func (s *Server) issueUserCert(w http.ResponseWriter, r *http.Request, caller pk
 		return
 	}
 	// A user certificate is a cluster-admin's (kvoadm's own) or a plain user's, whose rights are
-	// only what RBAC binds to the name (kvoadm init binds kvo's user to editor). Nothing else: a
+	// only what RBAC binds to the name (kvoadm system install binds kvo's user to editor). Nothing else: a
 	// user certificate never carries a host's role.
 	role := req.Role
 	if role == "" {

@@ -98,14 +98,14 @@ func TestExample01RunsASiloOnCloudHypervisor(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	if code := kvoadm.Run(ctx, []string{"init", info.User + "@" + info.Host,
+	if code := kvoadm.Run(ctx, systemInstall(info.User+"@"+info.Host,
 		"--ssh-port", strconv.Itoa(info.Port), "--ssh-key", info.KeyFile, "--host-key", pin,
 		"--kevasod", bin, "--name", "hv1", "--cluster", "e2e", "--api-server", "https://127.0.0.1:6443",
 		"--worker", "--loop-storage", "40G",
-	}, strings.NewReader(""), &stdout, &stderr); code != 0 {
-		t.Fatalf("kvoadm init: %s\n%s", stdout.String(), stderr.String())
+	), strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("kvoadm system install: %s\n%s", stdout.String(), stderr.String())
 	}
-	t.Logf("kvoadm init:\n%s", stdout.String())
+	t.Logf("kvoadm system install:\n%s", stdout.String())
 
 	kvoRun := func(stdin string, args ...string) (string, string, int) {
 		var o, e bytes.Buffer

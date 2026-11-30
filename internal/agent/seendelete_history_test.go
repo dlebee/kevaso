@@ -25,7 +25,7 @@ import (
 // review-batch4 claim 1: only a delete event of the delete watch, on a history this worker
 // accepts and while it isn't held, is a delete seen here. A NotFound, or another silo of that
 // name, at the start claim or its renewal is not: a control plane restored from an older backup
-// (kvoadm init --restore: a new history the worker accepts) or a system node behind says the same
+// (kvoadm system install --restore: a new history the worker accepts) or a system node behind says the same
 // of a silo nobody deleted. Before the fix each of these removed the silo's disk.
 
 // controlPlanes is the control plane the worker reaches: one of several stores (a restore, a
@@ -78,7 +78,7 @@ type historyRig struct {
 var (
 	seenA      = client.ControlPlaneSeen{ClusterID: "c1", History: "h1", Epoch: 1, Revision: 100}
 	seenLag    = client.ControlPlaneSeen{ClusterID: "c1", History: "h1", Epoch: 1, Revision: 50} // a system node behind
-	seenRestor = client.ControlPlaneSeen{ClusterID: "c1", History: "h2", Epoch: 2, Revision: 10} // kvoadm init --restore
+	seenRestor = client.ControlPlaneSeen{ClusterID: "c1", History: "h2", Epoch: 2, Revision: 10} // kvoadm system install --restore
 )
 
 // newStore is an API server with namespace dev and Host hv1 (as a restored backup has them), and

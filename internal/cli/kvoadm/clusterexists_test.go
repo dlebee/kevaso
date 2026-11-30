@@ -2,7 +2,7 @@ package kvoadm
 
 import "testing"
 
-// kvoadm init on a machine that already holds the cluster's data (its volume moved over) says so,
+// kvoadm system install on a machine that already holds the cluster's data (its volume moved over) says so,
 // and doesn't claim it made a cluster: create-cluster answers the record it found.
 func TestClusterExists(t *testing.T) {
 	for _, tc := range []struct {

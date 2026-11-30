@@ -9,7 +9,7 @@ so it proves what Lima (no real external IP) and Linode (no KVM) can't.
   it to clean.
 - Tests: `test/e2e/metal_*_test.go`, build tag `metal`. Without the environment below, every test
   skips and names the missing variables.
-- One cluster per `go test` run: the first test resets the machine, then runs `kvoadm init`
+- One cluster per `go test` run: the first test resets the machine, then runs `kvoadm system install`
   (control plane and worker in one, `cloud-hypervisor` and `docker`). Each test removes its own
   namespace when it ends. The run's last step is the reset again, and it fails if its checklist
   finds anything left.
@@ -18,7 +18,7 @@ so it proves what Lima (no real external IP) and Linode (no KVM) can't.
 
 - **Login `ubuntu` with passwordless sudo**, not root: set `KEVASO_METAL_HOST=ubuntu@ADDRESS`.
   The driver and kvoadm both work through sudo; nothing on the machine's sshd needs changing.
-- **Ubuntu 26.04.1, kernel 7.0, x86_64.** Kevaso is tested on 24.04. `kvoadm init` only warns
+- **Ubuntu 26.04.1, kernel 7.0, x86_64.** Kevaso is tested on 24.04. `kvoadm system install` only warns
   ("tested on Ubuntu 24.04; others may work") and carries on. Things that may differ on 26.04
   and would show up first in setup or the first microVM test: the runtimes' package names
   (`qemu-utils`, `cloud-image-utils`, `lvm2`, `thin-provisioning-tools`, `nftables`,
@@ -180,7 +180,7 @@ go test -tags metal -run '^TestMetalReset$' -v -count=1 ./test/e2e/
 To fix one test, rerun only that test, on a cluster kept from one attempt to the next.
 `KEVASO_METAL_REUSE=1` keeps kvo's config in `~/.kevaso-metal/EXTERNAL_IP` and skips the final
 reset. The next run with the variable set takes the cluster that is there, if it answers: no
-reset and no `kvoadm init`. Each test removes its own namespace, which makes reuse safe.
+reset and no `kvoadm system install`. Each test removes its own namespace, which makes reuse safe.
 
 ```bash
 KEVASO_METAL_REUSE=1 go test -tags metal -run '^TestMetalIngress$' -v -count=1 ./test/e2e/
@@ -197,7 +197,7 @@ To finish, reset the machine with `TestMetalReset`, or let a run without the var
 
 Downloads are cached on each machine in `/var/cache/kvt`: the Ubuntu cloud image and Cloud
 Hypervisor's release. The reset keeps that directory, saves Kevaso's downloads there before
-removing them, and setup puts them back before `kvoadm init`. Kevaso still checks every file's
+removing them, and setup puts them back before `kvoadm system install`. Kevaso still checks every file's
 digest, so a stale copy is fetched again.
 
 **Both machines at once.** The one-machine suite makes one cluster per machine, so it can run on
@@ -238,7 +238,7 @@ export KEVASO_METAL2_HOSTKEY=SHA256:paste-machine-2s-fingerprint-from-its-consol
 export KEVASO_METAL2_EXTERNAL_IP=54.39.243.98
 ```
 
-The cluster: machine 1 is the system node only (`kvoadm init` without `--worker`). Machine 2
+The cluster: machine 1 is the system node only (`kvoadm system install` without `--worker`). Machine 2
 joins as a worker over the external IPs (`kvoadm host add --install worker`), with the mesh
 between them. The tests that need two workers make machine 1 a worker too (`kvoadm host
 enable-worker`), and label both hosts `kvt/host=NAME` so a silo can be placed on either. Both
@@ -302,7 +302,7 @@ for machine 2 of a pair), for example `192.168.122.1:53`.
 ### The same, as a Kevaso command: `kvoadm reset`
 
 The product way to return the box to clean is `kvoadm reset`. It is the same plan. It works
-from the install record that `kvoadm init` wrote on the machine (`/var/lib/kevaso-install/record`)
+from the install record that `kvoadm system install` wrote on the machine (`/var/lib/kevaso-install/record`)
 rather than the suite's baseline. Use it after a run kept with `KEVASO_E2E_KEEP`, or whenever
 the box should be handed back without a reinstall. Look first (it changes nothing):
 
