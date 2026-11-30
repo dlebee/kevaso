@@ -634,6 +634,12 @@ func Generate(h Host) (string, []Problem) {
 		byKey[s.Key] = s
 	}
 	var redirect, dnat, snat, fwd, br, egress, cut, brCut []string
+	// localDnat is dnat for connections this host itself opens to its own addresses (its
+	// processes: a provider's side reaching a silo's host port): the nat output hook, since such a
+	// packet never passes prerouting. The source check is in the rule: the host's address passes
+	// only where the port's sources list it, like any other source; unlisted, nothing is
+	// translated, and nothing on the host answers that port.
+	var localDnat []string
 	for _, s := range local {
 		if !s.IP.IsValid() {
 			continue
@@ -647,7 +653,7 @@ func Generate(h Host) (string, []Problem) {
 				continue
 			}
 			proto, at := lower(p.Protocol), p.HostNumber()
-			var ips []string
+			var ips, hostIPs []string // every address it opens on; those of them that are this host's own
 			hostWhy := ""
 			onHost := p.Type == v1.ServiceHostPort
 			if onHost && s.HostPortsRefused { // its HostPorts condition is false: it does not hold the port
@@ -678,6 +684,9 @@ func Generate(h Host) (string, []Problem) {
 				}
 				if !contains(ips, a.String()) {
 					ips = append(ips, a.String())
+				}
+				if !contains(hostIPs, a.String()) {
+					hostIPs = append(hostIPs, a.String())
 				}
 			}
 			if p.LoadBalancer && g.v4Addr("Silo", s.Key, p.Name, "its load-balancer address", s.LoadBalancerIP) && !contains(ips, s.LoadBalancerIP.String()) {
@@ -723,6 +732,15 @@ func Generate(h Host) (string, []Problem) {
 				src := ""
 				if len(sources) > 0 {
 					src = fam + " saddr " + set(sources) + " "
+				}
+				var onHost []string // a load balancer's address is not this host's: not from here
+				for _, ip := range hostIPs {
+					if family(netip.MustParseAddr(ip)) == fam {
+						onHost = append(onHost, ip)
+					}
+				}
+				if len(onHost) > 0 {
+					localDnat = append(localDnat, fmt.Sprintf("%s%s daddr %s %s dport %d dnat %s to %s", src, fam, set(onHost), proto, at, fam, netip.AddrPortFrom(to, uint16(p.Number))))
 				}
 				fwd = append(fwd, fmt.Sprintf("oifname %q %s daddr %s %s%s dport %d %s ct status dnat accept", h.Bridge, fam, to, src, proto, p.Number, orig))
 			}
@@ -903,7 +921,7 @@ func Generate(h Host) (string, []Problem) {
 		brCut = append(brCut, bridge...)
 	}
 	// A port in several services gives the same rule more than once: each once, in order.
-	dnat, fwd, br, cut = once(dnat), once(fwd), once(br), once(cut)
+	dnat, localDnat, fwd, br, cut = once(dnat), once(localDnat), once(fwd), once(br), once(cut)
 
 	var b strings.Builder
 	w := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
@@ -919,6 +937,14 @@ func Generate(h Host) (string, []Problem) {
 		w("    %s", r)
 	}
 	w("  }")
+	if len(localDnat) > 0 { // host ports reached from this host itself (see localDnat)
+		w("  chain output {")
+		w("    type nat hook output priority dstnat; policy accept;")
+		for _, r := range localDnat {
+			w("    %s", r)
+		}
+		w("  }")
+	}
 	w("  chain postrouting {")
 	w("    type nat hook postrouting priority srcnat; policy accept;")
 	for _, r := range snat {

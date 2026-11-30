@@ -320,7 +320,12 @@ func match(t *testing.T, r []string, p *pkt) (bool, []string) {
 
 // prerouting applies the first DNAT (or redirect) that matches. redirected: to the host itself.
 func (rs nftRuleset) prerouting(t *testing.T, p pkt) (out pkt, redirected bool) {
-	for _, r := range rs.chains["inet prerouting"] {
+	return rs.translate(t, "inet prerouting", p)
+}
+
+// translate applies chain's first DNAT (or redirect) that matches p.
+func (rs nftRuleset) translate(t *testing.T, chain string, p pkt) (out pkt, redirected bool) {
+	for _, r := range rs.chains[chain] {
 		ok, v := match(t, r, &p)
 		if !ok {
 			continue
@@ -419,6 +424,17 @@ func (rs nftRuleset) reaches(t *testing.T, h Host, p pkt) (netip.AddrPort, bool)
 	}
 	p.oif = h.Bridge
 	if rs.verdict(t, "inet forward", p) != "accept" {
+		return netip.AddrPort{}, false
+	}
+	return netip.AddrPortFrom(p.daddr, uint16(p.dport)), true
+}
+
+// fromHost sends p from a process on the host itself (the nat output hook): it reaches a silo
+// (its address and port after translation) when the output chain translates it onto the silo
+// subnet. Such a packet passes neither prerouting nor forward.
+func (rs nftRuleset) fromHost(t *testing.T, h Host, p pkt) (netip.AddrPort, bool) {
+	p, _ = rs.translate(t, "inet output", p)
+	if !h.Subnet.Contains(p.daddr) && !h.Subnet6.Contains(p.daddr) {
 		return netip.AddrPort{}, false
 	}
 	return netip.AddrPortFrom(p.daddr, uint16(p.dport)), true
