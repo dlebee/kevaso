@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -344,33 +343,6 @@ func TestAKeptLocalVolumeAdoptsTheReportedGuestKey(t *testing.T) {
 	if rt.adopted != reported {
 		t.Fatalf("adopted %q, want %q", rt.adopted, reported)
 	}
-}
-
-
-
-
-
-
-func mustReadFile(t *testing.T, p string) []byte {
-	t.Helper()
-	b, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
-}
-
-func mixedSilo(name string) *v1.Silo {
-	return guardSilo(name, func(s *v1.Silo) {
-		s.Spec.Runtime = "cloud-hypervisor"
-		s.Spec.Container = nil
-		s.Spec.VM = &v1.VMSource{Image: "ubuntu-24.04"}
-		s.Spec.Disk = v1.Disk{Size: "20Gi"}
-		s.Spec.Volumes = []v1.Volume{
-			{Name: "data", MountPath: "/data"},
-			{Name: "home", Class: drivertest.ClassShare, Size: "5Gi", MountPath: "/home"},
-		}
-	})
 }
 
 // failOnceStatus refuses the first status PUT and lets the rest through.

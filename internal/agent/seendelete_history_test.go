@@ -183,18 +183,6 @@ func (r *historyRig) keptFor(id kri.ID, d time.Duration) {
 	}
 }
 
-// listed waits for the Host in the store c talks to to list id as kept.
-func (r *historyRig) listed(c *client.Client, id kri.ID) {
-	r.t.Helper()
-	r.waitFor("dev/single listed in KeptSilos", func() bool {
-		r.clk.Step(time.Second)
-		var h v1.Host
-		_ = c.Get(r.ctx, "Host", "", "hv1", &h)
-		k := meta.FindCondition(h.Status.Conditions, agent.ConditionKeptSilos)
-		return k != nil && k.Status == meta.ConditionTrue && strings.Contains(k.Message, "dev/single uid "+id.UID[:8])
-	})
-}
-
 // removed waits until nothing of id is left on this host: the store has it elsewhere or not at
 // all, and a worker's copy of it is assumed lost (the owner: "if a silo is restored … we assume
 // its lost").

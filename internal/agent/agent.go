@@ -221,9 +221,9 @@ type Agent struct {
 	// map is empty (keepsKillFailed). killConfirmed: a kill this process has confirmed since.
 	fenceFaulted  sync.Map
 	killConfirmed sync.Map
-	applied         appliedLog   // the resets and images applied here (applied.go, K-110)
-	removed         atomic.Bool
-	removedOnce     sync.Once
+	applied       appliedLog // the resets and images applied here (applied.go, K-110)
+	removed       atomic.Bool
+	removedOnce   sync.Once
 }
 
 func (a *Agent) stopsOnLoss(s *v1.Silo) (bool, time.Duration) {
@@ -1958,24 +1958,6 @@ func (a *Agent) mayRemove(ctx context.Context, id kri.ID) (remove bool, why stri
 		return true, whyHandoff, nil
 	}
 	return true, fmt.Sprintf("placed on %q now", cur.Status.Host), nil
-}
-
-// historyPlaced is the history under which this host last found the silo uid placed here, including
-// one recorded on disk by an earlier run (K-126). With no record, it is the history trusted when
-// this run began. After a new history, a copy already here with no record was not placed under
-// that history: the handoff is a replay until the store places it here under the new one.
-func (a *Agent) historyPlaced(uid string) string {
-	if v, ok := a.placedUnder.Load(uid); ok {
-		return v.(string)
-	}
-	cur := a.watermark().history()
-	if cur != a.historyAtStart || a.placedOther {
-		if a.historyAtStart != cur {
-			return a.historyAtStart
-		}
-		return historyNotRecorded
-	}
-	return a.historyAtStart
 }
 
 // travelsWithoutLocalDisk reports that s's root disk is on a class that travels and this host
