@@ -85,12 +85,12 @@ func (r *restorer) restoreAs(worker bool) {
 }
 
 // TestMetal2RestoreHoldsAnUnsettledCopy is a restore whose history has the silo but can't settle
-// it by itself: a microVM with a volume on machine 1 at the backup, then moved to machine 2
+// it by itself: a microVM on machine 1 at the backup, then moved to machine 2
 // (onHostLoss: Recreate, kvo move --recreate), a file written there. Machine 1 is restored from the backup as a worker
 // again, its storage wiped: the store places the silo on machine 1, which is live and holds
 // nothing, while machine 2 holds the one copy. The silo is frozen; machine 2 holds its copy
-// stopped, root disk and volume kept, and lists it as kept; machine 1 starts nothing. kvoadm
-// restore settle picks machine 2: the copy starts there with its files.
+// stopped, its root disk kept, and lists it as kept; machine 1 starts nothing. kvoadm
+// restore settle picks machine 2: the copy starts there with its file.
 //
 // Listens on nothing outside.
 func TestMetal2RestoreHoldsAnUnsettledCopy(t *testing.T) {
@@ -100,20 +100,21 @@ func TestMetal2RestoreHoldsAnUnsettledCopy(t *testing.T) {
 	c := p.c1
 	ns := "restorehold2"
 	c.namespace(ns)
-	vm := vmEcho(ns, "vm", 8080) + "  volumes: [{ name: data, size: 1Gi, mountPath: /data }]\n" +
-		"  availability: { onHostLoss: Recreate }\n" // kvo move --recreate needs it
+	// No volume: a microVM with a local volume can't move, and onHostLoss: Recreate (which kvo
+	// move --recreate needs) refuses one. Its root disk is what the held copy keeps.
+	vm := vmEcho(ns, "vm", 8080) + "  availability: { onHostLoss: Recreate }\n"
 	c.apply(vm + on(metalHost))
 	c.waitRunning(ns, 20*time.Minute, "vm")
 	r.backup()
 
-	// After the backup: moved to machine 2 (a fresh copy there), a file on its disk and volume.
+	// After the backup: moved to machine 2 (a fresh copy there), a file on its disk.
 	c.apply(vm) // no host selector: machine 2 may hold it
 	c.must("", "move", "silo", "vm", "-n", ns, "--to", metalHost2, "--recreate")
 	c.eventually("it runs on machine 2", 15*time.Minute, func() (bool, string) {
 		s := c.silo(ns, "vm")
 		return s.Status.Host == metalHost2 && s.Status.Phase == "Running", s.Status.Host + " " + s.Status.Phase
 	})
-	if out, code := c.in(ns, "vm", "echo held > /data/marker && echo held > /root/marker && sync"); code != 0 {
+	if out, code := c.in(ns, "vm", "echo held > /root/marker && sync"); code != 0 {
 		t.Fatalf("write: %d %s", code, out)
 	}
 	uid := c.silo(ns, "vm").UID
@@ -144,7 +145,7 @@ func TestMetal2RestoreHoldsAnUnsettledCopy(t *testing.T) {
 		t.Errorf("machine 2 started its copy before the settle")
 	}
 	if now := lvs(); now != before {
-		t.Errorf("machine 2's disks of it: %q before, %q held (root disk and volume stay)", before, now)
+		t.Errorf("machine 2's disks of it: %q before, %q held (its root disk stays)", before, now)
 	}
 	if out := strings.TrimSpace(p.c1.mustSh("systemctl list-units --all --plain --no-legend '" + n.Unit + "' 2>/dev/null || true")); out != "" {
 		t.Errorf("machine 1 has a copy of it: %s", out)
@@ -160,8 +161,8 @@ func TestMetal2RestoreHoldsAnUnsettledCopy(t *testing.T) {
 		}
 		return s.Status.Host == metalHost2 && s.Status.Phase == "Running" && ph == v1.RestoreSettled, s.Status.Host + " " + s.Status.Phase + " " + ph
 	})
-	got, _ := c.in(ns, "vm", "cat /data/marker /root/marker")
-	c.expect("the held copy's files", got, "held\nheld")
+	got, _ := c.in(ns, "vm", "cat /root/marker")
+	c.expect("the held copy's file", got, "held")
 	if now := lvs(); now != before {
 		t.Errorf("after the settle its disks are %q, were %q (the held copy, not a new one)", now, before)
 	}
