@@ -16,8 +16,8 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/controlplane"
 	"kevaso.com/core/internal/plugins"
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/internal/providers"
+	"kevaso.com/core/internal/providers/providerstest"
 )
 
 // Example 07 in a real control plane (M12): a SiloSet of three container instances spread
@@ -31,10 +31,10 @@ func TestSiloSetAndService(t *testing.T) {
 	defer cancel()
 	dir, _ := os.MkdirTemp("/tmp", "kvs")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	fake := kplugintest.New()
-	fake.Machines["203.0.113.5"] = kplugin.HostInfo{ID: "1", Region: "ca-central", PrivateAddress: "192.168.130.5"}
-	fake.Machines["203.0.113.6"] = kplugin.HostInfo{ID: "2", Region: "ca-central", PrivateAddress: "192.168.130.6"}
-	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
+	fake := providerstest.New()
+	fake.Machines["203.0.113.5"] = providers.HostInfo{ID: "1", Region: "ca-central", PrivateAddress: "192.168.130.5"}
+	fake.Machines["203.0.113.6"] = providers.HostInfo{ID: "2", Region: "ca-central", PrivateAddress: "192.168.130.6"}
+	reg := &plugins.Registry{}
 	if err := reg.Add(ctx, fake); err != nil {
 		t.Fatal(err)
 	}

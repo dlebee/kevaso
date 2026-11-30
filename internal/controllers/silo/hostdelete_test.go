@@ -8,8 +8,8 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/controllers/silo"
 	"kevaso.com/core/internal/moves"
+	"kevaso.com/core/internal/providers"
 	"kevaso.com/core/internal/scheduler"
-	"kevaso.com/core/sdk/kplugin"
 )
 
 func asDocker(h *v1.Host) *v1.Host {
@@ -22,7 +22,7 @@ func asDocker(h *v1.Host) *v1.Host {
 // in the store, unplaced, Unschedulable/HostDeleted. A handoff from the deleted host ends.
 // Nothing in the status drops a volume.
 func TestHostDeletePlacesWhatCanMoveAndKeepsTheRest(t *testing.T) {
-	classes := map[string]scheduler.Class{"juicefs": {Plugin: "juicefs", Topology: kplugin.TopologyGlobal}}
+	classes := map[string]scheduler.Class{"juicefs": {Plugin: "juicefs", Topology: providers.TopologyGlobal}}
 	env := scheduler.Env{Classes: classes}
 
 	t.Run("recreate", func(t *testing.T) {

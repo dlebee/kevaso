@@ -1,12 +1,12 @@
-package kplugin
+package providers
 
 import (
 	"strings"
 	"testing"
 )
 
-// K-038 (the owner's decision): a device a plugin answers must be under the prefix its manifest
-// declares (devicePrefixes), checked when the manifest is read at install and on every answer.
+// K-038 (the owner's decision): a device a provider answers must be under the prefix its block
+// StorageClass declares (block.devicePrefix), checked on every answer.
 // A prefix is a stable name's start under /dev/disk/by-id/; never /dev itself, by-id as a whole,
 // or an unstable kernel name.
 func TestDevicePrefixes(t *testing.T) {
@@ -20,13 +20,6 @@ func TestDevicePrefixes(t *testing.T) {
 		if err := DevicePrefixProblem(bad); err == nil {
 			t.Errorf("prefix %q accepted", bad)
 		}
-	}
-	m, err := ParseManifest([]byte(`{"name":"linode","devicePrefixes":["/dev/disk/by-id/scsi-0Linode_Volume_"]}`))
-	if err != nil || len(m.DevicePrefixes) != 1 {
-		t.Fatalf("a manifest declaring its prefix: %+v %v", m, err)
-	}
-	if _, err := ParseManifest([]byte(`{"name":"linode","devicePrefixes":["/dev/sd"]}`)); err == nil || !strings.Contains(err.Error(), "/dev/disk/by-id/") {
-		t.Fatalf("a manifest declaring /dev/sd: %v", err)
 	}
 	prefixes := []string{"/dev/disk/by-id/scsi-0Linode_Volume_"}
 	if err := DeviceUnder("/dev/disk/by-id/scsi-0Linode_Volume_kvo-a-1", prefixes); err != nil {

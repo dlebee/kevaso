@@ -1,54 +1,20 @@
-// Package kplugin is how a provider plugin (design §12: KLB, KSI controller side, KDNS) talks to the
-// control plane: gRPC over a unix socket (kpluginpb/kplugin.proto), like CSI. A plugin is its own process (its own
-// systemd unit, holding its cloud token alone); the control plane finds it by its socket in
-// /run/kevaso-plugins/NAME/plugin.sock, asks Info, and from then on calls it for the classes it
-// provides.
-//
-// A plugin implements Plugin plus any of HostDescriber, LoadBalancers, Volumes, DNS and (its node
-// side, on workers, at NAME/node.sock) Node, and serves them with Serve. kevasod uses Client. Every call is idempotent and keyed by an ID the
-// control plane chooses (a silo's UID and a name), so it may repeat any call after a crash.
-//
-// Long operations (a volume detaching) never block a call for long: the plugin starts them, waits a
-// little, and answers ErrInProgress if they aren't done; the control plane calls again later.
-package kplugin
+// Package providers is what the control plane asks a provider for (ADR 0013): the requests and
+// answers its balancer, IP, DNS and volume controllers deal in, and the providers' declarations
+// (classes, networking, annotations). They reach a provider's controller as request objects
+// (internal/plugins.Requests, internal/controllers/provider.ObjectVolumes): nothing calls it. Every
+// request is idempotent and keyed by an ID the control plane picks (a silo's UID and a name), so it
+// is asked again after a crash; one not done yet answers ErrInProgress.
+package providers
 
 import (
 	"context"
 	"errors"
 )
 
-// Protocol is the protocol version this package speaks.
-const Protocol = "kevaso.plugin/v1"
-
-// Revision is the wire revision of this package: which messages and fields it sends and what
-// they mean. A plugin's server reports it in Info, filled in by Serve (like Protocol), so it is
-// the sdk's the plugin was built with. Bump it when a message or a field's meaning changes; core
-// serves plugins of revisions MinRevision to Revision and refuses others.
-//
-// Revision 2 adds Info.Networking (networking v2): a plugin of revision 1 declares nothing.
-const Revision = 2
-
-// MinRevision is the oldest plugin revision core still serves.
-const MinRevision = 1
-
-// Dir is where plugins put their sockets: Dir/NAME/plugin.sock for the controller side (on control
-// planes), Dir/NAME/node.sock for the node side (on workers).
-const Dir = "/run/kevaso-plugins"
-
-// Socket names in Dir/NAME.
-const (
-	ControllerSocket = "plugin.sock"
-	NodeSocket       = "node.sock"
-)
-
-// Info is what a plugin is and provides.
+// Info is what a provider declared.
 type Info struct {
-	Name     string `json:"name"` // e.g. linode
-	Version  string `json:"version,omitempty"`
-	Protocol string `json:"protocol"`
-	// Revision is the sdk wire revision the plugin was built with (filled in by Serve; 0 from an
-	// sdk before revisions).
-	Revision int `json:"revision,omitempty"`
+	Name    string `json:"name"` // e.g. linode
+	Version string `json:"version,omitempty"`
 	// Hosts: the plugin recognises its own machines among the cluster's hosts (DescribeHosts).
 	Hosts bool `json:"hosts,omitempty"`
 	// LoadBalancers and Storage are the classes it serves; DNS the DNS provider names.

@@ -2,9 +2,9 @@ package provider_test
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,19 +18,18 @@ import (
 	"kevaso.com/core/internal/controllers/provider"
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/plugins"
+	"kevaso.com/core/internal/providers"
+	"kevaso.com/core/internal/providers/providerstest"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
 )
 
 type k037 struct {
-	ctx   context.Context
-	t     *testing.T
-	st    store.Store
-	c     *client.Client
-	fake  *kplugintest.Fake
-	reg   *plugins.Registry
-	known *provider.Providers
+	ctx  context.Context
+	t    *testing.T
+	st   store.Store
+	c    *client.Client
+	fake *providerstest.Fake
+	reg  *plugins.Registry
 }
 
 func newK037(t *testing.T) *k037 {
@@ -45,24 +44,23 @@ func newK037(t *testing.T) *k037 {
 	t.Cleanup(ts.Close)
 	dir, _ := os.MkdirTemp("/tmp", "kvp")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	x := &k037{ctx: ctx, t: t, st: st, c: client.New(ts.URL), fake: kplugintest.New(), reg: &plugins.Registry{Dir: filepath.Join(dir, "plugins")}, known: &provider.Providers{}}
+	x := &k037{ctx: ctx, t: t, st: st, c: client.New(ts.URL), fake: providerstest.New(), reg: &plugins.Registry{}}
 	x.must(x.reg.Add(ctx, x.fake))
 	x.must(x.c.Create(ctx, &v1.Namespace{TypeMeta: tm037("Namespace"), ObjectMeta: meta.ObjectMeta{Name: "d"}}))
 	for i, n := range []string{"w1", "w2"} {
 		ip := "10.0.0." + string(rune('1'+i))
-		x.fake.Machines[ip] = kplugin.HostInfo{ID: string(rune('1' + i)), Region: "r", PrivateAddress: "192.168.0." + string(rune('1'+i))}
+		x.fake.Machines[ip] = providers.HostInfo{ID: string(rune('1' + i)), Region: "r", PrivateAddress: "192.168.0." + string(rune('1'+i))}
 		h := &v1.Host{TypeMeta: tm037("Host"), ObjectMeta: meta.ObjectMeta{Name: n},
 			Spec: v1.HostSpec{InternalIP: ip, Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "docker"}}}}}}
 		x.must(x.c.Create(ctx, h))
 		h.Status.Conditions = []meta.Condition{{Type: "Ready", Status: meta.ConditionTrue, LastTransitionTime: time.Now().UTC().Truncate(time.Second)}}
 		x.must(x.c.UpdateStatus(ctx, h))
 	}
-	// The control plane's provider-hosts controller describes them.
-	hosts := &provider.Hosts{Client: x.c, Hosts: x.frozen("Host"), Plugins: x.reg, Providers: x.known}
-	for _, n := range []string{"w1", "w2"} {
-		if _, err := hosts.Reconcile(ctx, engine.Key{Kind: "Host", Name: n}); err != nil {
-			t.Fatal(err)
-		}
+	// The provider's controller says they are its machines (hosts/provider).
+	for i, n := range []string{"w1", "w2"} {
+		id := string(rune('1' + i))
+		x.must(x.c.Call(ctx, http.MethodPut, "/apis/kevaso/v1/hosts/"+n+"/provider", apiserver.HostProviderWrite{
+			Provider: &v1.HostProvider{Name: "fake", ID: id, Region: "r", PrivateAddress: "192.168.0." + id}}, nil))
 	}
 	return x
 }
@@ -89,7 +87,7 @@ func (x *k037) frozen(kind string) *informer.Informer {
 }
 
 func (x *k037) volumes() *provider.Volumes {
-	return &provider.Volumes{Client: x.c, Silos: x.frozen("Silo"), Hosts: x.frozen("Host"), Storage: fakeStorage{x.fake}, Records: x.st, Providers: x.known}
+	return &provider.Volumes{Client: x.c, Silos: x.frozen("Silo"), Hosts: x.frozen("Host"), Storage: fakeStorage{x.fake}, Records: x.st}
 }
 
 func (x *k037) reconcile(name string) {
@@ -109,7 +107,7 @@ func (x *k037) get(name string) *v1.Silo {
 func (x *k037) silo(name, host string) *v1.Silo {
 	s := &v1.Silo{TypeMeta: tm037("Silo"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "d"},
 		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
-			Volumes: []v1.Volume{{Name: "data", Class: kplugintest.ClassBlock, Size: "1Gi", MountPath: "/data"}}}}
+			Volumes: []v1.Volume{{Name: "data", Class: providerstest.ClassBlock, Size: "1Gi", MountPath: "/data"}}}}
 	x.must(x.c.Create(x.ctx, s))
 	s.Status.Host, s.Status.Phase = host, "Scheduled"
 	x.must(x.c.UpdateStatus(x.ctx, s))
@@ -197,10 +195,10 @@ func TestK037AnUnrecordedHandleIsNotTrusted(t *testing.T) {
 	victim := other.Status.Volumes[0]
 	s := &v1.Silo{TypeMeta: tm037("Silo"), ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "d"},
 		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
-			Volumes: []v1.Volume{{Name: "data", Class: kplugintest.ClassBlock, Size: "1Gi", MountPath: "/data"}}}}
+			Volumes: []v1.Volume{{Name: "data", Class: providerstest.ClassBlock, Size: "1Gi", MountPath: "/data"}}}}
 	x.must(x.c.Create(x.ctx, s))
 	s.Status.Host, s.Status.Phase = "w1", "Scheduled"
-	s.Status.Volumes = []v1.VolumeStatus{{Name: "data", Class: kplugintest.ClassBlock, Handle: victim.Handle, Region: "r", AttachedTo: "w1", Device: "/dev/sda1"}}
+	s.Status.Volumes = []v1.VolumeStatus{{Name: "data", Class: providerstest.ClassBlock, Handle: victim.Handle, Region: "r", AttachedTo: "w1", Device: "/dev/sda1"}}
 	x.must(x.c.UpdateStatus(x.ctx, s))
 	mark := len(x.fake.CallLog())
 	x.reconcile("db")
@@ -215,7 +213,7 @@ func TestK037AnUnrecordedHandleIsNotTrusted(t *testing.T) {
 
 	// A volume being removed whose handle was never recorded: not deleted on its say-so.
 	s = x.get("db")
-	s.Status.Volumes = append(s.Status.Volumes, v1.VolumeStatus{Name: "old", Class: kplugintest.ClassBlock, Handle: victim.Handle, AttachedTo: "w2"})
+	s.Status.Volumes = append(s.Status.Volumes, v1.VolumeStatus{Name: "old", Class: providerstest.ClassBlock, Handle: victim.Handle, AttachedTo: "w2"})
 	x.must(x.c.UpdateStatus(x.ctx, s))
 	mark = len(x.fake.CallLog())
 	x.reconcile("db")
@@ -226,30 +224,5 @@ func TestK037AnUnrecordedHandleIsNotTrusted(t *testing.T) {
 		if v.Name == "old" && !strings.Contains(v.Message, "record") {
 			t.Fatalf("the refusal isn't said: %+v", v)
 		}
-	}
-}
-
-// Host.status.provider names the machine the control plane attaches volumes to and sends
-// balancer traffic to. A worker may write its own Host's status; what the control plane acts on
-// is what the plugin said when the provider-hosts controller asked it, and a rewritten one is put
-// back.
-func TestK037AHostsProviderIsWhatThePluginSaid(t *testing.T) {
-	x := newK037(t)
-	var h v1.Host
-	x.must(x.c.Get(x.ctx, "Host", "", "w1", &h))
-	h.Status.Provider = &v1.HostProvider{Name: "fake", ID: "2", Region: "r", PrivateAddress: "192.168.0.2"} // w2's machine
-	x.must(x.c.UpdateStatus(x.ctx, &h))
-	s := x.silo("db", "w1")
-	_, vols, _ := x.fake.Snapshot()
-	if v := vols[s.Status.Volumes[0].Handle]; v.AttachedTo != "1" {
-		t.Fatalf("w1's volume attached to machine %q, not w1's (1)", v.AttachedTo)
-	}
-	hosts := &provider.Hosts{Client: x.c, Hosts: x.frozen("Host"), Plugins: x.reg, Providers: x.known}
-	if _, err := hosts.Reconcile(x.ctx, engine.Key{Kind: "Host", Name: "w1"}); err != nil {
-		t.Fatal(err)
-	}
-	x.must(x.c.Get(x.ctx, "Host", "", "w1", &h))
-	if h.Status.Provider == nil || h.Status.Provider.ID != "1" {
-		t.Fatalf("w1's rewritten provider not put back: %+v", h.Status.Provider)
 	}
 }

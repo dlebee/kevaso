@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -21,10 +20,10 @@ import (
 	"kevaso.com/core/internal/controllers/provider"
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/plugins"
+	"kevaso.com/core/internal/providers"
+	"kevaso.com/core/internal/providers/providerstest"
 	"kevaso.com/core/internal/scheduler"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
 )
 
 // lbEnv is an API server in memory with the fake plugin, two of its machines (w1, w2) and a host
@@ -33,7 +32,7 @@ type lbEnv struct {
 	t    *testing.T
 	ctx  context.Context
 	c    *client.Client
-	fake *kplugintest.Fake
+	fake *providerstest.Fake
 	ctl  *provider.Balancers
 	svcs provider.ServiceBalancers
 	next int // the next node port
@@ -51,8 +50,8 @@ func newLBEnv(t *testing.T) *lbEnv {
 	c := client.New(ts.URL)
 	dir, _ := os.MkdirTemp("/tmp", "kvb")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	fake := kplugintest.New()
-	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
+	fake := providerstest.New()
+	reg := &plugins.Registry{}
 	if err := reg.Add(ctx, fake); err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +183,7 @@ func TestBalancerPerServiceMadeAndRemovedWithTheSilo(t *testing.T) {
 	}
 	lbs, _, _ := e.fake.Snapshot()
 	lb, ok := lbs[provider.SiloBalancerID(s, "shop")]
-	if !ok || lb.Class != kplugintest.ClassLB || lb.Name != "shop" || len(lb.Ports) != 1 {
+	if !ok || lb.Class != providerstest.ClassLB || lb.Name != "shop" || len(lb.Ports) != 1 {
 		t.Fatalf("balancers %+v: want one for service shop", lbs)
 	}
 	if p := lb.Ports[0]; p.Port != 443 || p.NodePort != 30001 || len(p.Backends) != 1 || p.Backends[0].Name != "w1" {
@@ -361,4 +360,4 @@ func TestServiceBalancer(t *testing.T) {
 	}
 }
 
-var _ = kplugin.ErrNotFound
+var _ = providers.ErrNotFound

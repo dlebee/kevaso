@@ -17,7 +17,7 @@ import (
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/plugins"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/internal/providers"
 )
 
 // FinalizerDNS keeps an Ingress until the records it published are gone.
@@ -111,7 +111,7 @@ func (c *IngressDNS) Reconcile(ctx context.Context, k engine.Key) (engine.Result
 	var published []string
 	var errs []string
 	for name := range want {
-		r := kplugin.Record{Provider: provider, Name: name, Type: recordType(ing.Status.Address), Values: []string{ing.Status.Address}, TTL: ttl, Owner: owner}
+		r := providers.Record{Provider: provider, Name: name, Type: recordType(ing.Status.Address), Values: []string{ing.Status.Address}, TTL: ttl, Owner: owner}
 		if err := p.Conn.EnsureRecord(ctx, r); err != nil {
 			errs = append(errs, name+": "+err.Error())
 			continue
@@ -138,8 +138,8 @@ func (c *IngressDNS) Reconcile(ctx context.Context, k engine.Key) (engine.Result
 		}
 		var lastErr error
 		for _, typ := range []string{"A", "AAAA"} {
-			err := p.Conn.DeleteRecord(ctx, kplugin.Record{Provider: provider, Name: name, Type: typ, Owner: owner})
-			if err != nil && !errors.Is(err, kplugin.ErrNotFound) {
+			err := p.Conn.DeleteRecord(ctx, providers.Record{Provider: provider, Name: name, Type: typ, Owner: owner})
+			if err != nil && !errors.Is(err, providers.ErrNotFound) {
 				lastErr = err
 			}
 		}
@@ -263,7 +263,7 @@ func (d *DNSProvider) Present(ctx context.Context, fqdn, value string) error {
 	if !ok {
 		return fmt.Errorf("no plugin serves DNS provider %s", d.Name)
 	}
-	return p.Conn.EnsureRecord(ctx, kplugin.Record{Provider: d.Name, Name: strings.TrimSuffix(fqdn, "."), Type: "TXT", Values: []string{value}, TTL: 60, Owner: d.Owner})
+	return p.Conn.EnsureRecord(ctx, providers.Record{Provider: d.Name, Name: strings.TrimSuffix(fqdn, "."), Type: "TXT", Values: []string{value}, TTL: 60, Owner: d.Owner})
 }
 
 // CleanUp implements acme.DNSProvider.
@@ -272,8 +272,8 @@ func (d *DNSProvider) CleanUp(ctx context.Context, fqdn, _ string) error {
 	if !ok {
 		return fmt.Errorf("no plugin serves DNS provider %s", d.Name)
 	}
-	err := p.Conn.DeleteRecord(ctx, kplugin.Record{Provider: d.Name, Name: strings.TrimSuffix(fqdn, "."), Type: "TXT", Owner: d.Owner})
-	if errors.Is(err, kplugin.ErrNotFound) {
+	err := p.Conn.DeleteRecord(ctx, providers.Record{Provider: d.Name, Name: strings.TrimSuffix(fqdn, "."), Type: "TXT", Owner: d.Owner})
+	if errors.Is(err, providers.ErrNotFound) {
 		return nil
 	}
 	return err

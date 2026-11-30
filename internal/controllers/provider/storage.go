@@ -10,14 +10,14 @@ import (
 	"kevaso.com/core/api/informer"
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
+	"kevaso.com/core/internal/providers"
 	"kevaso.com/core/internal/scheduler"
-	"kevaso.com/core/sdk/kplugin"
 )
 
 // StorageClasses says what serves a storage class: the backend the volume controller asks, and the
 // class's shape (mounted or attached, its topology).
 type StorageClasses interface {
-	Storage(class string) (*StorageBackend, kplugin.Class, bool)
+	Storage(class string) (*StorageBackend, providers.Class, bool)
 }
 
 // StorageBackend serves one class's volumes. Name is its provisioner: "juicefs" (the workers'
@@ -29,12 +29,12 @@ type StorageBackend struct {
 }
 
 // VolumeBackend creates, attaches, detaches and deletes a silo's volume (by its name in the silo).
-// Each call is asked again until it's done: kplugin.ErrInProgress says it isn't yet.
+// Each call is asked again until it's done: providers.ErrInProgress says it isn't yet.
 type VolumeBackend interface {
-	EnsureVolume(ctx context.Context, s *v1.Silo, name string, v kplugin.Volume) (kplugin.VolumeStatus, error)
-	AttachVolume(ctx context.Context, s *v1.Silo, name string, a kplugin.Attachment) (kplugin.AttachmentStatus, error)
-	DetachVolume(ctx context.Context, s *v1.Silo, name string, a kplugin.Attachment) error
-	DeleteVolume(ctx context.Context, s *v1.Silo, name string, r kplugin.VolumeRef) error
+	EnsureVolume(ctx context.Context, s *v1.Silo, name string, v providers.Volume) (providers.VolumeStatus, error)
+	AttachVolume(ctx context.Context, s *v1.Silo, name string, a providers.Attachment) (providers.AttachmentStatus, error)
+	DetachVolume(ctx context.Context, s *v1.Silo, name string, a providers.Attachment) error
+	DeleteVolume(ctx context.Context, s *v1.Silo, name string, r providers.VolumeRef) error
 }
 
 // ClassSet is the StorageClass objects, as the volume controller and the scheduler need them. The
@@ -46,10 +46,10 @@ type ClassSet struct {
 }
 
 // Storage implements StorageClasses.
-func (c *ClassSet) Storage(class string) (*StorageBackend, kplugin.Class, bool) {
+func (c *ClassSet) Storage(class string) (*StorageBackend, providers.Class, bool) {
 	sc, ok := c.class(class)
 	if !ok {
-		return nil, kplugin.Class{}, false
+		return nil, providers.Class{}, false
 	}
 	return &StorageBackend{Name: sc.Provisioner(), Conn: &ObjectVolumes{Client: c.Client, Volumes: c.Volumes}}, PluginClass(sc), true
 }
@@ -67,10 +67,10 @@ func (c *ClassSet) class(name string) (*v1.StorageClass, bool) {
 }
 
 // PluginClass is a StorageClass in the shape the volume controller decides with.
-func PluginClass(sc *v1.StorageClass) kplugin.Class {
-	cl := kplugin.Class{Name: sc.Name, Topology: sc.TopologyOf(), Reach: kplugin.ReachDevice}
+func PluginClass(sc *v1.StorageClass) providers.Class {
+	cl := providers.Class{Name: sc.Name, Topology: sc.TopologyOf(), Reach: providers.ReachDevice}
 	if sc.Mounted() {
-		cl.Reach = kplugin.ReachMount
+		cl.Reach = providers.ReachMount
 	} else {
 		cl.OwnHostsOnly = true // a provider's block device attaches to its own machines only
 	}
@@ -130,15 +130,15 @@ func inProgress(vo *v1.VolumeObject, what string) error {
 	if vo.Status.Message != "" {
 		m += ": " + vo.Status.Message
 	}
-	return fmt.Errorf("%s: %w", m, kplugin.ErrInProgress)
+	return fmt.Errorf("%s: %w", m, providers.ErrInProgress)
 }
 
 // EnsureVolume implements VolumeBackend: the Volume exists, at least this big; done once its
 // provisioner gave it a handle for this spec.
-func (o *ObjectVolumes) EnsureVolume(ctx context.Context, s *v1.Silo, name string, v kplugin.Volume) (kplugin.VolumeStatus, error) {
+func (o *ObjectVolumes) EnsureVolume(ctx context.Context, s *v1.Silo, name string, v providers.Volume) (providers.VolumeStatus, error) {
 	vo, err := o.get(ctx, s, name)
 	if err != nil {
-		return kplugin.VolumeStatus{}, err
+		return providers.VolumeStatus{}, err
 	}
 	if vo == nil {
 		vo = &v1.VolumeObject{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Volume"},
@@ -147,15 +147,15 @@ func (o *ObjectVolumes) EnsureVolume(ctx context.Context, s *v1.Silo, name strin
 				Labels:     map[string]string{v1.LabelVolumeSilo: s.Name, v1.LabelVolumeName: name}},
 			Spec: v1.VolumeObjectSpec{Class: v.Class, ID: v.ID, Silo: s.Name, Name: name, Label: v.Name, SizeBytes: v.SizeBytes, Region: v.Region}}
 		if err := o.Client.Create(ctx, vo); err != nil && !client.IsConflict(err) {
-			return kplugin.VolumeStatus{}, err
+			return providers.VolumeStatus{}, err
 		}
-		return kplugin.VolumeStatus{}, fmt.Errorf("volume %s made, waiting for its provisioner: %w", vo.Name, kplugin.ErrInProgress)
+		return providers.VolumeStatus{}, fmt.Errorf("volume %s made, waiting for its provisioner: %w", vo.Name, providers.ErrInProgress)
 	}
 	if vo.Spec.ID != v.ID {
-		return kplugin.VolumeStatus{}, fmt.Errorf("%w (%s): %w", errOtherSilo, vo.Name, kplugin.ErrInProgress)
+		return providers.VolumeStatus{}, fmt.Errorf("%w (%s): %w", errOtherSilo, vo.Name, providers.ErrInProgress)
 	}
 	if vo.DeletionTimestamp != nil {
-		return kplugin.VolumeStatus{}, fmt.Errorf("volume %s is being deleted: %w", vo.Name, kplugin.ErrInProgress)
+		return providers.VolumeStatus{}, fmt.Errorf("volume %s is being deleted: %w", vo.Name, providers.ErrInProgress)
 	}
 	if v.SizeBytes > vo.Spec.SizeBytes || (vo.Spec.Region == "" && v.Region != "") {
 		if v.SizeBytes > vo.Spec.SizeBytes {
@@ -165,64 +165,64 @@ func (o *ObjectVolumes) EnsureVolume(ctx context.Context, s *v1.Silo, name strin
 			vo.Spec.Region = v.Region
 		}
 		if err := o.Client.Update(ctx, vo); err != nil {
-			return kplugin.VolumeStatus{}, err
+			return providers.VolumeStatus{}, err
 		}
-		return kplugin.VolumeStatus{}, fmt.Errorf("volume %s changed, waiting for its provisioner: %w", vo.Name, kplugin.ErrInProgress)
+		return providers.VolumeStatus{}, fmt.Errorf("volume %s changed, waiting for its provisioner: %w", vo.Name, providers.ErrInProgress)
 	}
 	if err := failed(vo); err != nil {
-		return kplugin.VolumeStatus{}, err
+		return providers.VolumeStatus{}, err
 	}
 	if !answered(vo) || vo.Status.Handle == "" {
-		return kplugin.VolumeStatus{}, inProgress(vo, "waiting for its provisioner to create it")
+		return providers.VolumeStatus{}, inProgress(vo, "waiting for its provisioner to create it")
 	}
-	return kplugin.VolumeStatus{Handle: vo.Status.Handle, Region: vo.Status.Region, SizeBytes: vo.Status.SizeBytes, SizeEnforced: vo.Status.SizeEnforced}, nil
+	return providers.VolumeStatus{Handle: vo.Status.Handle, Region: vo.Status.Region, SizeBytes: vo.Status.SizeBytes, SizeEnforced: vo.Status.SizeEnforced}, nil
 }
 
 // AttachVolume implements VolumeBackend: spec.attachTo is the host; done once status says it is
 // attached there, with its device.
-func (o *ObjectVolumes) AttachVolume(ctx context.Context, s *v1.Silo, name string, a kplugin.Attachment) (kplugin.AttachmentStatus, error) {
+func (o *ObjectVolumes) AttachVolume(ctx context.Context, s *v1.Silo, name string, a providers.Attachment) (providers.AttachmentStatus, error) {
 	vo, err := o.get(ctx, s, name)
 	if err != nil {
-		return kplugin.AttachmentStatus{}, err
+		return providers.AttachmentStatus{}, err
 	}
 	if vo == nil || vo.Status.Handle != a.Handle {
-		return kplugin.AttachmentStatus{}, fmt.Errorf("volume %s: %w", v1.VolumeObjectName(s.Name, name, VolumeID(s, name)), kplugin.ErrNotFound)
+		return providers.AttachmentStatus{}, fmt.Errorf("volume %s: %w", v1.VolumeObjectName(s.Name, name, VolumeID(s, name)), providers.ErrNotFound)
 	}
 	if vo.Status.AttachedTo != "" && vo.Status.AttachedTo != a.Host.Name {
-		return kplugin.AttachmentStatus{}, fmt.Errorf("volume %s is attached to %s: %w", vo.Name, vo.Status.AttachedTo, kplugin.ErrConflict)
+		return providers.AttachmentStatus{}, fmt.Errorf("volume %s is attached to %s: %w", vo.Name, vo.Status.AttachedTo, providers.ErrConflict)
 	}
 	if vo.Spec.AttachTo != a.Host.Name || vo.Spec.AttachToID != a.Host.ID {
 		vo.Spec.AttachTo, vo.Spec.AttachToID = a.Host.Name, a.Host.ID
 		if err := o.Client.Update(ctx, vo); err != nil {
-			return kplugin.AttachmentStatus{}, err
+			return providers.AttachmentStatus{}, err
 		}
-		return kplugin.AttachmentStatus{}, fmt.Errorf("attaching to %s: %w", a.Host.Name, kplugin.ErrInProgress)
+		return providers.AttachmentStatus{}, fmt.Errorf("attaching to %s: %w", a.Host.Name, providers.ErrInProgress)
 	}
 	if err := failed(vo); err != nil {
-		return kplugin.AttachmentStatus{}, err
+		return providers.AttachmentStatus{}, err
 	}
 	if !answered(vo) || vo.Status.AttachedTo != a.Host.Name || vo.Status.Device == "" {
-		return kplugin.AttachmentStatus{}, inProgress(vo, "attaching to "+a.Host.Name)
+		return providers.AttachmentStatus{}, inProgress(vo, "attaching to "+a.Host.Name)
 	}
-	return kplugin.AttachmentStatus{Device: vo.Status.Device}, nil
+	return providers.AttachmentStatus{Device: vo.Status.Device}, nil
 }
 
 // DetachVolume implements VolumeBackend: no spec.attachTo; done once status says it is attached
 // nowhere.
-func (o *ObjectVolumes) DetachVolume(ctx context.Context, s *v1.Silo, name string, a kplugin.Attachment) error {
+func (o *ObjectVolumes) DetachVolume(ctx context.Context, s *v1.Silo, name string, a providers.Attachment) error {
 	vo, err := o.get(ctx, s, name)
 	if err != nil {
 		return err
 	}
 	if vo == nil {
-		return kplugin.ErrNotFound
+		return providers.ErrNotFound
 	}
 	if vo.Spec.AttachTo != "" {
 		vo.Spec.AttachTo, vo.Spec.AttachToID = "", ""
 		if err := o.Client.Update(ctx, vo); err != nil {
 			return err
 		}
-		return fmt.Errorf("detaching from %s: %w", a.Host.Name, kplugin.ErrInProgress)
+		return fmt.Errorf("detaching from %s: %w", a.Host.Name, providers.ErrInProgress)
 	}
 	if !answered(vo) || vo.Status.AttachedTo != "" {
 		return inProgress(vo, "detaching from "+a.Host.Name)
@@ -232,22 +232,22 @@ func (o *ObjectVolumes) DetachVolume(ctx context.Context, s *v1.Silo, name strin
 
 // DeleteVolume implements VolumeBackend: the Volume is deleted; its provisioner removes what backs
 // it and says so (phase Deleted), and only then does the control plane let the object go.
-func (o *ObjectVolumes) DeleteVolume(ctx context.Context, s *v1.Silo, name string, r kplugin.VolumeRef) error {
+func (o *ObjectVolumes) DeleteVolume(ctx context.Context, s *v1.Silo, name string, r providers.VolumeRef) error {
 	vo, err := o.get(ctx, s, name)
 	if err != nil {
 		return err
 	}
 	if vo == nil {
-		return kplugin.ErrNotFound
+		return providers.ErrNotFound
 	}
 	if vo.Spec.ID != VolumeID(s, name) {
-		return kplugin.ErrNotFound // a later silo's: this one's is gone
+		return providers.ErrNotFound // a later silo's: this one's is gone
 	}
 	if vo.DeletionTimestamp == nil {
 		if err := o.Client.Delete(ctx, "Volume", vo.Namespace, vo.Name); err != nil && !client.IsNotFound(err) {
 			return err
 		}
-		return fmt.Errorf("deleting volume %s: %w", vo.Name, kplugin.ErrInProgress)
+		return fmt.Errorf("deleting volume %s: %w", vo.Name, providers.ErrInProgress)
 	}
 	if vo.Status.Phase != v1.VolumeDeleted {
 		return inProgress(vo, "waiting for its provisioner to delete it")

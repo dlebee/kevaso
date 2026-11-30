@@ -144,6 +144,8 @@ func attributes(id pki.Identity, groups []string, r *http.Request, t target) rba
 	switch {
 	case t.exec:
 		a.Verb, a.Resource = "create", t.kind.Plural+"/exec"
+	case t.provider:
+		a.Verb, a.Resource = "update", t.kind.Plural+"/provider"
 	case t.usage && t.name == v1.UsageAll: // every silo of a namespace (or every host): list
 		a.Verb, a.Resource, a.Name = "list", t.kind.Plural+"/usage", ""
 	case t.usage:

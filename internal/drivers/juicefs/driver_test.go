@@ -12,7 +12,7 @@ import (
 
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/internal/providers"
 )
 
 const testMeta = "postgres://juicefs@10.63.0.1:5432/juicefs"
@@ -114,7 +114,7 @@ func TestEnsureMakesTheFolderWithAQuota(t *testing.T) {
 			t.Errorf("Ensure(%q) was taken", id)
 		}
 	}
-	if _, _, err := d.Ensure(ctx, "nope", "u1/data", 1<<30); !errors.Is(err, kplugin.ErrUnsupported) {
+	if _, _, err := d.Ensure(ctx, "nope", "u1/data", 1<<30); !errors.Is(err, providers.ErrUnsupported) {
 		t.Fatalf("unknown class: %v", err)
 	}
 }
@@ -135,7 +135,7 @@ func TestDeleteLeavesNothing(t *testing.T) {
 		if err == nil {
 			break
 		}
-		if !errors.Is(err, kplugin.ErrInProgress) || i > 10 {
+		if !errors.Is(err, providers.ErrInProgress) || i > 10 {
 			t.Fatal(err)
 		}
 	}
@@ -158,7 +158,7 @@ func TestMountOnlyBelowTheVolumesFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(d.VolumesDir, "u1", "data")
-	m := kplugin.NodeMount{Class: "shared", Handle: "volumes/u1/data", ID: "u1/data", Path: path}
+	m := providers.NodeMount{Class: "shared", Handle: "volumes/u1/data", ID: "u1/data", Path: path}
 	if err := d.MountVolume(ctx, m); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestMountOnlyBelowTheVolumesFolder(t *testing.T) {
 	if err := d.UnmountVolume(ctx, m); err != nil || run.mounts[path] != "" {
 		t.Fatalf("unmount: %v %v", err, run.mounts)
 	}
-	for _, bad := range []kplugin.NodeMount{
+	for _, bad := range []providers.NodeMount{
 		{Class: "shared", Handle: "volumes/u1/data", Path: "/etc"},
 		{Class: "shared", Handle: "volumes/u1/data", Path: d.VolumesDir + "/../x"},
 		{Class: "shared", Handle: "../../etc", Path: path},

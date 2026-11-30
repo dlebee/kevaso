@@ -19,7 +19,7 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/drivers/juicefs"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/internal/providers"
 )
 
 // Storage is this worker's built-in storage drivers (ADR 0013). The JuiceFS driver switches on by
@@ -83,7 +83,7 @@ func (s *Storage) NotReady() map[string]string {
 }
 
 // Mounter implements agent.Drivers: the driver that mounts a class's volumes on this host.
-func (s *Storage) Mounter(class string) (kplugin.Node, bool) {
+func (s *Storage) Mounter(class string) (providers.Node, bool) {
 	if s == nil {
 		return nil, false
 	}
@@ -337,7 +337,7 @@ func (s *Storage) provisionOne(ctx context.Context, vo *v1.VolumeObject) error {
 			err = s.JuiceFS.Delete(ctx, vo.Spec.Class, vo.Status.Handle)
 		}
 		switch {
-		case errors.Is(err, kplugin.ErrInProgress):
+		case errors.Is(err, providers.ErrInProgress):
 			next.Phase, next.Message = v1.VolumeDeleting, "removing its folder"
 		case err != nil:
 			next.Phase, next.Message = v1.VolumeDeleting, err.Error()

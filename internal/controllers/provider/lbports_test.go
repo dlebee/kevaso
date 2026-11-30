@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -17,10 +16,10 @@ import (
 	"kevaso.com/core/internal/controllers/provider"
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/plugins"
+	"kevaso.com/core/internal/providers"
+	"kevaso.com/core/internal/providers/providerstest"
 	"kevaso.com/core/internal/scheduler"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
 )
 
 // A silo's load-balancer address is said twice in its status: service.loadBalancerIP and each
@@ -48,8 +47,8 @@ func TestBalancerWritesTheAddressOnTheSilosPortsToo(t *testing.T) {
 	}
 	dir, _ := os.MkdirTemp("/tmp", "kvp")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	fake := kplugintest.New()
-	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
+	fake := providerstest.New()
+	reg := &plugins.Registry{}
 	must(reg.Add(ctx, fake))
 
 	must(c.Create(ctx, &v1.Namespace{TypeMeta: tm("Namespace"), ObjectMeta: meta.ObjectMeta{Name: "d"}}))
@@ -69,7 +68,7 @@ func TestBalancerWritesTheAddressOnTheSilosPortsToo(t *testing.T) {
 	x := &v1.IP{TypeMeta: tm("IP"), ObjectMeta: meta.ObjectMeta{Name: "eth", Namespace: "d"},
 		Spec: v1.IPSpec{Type: v1.IPTypeProvider, Provider: "fake", Region: "r"}}
 	must(c.Create(ctx, x))
-	_, err = fake.ReserveAddress(ctx, kplugin.AddressReservation{Class: kplugintest.ClassIP, ID: x.UID, Region: "r", Address: "203.0.113.100"})
+	_, err = fake.ReserveAddress(ctx, providers.AddressReservation{Class: providerstest.ClassIP, ID: x.UID, Region: "r", Address: "203.0.113.100"})
 	must(err)
 	x.Status.Address, x.Status.Region = "203.0.113.100", "r"
 	x.Status.Holder = &v1.IPHolder{Holder: v1.HolderSiloPrefix + "node", UID: s.UID, Ports: []string{"30303/TCP"}}

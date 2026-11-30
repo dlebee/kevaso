@@ -1,7 +1,7 @@
 // Package kplugintest is a fake provider plugin, in memory: every interface, with knobs to make
 // operations take a while (ErrInProgress) or fail. Core's tests use it; a provider's tests can
 // compare against it.
-package kplugintest
+package providerstest
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/internal/providers"
 )
 
 // Fake is an in-memory plugin named "fake" with classes fake-lb (node ports: its address is the
@@ -26,18 +26,18 @@ type Fake struct {
 	mu sync.Mutex
 	// Machines: a host's external or internal IP → what the plugin knows about it (only these are
 	// its own).
-	Machines map[string]kplugin.HostInfo
-	LBs      map[string]kplugin.LoadBalancer // by ID
+	Machines map[string]providers.HostInfo
+	LBs      map[string]providers.LoadBalancer // by ID
 	// Reserved are fake-ip's reserved addresses, by ID (an IP's UID).
-	Reserved map[string]kplugin.AddressStatus
-	Volumes  map[string]*FakeVolume    // by handle
-	Records  map[string]kplugin.Record // by name/type
+	Reserved map[string]providers.AddressStatus
+	Volumes  map[string]*FakeVolume      // by handle
+	Records  map[string]providers.Record // by name/type
 	// Mounts are the node sides' mounts of fake-share volumes: "HOST:PATH" → handle.
 	Mounts map[string]string
 	// DetachCalls before a detach completes (0: at once); counts down per volume.
 	DetachSlow int
 	// Networking, if set, is what Info declares instead of FakeNetworking.
-	Networking *kplugin.Networking
+	Networking *providers.Networking
 	// BalancerIPv6: its node-port balancers answer on IPv6 too (like a Linode NodeBalancer), at
 	// 2001:db8:b::<their IPv4>.
 	BalancerIPv6 bool
@@ -60,8 +60,8 @@ func (f *Fake) SetShareRefused(err error) {
 
 // sharedBy is the group a balancer is in: services in one namespace naming the same
 // fake.kevaso.com/balancer share one balancer (one address); any other is its own (its ID).
-func sharedBy(lb kplugin.LoadBalancer) string {
-	if b := lb.Annotations[kplugin.Domain("fake")+AnnotationBalancer]; b != "" {
+func sharedBy(lb providers.LoadBalancer) string {
+	if b := lb.Annotations[providers.Domain("fake")+AnnotationBalancer]; b != "" {
 		return lb.Namespace + "/" + b
 	}
 	return lb.ID
@@ -69,7 +69,7 @@ func sharedBy(lb kplugin.LoadBalancer) string {
 
 // FakeVolume is a fake block volume.
 type FakeVolume struct {
-	kplugin.Volume
+	providers.Volume
 	Handle     string
 	AttachedTo string // machine ID
 	detachLeft int
@@ -77,8 +77,8 @@ type FakeVolume struct {
 
 // New returns an empty fake.
 func New() *Fake {
-	return &Fake{Machines: map[string]kplugin.HostInfo{}, LBs: map[string]kplugin.LoadBalancer{}, Reserved: map[string]kplugin.AddressStatus{}, lbAddr: map[string]string{},
-		Volumes: map[string]*FakeVolume{}, Records: map[string]kplugin.Record{}, Mounts: map[string]string{}}
+	return &Fake{Machines: map[string]providers.HostInfo{}, LBs: map[string]providers.LoadBalancer{}, Reserved: map[string]providers.AddressStatus{}, lbAddr: map[string]string{},
+		Volumes: map[string]*FakeVolume{}, Records: map[string]providers.Record{}, Mounts: map[string]string{}}
 }
 
 // Fake classes.
@@ -97,22 +97,22 @@ func (f *Fake) call(s string, args ...any) error {
 	return f.Fail
 }
 
-// Info implements kplugin.Plugin.
-func (f *Fake) Info(context.Context) (kplugin.Info, error) {
-	return kplugin.Info{Name: "fake", Version: "0.0.0", Protocol: kplugin.Protocol, Hosts: true,
-		LoadBalancers: []kplugin.Class{
-			{Name: ClassLB, OwnHostsOnly: true, NodePorts: true, Follows: kplugin.FollowsRegion},
-			{Name: ClassFilteredLB, OwnHostsOnly: true, NodePorts: true, FiltersSources: true, Follows: kplugin.FollowsRegion},
-			{Name: ClassIP, OwnHostsOnly: true, Announce: true, Reserve: true, SendsFrom: true, Exclusive: true, Follows: kplugin.FollowsRegion},
+// Info implements providers.Plugin.
+func (f *Fake) Info(context.Context) (providers.Info, error) {
+	return providers.Info{Name: "fake", Version: "0.0.0", Hosts: true,
+		LoadBalancers: []providers.Class{
+			{Name: ClassLB, OwnHostsOnly: true, NodePorts: true, Follows: providers.FollowsRegion},
+			{Name: ClassFilteredLB, OwnHostsOnly: true, NodePorts: true, FiltersSources: true, Follows: providers.FollowsRegion},
+			{Name: ClassIP, OwnHostsOnly: true, Announce: true, Reserve: true, SendsFrom: true, Exclusive: true, Follows: providers.FollowsRegion},
 		},
-		Storage: []kplugin.Class{
+		Storage: []providers.Class{
 			{Name: ClassBlock, OwnHostsOnly: true},
-			{Name: ClassShare, Topology: kplugin.TopologyGlobal, Reach: kplugin.ReachMount},
+			{Name: ClassShare, Topology: providers.TopologyGlobal, Reach: providers.ReachMount},
 		},
 		DNS: []string{"fake-dns"}, Networking: f.networking()}, nil
 }
 
-func (f *Fake) networking() *kplugin.Networking {
+func (f *Fake) networking() *providers.Networking {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.Networking != nil {
@@ -133,24 +133,24 @@ const (
 // FakeNetworking is what the fake declares by default: Provider IPs and load balancers in two
 // regions, its own hosts only, a balancer with its own address (no kept IP in front, like a
 // Linode NodeBalancer) that doesn't keep the client's address, and an annotation of each type.
-func FakeNetworking() *kplugin.Networking {
+func FakeNetworking() *providers.Networking {
 	one, most := int64(1), int64(10000)
-	return &kplugin.Networking{ProviderIPs: true, LoadBalancers: true, Reach: kplugin.FollowsRegion,
+	return &providers.Networking{ProviderIPs: true, LoadBalancers: true, Reach: providers.FollowsRegion,
 		Regions: []string{"ca-central", "us-ord"}, OwnHostsOnly: true,
-		Annotations: []kplugin.Annotation{
+		Annotations: []providers.Annotation{
 			{Key: AnnotationBalancer, Description: "share a balancer: services naming the same one share it", Pattern: `[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?`},
-			{Key: AnnotationBalancerSize, Description: "the balancer's size", Type: kplugin.AnnotationEnum, Values: []string{"small", "medium", "large"}},
-			{Key: AnnotationConnections, Description: "connections the balancer accepts at once", Type: kplugin.AnnotationInt, Min: &one, Max: &most},
-			{Key: AnnotationProxyProtocol, Description: "send the client's address in the PROXY protocol", Type: kplugin.AnnotationBool},
-			{Key: AnnotationIPTag, Description: "a tag on the reserved address", On: []string{kplugin.OnIP}},
+			{Key: AnnotationBalancerSize, Description: "the balancer's size", Type: providers.AnnotationEnum, Values: []string{"small", "medium", "large"}},
+			{Key: AnnotationConnections, Description: "connections the balancer accepts at once", Type: providers.AnnotationInt, Min: &one, Max: &most},
+			{Key: AnnotationProxyProtocol, Description: "send the client's address in the PROXY protocol", Type: providers.AnnotationBool},
+			{Key: AnnotationIPTag, Description: "a tag on the reserved address", On: []string{providers.OnIP}},
 		}}
 }
 
-// DescribeHosts implements kplugin.HostDescriber.
-func (f *Fake) DescribeHosts(_ context.Context, hosts []kplugin.Host) ([]kplugin.HostInfo, error) {
+// DescribeHosts implements providers.HostDescriber.
+func (f *Fake) DescribeHosts(_ context.Context, hosts []providers.Host) ([]providers.HostInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []kplugin.HostInfo
+	var out []providers.HostInfo
 	for _, h := range hosts {
 		for _, a := range []string{h.ExternalIP, h.InternalIP} {
 			if m, ok := f.Machines[a]; ok && a != "" {
@@ -163,50 +163,50 @@ func (f *Fake) DescribeHosts(_ context.Context, hosts []kplugin.Host) ([]kplugin
 	return out, nil
 }
 
-// EnsureLoadBalancer implements kplugin.LoadBalancers.
-func (f *Fake) EnsureLoadBalancer(_ context.Context, lb kplugin.LoadBalancer) (kplugin.LoadBalancerStatus, error) {
+// EnsureLoadBalancer implements providers.LoadBalancers.
+func (f *Fake) EnsureLoadBalancer(_ context.Context, lb providers.LoadBalancer) (providers.LoadBalancerStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.call("ensure-lb %s %s", lb.Class, lb.ID); err != nil {
-		return kplugin.LoadBalancerStatus{}, err
+		return providers.LoadBalancerStatus{}, err
 	}
 	if len(lb.Backends) == 0 && len(lb.Ports) == 0 { // parked: it keeps its address, sends nowhere
 		if _, ok := f.LBs[lb.ID]; !ok {
-			return kplugin.LoadBalancerStatus{}, kplugin.ErrNotFound
+			return providers.LoadBalancerStatus{}, providers.ErrNotFound
 		}
 		f.LBs[lb.ID] = lb
-		return kplugin.LoadBalancerStatus{Address: f.lbAddr[sharedBy(lb)], AddressIPv6: f.lbAddr6(f.lbAddr[sharedBy(lb)])}, nil
+		return providers.LoadBalancerStatus{Address: f.lbAddr[sharedBy(lb)], AddressIPv6: f.lbAddr6(f.lbAddr[sharedBy(lb)])}, nil
 	}
 	for k := range lb.Annotations {
 		if err := fakeAnnotation(k); err != nil {
-			return kplugin.LoadBalancerStatus{}, err
+			return providers.LoadBalancerStatus{}, err
 		}
 	}
 	for _, p := range lb.Ports {
 		for k := range p.Annotations {
 			if err := fakeAnnotation(k); err != nil {
-				return kplugin.LoadBalancerStatus{}, fmt.Errorf("port %s of %s: %w", p.Name, p.Service, err)
+				return providers.LoadBalancerStatus{}, fmt.Errorf("port %s of %s: %w", p.Name, p.Service, err)
 			}
 		}
 		if lb.Class != ClassIP && len(p.Backends) == 0 {
-			return kplugin.LoadBalancerStatus{}, fmt.Errorf("port %s of %s has no backends", p.Name, p.Service)
+			return providers.LoadBalancerStatus{}, fmt.Errorf("port %s of %s has no backends", p.Name, p.Service)
 		}
 	}
 	if len(lb.Backends) == 0 {
-		return kplugin.LoadBalancerStatus{}, fmt.Errorf("no backends")
+		return providers.LoadBalancerStatus{}, fmt.Errorf("no backends")
 	}
 	if lb.Class == ClassIP {
 		if lb.Address == "" {
-			return kplugin.LoadBalancerStatus{}, fmt.Errorf("fake-ip needs an address")
+			return providers.LoadBalancerStatus{}, fmt.Errorf("fake-ip needs an address")
 		}
 		if !f.reserved(lb.Address) { // a balancer is its service's; the address it answers on, a kept IP's
-			return kplugin.LoadBalancerStatus{}, fmt.Errorf("fake-ip: %s isn't reserved", lb.Address)
+			return providers.LoadBalancerStatus{}, fmt.Errorf("fake-ip: %s isn't reserved", lb.Address)
 		}
 		if f.ShareRefused != nil {
-			return kplugin.LoadBalancerStatus{}, f.ShareRefused
+			return providers.LoadBalancerStatus{}, f.ShareRefused
 		}
 		f.LBs[lb.ID] = lb
-		return kplugin.LoadBalancerStatus{Address: lb.Address}, nil
+		return providers.LoadBalancerStatus{Address: lb.Address}, nil
 	}
 	f.LBs[lb.ID] = lb
 	// A balancer's address is its own for its whole life (shared by the services sharing it):
@@ -224,7 +224,7 @@ func (f *Fake) EnsureLoadBalancer(_ context.Context, lb kplugin.LoadBalancer) (k
 			}
 		}
 	}
-	return kplugin.LoadBalancerStatus{Address: f.lbAddr[g], AddressIPv6: f.lbAddr6(f.lbAddr[g]), SourceRanges: []string{"192.168.255.0/24"}}, nil
+	return providers.LoadBalancerStatus{Address: f.lbAddr[g], AddressIPv6: f.lbAddr6(f.lbAddr[g]), SourceRanges: []string{"192.168.255.0/24"}}, nil
 }
 
 // LBAddr6 is the IPv6 address its node-port balancer at v4 answers on ("" without BalancerIPv6).
@@ -249,21 +249,21 @@ func (f *Fake) lbAddr6(v4 string) string {
 var FakeAnnotations = func() []string {
 	out := []string{"fake.kevaso.com/algorithm"}
 	for _, a := range FakeNetworking().Annotations {
-		out = append(out, kplugin.Domain("fake")+a.Key)
+		out = append(out, providers.Domain("fake")+a.Key)
 	}
 	return out
 }()
 
 func fakeAnnotation(k string) error {
 	if strings.HasPrefix(k, "fake.kevaso.com/") && !slices.Contains(FakeAnnotations, k) {
-		return fmt.Errorf("unknown annotation %s (the fake knows %s): %w", k, strings.Join(FakeAnnotations, ", "), kplugin.ErrUnsupported)
+		return fmt.Errorf("unknown annotation %s (the fake knows %s): %w", k, strings.Join(FakeAnnotations, ", "), providers.ErrUnsupported)
 	}
 	return nil
 }
 
 // LBOf is the load balancer in namespace ns with a port for holder (silo/NAME or service/NAME),
 // with only that holder's ports (ok false if none).
-func (f *Fake) LBOf(ns, holder string) (kplugin.LoadBalancer, bool) {
+func (f *Fake) LBOf(ns, holder string) (providers.LoadBalancer, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	ids := make([]string, 0, len(f.LBs))
@@ -276,7 +276,7 @@ func (f *Fake) LBOf(ns, holder string) (kplugin.LoadBalancer, bool) {
 		if lb.Namespace != ns {
 			continue
 		}
-		var mine []kplugin.Port
+		var mine []providers.Port
 		for _, p := range lb.Ports {
 			if p.Service == holder {
 				mine = append(mine, p)
@@ -287,7 +287,7 @@ func (f *Fake) LBOf(ns, holder string) (kplugin.LoadBalancer, bool) {
 			return lb, true
 		}
 	}
-	return kplugin.LoadBalancer{}, false
+	return providers.LoadBalancer{}, false
 }
 
 // reserved says whether addr is one of fake-ip's reservations.
@@ -300,8 +300,8 @@ func (f *Fake) reserved(addr string) bool {
 	return false
 }
 
-// DeleteLoadBalancer implements kplugin.LoadBalancers.
-func (f *Fake) DeleteLoadBalancer(_ context.Context, ref kplugin.LoadBalancerRef) error {
+// DeleteLoadBalancer implements providers.LoadBalancers.
+func (f *Fake) DeleteLoadBalancer(_ context.Context, ref providers.LoadBalancerRef) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.call("delete-lb %s", ref.ID); err != nil {
@@ -309,7 +309,7 @@ func (f *Fake) DeleteLoadBalancer(_ context.Context, ref kplugin.LoadBalancerRef
 	}
 	lb, ok := f.LBs[ref.ID]
 	if !ok {
-		return kplugin.ErrNotFound
+		return providers.ErrNotFound
 	}
 	delete(f.LBs, ref.ID)
 	g := sharedBy(lb)
@@ -322,22 +322,22 @@ func (f *Fake) DeleteLoadBalancer(_ context.Context, ref kplugin.LoadBalancerRef
 	return nil
 }
 
-// ReserveAddress implements kplugin.Addresses: fake-ip only, 203.0.113.100 onwards (or the one
+// ReserveAddress implements providers.Addresses: fake-ip only, 203.0.113.100 onwards (or the one
 // asked for), idempotent by ID.
-func (f *Fake) ReserveAddress(_ context.Context, r kplugin.AddressReservation) (kplugin.AddressStatus, error) {
+func (f *Fake) ReserveAddress(_ context.Context, r providers.AddressReservation) (providers.AddressStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.call("reserve-address %s %s", r.Class, r.ID); err != nil {
-		return kplugin.AddressStatus{}, err
+		return providers.AddressStatus{}, err
 	}
 	if r.Class != ClassIP {
-		return kplugin.AddressStatus{}, fmt.Errorf("class %s holds no address apart from a load balancer: %w", r.Class, kplugin.ErrUnsupported)
+		return providers.AddressStatus{}, fmt.Errorf("class %s holds no address apart from a load balancer: %w", r.Class, providers.ErrUnsupported)
 	}
 	if st, ok := f.Reserved[r.ID]; ok {
 		return st, nil
 	}
 	if r.Region == "" {
-		return kplugin.AddressStatus{}, fmt.Errorf("reserving an address needs a region")
+		return providers.AddressStatus{}, fmt.Errorf("reserving an address needs a region")
 	}
 	taken := map[string]bool{}
 	for _, st := range f.Reserved {
@@ -346,7 +346,7 @@ func (f *Fake) ReserveAddress(_ context.Context, r kplugin.AddressReservation) (
 	addr := r.Address
 	handle := "adopted:" + addr
 	if r.Family == "IPv6" && (f.Networking == nil || !f.Networking.ProviderIPv6) {
-		return kplugin.AddressStatus{}, fmt.Errorf("fake declares no IPv6 Provider IPs: %w", kplugin.ErrUnsupported)
+		return providers.AddressStatus{}, fmt.Errorf("fake declares no IPv6 Provider IPs: %w", providers.ErrUnsupported)
 	}
 	if addr == "" {
 		for n := 100; ; n++ {
@@ -360,16 +360,16 @@ func (f *Fake) ReserveAddress(_ context.Context, r kplugin.AddressReservation) (
 			}
 		}
 	} else if taken[addr] {
-		return kplugin.AddressStatus{}, fmt.Errorf("%s is reserved for another IP: %w", addr, kplugin.ErrConflict)
+		return providers.AddressStatus{}, fmt.Errorf("%s is reserved for another IP: %w", addr, providers.ErrConflict)
 	}
-	st := kplugin.AddressStatus{Address: addr, Region: r.Region, Handle: handle}
+	st := providers.AddressStatus{Address: addr, Region: r.Region, Handle: handle}
 	f.Reserved[r.ID] = st
 	return st, nil
 }
 
-// ReleaseAddress implements kplugin.Addresses: fake-ip's reservation (refused while a load
+// ReleaseAddress implements providers.Addresses: fake-ip's reservation (refused while a load
 // balancer still shares it), or for the node-port classes the load balancer keyed by the IP.
-func (f *Fake) ReleaseAddress(_ context.Context, ref kplugin.AddressRef) error {
+func (f *Fake) ReleaseAddress(_ context.Context, ref providers.AddressRef) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.call("release-address %s %s", ref.Class, ref.ID); err != nil {
@@ -378,37 +378,37 @@ func (f *Fake) ReleaseAddress(_ context.Context, ref kplugin.AddressRef) error {
 	if ref.Class != ClassIP {
 		lb, ok := f.LBs[ref.ID]
 		if !ok {
-			return kplugin.ErrNotFound
+			return providers.ErrNotFound
 		}
 		delete(f.LBs, ref.ID)
 		delete(f.lbAddr, sharedBy(lb))
 		return nil
 	}
 	if _, ok := f.Reserved[ref.ID]; !ok {
-		return kplugin.ErrNotFound
+		return providers.ErrNotFound
 	}
 	for _, lb := range f.LBs {
 		if lb.Address != "" && lb.Address == f.Reserved[ref.ID].Address {
-			return fmt.Errorf("%s still fronts %s's balancer: %w", lb.Address, lb.Name, kplugin.ErrConflict)
+			return fmt.Errorf("%s still fronts %s's balancer: %w", lb.Address, lb.Name, providers.ErrConflict)
 		}
 	}
 	delete(f.Reserved, ref.ID)
 	return nil
 }
 
-// EnsureVolume implements kplugin.Volumes.
-func (f *Fake) EnsureVolume(_ context.Context, v kplugin.Volume) (kplugin.VolumeStatus, error) {
+// EnsureVolume implements providers.Volumes.
+func (f *Fake) EnsureVolume(_ context.Context, v providers.Volume) (providers.VolumeStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.call("ensure-volume %s", v.ID); err != nil {
-		return kplugin.VolumeStatus{}, err
+		return providers.VolumeStatus{}, err
 	}
 	for _, x := range f.Volumes {
 		if x.ID == v.ID {
 			if v.SizeBytes > x.SizeBytes { // grows (online); never shrinks
 				x.SizeBytes = v.SizeBytes
 			}
-			return kplugin.VolumeStatus{Handle: x.Handle, Region: x.Region, SizeBytes: x.SizeBytes, SizeEnforced: x.Class == ClassBlock}, nil
+			return providers.VolumeStatus{Handle: x.Handle, Region: x.Region, SizeBytes: x.SizeBytes, SizeEnforced: x.Class == ClassBlock}, nil
 		}
 	}
 	f.next++
@@ -418,37 +418,37 @@ func (f *Fake) EnsureVolume(_ context.Context, v kplugin.Volume) (kplugin.Volume
 	case ClassShare: // a folder on a shared filesystem: anywhere, so no region
 		h, v.Region = fmt.Sprintf("share-%d", f.next), ""
 	default:
-		return kplugin.VolumeStatus{}, fmt.Errorf("storage class %s: %w", v.Class, kplugin.ErrUnsupported)
+		return providers.VolumeStatus{}, fmt.Errorf("storage class %s: %w", v.Class, providers.ErrUnsupported)
 	}
 	f.Volumes[h] = &FakeVolume{Volume: v, Handle: h}
 	// A block volume's size is its device's; the fake share enforces none (like a folder without a quota).
-	return kplugin.VolumeStatus{Handle: h, Region: v.Region, SizeBytes: v.SizeBytes, SizeEnforced: v.Class == ClassBlock}, nil
+	return providers.VolumeStatus{Handle: h, Region: v.Region, SizeBytes: v.SizeBytes, SizeEnforced: v.Class == ClassBlock}, nil
 }
 
-// AttachVolume implements kplugin.Volumes.
-func (f *Fake) AttachVolume(_ context.Context, a kplugin.Attachment) (kplugin.AttachmentStatus, error) {
+// AttachVolume implements providers.Volumes.
+func (f *Fake) AttachVolume(_ context.Context, a providers.Attachment) (providers.AttachmentStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.call("attach %s %s", a.Handle, a.Host.ID); err != nil {
-		return kplugin.AttachmentStatus{}, err
+		return providers.AttachmentStatus{}, err
 	}
 	v, ok := f.Volumes[a.Handle]
 	switch {
 	case !ok:
-		return kplugin.AttachmentStatus{}, kplugin.ErrNotFound
+		return providers.AttachmentStatus{}, providers.ErrNotFound
 	case v.Class != ClassBlock:
-		return kplugin.AttachmentStatus{}, fmt.Errorf("%s volumes are mounted by the node side, not attached: %w", v.Class, kplugin.ErrUnsupported)
+		return providers.AttachmentStatus{}, fmt.Errorf("%s volumes are mounted by the node side, not attached: %w", v.Class, providers.ErrUnsupported)
 	case v.Region != a.Host.Region:
-		return kplugin.AttachmentStatus{}, fmt.Errorf("volume in %s, host in %s", v.Region, a.Host.Region)
+		return providers.AttachmentStatus{}, fmt.Errorf("volume in %s, host in %s", v.Region, a.Host.Region)
 	case v.AttachedTo != "" && v.AttachedTo != a.Host.ID:
-		return kplugin.AttachmentStatus{}, fmt.Errorf("attached to %s: %w", v.AttachedTo, kplugin.ErrConflict)
+		return providers.AttachmentStatus{}, fmt.Errorf("attached to %s: %w", v.AttachedTo, providers.ErrConflict)
 	}
 	v.AttachedTo = a.Host.ID
-	return kplugin.AttachmentStatus{Device: "/dev/disk/by-id/fake-" + v.Handle}, nil
+	return providers.AttachmentStatus{Device: "/dev/disk/by-id/fake-" + v.Handle}, nil
 }
 
-// DetachVolume implements kplugin.Volumes.
-func (f *Fake) DetachVolume(_ context.Context, a kplugin.Attachment) error {
+// DetachVolume implements providers.Volumes.
+func (f *Fake) DetachVolume(_ context.Context, a providers.Attachment) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.call("detach %s", a.Handle); err != nil {
@@ -463,15 +463,15 @@ func (f *Fake) DetachVolume(_ context.Context, a kplugin.Attachment) error {
 	}
 	if v.detachLeft > 1 {
 		v.detachLeft--
-		return fmt.Errorf("volume %s still detaching: %w", v.Handle, kplugin.ErrInProgress)
+		return fmt.Errorf("volume %s still detaching: %w", v.Handle, providers.ErrInProgress)
 	}
 	v.detachLeft = 0
 	v.AttachedTo = ""
 	return nil
 }
 
-// DeleteVolume implements kplugin.Volumes.
-func (f *Fake) DeleteVolume(_ context.Context, ref kplugin.VolumeRef) error {
+// DeleteVolume implements providers.Volumes.
+func (f *Fake) DeleteVolume(_ context.Context, ref providers.VolumeRef) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.call("delete-volume %s", ref.Handle); err != nil {
@@ -479,7 +479,7 @@ func (f *Fake) DeleteVolume(_ context.Context, ref kplugin.VolumeRef) error {
 	}
 	v, ok := f.Volumes[ref.Handle]
 	if !ok {
-		return kplugin.ErrNotFound
+		return providers.ErrNotFound
 	}
 	if v.AttachedTo != "" {
 		return fmt.Errorf("volume %s is attached", ref.Handle)
@@ -493,8 +493,8 @@ func (f *Fake) DeleteVolume(_ context.Context, ref kplugin.VolumeRef) error {
 	return nil
 }
 
-// EnsureRecord implements kplugin.DNS.
-func (f *Fake) EnsureRecord(_ context.Context, r kplugin.Record) error {
+// EnsureRecord implements providers.DNS.
+func (f *Fake) EnsureRecord(_ context.Context, r providers.Record) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.call("ensure-record %s %s", r.Name, r.Type); err != nil {
@@ -502,14 +502,14 @@ func (f *Fake) EnsureRecord(_ context.Context, r kplugin.Record) error {
 	}
 	k := r.Name + "/" + r.Type
 	if cur, ok := f.Records[k]; ok && cur.Owner != r.Owner {
-		return fmt.Errorf("%s is owned by %q: %w", k, cur.Owner, kplugin.ErrConflict)
+		return fmt.Errorf("%s is owned by %q: %w", k, cur.Owner, providers.ErrConflict)
 	}
 	f.Records[k] = r
 	return nil
 }
 
-// DeleteRecord implements kplugin.DNS.
-func (f *Fake) DeleteRecord(_ context.Context, r kplugin.Record) error {
+// DeleteRecord implements providers.DNS.
+func (f *Fake) DeleteRecord(_ context.Context, r providers.Record) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.call("delete-record %s %s", r.Name, r.Type); err != nil {
@@ -518,10 +518,10 @@ func (f *Fake) DeleteRecord(_ context.Context, r kplugin.Record) error {
 	k := r.Name + "/" + r.Type
 	cur, ok := f.Records[k]
 	if !ok {
-		return kplugin.ErrNotFound
+		return providers.ErrNotFound
 	}
 	if cur.Owner != r.Owner {
-		return fmt.Errorf("%s is owned by %q: %w", k, cur.Owner, kplugin.ErrConflict)
+		return fmt.Errorf("%s is owned by %q: %w", k, cur.Owner, providers.ErrConflict)
 	}
 	delete(f.Records, k)
 	return nil
@@ -536,10 +536,10 @@ type FakeNode struct {
 // Node returns the fake's node side on host.
 func (f *Fake) Node(host string) *FakeNode { return &FakeNode{Fake: f, Host: host} }
 
-// Info implements kplugin.Plugin: the node side serves only the mount classes.
-func (n *FakeNode) Info(ctx context.Context) (kplugin.Info, error) {
+// Info implements providers.Plugin: the node side serves only the mount classes.
+func (n *FakeNode) Info(ctx context.Context) (providers.Info, error) {
 	i, _ := n.Fake.Info(ctx)
-	out := kplugin.Info{Name: i.Name, Version: i.Version, Protocol: i.Protocol}
+	out := providers.Info{Name: i.Name, Version: i.Version}
 	for _, c := range i.Storage {
 		if c.Mounted() {
 			out.Storage = append(out.Storage, c)
@@ -548,8 +548,8 @@ func (n *FakeNode) Info(ctx context.Context) (kplugin.Info, error) {
 	return out, nil
 }
 
-// MountVolume implements kplugin.Node.
-func (n *FakeNode) MountVolume(_ context.Context, m kplugin.NodeMount) error {
+// MountVolume implements providers.Node.
+func (n *FakeNode) MountVolume(_ context.Context, m providers.NodeMount) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if err := n.call("mount %s %s %s", n.Host, m.Handle, m.Path); err != nil {
@@ -558,22 +558,22 @@ func (n *FakeNode) MountVolume(_ context.Context, m kplugin.NodeMount) error {
 	v, ok := n.Volumes[m.Handle]
 	switch {
 	case !ok:
-		return fmt.Errorf("volume %s: %w", m.Handle, kplugin.ErrNotFound)
+		return fmt.Errorf("volume %s: %w", m.Handle, providers.ErrNotFound)
 	case v.Class != ClassShare:
-		return fmt.Errorf("%s volumes aren't mounted by the node side: %w", v.Class, kplugin.ErrUnsupported)
+		return fmt.Errorf("%s volumes aren't mounted by the node side: %w", v.Class, providers.ErrUnsupported)
 	case m.Path == "":
 		return fmt.Errorf("mount %s: no path", m.Handle)
 	}
 	at := n.Host + ":" + m.Path
 	if cur, ok := n.Mounts[at]; ok && cur != m.Handle {
-		return fmt.Errorf("%s already has %s mounted: %w", at, cur, kplugin.ErrConflict)
+		return fmt.Errorf("%s already has %s mounted: %w", at, cur, providers.ErrConflict)
 	}
 	n.Mounts[at] = m.Handle
 	return nil
 }
 
-// UnmountVolume implements kplugin.Node.
-func (n *FakeNode) UnmountVolume(_ context.Context, m kplugin.NodeMount) error {
+// UnmountVolume implements providers.Node.
+func (n *FakeNode) UnmountVolume(_ context.Context, m providers.NodeMount) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if err := n.call("unmount %s %s", n.Host, m.Path); err != nil {
@@ -583,14 +583,14 @@ func (n *FakeNode) UnmountVolume(_ context.Context, m kplugin.NodeMount) error {
 	return nil
 }
 
-// MountVolume implements kplugin.Node for the fake as one host with no name (core's
+// MountVolume implements providers.Node for the fake as one host with no name (core's
 // plugins.Conn wants every interface); Node gives a host's own.
-func (f *Fake) MountVolume(ctx context.Context, m kplugin.NodeMount) error {
+func (f *Fake) MountVolume(ctx context.Context, m providers.NodeMount) error {
 	return f.Node("").MountVolume(ctx, m)
 }
 
-// UnmountVolume implements kplugin.Node (see MountVolume).
-func (f *Fake) UnmountVolume(ctx context.Context, m kplugin.NodeMount) error {
+// UnmountVolume implements providers.Node (see MountVolume).
+func (f *Fake) UnmountVolume(ctx context.Context, m providers.NodeMount) error {
 	return f.Node("").UnmountVolume(ctx, m)
 }
 
@@ -616,10 +616,10 @@ func (f *Fake) CallLog() []string {
 }
 
 // Snapshot returns copies, for assertions.
-func (f *Fake) Snapshot() (lbs map[string]kplugin.LoadBalancer, vols map[string]FakeVolume, recs map[string]kplugin.Record) {
+func (f *Fake) Snapshot() (lbs map[string]providers.LoadBalancer, vols map[string]FakeVolume, recs map[string]providers.Record) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	lbs, vols, recs = map[string]kplugin.LoadBalancer{}, map[string]FakeVolume{}, map[string]kplugin.Record{}
+	lbs, vols, recs = map[string]providers.LoadBalancer{}, map[string]FakeVolume{}, map[string]providers.Record{}
 	for k, v := range f.LBs {
 		lbs[k] = v
 	}
@@ -633,12 +633,12 @@ func (f *Fake) Snapshot() (lbs map[string]kplugin.LoadBalancer, vols map[string]
 }
 
 var (
-	_ kplugin.Plugin        = (*Fake)(nil)
-	_ kplugin.HostDescriber = (*Fake)(nil)
-	_ kplugin.LoadBalancers = (*Fake)(nil)
-	_ kplugin.Addresses     = (*Fake)(nil)
-	_ kplugin.Volumes       = (*Fake)(nil)
-	_ kplugin.DNS           = (*Fake)(nil)
-	_ kplugin.Node          = (*Fake)(nil)
-	_ kplugin.Node          = (*FakeNode)(nil)
+	_ providers.Plugin        = (*Fake)(nil)
+	_ providers.HostDescriber = (*Fake)(nil)
+	_ providers.LoadBalancers = (*Fake)(nil)
+	_ providers.Addresses     = (*Fake)(nil)
+	_ providers.Volumes       = (*Fake)(nil)
+	_ providers.DNS           = (*Fake)(nil)
+	_ providers.Node          = (*Fake)(nil)
+	_ providers.Node          = (*FakeNode)(nil)
 )

@@ -318,6 +318,22 @@ StorageClass spec.driver="block" spec.juicefs=null spec.block={"provisioner":"",
   StorageClass shared: block needs its provisioner (the provider serving it, e.g. linode) and devicePrefix (where its devices appear under /dev/disk/by-id/); block.provisioner "": lower-case letters, digits and - (a provider's name)
 StorageClass spec.driver="block" spec.juicefs=null spec.block={"provisioner":"linode","devicePrefix":"/dev/disk/by-id/x-","topology":"planet"}
   StorageClass shared: block.topology must be host, zone, region or global
+LoadBalancerClass spec.provider="Linode"
+  LoadBalancerClass linode-nodebalancer: spec.provider is the provider's name (lower-case letters, digits and -)
+LoadBalancerClass spec.annotations=[{"key":""}]
+  LoadBalancerClass linode-nodebalancer: every annotation needs its key; spec: annotation key "": want lower-case letters, digits, '-' and '.', without the domain (the plugin's install name gives it)
+LoadBalancerClass spec.annotations=[{"key":"size","type":"enum"}]
+  LoadBalancerClass linode-nodebalancer: spec: annotation size: an enum needs values
+LoadBalancerClass spec.follows="planet"
+  LoadBalancerClass linode-nodebalancer: spec.follows must be host, region or global
+DNSProvider spec.provider=""
+  DNSProvider linode: spec.provider is the provider's name (lower-case letters, digits and -)
+LoadBalancer spec.id=""
+  LoadBalancer lb-0011223344556677: a LoadBalancer names its class and id
+AddressClaim spec.class=""
+  AddressClaim addr-0011223344556677: an AddressClaim names its class and id
+DNSRecord spec.type="MX"
+  DNSRecord dns-0011223344556677: a DNSRecord names its provider, name and type (A, AAAA, TXT or CNAME)
 BGPPeering spec.hostSelector={}
   BGPPeering linode-us-ord: spec.hostSelector names the workers it is for (e.g. kevaso.com/provider: linode, kevaso.com/region: us-ord): a peering selects only what it names
 BGPPeering spec.localASN=0

@@ -6,7 +6,7 @@ import (
 
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/engine"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/internal/providers/providerstest"
 )
 
 // A volume taken out of the spec is detached and kept. The same name and class attaches that
@@ -41,7 +41,7 @@ func TestAVolumeTakenOutOfTheSpecIsKept(t *testing.T) {
 	}
 
 	back := x.get("db")
-	back.Spec.Volumes = []v1.Volume{{Name: "data", Class: kplugintest.ClassBlock, Size: "1Gi", MountPath: "/data"}}
+	back.Spec.Volumes = []v1.Volume{{Name: "data", Class: providerstest.ClassBlock, Size: "1Gi", MountPath: "/data"}}
 	x.must(x.c.Update(x.ctx, back))
 	mark = len(x.fake.CallLog())
 	for range 3 {

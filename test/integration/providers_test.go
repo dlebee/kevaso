@@ -14,8 +14,8 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/controlplane"
 	"kevaso.com/core/internal/plugins"
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/internal/providers"
+	"kevaso.com/core/internal/providers/providerstest"
 )
 
 // A provider plugin in a real control plane (M11): its machines are recognised among the hosts; a
@@ -29,10 +29,10 @@ func TestProviderPlugin(t *testing.T) {
 	defer cancel()
 	dir, _ := os.MkdirTemp("/tmp", "kvp")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	fake := kplugintest.New()
-	fake.Machines["203.0.113.5"] = kplugin.HostInfo{ID: "42", Region: "ca-central", PrivateAddress: "192.168.130.5"}
+	fake := providerstest.New()
+	fake.Machines["203.0.113.5"] = providers.HostInfo{ID: "42", Region: "ca-central", PrivateAddress: "192.168.130.5"}
 	fake.DetachSlow = 2
-	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
+	reg := &plugins.Registry{}
 	if err := reg.Add(ctx, fake); err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestProviderPlugin(t *testing.T) {
 	admin := client.NewUnix(filepath.Join(dir, "a.sock"))
 	// Its block class, a StorageClass; the plugin answers the class's Volume objects as its
 	// controller would.
-	if err := admin.Create(ctx, blockClass(kplugintest.ClassBlock, "fake", "fake-")); err != nil {
+	if err := admin.Create(ctx, blockClass(providerstest.ClassBlock, "fake", "fake-")); err != nil {
 		t.Fatal(err)
 	}
 	provisionWith(t, ctx, admin, fake)
@@ -279,7 +279,7 @@ func TestProviderPlugin(t *testing.T) {
 	}
 }
 
-func ctrlOK(ip string, r kplugin.Record) bool {
+func ctrlOK(ip string, r providers.Record) bool {
 	return ip != "" && len(r.Values) == 1 && r.Values[0] == ip
 }
 

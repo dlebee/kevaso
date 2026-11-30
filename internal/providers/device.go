@@ -1,4 +1,4 @@
-package kplugin
+package providers
 
 import (
 	"fmt"
@@ -61,12 +61,12 @@ func DeviceUnder(dev string, prefixes []string) error {
 		return err
 	}
 	if len(prefixes) == 0 {
-		return fmt.Errorf("device %q: the plugin declares no device prefix (devicePrefixes in its %s, which kvoadm plugin install --manifest stores on the host): it may attach no volume", dev, ManifestFile)
+		return fmt.Errorf("device %q: its StorageClass declares no device prefix (block.devicePrefix): it may attach no volume", dev)
 	}
 	for _, p := range prefixes {
 		if rest, ok := strings.CutPrefix(dev, p); ok && rest != "" && !strings.Contains(rest, "/") {
 			return nil
 		}
 	}
-	return fmt.Errorf("device %q: not under the plugin's declared prefix (%s)", dev, strings.Join(prefixes, ", "))
+	return fmt.Errorf("device %q: not under its StorageClass's devicePrefix (%s)", dev, strings.Join(prefixes, ", "))
 }

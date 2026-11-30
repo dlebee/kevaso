@@ -79,13 +79,11 @@ import (
 	"kevaso.com/core/internal/kms"
 	"kevaso.com/core/internal/mesh"
 	"kevaso.com/core/internal/platform"
-	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/secrets"
 	"kevaso.com/core/internal/store"
 	"kevaso.com/core/internal/version"
 	"kevaso.com/core/internal/worker"
 	"kevaso.com/core/sdk/kcc"
-	"kevaso.com/core/sdk/kplugin"
 	"kevaso.com/core/sdk/kri"
 )
 
@@ -223,7 +221,6 @@ func runControlPlane(ctx context.Context, args []string) error {
 	fs.DurationVar(&cfg.Approvals.MaxFor, "approval-max-access", 12*time.Hour, "the longest approved access a silo may ask for")
 	fs.DurationVar(&cfg.Leases.Max, "lease-max", 24*time.Hour, "the longest a port may be open on a lease; a silo's lease.max above it is refused")
 	fs.DurationVar(&cfg.Leases.DefaultMax, "lease-default-max", time.Hour, "the longest lease of a silo whose lease sets no max")
-	pluginsDir := fs.String("plugins-dir", kplugin.Dir, "provider plugins' sockets: DIR/NAME/plugin.sock (\"\": none)")
 	var join multi
 	fs.Var(&join, "join", "first start of a new system node: a control plane of the cluster to join (repeatable, or comma-separated)")
 	joinToken := fs.String("join-token-file", "/etc/kevaso/join-token", "with --join: the one-time join token (role system-node)")
@@ -295,9 +292,6 @@ func runControlPlane(ctx context.Context, args []string) error {
 	}
 	logger := log.New(os.Stderr, "", log.LstdFlags)
 	cfg.Log = logger.Printf
-	if *pluginsDir != "" {
-		cfg.Plugins = &plugins.Registry{Dir: *pluginsDir, Log: logger.Printf}
-	}
 	r, err := controlplane.Start(ctx, cfg)
 	if err != nil {
 		return err

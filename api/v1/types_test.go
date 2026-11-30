@@ -94,8 +94,8 @@ func TestLookup(t *testing.T) {
 	if _, ok := Lookup("pods"); ok {
 		t.Error("Lookup(pods) found something")
 	}
-	if got := len(Kinds()); got != 31 {
-		t.Errorf("%d kinds, want 31", got)
+	if got := len(Kinds()); got != 36 {
+		t.Errorf("%d kinds, want 36", got)
 	}
 }
 

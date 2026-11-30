@@ -25,10 +25,10 @@ import (
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/jointoken"
 	"kevaso.com/core/internal/pki"
+	"kevaso.com/core/internal/providers"
+	"kevaso.com/core/internal/providers/providerstest"
 	"kevaso.com/core/internal/routing"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
 	"kevaso.com/core/sdk/kri"
 	"kevaso.com/core/sdk/kri/fake"
 )
@@ -226,14 +226,14 @@ func TestATravellingDiskWithAHostLocalVolumeIsKept(t *testing.T) {
 // Coming back to a host that kept a travelling copy starts from the silo's current state,
 // trusting the guest host key the silo reports, not the copy that was left here.
 func TestAKeptTravellingCopyIsNotResumedWhenTheSiloReturns(t *testing.T) {
-	share := kplugintest.New()
+	share := providerstest.New()
 	g := newGuardRig(t, nil, func(a *Agent) {
 		a.Runtimes = map[string]kri.Runtime{"cloud-hypervisor": a.Runtimes["docker"]}
-		a.Drivers = testDrivers{nodes: map[string]kplugin.Node{kplugintest.ClassShare: share.Node("hv1")}}
+		a.Drivers = testDrivers{nodes: map[string]providers.Node{providerstest.ClassShare: share.Node("hv1")}}
 	})
 	const reported = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIReportedGuestKey000000000"
 	s := g.create(travellingSilo("web", ""), "hv1", "")
-	st, err := share.EnsureVolume(g.ctx, kplugin.Volume{Class: kplugintest.ClassShare, ID: s.UID + "/disk.root"})
+	st, err := share.EnsureVolume(g.ctx, providers.Volume{Class: providerstest.ClassShare, ID: s.UID + "/disk.root"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,15 +311,15 @@ func (a *adoptRT) SetGuestHostKey(_ context.Context, _ kri.ID, pub string) error
 func TestAKeptLocalVolumeAdoptsTheReportedGuestKey(t *testing.T) {
 	inner := fake.New()
 	rt := &adoptRT{Runtime: inner}
-	share := kplugintest.New()
+	share := providerstest.New()
 	g := newGuardRig(t, rt, func(a *Agent) {
 		a.Runtimes = map[string]kri.Runtime{"cloud-hypervisor": rt}
-		a.Drivers = testDrivers{nodes: map[string]kplugin.Node{kplugintest.ClassShare: share.Node("hv1")}}
+		a.Drivers = testDrivers{nodes: map[string]providers.Node{providerstest.ClassShare: share.Node("hv1")}}
 	})
 	g.rt = inner
 	const reported = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIReportedGuestKey000000000"
 	s := g.create(travellingSilo("web", "data"), "hv1", "")
-	st, err := share.EnsureVolume(g.ctx, kplugin.Volume{Class: kplugintest.ClassShare, ID: s.UID + "/disk.root"})
+	st, err := share.EnsureVolume(g.ctx, providers.Volume{Class: providerstest.ClassShare, ID: s.UID + "/disk.root"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestRemovingAKeptCopyOfALocalDiskSaysTheSharedVolumeStays(t *testing.T) {
 		s.Spec.Container = nil
 		s.Spec.VM = &v1.VMSource{Image: "ubuntu-24.04"}
 		s.Spec.Disk = v1.Disk{Size: "20Gi"}
-		s.Spec.Volumes = []v1.Volume{{Name: "home", Class: kplugintest.ClassShare, Size: "5Gi", MountPath: "/home"}}
+		s.Spec.Volumes = []v1.Volume{{Name: "home", Class: providerstest.ClassShare, Size: "5Gi", MountPath: "/home"}}
 	}), "hv2", "")
 	g.cacheIs(g.stored("web"))
 	id := idOf(g.stored("web"))
@@ -364,7 +364,7 @@ func TestRemovingAKeptCopyOfALocalDiskSaysTheSharedVolumeStays(t *testing.T) {
 	g.a.Log = func(f string, args ...any) { lines = append(lines, fmt.Sprintf(f, args...)) }
 	g.a.takeKeptRemovals()
 	got := strings.Join(lines, "\n")
-	if !strings.Contains(got, "for good") || !strings.Contains(got, "the volumes on "+kplugintest.ClassShare+" stay") {
+	if !strings.Contains(got, "for good") || !strings.Contains(got, "the volumes on "+providerstest.ClassShare+" stay") {
 		t.Fatalf("log:\n%s", got)
 	}
 	if strings.Contains(got, "only this host's copy") {
@@ -393,12 +393,12 @@ func TestRemovingAKeptCopySaysWhatThisHostDeletesAndWhatStays(t *testing.T) {
 	if err := json.Unmarshal(mustReadFile(t, filepath.Join(dir, KeptFile)), &list); err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 1 || list[0].Shared != kplugintest.ClassShare || !list[0].OnHost {
+	if len(list) != 1 || list[0].Shared != providerstest.ClassShare || !list[0].OnHost {
 		t.Fatalf("kept list: %+v", list)
 	}
 	g.a.takeKeptRemovals()
 	got := strings.Join(lines, "\n")
-	if !strings.Contains(got, "for good") || !strings.Contains(got, "the volumes on "+kplugintest.ClassShare+" stay") {
+	if !strings.Contains(got, "for good") || !strings.Contains(got, "the volumes on "+providerstest.ClassShare+" stay") {
 		t.Fatalf("log:\n%s", got)
 	}
 	if strings.Contains(got, "only this host's copy") {
@@ -415,7 +415,7 @@ func TestRemovingAKeptCopyWithStorageOnTheHostSaysBoth(t *testing.T) {
 	})
 	g.create(travellingSilo("web", ""), "hv2", "")
 	home := g.stored("web")
-	home.Spec.Volumes = []v1.Volume{{Name: "home", Class: kplugintest.ClassShare, Size: "5Gi", MountPath: "/home"}}
+	home.Spec.Volumes = []v1.Volume{{Name: "home", Class: providerstest.ClassShare, Size: "5Gi", MountPath: "/home"}}
 	g.cacheIs(home)
 	id := idOf(home)
 	g.a.keptNoted.Store(id.UID, keptCopy{runtime: "cloud-hypervisor", id: id, name: keptName(id, `cloud-hypervisor, stopped`)})
@@ -431,7 +431,7 @@ func TestRemovingAKeptCopyWithStorageOnTheHostSaysBoth(t *testing.T) {
 	g.a.Log = func(f string, args ...any) { lines = append(lines, fmt.Sprintf(f, args...)) }
 	g.a.takeKeptRemovals()
 	got := strings.Join(lines, "\n")
-	if !strings.Contains(got, "for good") || !strings.Contains(got, "the volumes on "+kplugintest.ClassShare+" stay") {
+	if !strings.Contains(got, "for good") || !strings.Contains(got, "the volumes on "+providerstest.ClassShare+" stay") {
 		t.Fatalf("log:\n%s", got)
 	}
 	if strings.Contains(got, "only this host's copy") {
@@ -448,7 +448,7 @@ func TestRemovingAKeptCopyDoesNotTreatAFailedListAsNothingHere(t *testing.T) {
 	})
 	g.create(travellingSilo("web", ""), "hv2", "")
 	home := g.stored("web")
-	home.Spec.Volumes = []v1.Volume{{Name: "home", Class: kplugintest.ClassShare, Size: "5Gi", MountPath: "/home"}}
+	home.Spec.Volumes = []v1.Volume{{Name: "home", Class: providerstest.ClassShare, Size: "5Gi", MountPath: "/home"}}
 	g.cacheIs(home)
 	id := idOf(home)
 	g.a.keptNoted.Store(id.UID, keptCopy{runtime: "cloud-hypervisor", id: id, name: keptName(id, `cloud-hypervisor, stopped`)})
@@ -464,7 +464,7 @@ func TestRemovingAKeptCopyDoesNotTreatAFailedListAsNothingHere(t *testing.T) {
 	g.a.Log = func(f string, args ...any) { lines = append(lines, fmt.Sprintf(f, args...)) }
 	g.a.takeKeptRemovals()
 	got := strings.Join(lines, "\n")
-	if !strings.Contains(got, "for good") || !strings.Contains(got, "the volumes on "+kplugintest.ClassShare+" stay") {
+	if !strings.Contains(got, "for good") || !strings.Contains(got, "the volumes on "+providerstest.ClassShare+" stay") {
 		t.Fatalf("log:\n%s", got)
 	}
 	if strings.Contains(got, "only this host's copy") {
@@ -493,12 +493,12 @@ func TestRemovingAKeptCopyOfATravellingDiskLeavesTheVolumes(t *testing.T) {
 	if err := json.Unmarshal(mustReadFile(t, filepath.Join(dir, KeptFile)), &list); err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 1 || list[0].Shared != kplugintest.ClassShare {
+	if len(list) != 1 || list[0].Shared != providerstest.ClassShare {
 		t.Fatalf("kept list: %+v", list)
 	}
 	g.a.takeKeptRemovals()
 	got := strings.Join(lines, "\n")
-	if !strings.Contains(got, "only this host's copy") || !strings.Contains(got, "the volumes on "+kplugintest.ClassShare+" stay") {
+	if !strings.Contains(got, "only this host's copy") || !strings.Contains(got, "the volumes on "+providerstest.ClassShare+" stay") {
 		t.Fatalf("log:\n%s", got)
 	}
 	if strings.Contains(got, "its disk and volumes go") {
@@ -523,7 +523,7 @@ func mixedSilo(name string) *v1.Silo {
 		s.Spec.Disk = v1.Disk{Size: "20Gi"}
 		s.Spec.Volumes = []v1.Volume{
 			{Name: "data", MountPath: "/data"},
-			{Name: "home", Class: kplugintest.ClassShare, Size: "5Gi", MountPath: "/home"},
+			{Name: "home", Class: providerstest.ClassShare, Size: "5Gi", MountPath: "/home"},
 		}
 	})
 }
@@ -571,7 +571,7 @@ func TestAnAwayWriteClearsTheMountAndKeepsRouting(t *testing.T) {
 	s := travellingSilo("web", "")
 	s.Spec.Ports = []v1.SiloPort{{Name: "web", Port: 8080}}
 	s.Spec.Services = []v1.SiloService{{RouteWhen: v1.RouteWhenRunning, Ports: []v1.ServicePort{{Port: "web"}}}}
-	s.Spec.Volumes = []v1.Volume{{Name: "home", Class: kplugintest.ClassShare, Size: "5Gi", MountPath: "/home"}}
+	s.Spec.Volumes = []v1.Volume{{Name: "home", Class: providerstest.ClassShare, Size: "5Gi", MountPath: "/home"}}
 	if err := admin.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -581,7 +581,7 @@ func TestAnAwayWriteClearsTheMountAndKeepsRouting(t *testing.T) {
 	}
 	cur.Status.Host, cur.Status.Phase, cur.Status.SiloIP = "hv1", "Running", "10.64.0.2"
 	cur.Status.Volumes = []v1.VolumeStatus{{
-		Name: "home", Class: kplugintest.ClassShare, Handle: "home-1", AttachedTo: "hv1", Mounted: true,
+		Name: "home", Class: providerstest.ClassShare, Handle: "home-1", AttachedTo: "hv1", Mounted: true,
 	}}
 	cur.Status.Routing = routing.Silo(cur.Spec, cur.Status)
 	if cur.Status.Routing == nil || !cur.Status.Routing.Routed {
@@ -653,7 +653,7 @@ func travellingSilo(name, localVolume string) *v1.Silo {
 		s.Spec.Runtime = "cloud-hypervisor"
 		s.Spec.Container = nil
 		s.Spec.VM = &v1.VMSource{Image: "ubuntu-24.04"}
-		s.Spec.Disk = v1.Disk{Class: kplugintest.ClassShare, Size: "20Gi"}
+		s.Spec.Disk = v1.Disk{Class: providerstest.ClassShare, Size: "20Gi"}
 		if localVolume != "" {
 			s.Spec.Volumes = []v1.Volume{{Name: localVolume, MountPath: "/data"}}
 		}
@@ -667,7 +667,7 @@ func (g *guardRig) setGuestKey(s *v1.Silo, key, handle string) {
 		cur.Status.GuestHostKey = key
 		if handle != "" {
 			cur.Status.Volumes = []v1.VolumeStatus{{
-				Name: v1.RootDiskVolume, Class: kplugintest.ClassShare, Handle: handle,
+				Name: v1.RootDiskVolume, Class: providerstest.ClassShare, Handle: handle,
 				AttachedTo: "hv1", Mounted: true,
 			}}
 		}

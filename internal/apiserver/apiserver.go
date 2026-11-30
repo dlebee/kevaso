@@ -188,6 +188,7 @@ type target struct {
 	stream        string // a silo's /ssh or /files (silostreams.go)
 	lease         string // a silo's /open or /close (leases.go)
 	usage         bool   // a silo's or host's /usage; name "-": every one (usage.go)
+	provider      bool   // a host's /provider: its provider's controller says it is one of its machines (hostprovider.go)
 
 	def   *definedKind // a kind defined by a KindDefinition (kinds.go); nil for built-ins
 	scale bool         // a defined kind's /scale (scale.go)
@@ -224,6 +225,8 @@ func parsePath(path string) (target, error) {
 		t.move = true
 	case len(parts) == 3 && parts[2] == "restore-settle" && k.Kind == "Silo":
 		t.restoreSettle = true
+	case len(parts) == 3 && parts[2] == "provider" && k.Kind == "Host":
+		t.provider = true
 	case len(parts) == 3 && parts[2] == "usage" && (k.Kind == "Silo" || k.Kind == "Host"):
 		t.usage = true
 	case len(parts) == 3 && (parts[2] == "open" || parts[2] == "close") && k.Kind == "Silo":
@@ -256,6 +259,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case t.exec:
 		s.siloExec(w, r, t.namespace, t.name)
+	case t.provider:
+		s.hostProvider(w, r, t)
 	case t.usage:
 		s.usage(w, r, t)
 	case t.stream == "ssh":
@@ -280,6 +285,9 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, errf(http.StatusMethodNotAllowed, "MethodNotAllowed", "approvals are made by the broker when a silo asks; answer one with kvo approve or kvo deny"))
 	case t.kind.Kind == "Lease" && (r.Method == http.MethodPost || r.Method == http.MethodPut) && !internal(ctx):
 		writeErr(w, errf(http.StatusMethodNotAllowed, "MethodNotAllowed", "leases are made when a silo or a person asks; use kvo open / kvo close"))
+	case (t.kind.Kind == "LoadBalancer" || t.kind.Kind == "AddressClaim" || t.kind.Kind == "DNSRecord") && !t.status &&
+		(r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete) && notControlPlane(ctx):
+		writeErr(w, errf(http.StatusMethodNotAllowed, "MethodNotAllowed", "%s requests are the control plane's: it asks them of their provider, whose controller writes only their status", t.kind.Kind))
 	case t.kind.Kind == "Volume" && !t.status && (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete) && notControlPlane(ctx):
 		writeErr(w, errf(http.StatusMethodNotAllowed, "MethodNotAllowed", "volumes are the control plane's: they follow a silo's spec.volumes and go with the silo; their provisioner writes only their status"))
 	case t.kind.Kind == "Pane" && (r.Method == http.MethodPost || r.Method == http.MethodPut) && !internal(ctx):

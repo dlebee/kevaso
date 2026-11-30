@@ -89,8 +89,8 @@ type Config struct {
 	// DefaultIssuers are the Issuers of Ingresses that name none: Public for public classes
 	// (default letsencrypt), Private for private ones (default internal-ca).
 	DefaultIssuers certificate.Defaults
-	// Plugins are the provider plugins (load balancers, volumes, DNS); nil: none. kevasod watches
-	// kplugin.Dir for them.
+	// Plugins are the providers (their LoadBalancerClass and DNSProvider objects, ADR 0013); nil:
+	// one is made. Tests give one with fakes added.
 	Plugins *plugins.Registry
 	// Approvals: how long requests for a person's yes wait, and how long access may last (§8.7).
 	Approvals approvals.Limits
@@ -274,11 +274,12 @@ func Start(ctx context.Context, cfg Config) (*Running, error) {
 	srv.SetLog(cfg.Log)
 	srv.SetApprovalLimits(cfg.Approvals)
 	srv.SetLeaseLimits(cfg.Leases)
-	if cfg.Plugins != nil {
-		reg := cfg.Plugins
-		srv.SetClasses(func() map[string]scheduler.Class { return provider.Classes(reg) })
-		srv.SetNetworking(reg)
+	if cfg.Plugins == nil {
+		cfg.Plugins = &plugins.Registry{Log: cfg.Log}
 	}
+	reg := cfg.Plugins
+	srv.SetClasses(func() map[string]scheduler.Class { return provider.Classes(reg) })
+	srv.SetNetworking(reg)
 	srv.SetVault(&secrets.Vault{Store: st, KMS: localKMS, Now: cfg.Clock.Now})
 	srv.SetKMSAdmin(haKMS{localKMS, st})
 	if st.etcd != nil {
@@ -337,6 +338,14 @@ func Start(ctx context.Context, cfg Config) (*Running, error) {
 		held = wm.Held
 	}
 	go heartbeat(hbCtx, admin, cfg, cfg.self(r.APIAddr, st), contact, held)
+	// Every node follows the providers' declarations: admission checks services and IPs on any.
+	reg.Client = admin
+	if reg.Classes == nil {
+		reg.Classes, reg.DNSServices = informer.New(admin, "LoadBalancerClass"), informer.New(admin, "DNSProvider")
+		go reg.Classes.Run(hbCtx)
+		go reg.DNSServices.Run(hbCtx)
+	}
+	go reg.Run(hbCtx)
 	// Every system node serves the API; one at a time runs the controllers (systemnodes.go).
 	go runLeader(hbCtx, st, cfg, func(ctx context.Context) {
 		go expireApprovals(ctx, srv, cfg)
@@ -569,10 +578,9 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 	})
 	// What the plugins said about each host, and the volumes controller's own records: what
 	// those controllers act on, never what a worker may have written in a status (K-037).
+	// status.provider is what the provider said: only its controller sets it (hosts/provider);
+	// a worker's status write keeps it as stored (K-037).
 	var known *provider.Providers
-	if reg != nil {
-		known = &provider.Providers{}
-	}
 	e.Register(&provider.Volumes{Client: c, Silos: silos, Hosts: hosts, Storage: classSet, Records: cd.store, Providers: known, Gates: gates}, engine.Options{Workers: 2})
 	// A Volume's status changed (its provisioner acted) or a class came or went: its silos look again.
 	volumeObjects.AddHandler(func(k informer.Key) {
@@ -591,14 +599,13 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 	go volumeObjects.Run(ctx)
 	if reg != nil {
 		ipCtl.HostProvider = known.Of // before the engine runs: a Provider IP is shared with its holder's host
-		e.Register(&provider.Hosts{Client: c, Hosts: hosts, Plugins: reg, Providers: known}, engine.Options{Workers: 1})
 		balancers := &provider.Balancers{Client: c, IPs: ipInf, Silos: silos, Services: services, Hosts: hosts, Plugins: reg, Clock: cfg.Clock, Providers: known}
 		e.Register(balancers, engine.Options{Workers: 2})
 		e.Register(provider.ServiceBalancers{Balancers: balancers}, engine.Options{Workers: 2})
 		e.Register(&provider.IngressDNS{Client: c, Ingresses: ingresses, Classes: classes, Plugins: reg, Cluster: cfg.ClusterName, Clock: cfg.Clock}, engine.Options{Workers: 1})
 		classes.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "IngressClass", Name: k.Name}) })
 		// A plugin came or went: everything that may use it looks again.
-		reg.OnChange = func() {
+		reg.SetOnChange(func() {
 			for _, o := range hosts.List() {
 				e.Changed(engine.Key{Kind: "Host", Name: o.(*v1.Host).Name})
 			}
@@ -614,8 +621,7 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 				svc := o.(*v1.Service)
 				e.Changed(engine.Key{Kind: "Service", Namespace: svc.Namespace, Name: svc.Name})
 			}
-		}
-		go reg.Run(ctx)
+		})
 	}
 	for _, inf := range []*informer.Informer{certs, ingresses, classes, issuers} {
 		go inf.Run(ctx)

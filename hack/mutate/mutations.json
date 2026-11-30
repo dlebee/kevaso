@@ -523,7 +523,7 @@
   "id": "G-041",
   "guard": "Of: a host-local disk pins the silo",
   "file": "internal/moves/moves.go",
-  "find": "if t == kplugin.TopologyHost && m.Pinned == \"\" {",
+  "find": "if t == providers.TopologyHost && m.Pinned == \"\" {",
   "replace": "if false {",
   "mutation": "check removed",
   "packages": [
@@ -2115,7 +2115,7 @@
   "id": "G-342",
   "guard": "a volume is mounted only under its plugin's device prefix",
   "file": "internal/agent/volumes.go",
-  "find": "if err := kplugin.DeviceUnder(dev, prefixes); err != nil {\n\t\treturn fmt.Errorf(\"not mounting %s: %w\", dev, err)\n\t}",
+  "find": "if err := providers.DeviceUnder(dev, prefixes); err != nil {\n\t\treturn fmt.Errorf(\"not mounting %s: %w\", dev, err)\n\t}",
   "replace": "if false {\n\t\treturn fmt.Errorf(\"not mounting %s: %w\", dev, err)\n\t}",
   "mutation": "plugin prefix not checked",
   "packages": [

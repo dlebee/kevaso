@@ -5,11 +5,11 @@ import (
 	"testing"
 
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/internal/providers/providerstest"
 )
 
 func blockVolume() v1.Volume {
-	return v1.Volume{Name: "data", Class: kplugintest.ClassBlock, Size: "1Gi", MountPath: "/data"}
+	return v1.Volume{Name: "data", Class: providerstest.ClassBlock, Size: "1Gi", MountPath: "/data"}
 }
 
 func detachesSince(log []string, mark int) bool {

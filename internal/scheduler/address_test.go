@@ -8,16 +8,16 @@ import (
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/plugins"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/internal/providers"
 )
 
 // The providers the address tests know: linode (its machines, in its region, two regions served),
 // anycast (an address that reaches anywhere), sticky (an address stays on the host first given it),
 // old (built before the sdk declared networking).
 var nets = plugins.Static{
-	"linode":  {ProviderIPs: true, LoadBalancers: true, Reach: kplugin.FollowsRegion, OwnHostsOnly: true, Regions: []string{"us-ord", "ca-central"}},
-	"anycast": {ProviderIPs: true, Reach: kplugin.FollowsGlobal},
-	"sticky":  {ProviderIPs: true, Reach: kplugin.FollowsHost, OwnHostsOnly: true},
+	"linode":  {ProviderIPs: true, LoadBalancers: true, Reach: providers.FollowsRegion, OwnHostsOnly: true, Regions: []string{"us-ord", "ca-central"}},
+	"anycast": {ProviderIPs: true, Reach: providers.FollowsGlobal},
+	"sticky":  {ProviderIPs: true, Reach: providers.FollowsHost, OwnHostsOnly: true},
 	"old":     nil,
 }
 

@@ -17,7 +17,7 @@ import (
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/controlplane"
 	"kevaso.com/core/internal/moves"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/internal/providers/providerstest"
 	"kevaso.com/core/sdk/kri"
 	"kevaso.com/core/sdk/kri/fake"
 )
@@ -32,14 +32,14 @@ func TestMountClassFollowsTheSilo(t *testing.T) {
 	defer cancel()
 	dir, _ := os.MkdirTemp("/tmp", "kvm")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	share := kplugintest.New() // the class's provisioner, answering its Volume objects…
+	share := providerstest.New() // the class's provisioner, answering its Volume objects…
 	cp, err := controlplane.Start(ctx, controlplane.Config{Create: true, ClusterName: "it", HostName: "cp-1", InternalIP: "127.0.0.1",
 		DataDir: filepath.Join(dir, "cp"), Listen: "127.0.0.1:0", AdminSocket: filepath.Join(dir, "a.sock"), Heartbeat: 100 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
 	admin := client.NewUnix(filepath.Join(dir, "a.sock"))
-	if err := admin.Create(ctx, juicefsClass(kplugintest.ClassShare)); err != nil {
+	if err := admin.Create(ctx, juicefsClass(providerstest.ClassShare)); err != nil {
 		t.Fatal(err)
 	}
 	provisionWith(t, ctx, admin, share)
@@ -67,7 +67,7 @@ func TestMountClassFollowsTheSilo(t *testing.T) {
 		h.Status.Allocatable = v1.Resources{CPU: 8, Memory: "16Gi"}
 		h.Status.MountClasses = nil
 		if name != "hv3" {
-			h.Status.MountClasses = []string{kplugintest.ClassShare} // what the worker reports from its node sides
+			h.Status.MountClasses = []string{providerstest.ClassShare} // what the worker reports from its node sides
 		}
 	}
 	for _, name := range []string{"hv1", "hv2", "hv3"} {
@@ -93,7 +93,7 @@ func TestMountClassFollowsTheSilo(t *testing.T) {
 		runtimes[name] = rt
 		a := &agent.Agent{Client: hostClient(t, ctx, admin, cp, name), HostName: name, Runtimes: map[string]kri.Runtime{"docker": rt}, Clock: clock.Real{}}
 		if name != "hv3" {
-			a.Drivers = mountDrivers{kplugintest.ClassShare: share.Node(name)} // …and its driver on each
+			a.Drivers = mountDrivers{providerstest.ClassShare: share.Node(name)} // …and its driver on each
 		}
 		defer runAgent(ctx, a)()
 	}
@@ -117,7 +117,7 @@ func TestMountClassFollowsTheSilo(t *testing.T) {
 		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "busybox"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
 			Placement:    v1.Placement{HostSelector: map[string]string{}},
 			Availability: v1.Availability{OnHostLoss: v1.OnHostLossRecreate}, // a container moves only as a fresh copy; its volume goes with it
-			Volumes:      []v1.Volume{{Name: "home", Class: kplugintest.ClassShare, Size: "5Gi", MountPath: "/home"}}}}
+			Volumes:      []v1.Volume{{Name: "home", Class: providerstest.ClassShare, Size: "5Gi", MountPath: "/home"}}}}
 	if err := admin.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}

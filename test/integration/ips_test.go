@@ -17,8 +17,8 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/controlplane"
 	"kevaso.com/core/internal/plugins"
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/internal/providers"
+	"kevaso.com/core/internal/providers/providerstest"
 )
 
 // IP objects in a real control plane with the fake plugin (networking v2): a Provider IP made by
@@ -31,7 +31,7 @@ import (
 type ipRig struct {
 	ctx        context.Context
 	admin      *client.Client
-	fake       *kplugintest.Fake
+	fake       *providerstest.Fake
 	eventually func(what string, cond func() (bool, string))
 }
 
@@ -41,9 +41,9 @@ func newIPRig(t *testing.T) *ipRig {
 	t.Cleanup(cancel)
 	dir, _ := os.MkdirTemp("/tmp", "kvi")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	fake := kplugintest.New()
-	fake.Machines["203.0.113.5"] = kplugin.HostInfo{ID: "42", Region: "ca-central"}
-	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
+	fake := providerstest.New()
+	fake.Machines["203.0.113.5"] = providers.HostInfo{ID: "42", Region: "ca-central"}
+	reg := &plugins.Registry{}
 	if err := reg.Add(ctx, fake); err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestProviderIPWaitsForTheProvider(t *testing.T) {
 	if err := admin.Create(ctx, ns("mail")); err != nil {
 		t.Fatal(err)
 	}
-	fake.SetShareRefused(fmt.Errorf("w1 can't take another IPv4: ask the provider's support to raise the limit: %w", kplugin.ErrConflict))
+	fake.SetShareRefused(fmt.Errorf("w1 can't take another IPv4: ask the provider's support to raise the limit: %w", providers.ErrConflict))
 	if err := admin.Create(ctx, &v1.IP{TypeMeta: tm("IP"), ObjectMeta: meta.ObjectMeta{Name: "edge", Namespace: "mail"},
 		Spec: v1.IPSpec{Type: v1.IPTypeProvider, Provider: "fake", Region: "ca-central"}}); err != nil {
 		t.Fatal(err)
@@ -204,7 +204,7 @@ func TestIPs(t *testing.T) {
 		e, _ := ip("edge")
 		lbs, _, _ := fake.Snapshot()
 		lb, ok := lbs[e.UID]
-		return ok && lb.Class == kplugintest.ClassIP && lb.Address == addr && len(lb.Backends) == 1 && lb.Backends[0].Name == "w1" &&
+		return ok && lb.Class == providerstest.ClassIP && lb.Address == addr && len(lb.Backends) == 1 && lb.Backends[0].Name == "w1" &&
 			meta.IsTrue(e.Status.Conditions, "Shared") && e.Status.Announce, fmt.Sprintf("%+v %+v announce %v", lb, e.Status.Conditions, e.Status.Announce)
 	}) // fake-ip announces (like Linode's shared IPs): blue's host puts it on its loopback
 	if err := admin.Create(ctx, silo("green")); err != nil {

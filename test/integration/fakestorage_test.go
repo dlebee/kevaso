@@ -9,14 +9,14 @@ import (
 	"kevaso.com/core/api/client"
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/internal/providers"
+	"kevaso.com/core/internal/providers/providerstest"
 )
 
 // mountDrivers is a worker's storage drivers in a test: one node mounting the named classes.
-type mountDrivers map[string]kplugin.Node
+type mountDrivers map[string]providers.Node
 
-func (d mountDrivers) Mounter(class string) (kplugin.Node, bool) {
+func (d mountDrivers) Mounter(class string) (providers.Node, bool) {
 	n, ok := d[class]
 	return n, ok
 }
@@ -39,7 +39,7 @@ func juicefsClass(name string) *v1.StorageClass {
 
 // provisionWith answers the cluster's Volume objects with a fake plugin's volumes, as a class's
 // provisioner does (the workers' JuiceFS driver, a provider's controller): until ctx ends.
-func provisionWith(t *testing.T, ctx context.Context, c *client.Client, f *kplugintest.Fake) {
+func provisionWith(t *testing.T, ctx context.Context, c *client.Client, f *providerstest.Fake) {
 	t.Helper()
 	go func() {
 		for ctx.Err() == nil {
@@ -58,42 +58,42 @@ func provisionWith(t *testing.T, ctx context.Context, c *client.Client, f *kplug
 	}()
 }
 
-func answerVolume(ctx context.Context, c *client.Client, f *kplugintest.Fake, vo *v1.VolumeObject) {
+func answerVolume(ctx context.Context, c *client.Client, f *providerstest.Fake, vo *v1.VolumeObject) {
 	next := vo.Status
 	switch {
 	case vo.DeletionTimestamp != nil:
 		if vo.Status.Phase == v1.VolumeDeleted {
 			return
 		}
-		err := f.DeleteVolume(ctx, kplugin.VolumeRef{Class: vo.Spec.Class, Handle: vo.Status.Handle})
-		if err != nil && !errors.Is(err, kplugin.ErrNotFound) {
+		err := f.DeleteVolume(ctx, providers.VolumeRef{Class: vo.Spec.Class, Handle: vo.Status.Handle})
+		if err != nil && !errors.Is(err, providers.ErrNotFound) {
 			return
 		}
 		next.Phase = v1.VolumeDeleted
 	case vo.Status.ObservedGeneration >= vo.Generation:
 		return
 	default:
-		st, err := f.EnsureVolume(ctx, kplugin.Volume{Class: vo.Spec.Class, ID: vo.Spec.ID, Name: vo.Spec.Label, SizeBytes: vo.Spec.SizeBytes, Region: vo.Spec.Region})
+		st, err := f.EnsureVolume(ctx, providers.Volume{Class: vo.Spec.Class, ID: vo.Spec.ID, Name: vo.Spec.Label, SizeBytes: vo.Spec.SizeBytes, Region: vo.Spec.Region})
 		if err != nil {
 			return
 		}
 		next.Handle, next.Region, next.SizeBytes, next.SizeEnforced, next.Phase = st.Handle, st.Region, vo.Spec.SizeBytes, st.SizeEnforced, v1.VolumeReady
 		// A block class's attachment follows spec.attachTo: detached from the old host first.
 		if next.AttachedTo != "" && next.AttachedTo != vo.Spec.AttachTo {
-			err := f.DetachVolume(ctx, kplugin.Attachment{Class: vo.Spec.Class, Handle: st.Handle, Host: kplugin.HostInfo{Name: next.AttachedTo}})
-			if err != nil && !errors.Is(err, kplugin.ErrNotFound) {
+			err := f.DetachVolume(ctx, providers.Attachment{Class: vo.Spec.Class, Handle: st.Handle, Host: providers.HostInfo{Name: next.AttachedTo}})
+			if err != nil && !errors.Is(err, providers.ErrNotFound) {
 				next.Phase, next.Message = v1.VolumeDetaching, err.Error()
 				break // asked again next time; status doesn't answer this spec yet
 			}
 			next.AttachedTo, next.Device = "", ""
 		}
 		if vo.Spec.AttachTo != "" && next.AttachedTo == "" {
-			hi := kplugin.HostInfo{Name: vo.Spec.AttachTo, ID: vo.Spec.AttachToID}
+			hi := providers.HostInfo{Name: vo.Spec.AttachTo, ID: vo.Spec.AttachToID}
 			var h v1.Host // a controller reads the host for what else it needs (its region)
 			if c.Get(ctx, "Host", "", vo.Spec.AttachTo, &h) == nil && h.Status.Provider != nil {
 				hi.Region = h.Status.Provider.Region
 			}
-			at, err := f.AttachVolume(ctx, kplugin.Attachment{Class: vo.Spec.Class, Handle: st.Handle, Host: hi})
+			at, err := f.AttachVolume(ctx, providers.Attachment{Class: vo.Spec.Class, Handle: st.Handle, Host: hi})
 			if err != nil {
 				next.Phase, next.Message = v1.VolumeAttaching, err.Error()
 				break

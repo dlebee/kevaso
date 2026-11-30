@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,8 +17,8 @@ import (
 	ipctl "kevaso.com/core/internal/controllers/ip"
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/plugins"
+	"kevaso.com/core/internal/providers/providerstest"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
 )
 
 // Review (check-then-act) item 7: the IP controller lets go of an IP when its cache shows no
@@ -45,8 +44,8 @@ func TestALetGoDecidedFromACacheSparesAHolderThatCameSince(t *testing.T) {
 	}
 	dir, _ := os.MkdirTemp("/tmp", "kvp")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	fake := kplugintest.New()
-	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
+	fake := providerstest.New()
+	reg := &plugins.Registry{}
 	must(reg.Add(ctx, fake))
 	must(c.Create(ctx, &v1.Namespace{TypeMeta: tm("Namespace"), ObjectMeta: meta.ObjectMeta{Name: "d"}}))
 	mk := func(name string) *v1.Silo {

@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/internal/providers"
 )
 
 // Networking is what admission asks about providers at apply (networking v2): a provider is an
@@ -17,7 +17,7 @@ type Networking interface {
 	// ValidateServiceAnnotations checks a service's annotations in provider's domain
 	// (PROVIDER.kevaso.com/…): one error per annotation it doesn't declare or whose value it
 	// refuses, each naming the annotation and, for a misspelling, the one meant
-	// (*kplugin.AnnotationError, joined). ErrNoProvider (wrapped) if no such provider is installed;
+	// (*providers.AnnotationError, joined). ErrNoProvider (wrapped) if no such provider is installed;
 	// nil, unchecked, for a provider that declares nothing (built before sdk wire revision 2).
 	ValidateServiceAnnotations(provider string, annotations map[string]string) error
 	// ValidateIPAnnotations is the same for an IP of type Provider.
@@ -40,7 +40,7 @@ type Networking interface {
 
 // Reach is where a provider's IPs and balancers can reach a silo.
 type Reach struct {
-	// Scope is host, region or global (kplugin.FollowsHost, …).
+	// Scope is host, region or global (providers.FollowsHost, …).
 	Scope string
 	// Regions it serves; empty: any.
 	Regions []string
@@ -53,9 +53,9 @@ type Reach struct {
 var ErrNoProvider = errors.New("no such provider")
 
 // Static is a Networking over a fixed map of provider name → declaration (nil: declares nothing).
-type Static map[string]*kplugin.Networking
+type Static map[string]*providers.Networking
 
-func (s Static) declared(provider string) (*kplugin.Networking, error) {
+func (s Static) declared(provider string) (*providers.Networking, error) {
 	n, ok := s[provider]
 	if !ok {
 		names := make([]string, 0, len(s))
@@ -79,12 +79,12 @@ func (s Static) Providers() []string {
 
 // ValidateServiceAnnotations implements Networking.
 func (s Static) ValidateServiceAnnotations(provider string, a map[string]string) error {
-	return validateAnnotations(s.declared, provider, kplugin.OnService, a)
+	return validateAnnotations(s.declared, provider, providers.OnService, a)
 }
 
 // ValidateIPAnnotations implements Networking.
 func (s Static) ValidateIPAnnotations(provider string, a map[string]string) error {
-	return validateAnnotations(s.declared, provider, kplugin.OnIP, a)
+	return validateAnnotations(s.declared, provider, providers.OnIP, a)
 }
 
 // ValidateProviderIP implements Networking.
@@ -117,7 +117,7 @@ func (s Static) Reach(provider string) (Reach, error) { return reach(s.declared,
 var _ Networking = (*Registry)(nil)
 var _ Networking = Static(nil)
 
-func (r *Registry) declared(provider string) (*kplugin.Networking, error) {
+func (r *Registry) declared(provider string) (*providers.Networking, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	p, ok := r.plugins[provider]
@@ -142,12 +142,12 @@ func (r *Registry) Providers() []string {
 
 // ValidateServiceAnnotations implements Networking.
 func (r *Registry) ValidateServiceAnnotations(provider string, a map[string]string) error {
-	return validateAnnotations(r.declared, provider, kplugin.OnService, a)
+	return validateAnnotations(r.declared, provider, providers.OnService, a)
 }
 
 // ValidateIPAnnotations implements Networking.
 func (r *Registry) ValidateIPAnnotations(provider string, a map[string]string) error {
-	return validateAnnotations(r.declared, provider, kplugin.OnIP, a)
+	return validateAnnotations(r.declared, provider, providers.OnIP, a)
 }
 
 // ValidateProviderIP implements Networking.
@@ -175,7 +175,7 @@ func (r *Registry) KeepsClientIP(provider string) bool {
 // Reach implements Networking.
 func (r *Registry) Reach(provider string) (Reach, error) { return reach(r.declared, provider) }
 
-type lookup func(provider string) (*kplugin.Networking, error)
+type lookup func(provider string) (*providers.Networking, error)
 
 func noProvider(provider string, installed []string) error {
 	sort.Strings(installed)
@@ -270,7 +270,7 @@ func reach(get lookup, provider string) (Reach, error) {
 	}
 	scope := n.Reach
 	if scope == "" {
-		scope = kplugin.FollowsRegion
+		scope = providers.FollowsRegion
 	}
 	return Reach{Scope: scope, Regions: append([]string(nil), n.Regions...), OwnHostsOnly: n.OwnHostsOnly}, nil
 }

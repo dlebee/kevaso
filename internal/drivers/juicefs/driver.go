@@ -21,7 +21,7 @@ import (
 	"time"
 
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/internal/providers"
 )
 
 // Defaults on a worker.
@@ -174,7 +174,7 @@ func (d *Driver) classLock(name string) *sync.Mutex {
 func (d *Driver) Check(ctx context.Context, name string) error {
 	cl, ok := d.class(name)
 	if !ok {
-		return fmt.Errorf("storage class %s: %w", name, kplugin.ErrUnsupported)
+		return fmt.Errorf("storage class %s: %w", name, providers.ErrUnsupported)
 	}
 	ctx, cancel := d.bound(ctx)
 	defer cancel()
@@ -187,7 +187,7 @@ func (d *Driver) Check(ctx context.Context, name string) error {
 func (d *Driver) root(ctx context.Context, name string) (string, error) {
 	cl, ok := d.class(name)
 	if !ok {
-		return "", fmt.Errorf("storage class %s: %w", name, kplugin.ErrUnsupported)
+		return "", fmt.Errorf("storage class %s: %w", name, providers.ErrUnsupported)
 	}
 	ctx, cancel := d.bound(ctx)
 	defer cancel()
@@ -251,10 +251,10 @@ func HandleFor(id string) (string, error) {
 func checkHandle(h string) error {
 	id, ok := strings.CutPrefix(h, "volumes/")
 	if !ok {
-		return fmt.Errorf("handle %q isn't a JuiceFS volume's: %w", h, kplugin.ErrNotFound)
+		return fmt.Errorf("handle %q isn't a JuiceFS volume's: %w", h, providers.ErrNotFound)
 	}
 	if _, err := HandleFor(id); err != nil {
-		return fmt.Errorf("handle %q: %w", h, kplugin.ErrNotFound)
+		return fmt.Errorf("handle %q: %w", h, providers.ErrNotFound)
 	}
 	return nil
 }
@@ -276,7 +276,7 @@ func (d *Driver) Ensure(ctx context.Context, class, id string, size int64) (hand
 	}
 	cl, ok := d.class(class)
 	if !ok {
-		return "", 0, fmt.Errorf("storage class %s: %w", class, kplugin.ErrUnsupported)
+		return "", 0, fmt.Errorf("storage class %s: %w", class, providers.ErrUnsupported)
 	}
 	root, err := d.root(ctx, class)
 	if err != nil {
@@ -286,7 +286,7 @@ func (d *Driver) Ensure(ctx context.Context, class, id string, size int64) (hand
 	_, busy := d.deleting[h]
 	d.mu.Unlock()
 	if busy {
-		return "", 0, fmt.Errorf("volume %s is being deleted: %w", h, kplugin.ErrInProgress)
+		return "", 0, fmt.Errorf("volume %s is being deleted: %w", h, providers.ErrInProgress)
 	}
 	// Each new folder of the volume's path, and not a folder that was already there. The
 	// cloud-hypervisor VMM runs as kevaso-vmm and opens disk.root/root.raw by that name: it needs
@@ -305,10 +305,10 @@ func (d *Driver) Ensure(ctx context.Context, class, id string, size int64) (hand
 }
 
 // Delete removes the volume's folder in the background (a big one takes a while), answering
-// kplugin.ErrInProgress until it's gone, then nil (and nil again: it is gone).
+// providers.ErrInProgress until it's gone, then nil (and nil again: it is gone).
 func (d *Driver) Delete(ctx context.Context, class, handle string) error {
 	if err := checkHandle(handle); err != nil {
-		if errors.Is(err, kplugin.ErrNotFound) {
+		if errors.Is(err, providers.ErrNotFound) {
 			return nil // never one of ours: nothing to remove
 		}
 		return err
@@ -356,7 +356,7 @@ func (d *Driver) Delete(ctx context.Context, class, handle string) error {
 	select {
 	case <-done:
 	case <-time.After(wait):
-		return fmt.Errorf("deleting %s: %w", handle, kplugin.ErrInProgress)
+		return fmt.Errorf("deleting %s: %w", handle, providers.ErrInProgress)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -380,10 +380,10 @@ func (d *Driver) checkPath(p string) (string, error) {
 
 // MountVolume mounts a volume's folder of its class at m.Path, below the volumes folder (the agent
 // hands that folder to the silo; nothing else crosses into it).
-func (d *Driver) MountVolume(ctx context.Context, m kplugin.NodeMount) error {
+func (d *Driver) MountVolume(ctx context.Context, m providers.NodeMount) error {
 	cl, ok := d.class(m.Class)
 	if !ok {
-		return fmt.Errorf("storage class %s: %w", m.Class, kplugin.ErrUnsupported)
+		return fmt.Errorf("storage class %s: %w", m.Class, providers.ErrUnsupported)
 	}
 	if err := checkHandle(m.Handle); err != nil {
 		return err
@@ -413,7 +413,7 @@ func (d *Driver) MountVolume(ctx context.Context, m kplugin.NodeMount) error {
 }
 
 // UnmountVolume unmounts what MountVolume mounted at m.Path (nothing there: done).
-func (d *Driver) UnmountVolume(ctx context.Context, m kplugin.NodeMount) error {
+func (d *Driver) UnmountVolume(ctx context.Context, m providers.NodeMount) error {
 	dir, err := d.checkPath(m.Path)
 	if err != nil {
 		return err
@@ -474,4 +474,4 @@ func mkdirAllMode(path string, mode os.FileMode) error {
 	return nil
 }
 
-var _ kplugin.Node = (*Driver)(nil)
+var _ providers.Node = (*Driver)(nil)

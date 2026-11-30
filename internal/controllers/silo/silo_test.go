@@ -17,9 +17,9 @@ import (
 	"kevaso.com/core/internal/controllers/silo"
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/moves"
+	"kevaso.com/core/internal/providers"
 	"kevaso.com/core/internal/scheduler"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kplugin"
 )
 
 var now = time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)
@@ -271,7 +271,7 @@ func TestControllerSeesItsOwnPlacementsHostLost(t *testing.T) {
 // on to hv3 must keep the record that hv1 has not let go: hv3 may not start the silo until it has,
 // or two copies run on the same data. Recreate keeps it the same way.
 func TestK005LosingTheDestinationKeepsTheHandoff(t *testing.T) {
-	env := scheduler.Env{Classes: map[string]scheduler.Class{"juicefs": {Plugin: "juicefs", Topology: kplugin.TopologyGlobal}}}
+	env := scheduler.Env{Classes: map[string]scheduler.Class{"juicefs": {Plugin: "juicefs", Topology: providers.TopologyGlobal}}}
 	docker := func(h *v1.Host) *v1.Host {
 		h.Spec.Components.Worker.Runtimes = []v1.RuntimeSpec{{Name: "docker"}}
 		h.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}

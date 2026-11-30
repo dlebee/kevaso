@@ -22,8 +22,8 @@ import (
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/fence"
+	"kevaso.com/core/internal/providers"
 	"kevaso.com/core/internal/scheduler"
-	"kevaso.com/core/sdk/kplugin"
 )
 
 // Movability is what a silo's storage allows.
@@ -41,29 +41,29 @@ func containerRuntime(rt string) bool {
 	return rt == "docker" || rt == "podman" || rt == "openshell-container"
 }
 
-var rank = map[string]int{kplugin.TopologyHost: 0, kplugin.TopologyZone: 1, kplugin.TopologyRegion: 2, kplugin.TopologyGlobal: 3}
+var rank = map[string]int{providers.TopologyHost: 0, providers.TopologyZone: 1, providers.TopologyRegion: 2, providers.TopologyGlobal: 3}
 
 func topologyOf(class string, classes map[string]scheduler.Class) (string, error) {
 	if class == "" || class == v1.VolumeLocal {
-		return kplugin.TopologyHost, nil
+		return providers.TopologyHost, nil
 	}
 	c, ok := classes[class]
 	if !ok {
 		return "", fmt.Errorf("storage class %s: no plugin serves it", class)
 	}
 	if _, known := rank[c.Topology]; !known {
-		return kplugin.TopologyHost, nil // a class that doesn't say is treated as host-bound
+		return providers.TopologyHost, nil // a class that doesn't say is treated as host-bound
 	}
 	return c.Topology, nil
 }
 
 // Of works out a silo's movability from its classes (the plugins' storage classes).
 func Of(s *v1.Silo, classes map[string]scheduler.Class) Movability {
-	m := Movability{WithData: true, Scope: kplugin.TopologyGlobal}
+	m := Movability{WithData: true, Scope: providers.TopologyGlobal}
 	narrow := func(what, class string) {
 		t, err := topologyOf(class, classes)
 		if err != nil {
-			m.WithData, m.Scope = false, kplugin.TopologyHost
+			m.WithData, m.Scope = false, providers.TopologyHost
 			if m.Pinned == "" {
 				m.Pinned = what + ": " + err.Error()
 			}
@@ -72,7 +72,7 @@ func Of(s *v1.Silo, classes map[string]scheduler.Class) Movability {
 		if rank[t] < rank[m.Scope] {
 			m.Scope = t
 		}
-		if t == kplugin.TopologyHost && m.Pinned == "" {
+		if t == providers.TopologyHost && m.Pinned == "" {
 			cl := class
 			if cl == "" {
 				cl = v1.VolumeLocal
@@ -90,7 +90,7 @@ func Of(s *v1.Silo, classes map[string]scheduler.Class) Movability {
 	vols := append([]v1.Volume(nil), s.Spec.Volumes...)
 	sort.Slice(vols, func(i, j int) bool { return vols[i].Name < vols[j].Name })
 	for _, v := range vols {
-		if t, err := topologyOf(v.Class, classes); err == nil && t == kplugin.TopologyHost {
+		if t, err := topologyOf(v.Class, classes); err == nil && t == providers.TopologyHost {
 			m.Local = append(m.Local, v.Name)
 		}
 		narrow("volume "+v.Name, v.Class)
@@ -107,7 +107,7 @@ func Summary(s *v1.Silo, m Movability) string {
 		}
 	}
 	switch {
-	case m.WithData && m.Scope == kplugin.TopologyGlobal:
+	case m.WithData && m.Scope == providers.TopologyGlobal:
 		return "Anywhere"
 	case m.WithData && region != "":
 		return "Region (" + region + ")"

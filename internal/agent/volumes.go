@@ -13,7 +13,7 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/builtin/kri/hostexec"
 	"kevaso.com/core/internal/moves"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/internal/providers"
 	"kevaso.com/core/sdk/kri"
 )
 
@@ -46,14 +46,14 @@ func (a *Agent) run(ctx context.Context, name string, args ...string) (string, i
 type Drivers interface {
 	// Mounter is the driver that mounts a class's volumes on this host (a JuiceFS class it has
 	// ready), if any.
-	Mounter(class string) (kplugin.Node, bool)
+	Mounter(class string) (providers.Node, bool)
 	// DevicePrefixes are where a block class's devices may be (K-038); checked is false when the
 	// class has none to check.
 	DevicePrefixes(class string) (prefixes []string, checked bool, err error)
 }
 
 // nodeFor is the driver on this host that mounts a storage class (reach mount).
-func (a *Agent) nodeFor(class string) (kplugin.Node, bool) {
+func (a *Agent) nodeFor(class string) (providers.Node, bool) {
 	if a.Drivers == nil {
 		return nil, false
 	}
@@ -61,8 +61,8 @@ func (a *Agent) nodeFor(class string) (kplugin.Node, bool) {
 }
 
 // nodeMount is what the node side is asked to mount, or unmount, for a silo's volume.
-func (a *Agent) nodeMount(uid string, vs v1.VolumeStatus) kplugin.NodeMount {
-	return kplugin.NodeMount{Class: vs.Class, Handle: vs.Handle, ID: uid + "/" + vs.Name, Path: a.VolumePath(uid, vs.Name)}
+func (a *Agent) nodeMount(uid string, vs v1.VolumeStatus) providers.NodeMount {
+	return providers.NodeMount{Class: vs.Class, Handle: vs.Handle, ID: uid + "/" + vs.Name, Path: a.VolumePath(uid, vs.Name)}
 }
 
 // mountVolumes makes the silo's provider volumes ready on this host: attached (the control plane
@@ -135,7 +135,7 @@ func (a *Agent) mountVolumes(ctx context.Context, s *v1.Silo) (vols []kri.Volume
 
 // mountByNode has the plugin's node side mount a mount-reach volume at the silo's volume path,
 // once the control plane says it's this host's (the old host let go), and records it's mounted.
-func (a *Agent) mountByNode(ctx context.Context, s *v1.Silo, n kplugin.Node, vs v1.VolumeStatus, known bool) (string, bool, string, error) {
+func (a *Agent) mountByNode(ctx context.Context, s *v1.Silo, n providers.Node, vs v1.VolumeStatus, known bool) (string, bool, string, error) {
 	if !known || vs.Handle == "" || vs.AttachedTo != a.HostName {
 		m := "waiting for volume " + vs.Name + " to be ready for " + a.HostName
 		if !known {
@@ -151,7 +151,7 @@ func (a *Agent) mountByNode(ctx context.Context, s *v1.Silo, n kplugin.Node, vs 
 			return "", false, why, err
 		}
 		err := n.MountVolume(ctx, m)
-		if errors.Is(err, kplugin.ErrInProgress) {
+		if errors.Is(err, providers.ErrInProgress) {
 			return "", false, "mounting volume " + vs.Name + ": " + err.Error(), nil
 		}
 		if err != nil {
@@ -205,13 +205,13 @@ func (a *Agent) mayMountHere(ctx context.Context, s *v1.Silo, vs v1.VolumeStatus
 func (a *Agent) mount(ctx context.Context, class, dev, dir string) error {
 	// K-038: checked where it is used, as root: a device can reach a silo's status other than
 	// through the registry's check (K-037, K-045). Nothing runs for one that fails.
-	if err := kplugin.DevicePathProblem(dev); err != nil {
+	if err := providers.DevicePathProblem(dev); err != nil {
 		return fmt.Errorf("not mounting it: %w", err)
 	}
 	// K-038: only a device under /dev/disk/by-id/ (where every plugin's declared prefix is, and
 	// a name that stays with its disk): never the host's own disk by its kernel name.
-	if !strings.HasPrefix(dev, kplugin.ByID) || len(dev) == len(kplugin.ByID) {
-		return fmt.Errorf("not mounting %s: a volume's device is under %s", dev, kplugin.ByID)
+	if !strings.HasPrefix(dev, providers.ByID) || len(dev) == len(providers.ByID) {
+		return fmt.Errorf("not mounting %s: a volume's device is under %s", dev, providers.ByID)
 	}
 	if err := a.deviceUnderPlugin(class, dev); err != nil {
 		return err
@@ -275,7 +275,7 @@ func (a *Agent) deviceUnderPlugin(class, dev string) error {
 	if !checked {
 		return nil
 	}
-	if err := kplugin.DeviceUnder(dev, prefixes); err != nil {
+	if err := providers.DeviceUnder(dev, prefixes); err != nil {
 		return fmt.Errorf("not mounting %s: %w", dev, err)
 	}
 	return nil

@@ -14,6 +14,7 @@ import (
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/names"
+	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/policy"
 	"kevaso.com/core/internal/probes"
 )
@@ -90,6 +91,8 @@ func semantic(obj meta.Object) []string {
 		}
 	case *v1.StorageClass:
 		errs = append(errs, storageClassProblems(o)...)
+	case *v1.LoadBalancerClass:
+		errs = append(errs, plugins.ClassProblems(o)...)
 	case *v1.BGPPeering:
 		if a, err := netip.ParseAddr(o.Spec.RouterID); err != nil || !a.Is4() {
 			errs = append(errs, fmt.Sprintf("spec.routerID %q must be an IPv4 address (BGP's router ID)", o.Spec.RouterID))

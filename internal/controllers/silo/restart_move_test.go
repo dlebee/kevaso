@@ -7,8 +7,8 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/controllers/silo"
 	"kevaso.com/core/internal/moves"
+	"kevaso.com/core/internal/providers"
 	"kevaso.com/core/internal/scheduler"
-	"kevaso.com/core/sdk/kplugin"
 )
 
 // A Move silo handed off from hv1 to hv2, and hv2 lost before hv1 let go: hv1 may still run it
@@ -16,7 +16,7 @@ import (
 // movingFrom let hv3 start it at once next to hv1's copy (a container without volumes), or left it
 // waiting forever for a volume hv1 could no longer say it had unmounted.
 func TestAMoveWhoseNewHostIsLostStillWaitsForTheOldOne(t *testing.T) {
-	env := scheduler.Env{Classes: map[string]scheduler.Class{"juicefs": {Plugin: "juicefs", Topology: kplugin.TopologyGlobal}}}
+	env := scheduler.Env{Classes: map[string]scheduler.Class{"juicefs": {Plugin: "juicefs", Topology: providers.TopologyGlobal}}}
 	docker := func(h *v1.Host) *v1.Host {
 		h.Spec.Components.Worker.Runtimes = []v1.RuntimeSpec{{Name: "docker"}}
 		h.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}

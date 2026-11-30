@@ -13,8 +13,8 @@ import (
 	"kevaso.com/core/internal/apiserver"
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/controllers/provider"
+	"kevaso.com/core/internal/providers"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kplugin"
 )
 
 // The volume controller asks for a volume through its Volume object, and its provisioner answers
@@ -40,7 +40,7 @@ func TestObjectVolumesTalkThroughTheVolumeObject(t *testing.T) {
 	b := &provider.ObjectVolumes{Client: c}
 	inProgress := func(err error) {
 		t.Helper()
-		if !errors.Is(err, kplugin.ErrInProgress) {
+		if !errors.Is(err, providers.ErrInProgress) {
 			t.Fatalf("want in progress, got %v", err)
 		}
 	}
@@ -57,7 +57,7 @@ func TestObjectVolumesTalkThroughTheVolumeObject(t *testing.T) {
 		vo.Status.ObservedGeneration = vo.Generation
 		must(c.UpdateStatus(ctx, vo))
 	}
-	want := kplugin.Volume{Class: "blk", ID: provider.VolumeID(s, "data"), Name: "kvo-dev-db-data-u-1", SizeBytes: 10 << 30, Region: "us-ord"}
+	want := providers.Volume{Class: "blk", ID: provider.VolumeID(s, "data"), Name: "kvo-dev-db-data-u-1", SizeBytes: 10 << 30, Region: "us-ord"}
 
 	_, err = b.EnsureVolume(ctx, s, "data", want)
 	inProgress(err)
@@ -87,8 +87,8 @@ func TestObjectVolumesTalkThroughTheVolumeObject(t *testing.T) {
 	inProgress(err)
 	answer(func(st *v1.VolumeObjectStatus) { st.SizeBytes = 20 << 30 })
 
-	host := kplugin.HostInfo{Name: "w1", ID: "lin-1"}
-	_, err = b.AttachVolume(ctx, s, "data", kplugin.Attachment{Class: "blk", Handle: "vol-1", Host: host})
+	host := providers.HostInfo{Name: "w1", ID: "lin-1"}
+	_, err = b.AttachVolume(ctx, s, "data", providers.Attachment{Class: "blk", Handle: "vol-1", Host: host})
 	inProgress(err)
 	if vo := read(); vo.Spec.AttachTo != "w1" || vo.Spec.AttachToID != "lin-1" {
 		t.Fatalf("attachTo %+v", vo.Spec)
@@ -96,39 +96,39 @@ func TestObjectVolumesTalkThroughTheVolumeObject(t *testing.T) {
 	answer(func(st *v1.VolumeObjectStatus) {
 		st.AttachedTo, st.Device = "w1", "/dev/disk/by-id/scsi-0Linode_Volume_x"
 	})
-	at, err := b.AttachVolume(ctx, s, "data", kplugin.Attachment{Class: "blk", Handle: "vol-1", Host: host})
+	at, err := b.AttachVolume(ctx, s, "data", providers.Attachment{Class: "blk", Handle: "vol-1", Host: host})
 	if err != nil || at.Device != "/dev/disk/by-id/scsi-0Linode_Volume_x" {
 		t.Fatalf("attached: %+v %v", at, err)
 	}
-	if _, err := b.AttachVolume(ctx, s, "data", kplugin.Attachment{Class: "blk", Handle: "vol-1", Host: kplugin.HostInfo{Name: "w2"}}); !errors.Is(err, kplugin.ErrConflict) {
+	if _, err := b.AttachVolume(ctx, s, "data", providers.Attachment{Class: "blk", Handle: "vol-1", Host: providers.HostInfo{Name: "w2"}}); !errors.Is(err, providers.ErrConflict) {
 		t.Fatalf("attach elsewhere while attached: %v", err)
 	}
 
-	inProgress(b.DetachVolume(ctx, s, "data", kplugin.Attachment{Host: host}))
+	inProgress(b.DetachVolume(ctx, s, "data", providers.Attachment{Host: host}))
 	if read().Spec.AttachTo != "" {
 		t.Fatal("still asked to be attached")
 	}
-	inProgress(b.DetachVolume(ctx, s, "data", kplugin.Attachment{Host: host}))
+	inProgress(b.DetachVolume(ctx, s, "data", providers.Attachment{Host: host}))
 	answer(func(st *v1.VolumeObjectStatus) { st.AttachedTo, st.Device = "", "" })
-	must(b.DetachVolume(ctx, s, "data", kplugin.Attachment{Host: host}))
+	must(b.DetachVolume(ctx, s, "data", providers.Attachment{Host: host}))
 
 	// A later silo of the same name waits for this one's volume to go.
 	later := &v1.Silo{ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "dev", UID: "u-2"}}
-	_, err = b.EnsureVolume(ctx, later, "data", kplugin.Volume{Class: "blk", ID: provider.VolumeID(later, "data"), SizeBytes: 1 << 30})
+	_, err = b.EnsureVolume(ctx, later, "data", providers.Volume{Class: "blk", ID: provider.VolumeID(later, "data"), SizeBytes: 1 << 30})
 	inProgress(err)
 
-	inProgress(b.DeleteVolume(ctx, s, "data", kplugin.VolumeRef{Class: "blk", Handle: "vol-1"}))
+	inProgress(b.DeleteVolume(ctx, s, "data", providers.VolumeRef{Class: "blk", Handle: "vol-1"}))
 	if read().DeletionTimestamp == nil {
 		t.Fatal("not being deleted")
 	}
-	inProgress(b.DeleteVolume(ctx, s, "data", kplugin.VolumeRef{Class: "blk", Handle: "vol-1"}))
+	inProgress(b.DeleteVolume(ctx, s, "data", providers.VolumeRef{Class: "blk", Handle: "vol-1"}))
 	answer(func(st *v1.VolumeObjectStatus) { st.Phase = v1.VolumeDeleted })
-	must(b.DeleteVolume(ctx, s, "data", kplugin.VolumeRef{Class: "blk", Handle: "vol-1"}))
+	must(b.DeleteVolume(ctx, s, "data", providers.VolumeRef{Class: "blk", Handle: "vol-1"}))
 	var gone v1.VolumeObject
 	if err := c.Get(ctx, "Volume", "dev", v1.VolumeObjectName("db", "data", "u-1/data"), &gone); !client.IsNotFound(err) {
 		t.Fatalf("the object stayed: %v", err)
 	}
-	if err := b.DeleteVolume(ctx, s, "data", kplugin.VolumeRef{}); !errors.Is(err, kplugin.ErrNotFound) {
+	if err := b.DeleteVolume(ctx, s, "data", providers.VolumeRef{}); !errors.Is(err, providers.ErrNotFound) {
 		t.Fatalf("deleted again: %v", err)
 	}
 }

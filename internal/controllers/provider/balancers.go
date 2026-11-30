@@ -18,9 +18,9 @@ import (
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/plugins"
+	"kevaso.com/core/internal/providers"
 	"kevaso.com/core/internal/routing"
 	"kevaso.com/core/internal/scheduler"
-	"kevaso.com/core/sdk/kplugin"
 )
 
 // Balancers runs the providers' balancers (networking v2): one per service of type LoadBalancer,
@@ -75,7 +75,7 @@ func (c *Balancers) Name() string { return "balancers" }
 func (c *Balancers) Kind() string { return "Silo" }
 
 // Domain is the annotation prefix a plugin reads: NAME.kevaso.com/.
-func Domain(plugin string) string { return kplugin.Domain(plugin) }
+func Domain(plugin string) string { return providers.Domain(plugin) }
 
 // FinalizerBalancerPrefix starts each balancer's finalizer: kevaso.com/balancer-PROVIDER.SERVICE
 // on a silo, kevaso.com/balancer-PROVIDER on a Service.
@@ -113,7 +113,7 @@ func siloFinalizer(provider, service string) string {
 // balancerClass is the class of provider p a balancer is made in: for one fronted by a kept IP,
 // the class that reserves addresses; else the first that doesn't (a balancer with its own
 // address), else the first; the zero Class for a plugin that declares only networking v2.
-func balancerClass(p *plugins.Plugin, fronted bool) kplugin.Class {
+func balancerClass(p *plugins.Plugin, fronted bool) providers.Class {
 	for _, cl := range p.Info.LoadBalancers {
 		if cl.Reserve == fronted {
 			return cl
@@ -122,7 +122,7 @@ func balancerClass(p *plugins.Plugin, fronted bool) kplugin.Class {
 	if len(p.Info.LoadBalancers) > 0 {
 		return p.Info.LoadBalancers[0]
 	}
-	return kplugin.Class{}
+	return providers.Class{}
 }
 
 // plugin is the plugin installed as name that makes balancers.
@@ -140,8 +140,8 @@ func (c *Balancers) plugin(name string) (*plugins.Plugin, bool) {
 
 // providerHosts are every host of plugin's, by what the plugins said; ok false while one isn't
 // described yet.
-func (c *Balancers) providerHosts(plugin string) ([]kplugin.HostInfo, bool) {
-	var out []kplugin.HostInfo
+func (c *Balancers) providerHosts(plugin string) ([]providers.HostInfo, bool) {
+	var out []providers.HostInfo
 	for _, ho := range c.Hosts.List() {
 		h := ho.(*v1.Host)
 		hp, known := c.Providers.Of(h)
@@ -189,7 +189,7 @@ func (c *Balancers) frontIP(ns, name, uid string) (string, string) {
 
 // ensure makes or updates the balancer lb (no ports: parked, kept if it exists), remembering
 // what it asked so an unchanged one isn't asked again before resync.
-func (c *Balancers) ensure(ctx context.Context, p *plugins.Plugin, lb kplugin.LoadBalancer, extra string) (kplugin.LoadBalancerStatus, bool, error) {
+func (c *Balancers) ensure(ctx context.Context, p *plugins.Plugin, lb providers.LoadBalancer, extra string) (providers.LoadBalancerStatus, bool, error) {
 	resync := c.Resync
 	if resync <= 0 {
 		resync = 10 * time.Minute
@@ -202,8 +202,8 @@ func (c *Balancers) ensure(ctx context.Context, p *plugins.Plugin, lb kplugin.Lo
 		return *last.st, true, nil
 	}
 	st, err := p.Conn.EnsureLoadBalancer(ctx, lb)
-	if len(lb.Ports) == 0 && errors.Is(err, kplugin.ErrNotFound) {
-		return kplugin.LoadBalancerStatus{}, false, nil // nothing to park yet
+	if len(lb.Ports) == 0 && errors.Is(err, providers.ErrNotFound) {
+		return providers.LoadBalancerStatus{}, false, nil // nothing to park yet
 	}
 	if err != nil {
 		return st, false, err
@@ -223,8 +223,8 @@ func (c *Balancers) remove(ctx context.Context, provider, id string) error {
 	if !ok {
 		return fmt.Errorf("removing balancer %s needs the plugin named %s", id, provider)
 	}
-	err := p.Conn.DeleteLoadBalancer(ctx, kplugin.LoadBalancerRef{Class: balancerClass(p, false).Name, ID: id})
-	if err != nil && !errors.Is(err, kplugin.ErrNotFound) {
+	err := p.Conn.DeleteLoadBalancer(ctx, providers.LoadBalancerRef{Class: balancerClass(p, false).Name, ID: id})
+	if err != nil && !errors.Is(err, providers.ErrNotFound) {
 		return fmt.Errorf("remove balancer %s: %w", id, err)
 	}
 	c.mu.Lock()
@@ -327,7 +327,7 @@ func (c *Balancers) siloService(ctx context.Context, s *v1.Silo, sv v1.SiloServi
 	}
 	fronted := sv.LoadBalancer.IP != ""
 	pc := balancerClass(p, fronted)
-	lb := kplugin.LoadBalancer{Class: pc.Name, ID: SiloBalancerID(s, name), Namespace: s.Namespace, Name: name,
+	lb := providers.LoadBalancer{Class: pc.Name, ID: SiloBalancerID(s, name), Namespace: s.Namespace, Name: name,
 		Annotations: annotations(sv.Annotations, p.Info.Name)}
 	if fronted {
 		addr, why := c.frontIP(s.Namespace, sv.LoadBalancer.IP, s.UID)
@@ -373,7 +373,7 @@ func (c *Balancers) siloService(ctx context.Context, s *v1.Silo, sv v1.SiloServi
 		}
 	}
 	st, exists, err := c.ensure(ctx, p, lb, why+fmt.Sprint(unenforced))
-	if errors.Is(err, kplugin.ErrInProgress) {
+	if errors.Is(err, providers.ErrInProgress) {
 		return wait("Provisioning", err.Error(), 10*time.Second)
 	}
 	if err != nil {
@@ -405,7 +405,7 @@ func (c *Balancers) siloService(ctx context.Context, s *v1.Silo, sv v1.SiloServi
 // siloPorts are the ports of s's service name on its balancer, to its host, or why it has none
 // now: not placed, not routed (routeWhen), not on the provider's machine, no node ports yet.
 // Ports whose sources the class can't enforce are left out (never open wider than asked).
-func (c *Balancers) siloPorts(s *v1.Silo, name string, sv v1.SiloService, p *plugins.Plugin, pc kplugin.Class) (ports []kplugin.Port, unenforced []string, why, reason string) {
+func (c *Balancers) siloPorts(s *v1.Silo, name string, sv v1.SiloService, p *plugins.Plugin, pc providers.Class) (ports []providers.Port, unenforced []string, why, reason string) {
 	if s.Status.Host == "" {
 		return nil, nil, "waiting to be placed", "Pending"
 	}
@@ -446,8 +446,8 @@ func (c *Balancers) siloPorts(s *v1.Silo, name string, sv v1.SiloService, p *plu
 		if pc.NodePorts && nps[sp.Name] == 0 {
 			return nil, nil, "waiting for the node port of " + sp.Name, "Pending"
 		}
-		ports = append(ports, kplugin.Port{Name: sp.Name, Protocol: sp.Protocol, Port: sp.HostNumber(), NodePort: nps[sp.Name], Sources: src,
-			Service: v1.HolderSiloPrefix + s.Name, Backends: []kplugin.HostInfo{info(h.Name, hp)}, Annotations: ann})
+		ports = append(ports, providers.Port{Name: sp.Name, Protocol: sp.Protocol, Port: sp.HostNumber(), NodePort: nps[sp.Name], Sources: src,
+			Service: v1.HolderSiloPrefix + s.Name, Backends: []providers.HostInfo{info(h.Name, hp)}, Annotations: ann})
 	}
 	return ports, unenforced, "", ""
 }
@@ -629,7 +629,7 @@ func (c ServiceBalancers) service(ctx context.Context, svc *v1.Service, finalize
 		return wait("PluginMissing", "no plugin named "+l.Provider+" makes balancers", 30*time.Second)
 	}
 	pc := balancerClass(p, l.IP != "")
-	lb := kplugin.LoadBalancer{Class: pc.Name, ID: svc.UID, Namespace: svc.Namespace, Name: svc.Name, Annotations: annotations(svc.Annotations, p.Info.Name)}
+	lb := providers.LoadBalancer{Class: pc.Name, ID: svc.UID, Namespace: svc.Namespace, Name: svc.Name, Annotations: annotations(svc.Annotations, p.Info.Name)}
 	if l.IP != "" {
 		addr, why := c.frontIP(svc.Namespace, l.IP, svc.UID)
 		if addr == "" {
@@ -652,7 +652,7 @@ func (c ServiceBalancers) service(ctx context.Context, svc *v1.Service, finalize
 	lb.Hosts = hosts
 	ports, off, why, reason := c.servicePorts(svc, p, pc)
 	lb.Ports = ports
-	backends := map[string]kplugin.HostInfo{}
+	backends := map[string]providers.HostInfo{}
 	for _, pt := range ports {
 		for _, b := range pt.Backends {
 			backends[b.Name] = b
@@ -671,7 +671,7 @@ func (c ServiceBalancers) service(ctx context.Context, svc *v1.Service, finalize
 		}
 	}
 	st, exists, err := c.ensure(ctx, p, lb, why+fmt.Sprint(off))
-	if errors.Is(err, kplugin.ErrInProgress) {
+	if errors.Is(err, providers.ErrInProgress) {
 		return wait("Provisioning", err.Error(), 10*time.Second)
 	}
 	if err != nil {
@@ -703,12 +703,12 @@ func (c ServiceBalancers) service(ctx context.Context, svc *v1.Service, finalize
 
 // servicePorts are a Service's ports on its balancer, to the hosts of its routed endpoints (each
 // such host sends them on to its own endpoints), or why it has none now.
-func (c ServiceBalancers) servicePorts(svc *v1.Service, p *plugins.Plugin, pc kplugin.Class) (ports []kplugin.Port, off []string, why, reason string) {
+func (c ServiceBalancers) servicePorts(svc *v1.Service, p *plugins.Plugin, pc providers.Class) (ports []providers.Port, off []string, why, reason string) {
 	if pc.NodePorts && len(svc.Status.NodePorts) < len(svc.Spec.Ports) {
 		return nil, nil, "waiting for its node ports", "Pending"
 	}
 	seen := map[string]bool{}
-	var backends []kplugin.HostInfo
+	var backends []providers.HostInfo
 	for _, ep := range svc.Status.Endpoints {
 		if seen[ep.Host] {
 			continue
@@ -747,7 +747,7 @@ func (c ServiceBalancers) servicePorts(svc *v1.Service, p *plugins.Plugin, pc kp
 		if strings.EqualFold(sp.Protocol, "UDP") {
 			proto = "UDP"
 		}
-		ports = append(ports, kplugin.Port{Name: sp.Name, Protocol: proto, Port: sp.Port, NodePort: nps[sp.Name],
+		ports = append(ports, providers.Port{Name: sp.Name, Protocol: proto, Port: sp.Port, NodePort: nps[sp.Name],
 			Service: v1.HolderServicePrefix + svc.Name, Backends: backends, Annotations: ann})
 	}
 	return ports, off, "", ""

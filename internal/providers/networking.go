@@ -1,4 +1,4 @@
-package kplugin
+package providers
 
 import (
 	"errors"
