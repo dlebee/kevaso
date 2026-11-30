@@ -19,7 +19,9 @@
 //	                                                                    the SSH address, as internal)
 //	kvoadm host enable-worker HOST|[USER@]ADDRESS [--runtime R]… [--loop-storage SIZE]
 //	                                                                    the same machine runs silos too
-//	kvoadm host add [USER@]ADDRESS --kevasod PATH --install worker …    another machine
+//	kvoadm worker install --host [NAME=][USER@]ADDRESS --kevasod PATH …    another machine, to run silos: its
+//	                                                                    runtimes and storage are proposed from
+//	                                                                    what's on it (workerinstall.go, detect.go)
 //	             [--internal-ip IP] [--external-ip IP]
 //	kvoadm host list | sync | drain NAME | uncordon NAME              list: both IPs of every host;
 //	                                                                    sync: the folder's hosts, from the cluster
@@ -36,7 +38,7 @@
 // nothing else about logging in unless asked: --disable-password-login (keys only),
 // --change-root-password (a random one nobody knows), or, in a terminal without those flags, a
 // question for each (--no-extra-hardening: don't ask). Before changing anything, system install
-// and host add read the machine and show what they found, stopping on anything that won't work;
+// and worker install read the machine and show what they found, stopping on anything that won't work;
 // --dry-run stops right there. kevasod is installed only after its signature verifies on the host
 // (E018). system install --worker is system install and enable-worker in one go.
 package kvoadm
@@ -145,6 +147,16 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 		return 0
 	}
+	if len(args) > 0 && args[0] == "worker" {
+		if err := workerCmd(ctx, args[1:], stdin, stdout); errors.Is(err, ErrDryRun) {
+			_, _ = fmt.Fprintln(stdout, "Dry run: nothing was changed.")
+			return 0
+		} else if err != nil {
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			return 1
+		}
+		return 0
+	}
 	if len(args) > 0 && args[0] == "system" {
 		if err := systemCmd(ctx, args[1:], stdin, stdout); errors.Is(err, ErrDryRun) {
 			_, _ = fmt.Fprintln(stdout, "Dry run: nothing was changed.")
@@ -225,10 +237,15 @@ const usage = `usage:
         e.g. --host a=203.0.113.1 --host b=203.0.113.2 --host c=203.0.113.3,db-only
   kvoadm backup HOST|[USER@]ADDRESS --output FILE
   kvoadm host enable-worker HOST|[USER@]ADDRESS [--runtime NAME]… [--loop-storage SIZE | --storage-device /dev/DISK]
+                                                                   a control plane that also runs silos; what the flags leave out is detected, as for worker install
   kvoadm host reconnect HOST|[USER@]ADDRESS [--server URL]
   kvoadm host trust-control-plane HOST|[USER@]ADDRESS [--data DIR] [--yes]
   kvoadm host kept HOST|[USER@]ADDRESS [--data DIR] [--remove NAMESPACE/NAME/UID [--yes]]
-  kvoadm host add [USER@]ADDRESS --kevasod PATH --install worker [--runtime NAME]… [--internal-ip IP] [--external-ip IP]
+  kvoadm worker install --host [NAME=][USER@]ADDRESS[:PORT] --kevasod PATH [--runtime NAME]… [--storage-device /dev/DISK | --loop-storage SIZE]
+                        [--region R] [--zone Z] [--label KEY=VALUE]… [--behind-nat] [--server URL] [--internal-ip IP] [--external-ip IP] [--host-key SHA256:…] [--dry-run]
+                                                                   a machine that runs silos. It looks at the machine first and proposes the runtimes it can
+                                                                   run and where silo disks go; in a terminal it asks for what the flags leave out, without
+                                                                   one it takes what it proposes; it ends with the full command that asks nothing
   kvoadm host install HOST control-plane [--db-only] | uninstall HOST control-plane | remove HOST | confirm-off NAME
   kvoadm host list | drain NAME | uncordon NAME
   kvoadm host sync                                                 refresh the folder's hosts (cluster.yaml) from the cluster; it only writes the file
@@ -260,6 +277,13 @@ everything, nothing changed), install the first host, join the others to the sto
 which have no vote, and only then promote them one after the other. Run the same command again
 after a failure: it goes on from what's done, and never installs a finished host twice.
 
+worker install proposes from what the machine has: a Mac runs tart and nothing else; Linux with
+/dev/kvm gets cloud-hypervisor (openshell, docker, podman and openshell-container are there to
+choose); Linux without it gets docker and podman. A runtime the machine can't run is listed with
+why and never proposed. Silo disks go on an empty disk if there is one, else in a file at
+/var/lib/kevaso-storage.img (only microVM runtimes need either). Runtimes: --runtime NAME, once
+each (none: no runtime yet); storage: --storage-device or --loop-storage; the name: NAME= in --host.
+
 Which folder a command acts on, in this order:
   1. --cluster-dir PATH
   2. $KVOADM_CLUSTER_DIR
@@ -280,7 +304,7 @@ func addressCommand(args []string) bool {
 	return false
 }
 
-// InitOptions are the flags of a command that sets a machine up (kvoadm system install, host add)
+// InitOptions are the flags of a command that sets a machine up (kvoadm system install, worker install)
 // or logs in to one.
 type InitOptions struct {
 	User, Address, Name, SSHKey, HostKey, Kevasod, APIServer, Cluster, UserName string
@@ -320,7 +344,7 @@ type InitOptions struct {
 	storeGiven           bool // --store was on the command line (sqlite and omitting it are otherwise the same)
 	clusterGiven         bool
 	userGiven            bool // --user was on the command line
-	looked               bool // the machine was already looked at (host add)
+	looked               bool // the machine was already looked at (worker install)
 	hardeningAsked       bool // a hardening flag was given: don't ask
 }
 
@@ -951,7 +975,7 @@ func bootstrap(ctx context.Context, o InitOptions, home string, stdin io.Reader,
 
 	// Look before changing anything (--dry-run stops here), unless the caller already did.
 	if o.looked {
-		// host add looked before declaring the Host
+		// worker install looked before declaring the Host
 	} else if _, fit, err := inspectMachine(ctx, conn, o.Kevasod, out); err != nil {
 		_ = conn.Close()
 		return nil, err

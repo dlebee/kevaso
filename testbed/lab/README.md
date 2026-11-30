@@ -45,7 +45,7 @@ of the host's ED25519 key). Without `LAB_HOSTKEY`, kvlab uses the ed25519 key al
 5. Forwards ports on the host's public address with nftables table `inet kvl` only:
    `21000 + slot*100 + {22 sys SSH, 23 w1, 24 w2, 43 API}`. Slot 1 is 21122, 21123, 21124, 21143.
 6. Builds `kevasod`, `kvoadm` and `kvo` from this worktree (`GOPROXY=off`) and runs `kvoadm init` (the cluster folder, with the lab key), then `kvoadm system install`
-   on the system node, then `kvoadm host add` for each worker (`cloud-hypervisor` and `docker`,
+   on the system node, then `kvoadm worker install` for each worker (`cloud-hypervisor` and `docker`,
    20G loop storage). Workers dial the API at `10.77.N.10:6443`. kvo on the Mac uses the forwarded
    API port.
 

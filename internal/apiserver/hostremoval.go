@@ -329,7 +329,7 @@ func (s *Server) removedHostCert(ctx context.Context, name string, cert *x509.Ce
 		return seen, fmt.Errorf("%w: host %s: a delete of this host is under way; try again", errRemovalUnreadable, name)
 	}
 	// a certificate issued before this host was removed is refused
-	return seen, fmt.Errorf("%w: host %s was removed from the cluster; join it again with kvoadm host add", errHostRemoved, name)
+	return seen, fmt.Errorf("%w: host %s was removed from the cluster; join it again with kvoadm worker install", errHostRemoved, name)
 }
 
 // hostGoing reports whether Host name is gone, marked for deletion, or another Host than uid

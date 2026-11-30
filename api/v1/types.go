@@ -482,7 +482,7 @@ type Resources struct {
 // Placement narrows where a silo may run.
 type Placement struct {
 	// HostSelector: only workers that carry every one of these labels, with these values
-	// (kvoadm host add --label, kvoadm host label). A worker's labels changing later never moves
+	// (kvoadm worker install --label, kvoadm host label). A worker's labels changing later never moves
 	// a silo that is placed: they count the next time it is placed (a move, a failover, a drain).
 	HostSelector map[string]string `json:"hostSelector,omitempty"`
 	Region       string            `json:"region,omitempty"` // only hosts in this region

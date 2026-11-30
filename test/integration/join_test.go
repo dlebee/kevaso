@@ -41,7 +41,7 @@ func TestAWorkerOnlyHostJoinsAndRunsSilos(t *testing.T) {
 	admin := client.NewUnix(filepath.Join(dir, "a.sock"))
 	server := "https://" + cp.APIAddr
 
-	// What kvoadm host add does: the Host object, then a join token for it.
+	// What kvoadm worker install does: the Host object, then a join token for it.
 	if err := admin.Create(ctx, &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"}, ObjectMeta: meta.ObjectMeta{Name: "worker-1"},
 		Spec: v1.HostSpec{InternalIP: "127.0.0.2", Region: "ca-central",
 			Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "cloud-hypervisor"}}}}}}); err != nil {
@@ -114,7 +114,7 @@ type testWorker struct {
 	cancel context.CancelFunc
 }
 
-// joinWorker does what kvoadm host add and kevasod worker do, in-process.
+// joinWorker does what kvoadm worker install and kevasod worker do, in-process.
 func joinWorker(t *testing.T, ctx context.Context, admin *client.Client, server string, caPEM []byte, dir, name string, rt *fake.Runtime) *testWorker {
 	t.Helper()
 	if err := admin.Create(ctx, &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"}, ObjectMeta: meta.ObjectMeta{Name: name},

@@ -7,11 +7,11 @@
 //
 //	kevasod worker --name HOST --server https://CP:6443 [--ca-file /etc/kevaso/ca.crt]
 //	        [--token-file /etc/kevaso/join-token] [--data /var/lib/kevaso] [--runtime NAME]…
-//	    a worker-only host (installed by `kvoadm host add`): joins with the one-time token the first
+//	    a worker-only host (installed by `kvoadm worker install`): joins with the one-time token the first
 //	    time, then runs silos and reports to the control plane, dialing out only
 //
 //	kevasod fence-watch [--runtime NAME]… [--fence-after 30s] [--dir /run/kevaso-fence]
-//	    a worker host's fence (kevaso-fence.service, installed by `kvoadm host add`): stops the
+//	    a worker host's fence (kevaso-fence.service, installed by `kvoadm worker install`): stops the
 //	    host's Recreate and Move silos when its agent hasn't reached the control plane for too long,
 //	    cut off or not running at all
 //
@@ -303,7 +303,7 @@ func runControlPlane(ctx context.Context, args []string) error {
 func runWorker(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("worker", flag.ExitOnError)
 	var jc worker.JoinConfig
-	fs.StringVar(&jc.HostName, "name", "", "this host's name (as kvoadm host add registered it)")
+	fs.StringVar(&jc.HostName, "name", "", "this host's name (as kvoadm worker install registered it)")
 	fs.StringVar(&jc.Server, "server", "", "the control plane's API URL")
 	fs.StringVar(&jc.CAFile, "ca-file", "/etc/kevaso/ca.crt", "the cluster CA")
 	fs.StringVar(&jc.TokenFile, "token-file", "/etc/kevaso/join-token", "the one-time join token")

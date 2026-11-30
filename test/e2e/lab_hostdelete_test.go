@@ -23,7 +23,7 @@ import (
 // TestLabHostDelete deletes a worker while its kevasod is running and checks the outcomes:
 // a silo that can be recreated runs on the other worker, a silo with a local volume stays
 // unschedulable, and the deleted host's silos stop on that machine within a minute with
-// their disks and volumes still there. kvoadm host add joins it again without anyone
+// their disks and volumes still there. kvoadm worker install joins it again without anyone
 // moving /var/lib/kevaso/pki aside by hand.
 //
 // Source a pair lab's env file first (testbed/lab/.labs/NAME/env.sh). Without LAB_NAME the test
@@ -31,7 +31,7 @@ import (
 // same helpers as TestMetal2*), so run it on its own or with those tests, not with the
 // one-machine suite.
 //
-// The pair is left usable. kvoadm host add runs the way setUpPair adds the worker, and the
+// The pair is left usable. kvoadm worker install runs the way setUpPair adds the worker, and the
 // placement label is put back.
 func TestLabHostDelete(t *testing.T) {
 	if os.Getenv("LAB_NAME") == "" {
@@ -116,14 +116,13 @@ func TestLabHostDelete(t *testing.T) {
 	if out, err := p.c2.sh("test -f /etc/kevaso/test-internet-ca.pem && echo yes"); err == nil && strings.Contains(out, "yes") {
 		storage = append(storage, "--egress-extra-ca", "/etc/kevaso/test-internet-ca.pem")
 	}
-	add := append(append(append([]string{"host", "add"}, ssh...), "--name", metalHost2, "--install", "worker",
-		"--runtime", "cloud-hypervisor", "--runtime", "docker", "--external-ip", cfg2.ExternalIP), storage...)
+	add := append(append(append([]string{"worker", "install", "--host"}, ssh...), "--name", metalHost2, "--runtime", "cloud-hypervisor", "--runtime", "docker", "--external-ip", cfg2.ExternalIP), storage...)
 	if p.apiPort != "" && p.apiPort != "6443" {
 		add = append(add, "--server", metalAPIServer(cfg1.ExternalIP, "6443"))
 	}
 	var o bytes.Buffer
 	if code := kvoadm.Run(c.ctx, add, strings.NewReader(""), &o, &o); code != 0 {
-		t.Fatalf("kvoadm host add %s: exit %d\n%s", metalHost2, code, o.String())
+		t.Fatalf("kvoadm worker install %s: exit %d\n%s", metalHost2, code, o.String())
 	}
 	if err := waitRuntimes(c.ctx, metalHost2, "cloud-hypervisor", "docker"); err != nil {
 		t.Fatal(err)

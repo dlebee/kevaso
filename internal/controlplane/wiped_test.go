@@ -75,7 +75,7 @@ func TestAWipedSystemNodeIsToldTheFixThatMatchesWhatItWas(t *testing.T) {
 	}
 }
 
-// A system node added with kvoadm host add keeps --join in its unit after the one-time token is
+// A system node added with kvoadm worker install keeps --join in its unit after the one-time token is
 // spent. Wiping /var/lib/kevaso leaves no store and no token: kevasod must refuse (ExitRefused,
 // which the unit does not restart) and say to remove it and add it again. The Linode run exited 1
 // with "joining needs the one-time join token" and systemd restarted it 42 times.

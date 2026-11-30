@@ -21,7 +21,7 @@ import (
 )
 
 // TestLabKvoadmClusterFolder is kvoadm's per-cluster folder on a worktree lab (testbed/lab), as
-// lab-up's kvoadm system install and host add left it: the shared cluster.yaml and the local local.yaml,
+// lab-up's kvoadm system install and worker install left it: the shared cluster.yaml and the local local.yaml,
 // hosts reached by name through their address list (a dead address and another machine's first),
 // admins' keys put on every host and taken off again, a teammate's clone without credentials, a
 // system node installed and uninstalled through the list, and a worker reset by name and removed.
@@ -68,7 +68,7 @@ func TestLabKvoadmClusterFolder(t *testing.T) {
 	}
 	t.Logf("step 1: %s holds %d hosts and admin %s; local.yaml has the credential", kc.SharedPath(), len(kc.Shared.Hosts), kc.Local.Admin)
 
-	// 2. The admins' keys are on every host already (init and host add put them there).
+	// 2. The admins' keys are on every host already (init and worker install put them there).
 	if out := run("admins", "sync", "--dry-run"); strings.Count(out, "up to date") != 3 {
 		t.Fatalf("admins sync --dry-run after lab-up:\n%s", out)
 	}

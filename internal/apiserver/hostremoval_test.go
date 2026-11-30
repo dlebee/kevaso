@@ -101,7 +101,7 @@ func TestDeletedHostCertificateIsRefusedUntilItJoinsAgain(t *testing.T) {
 	if err := admin.Delete(ctx, "Host", "", "hv1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tlsClient(ts, &old).Get(ctx, "Host", "", "hv2", host("hv2")); code(err) != http.StatusUnauthorized || !strings.Contains(err.Error(), "hv1 was removed from the cluster") || !strings.Contains(err.Error(), "kvoadm host add") {
+	if err := tlsClient(ts, &old).Get(ctx, "Host", "", "hv2", host("hv2")); code(err) != http.StatusUnauthorized || !strings.Contains(err.Error(), "hv1 was removed from the cluster") || !strings.Contains(err.Error(), "kvoadm worker install") {
 		t.Fatalf("old certificate: %v", err)
 	}
 	if err := tlsClient(ts, &other).Get(ctx, "Host", "", "hv2", host("hv2")); err != nil {

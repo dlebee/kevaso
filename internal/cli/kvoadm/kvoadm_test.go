@@ -156,7 +156,7 @@ func TestParseHostAdd(t *testing.T) {
 	}
 }
 
-// host add parses --egress-extra-ca and --openshell-gateway-scope, and the worker's unit must
+// worker install parses --egress-extra-ca and --openshell-gateway-scope, and the worker's unit must
 // carry them the same way init writes them for a system node. Without that, the worker's egress
 // gate rejects the CA (x509: certificate signed by unknown authority).
 func TestWorkerUnitWritesTheEgressCAAndGatewayScope(t *testing.T) {

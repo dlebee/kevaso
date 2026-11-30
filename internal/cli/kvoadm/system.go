@@ -102,7 +102,7 @@ func parseHostArg(s string) (hostArg, error) {
 			}
 			a.Role, roleSeen = p, true
 		case !isKV && p == admconfig.RoleWorker:
-			return bad("a worker isn't a system node: workers are added with kvoadm host add")
+			return bad("a worker isn't a system node: workers are added with kvoadm worker install")
 		case !isKV || v == "":
 			return bad(fmt.Sprintf("%q is not a role (full, db-only) or KEY=VALUE", p))
 		case k == "internal-ip":

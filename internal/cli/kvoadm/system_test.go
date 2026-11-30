@@ -181,12 +181,12 @@ func TestFirstInstalledNeverMakesASecondCluster(t *testing.T) {
 func TestRemovedSystemNodeSpellings(t *testing.T) {
 	home := folderEnv(t)
 	_, errs, code := runKvoadm("host", "add", "root@203.0.113.9", "--kevasod", "/k", "--install", "control-plane")
-	if code == 0 || !strings.Contains(errs, "system nodes are added with kvoadm system add --host") {
-		t.Fatalf("host add --install control-plane: %d %s", code, errs)
+	if code == 0 || !strings.Contains(errs, "kvoadm host add is gone") || !strings.Contains(errs, "kvoadm system add --host") || !strings.Contains(errs, "kvoadm worker install --host") {
+		t.Fatalf("host add: %d %s", code, errs)
 	}
-	_, errs, code = runKvoadm("host", "add", "root@203.0.113.9", "--kevasod", "/k", "--state-only")
-	if code == 0 || !strings.Contains(errs, "kvoadm system add --host [NAME=][USER@]ADDRESS,db-only") {
-		t.Fatalf("host add --state-only: %d %s", code, errs)
+	_, errs, code = runKvoadm("worker", "install", "--host", "root@203.0.113.9", "--kevasod", "/k", "--state-only")
+	if code == 0 || !strings.Contains(errs, "system nodes are added with kvoadm system add") {
+		t.Fatalf("worker install --state-only: %d %s", code, errs)
 	}
 	_, errs, code = runKvoadm("store", "migrate", "sys")
 	if code == 0 || strings.Contains(errs, "store migrate") {

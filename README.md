@@ -41,7 +41,9 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   and an audit log of every decision. `kvo move --confirm-fenced` (and `--insist` with it) asserts
   that the old copy is off: that needs `create` on `hosts/confirm-off`, which is cluster-scoped and
   only cluster-admin has by default. editor and admin keep a plain move (`create` on `silos/move`);
-- many hosts: `kvoadm host add … --install worker [--region R] [--behind-nat]` sets up a worker-only
+- many hosts: `kvoadm worker install --host [NAME=]ADDRESS … [--region R] [--behind-nat]` looks at the
+  machine, proposes the runtimes it can run and where silo disks go (asking in a terminal, with a
+  flag for every question), and sets up a worker-only
   machine that joins with a one-time token and only dials out. Hosts are on a WireGuard mesh run
   by the control plane (each its own silo subnet; boxes behind NAT reach each other through a relay,
   end-to-end encrypted inside it, so the relay sees only UDP). Placement by region/zone, host
@@ -69,7 +71,7 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   reaches (`curl -H 'Kevaso-Local: 1' http://169.254.42.1/v1/secrets/NAME/KEY`, ADR 0009); nothing of
   Kevaso's is installed in a silo; signing keys stay outside (`Sign`, with slashing protection). Per-secret RBAC (`list`, `use`, `read-value`, `write`, by name or
   label), write-only secrets, and rotation that reaches every silo using a secret;
-- Mac workers (ADR 0012): a Mac joins with `kvoadm host add` (a signed, notarized `kevasod` under
+- Mac workers (ADR 0012): a Mac joins with `kvoadm worker install` (a signed, notarized `kevasod` under
   launchd) and runs macOS silos with the `tart` runtime, at most two at a time (Apple's licence),
   isolated from each other and from the Mac's network; it can sit behind NAT and dials out like any
   worker. Xcode and the iOS Simulator run inside such a silo;

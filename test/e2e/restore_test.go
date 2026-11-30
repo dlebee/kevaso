@@ -21,7 +21,7 @@ import (
 )
 
 // TestBackupAndRestore: the control plane's machine is lost. kvoadm system install made a cluster and printed
-// the recovery key, kvoadm host add gave it a worker, kvoadm backup took a backup; the machine is
+// the recovery key, kvoadm worker install gave it a worker, kvoadm backup took a backup; the machine is
 // deleted; kvoadm system install --restore on a fresh machine (another address) brings the cluster back, its
 // secrets opening with the master key rebuilt from the recovery key, and reconnects the worker to
 // it, mesh included.
@@ -105,8 +105,7 @@ func TestBackupAndRestore(t *testing.T) {
 		t.Fatalf("no recovery key in:\n%s", initOut)
 	}
 	_, targetW, ipW := machine("w1")
-	t.Log(kvoadmRun("", append(append([]string{"host", "add"}, targetW...), "--kevasod", bin, "--name", "w1", "--install", "worker",
-		"--runtime", "none", "--internal-ip", ipW, "--server", "https://"+ipA+":6443")...))
+	t.Log(kvoadmRun("", append(append([]string{"worker", "install", "--host"}, targetW...), "--kevasod", bin, "--name", "w1", "--runtime", "none", "--internal-ip", ipW, "--server", "https://"+ipA+":6443")...))
 	const password = "s3cret-db-password-0123"
 	kvoMust("apiVersion: kevaso/v1\nkind: Namespace\nmetadata: { name: payments }\n", "apply", "-f", "-")
 	kvoMust(password, "create", "secret", "db", "-n", "payments", "--from-file", "password=-")

@@ -758,10 +758,9 @@ func installKevaso(ctx context.Context, h *labHost, name string, slot int, ports
 		}
 		n := n
 		go func() {
-			errc <- run("host", "add", "ubuntu@"+h.cfg.ExternalIP,
+			errc <- run("worker", "install", "--host", "ubuntu@"+h.cfg.ExternalIP,
 				"--ssh-port", strconv.Itoa(ports.SSH(n.Role)), "--host-key", pins[n.Role],
-				"--kevasod", kevasod, "--name", n.Role, "--install", "worker",
-				"--runtime", "cloud-hypervisor", "--runtime", "docker",
+				"--kevasod", kevasod, "--name", n.Role, "--runtime", "cloud-hypervisor", "--runtime", "docker",
 				"--internal-ip", lab.IP(slot, n.Octet),
 				"--server", "https://"+net.JoinHostPort(lab.IP(slot, 10), "6443"),
 				"--loop-storage", "20G", "--no-extra-hardening")
