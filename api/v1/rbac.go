@@ -73,9 +73,12 @@ type ClusterRoleBinding struct {
 	Subjects        []Subject `json:"subjects"`
 }
 
-// ServiceAccount is an identity for CI, scripts and tools, in one namespace. Its tokens stop
-// working when it's deleted.
+// ServiceAccount is an identity for CI, scripts and tools, in one namespace, and the identity a
+// silo names (spec.serviceAccount). Its tokens stop working when it's deleted.
 type ServiceAccount struct {
 	meta.TypeMeta   `json:",inline"`
 	meta.ObjectMeta `json:"metadata"`
+	// ImagePullSecrets are registry Secrets in its namespace that a silo naming it pulls with,
+	// after the silo's own container.pull.secrets, each in the order written.
+	ImagePullSecrets []string `json:"imagePullSecrets,omitempty"`
 }

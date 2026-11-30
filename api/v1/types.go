@@ -314,6 +314,9 @@ type SiloSpec struct {
 	// Grants are the Grant objects (in this namespace) the silo uses: what it may reach outside
 	// the cluster and which secrets it gets, and how (design §8).
 	Grants []string `json:"grants,omitempty"`
+	// ServiceAccount is the ServiceAccount (in this namespace) the silo runs as: its identity,
+	// and its imagePullSecrets. None named: none (there is no implicit default).
+	ServiceAccount string `json:"serviceAccount,omitempty"`
 	// OpenShellPolicies are the OpenShellPolicy objects (in this namespace) added to an openshell
 	// or openshell-container silo's policy, in order. Any other runtime naming one is refused.
 	OpenShellPolicies []string `json:"openshellPolicies,omitempty"`
