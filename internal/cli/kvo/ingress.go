@@ -264,7 +264,7 @@ func ingressInstall(ctx context.Context, c *client.Client, args []string, stdout
 		// what it does, and how to change it when that isn't what this run asked.
 		var cur v1.Silo
 		if err := c.Get(ctx, "Silo", silo.Namespace, silo.Name, &cur); err != nil {
-			return fmt.Errorf("Silo %s/%s: %w", silo.Namespace, silo.Name, err)
+			return fmt.Errorf("silo %s/%s: %w", silo.Namespace, silo.Name, err)
 		}
 		silo, where = &cur, siloWhere(&cur)
 		if where != asked {
