@@ -3,44 +3,36 @@ package plugins
 import (
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
-	"google.golang.org/grpc"
-
-	"kevaso.com/core/sdk/kplugin"
-	pb "kevaso.com/core/sdk/kplugin/kpluginpb"
+	"kevaso.com/core/sdk/driver"
+	"kevaso.com/core/sdk/drivertest"
+	"kevaso.com/core/sdk/ksi"
 )
 
-// oldIdentity is a plugin built against an sdk of another wire revision: what its Identity
-// service answers, as it would over the wire.
-type oldIdentity struct {
-	pb.UnimplementedIdentityServer
-	revision uint32
-}
-
-func (o oldIdentity) GetPluginInfo(context.Context, *pb.GetPluginInfoRequest) (*pb.PluginInfo, error) {
-	return &pb.PluginInfo{Name: "old", Version: "0.1.0", Protocol: kplugin.Protocol, Revision: o.revision,
-		Storage: []*pb.Class{{Name: "old-block"}}}, nil
-}
-
-func serveIdentity(t *testing.T, sock string, revision uint32) {
+// offering serves the fake's KSI as provider old, at the versions given.
+func offering(t *testing.T, sock string, versions ...string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(sock), 0o750); err != nil {
-		t.Fatal(err)
+	svc := ksi.ControllerService(drivertest.New())
+	svc.Versions = versions
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = driver.Serve(ctx, sock, &driver.Side{Name: "old", Version: "0.1.0", Services: []driver.Service{svc}})
+	}()
+	for i := 0; i < 200; i++ {
+		if _, err := os.Stat(sock); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	l, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := grpc.NewServer()
-	pb.RegisterIdentityServer(s, oldIdentity{revision: revision})
-	go func() { _ = s.Serve(l) }()
-	t.Cleanup(s.Stop)
+	t.Cleanup(func() { cancel(); <-done })
 }
 
 type logs struct {
@@ -60,38 +52,39 @@ func (l *logs) all() string {
 	return strings.Join(l.lines, "\n")
 }
 
-// Version skew: the only check was the protocol string, which the sdk's own server fills in, so a
-// plugin built against an sdk whose messages meant other things registered and served. Core now
-// refuses a plugin whose wire revision it doesn't serve, saying once what to do; one it serves
-// registers.
-func TestPluginsOfAnotherSDKRevisionAreRefused(t *testing.T) {
+// Versions: a side says which versions of each interface it speaks (GetInfo); core picks the
+// highest it speaks too, and refuses a side offering an interface at no version it speaks, saying
+// so once (and to the side, in NotifyRegistrationStatus).
+func TestSidesSpeakingNoVersionOfOursAreRefused(t *testing.T) {
 	for _, tc := range []struct {
-		revision uint32
+		versions []string
 		ok       bool
-		says     string
 	}{
-		{0, false, "built against an sdk from before wire revisions"},
-		{kplugin.Revision + 1, false, fmt.Sprintf("wire revision %d", kplugin.Revision+1)},
-		{kplugin.Revision, true, ""},
+		{[]string{"v2"}, false},
+		{[]string{"v1", "v2"}, true},
+		{[]string{driver.V1}, true},
 	} {
-		t.Run(fmt.Sprint(tc.revision), func(t *testing.T) {
+		t.Run(strings.Join(tc.versions, ","), func(t *testing.T) {
 			dir, _ := os.MkdirTemp("", "kps")
 			t.Cleanup(func() { _ = os.RemoveAll(dir) })
-			serveIdentity(t, filepath.Join(dir, "old", "plugin.sock"), tc.revision)
+			offering(t, filepath.Join(dir, "old", driver.ControllerSocket), tc.versions...)
 			var l logs
 			r := &Registry{Dir: dir, Log: l.logf}
 			for range 3 {
 				r.scan(context.Background(), dir)
 			}
-			_, _, found := r.Storage("old-block")
+			p, _, found := r.Storage(drivertest.ClassBlock)
 			if found != tc.ok {
 				t.Fatalf("registered: %v, want %v (log: %s)", found, tc.ok, l.all())
 			}
 			if tc.ok {
+				if p.Info.Interfaces[driver.KSI] != driver.V1 {
+					t.Fatalf("picked %v", p.Info.Interfaces)
+				}
 				return
 			}
-			if got := l.all(); !strings.Contains(got, tc.says) || !strings.Contains(got, "rebuild") || strings.Count(got, "refused") != 1 {
-				t.Errorf("log, want one line saying %q:\n%s", tc.says, got)
+			if got := l.all(); !strings.Contains(got, "which this kevasod doesn't speak") || strings.Count(got, "refused") != 1 {
+				t.Errorf("log, want one refusal:\n%s", got)
 			}
 		})
 	}

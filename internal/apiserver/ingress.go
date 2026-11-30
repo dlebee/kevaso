@@ -9,7 +9,7 @@ import (
 
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
-	kicdrivers "kevaso.com/core/builtin/kic"
+	kicdrivers "kevaso.com/core/builtin/kii"
 	"kevaso.com/core/internal/audit"
 	"kevaso.com/core/internal/controllers/certificate"
 	"kevaso.com/core/internal/ingress"

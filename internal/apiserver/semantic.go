@@ -86,6 +86,8 @@ func semantic(obj meta.Object) []string {
 				errs = append(errs, fmt.Sprintf("secret %s: path %q must be under /run/ (tmpfs: a secret file never reaches the silo's disk), a clean path of letters, digits, . _ - and /", sec.Name, sec.Path))
 			}
 		}
+	case *v1.Provider:
+		errs = append(errs, providerProblems(o)...)
 	case *v1.IngressClass:
 		seen := map[string]bool{}
 		for _, a := range o.Spec.Hosts {
@@ -247,6 +249,9 @@ func transition(old, next meta.Object) []string {
 	var errs []string
 	if o, ok := old.(*v1.IP); ok {
 		errs = append(errs, ipTransition(o, next.(*v1.IP))...)
+	}
+	if o, ok := old.(*v1.StorageClass); ok {
+		errs = append(errs, storageClassTransition(o, next.(*v1.StorageClass))...)
 	}
 	if o, ok := old.(*v1.IPSet); ok {
 		errs = append(errs, ipSetTransition(o, next.(*v1.IPSet))...)

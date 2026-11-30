@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/drivertest"
 )
 
 // A volume put back while its detach is still in progress is detached to the end, then
@@ -27,7 +27,7 @@ func TestAVolumePutBackDuringDetachIsAttachedAgain(t *testing.T) {
 	}
 
 	back := x.get("db")
-	back.Spec.Volumes = []v1.Volume{{Name: "data", Class: kplugintest.ClassBlock, Size: "1Gi", MountPath: "/data"}}
+	back.Spec.Volumes = []v1.Volume{{Name: "data", Class: drivertest.ClassBlock, Size: "1Gi", MountPath: "/data"}}
 	x.must(x.c.Update(x.ctx, back))
 	mark := len(x.fake.CallLog())
 	x.reconcile("db")

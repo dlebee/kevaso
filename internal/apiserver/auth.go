@@ -225,6 +225,12 @@ func (s *Server) authorizeRequest(ctx context.Context, id pki.Identity, groups [
 	}
 	if id.Type == "host" {
 		// A worker's reads are the rule in hack/design/worker-reads.md. Writes stay in hostAuthorize.
+		if id.Role == "worker" && r.Method == http.MethodGet && t.value && t.kind.Kind == "Secret" && t.namespace == v1.SystemNamespace {
+			if s.providerSecret(ctx, id.Name, t.name) {
+				return true, false, "a worker reads a secret a StorageClass or a Provider placed on it names", nil
+			}
+			return false, false, "a worker reads a secret of " + v1.SystemNamespace + " only when a StorageClass, or a Provider whose controller side it may run, names it", nil
+		}
 		if id.Role == "worker" && r.Method == http.MethodGet && workerObjectRead(t) {
 			switch workerReadScope(t.kind.Kind) {
 			case workerNone:
@@ -375,10 +381,10 @@ func hostAuthorize(id pki.Identity, r *http.Request, t target) bool {
 		if r.Method != http.MethodPut || !t.status {
 			return false
 		}
-		// Its own Host's status; a Silo's status only if the silo is placed on it, and an
-		// IngressClass's only for the controller silos on it (checked in update, which has the
-		// stored object).
-		return (t.kind.Kind == "Host" && t.name == id.Name) || t.kind.Kind == "Silo" || t.kind.Kind == "IngressClass"
+		// Its own Host's status; a Silo's status only if the silo is placed on it, an
+		// IngressClass's only for the controller silos on it, and a Provider's only its own
+		// entries (checked in update, which has the stored object).
+		return (t.kind.Kind == "Host" && t.name == id.Name) || t.kind.Kind == "Silo" || t.kind.Kind == "IngressClass" || t.kind.Kind == "Provider"
 	}
 	return false
 }

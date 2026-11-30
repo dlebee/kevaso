@@ -6,7 +6,7 @@ import (
 )
 
 // K-038: the agent formats and mounts a volume's device as root. The registry now refuses a
-// plugin's device path that isn't a clean device path (kplugin.DevicePathProblem), but a device can
+// plugin's device path that isn't a clean device path (ksi.DevicePathProblem), but a device can
 // also reach silo status another way (K-037, K-045), so mount must check it again where it is
 // used, and run nothing for one that fails.
 func TestMountRefusesWhatIsNoDevicePath(t *testing.T) {

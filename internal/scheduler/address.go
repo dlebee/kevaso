@@ -10,7 +10,7 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/ips"
 	"kevaso.com/core/internal/plugins"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/klbi"
 )
 
 // Placement follows the address (networking v2, "Rules"). Each way in a silo has sets where the
@@ -76,7 +76,7 @@ func hostRegion(h *v1.Host, provider string) string {
 // machines, in the region.
 func (env Env) reach(provider string) (plugins.Reach, error) {
 	if env.Networking == nil {
-		return plugins.Reach{Scope: kplugin.FollowsRegion, OwnHostsOnly: true}, nil
+		return plugins.Reach{Scope: klbi.FollowsRegion, OwnHostsOnly: true}, nil
 	}
 	return env.Networking.Reach(provider)
 }
@@ -217,14 +217,14 @@ func ipLimit(x *v1.IP, what string, env Env) (limit, string) {
 			l.provider, l.providerWhy = p, why
 		}
 		switch r.Scope {
-		case kplugin.FollowsHost:
+		case klbi.FollowsHost:
 			if x.Status.Host != "" {
 				l.host = x.Status.Host
 				l.hostWhy = what + " stays on host " + x.Status.Host + " (provider " + p + "'s addresses don't move)"
 				l.because, l.pinned = l.hostWhy, what+" stays on that host"
 			}
 			fallthrough
-		case kplugin.FollowsRegion, "":
+		case klbi.FollowsRegion, "":
 			if region != "" {
 				l.regions, l.regionProvider, l.regionWhy = []string{region}, p, why
 			}
@@ -259,11 +259,11 @@ func balancerLimit(s *v1.Silo, sv v1.SiloService, env Env) (limit, string) {
 	// A balancer that exists is where the silo was: it reaches the silo within its scope there.
 	if cur := findHost(env.Hosts, s.Status.Host); cur != nil && s.Status.Service.LoadBalancerIP != "" {
 		switch r.Scope {
-		case kplugin.FollowsHost:
+		case klbi.FollowsHost:
 			l.host = cur.Name
 			l.hostWhy = "service " + name + ": provider " + p + "'s balancer reaches host " + cur.Name + " only"
 			l.pinned = "service " + name + "'s balancer reaches that host only"
-		case kplugin.FollowsRegion, "":
+		case klbi.FollowsRegion, "":
 			if reg := hostRegion(cur, p); reg != "" {
 				l.regions, l.regionProvider = []string{reg}, p
 				l.regionWhy = "service " + name + ": provider " + p + "'s balancer is in region " + reg

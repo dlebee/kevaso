@@ -88,7 +88,7 @@ func TestAWorkersHostStatusIsBoundedPerField(t *testing.T) {
 	}
 	if err := write(func(x *v1.Host) {
 		x.Status.Conditions = nil
-		x.Status.MountClasses = []string{"juicefs"}
+		x.Status.MountDrivers = []string{"juicefs"}
 	}); err != nil {
 		t.Fatal(err)
 	}

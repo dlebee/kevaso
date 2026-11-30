@@ -18,9 +18,9 @@ import (
 	"kevaso.com/core/api/informer"
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
-	kicdrivers "kevaso.com/core/builtin/kic"
+	kicdrivers "kevaso.com/core/builtin/kii"
 	"kevaso.com/core/internal/ingress"
-	"kevaso.com/core/sdk/kic"
+	"kevaso.com/core/sdk/kii"
 	"kevaso.com/core/sdk/kri"
 )
 
@@ -147,7 +147,7 @@ func (l *ingressLoop) apply(ctx context.Context, s *v1.Silo, classes []*v1.Ingre
 			code, err := rt.Exec(cctx, id, req)
 			return code, out.String(), err
 		}
-		call := func(ctx context.Context, c kic.Call) (int, string, error) {
+		call := func(ctx context.Context, c kii.Call) (int, string, error) {
 			st, err := rt.Status(ctx, id)
 			if err != nil {
 				return 0, "", err
@@ -204,7 +204,7 @@ func (l *ingressLoop) apply(ctx context.Context, s *v1.Silo, classes []*v1.Ingre
 }
 
 // adminCall is an HTTP call to a proxy's admin API on its silo IP.
-func adminCall(ctx context.Context, address string, c kic.Call) (int, string, error) {
+func adminCall(ctx context.Context, address string, c kii.Call) (int, string, error) {
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	u := "http://" + net.JoinHostPort(address, strconv.Itoa(c.Port)) + c.Path

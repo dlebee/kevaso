@@ -12,8 +12,8 @@ import (
 	"kevaso.com/core/api/client"
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
-	kicdrivers "kevaso.com/core/builtin/kic"
-	"kevaso.com/core/sdk/kic"
+	kicdrivers "kevaso.com/core/builtin/kii"
+	"kevaso.com/core/sdk/kii"
 )
 
 // IngressOptions are kvo ingress install's flags.
@@ -145,7 +145,7 @@ func addAssignment(hosts []v1.HostAssignment, a v1.HostAssignment) []v1.HostAssi
 // IngressObjects are what kvo ingress install creates: the controller silo (the driver's
 // vendor image, as shipped, its ports open on its host's address or a load balancer) and its
 // IngressClass. Pure.
-func IngressObjects(o IngressOptions, drivers kic.Registry) (*v1.Silo, *v1.IngressClass, error) {
+func IngressObjects(o IngressOptions, drivers kii.Registry) (*v1.Silo, *v1.IngressClass, error) {
 	d, err := drivers.Get(o.Driver)
 	if err != nil {
 		names := make([]string, 0, len(drivers))
@@ -156,7 +156,7 @@ func IngressObjects(o IngressOptions, drivers kic.Registry) (*v1.Silo, *v1.Ingre
 		return nil, nil, fmt.Errorf("no ingress driver %q (there are: %s)", o.Driver, strings.Join(names, ", "))
 	}
 	info := d.Info()
-	if err := kic.CheckKnobs(info.Options, o.Options, "option "); err != nil {
+	if err := kii.CheckKnobs(info.Options, o.Options, "option "); err != nil {
 		return nil, nil, err
 	}
 	image := o.Image

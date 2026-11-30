@@ -11,7 +11,7 @@ import (
 	"kevaso.com/core/internal/fence"
 	"kevaso.com/core/internal/moves"
 	"kevaso.com/core/internal/scheduler"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/ksi"
 )
 
 // K-119: a handoff waits for its source to let go. With the source lost (the Host still exists),
@@ -24,7 +24,7 @@ import (
 // itself. A deleted Host is that confirmation: the handoff ends at once, fence or not.
 func TestK119AHandoffFromAGoneSourceEndsOnlyForAnArmedStopSilo(t *testing.T) {
 	const after = 2 * time.Minute
-	classes := map[string]scheduler.Class{"juicefs": {Plugin: "juicefs", Topology: kplugin.TopologyGlobal}}
+	classes := map[string]scheduler.Class{"juicefs": {Plugin: "juicefs", Topology: ksi.TopologyGlobal}}
 	wait := after + silo.StopMargin(after)
 	mk := func(opted bool, armedBy, stoppedBy string) *v1.Silo {
 		s := newSilo("db")

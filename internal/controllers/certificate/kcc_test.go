@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"kevaso.com/core/builtin/kcc/acme"
+	"kevaso.com/core/builtin/kci/acme"
 	"kevaso.com/core/internal/kms"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kcc"
+	"kevaso.com/core/sdk/kci"
 )
 
 func TestSealedStore(t *testing.T) {
@@ -86,10 +86,10 @@ func TestRegistryAndACMEConfig(t *testing.T) {
 		t.Error("an unknown cert-controller was found")
 	}
 	a, _ := r.Get("acme")
-	if _, err := a.Issue(context.Background(), kcc.Request{Config: json.RawMessage(`{}`)}); err == nil {
+	if _, err := a.Issue(context.Background(), kci.Request{Config: json.RawMessage(`{}`)}); err == nil {
 		t.Error("acme issued without a server")
 	}
-	if _, err := (&acme.Controller{}).Issue(context.Background(), kcc.Request{Config: json.RawMessage(`{"server":"https://acme.invalid/dir"}`)}); err == nil {
+	if _, err := (&acme.Controller{}).Issue(context.Background(), kci.Request{Config: json.RawMessage(`{"server":"https://acme.invalid/dir"}`)}); err == nil {
 		t.Error("acme issued without a solver")
 	}
 }

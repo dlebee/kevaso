@@ -1,0 +1,27 @@
+// KHI, the Kevaso Host Interface: a provider says which of the cluster's hosts are its own
+// machines (the controller side). Registered through kevaso.driver.v1.Registration.
+syntax = "proto3";
+
+package kevaso.khi.v1;
+
+option go_package = "kevaso.com/core/sdk/khi/khipb";
+
+service Hosts {
+  rpc DescribeHosts(DescribeHostsRequest) returns (DescribeHostsResponse);
+}
+
+message Host {
+  string name = 1;
+  string internal_ip = 2; // its internal IP, as the operator declared it ("" if none)
+  string external_ip = 3; // its external IP ("" if none)
+}
+
+message HostInfo {
+  string name = 1;
+  string id = 2;     // the provider's ID for the machine
+  string region = 3;
+  string private_address = 4;
+}
+
+message DescribeHostsRequest { repeated Host hosts = 1; }
+message DescribeHostsResponse { repeated HostInfo hosts = 1; }

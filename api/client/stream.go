@@ -102,7 +102,13 @@ type ExecHeader struct {
 	// (Usage), and the agent answers one JSON line (a UsageAnswer) and closes it.
 	Op    string      `json:"op,omitempty"`
 	Usage *UsageQuery `json:"usage,omitempty"`
+	// Provider, with Op "driver", is the provider whose controller side on the host the stream
+	// is spliced to: the leader reaching a side placed on workers (gRPC over the stream).
+	Provider string `json:"provider,omitempty"`
 }
+
+// OpDriver is ExecHeader.Op for a stream to a provider's controller side on the host.
+const OpDriver = "driver"
 
 // OpUsage is ExecHeader.Op for a usage question.
 const OpUsage = "usage"

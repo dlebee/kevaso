@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"kevaso.com/core/sdk/kic"
+	"kevaso.com/core/sdk/kii"
 )
 
 // The record (K-063): what the agent last had the proxy accept, kept in the controller silo next
@@ -20,7 +20,7 @@ import (
 // RECORD once the proxy took it (removed if the proxy refused), every time the config is written
 // (K-090). It holds certificate keys: 0600, written on stdin, never logged. It says what was
 // applied (the state), and how to recognise it in the proxy: the digest of the config file written
-// with it, or the proxy's own fingerprint of what it ran once it took it (kic.Reader).
+// with it, or the proxy's own fingerprint of what it ran once it took it (kii.Reader).
 //
 // The record is only a shortcut. Its absence, loss, truncation or corruption never changes what
 // the proxy serves (K-089): what is served is established from the proxy first (readRecord).
@@ -43,7 +43,7 @@ var AdminRecordPath = "/tmp/kevaso-ingress.json"
 // RecordPath is where the record of what p's driver applied is kept in the silo: next to the
 // config (outside Plan.Dir, which is swept after each apply), else where the plan says, else
 // AdminRecordPath.
-func RecordPath(p kic.Plan) string {
+func RecordPath(p kii.Plan) string {
 	switch {
 	case p.Config.Path != "":
 		return p.Config.Path + ".kevaso"
@@ -55,10 +55,10 @@ func RecordPath(p kic.Plan) string {
 
 type record struct {
 	Driver string    `json:"driver"`
-	State  kic.State `json:"state"`
+	State  kii.State `json:"state"`
 	// Config is the SHA-256 of the config file written with State (a driver with a config file).
 	Config string `json:"config,omitempty"`
-	// Proxy is the proxy's fingerprint of what it ran once it took State (a kic.Reader).
+	// Proxy is the proxy's fingerprint of what it ran once it took State (a kii.Reader).
 	Proxy string `json:"proxy,omitempty"`
 }
 
@@ -69,7 +69,7 @@ func digestOf(b []byte) string {
 
 // seen is what the proxy serves, as far as it could be established.
 type seen struct {
-	served   *kic.State // what it serves (nil: unknown)
+	served   *kii.State // what it serves (nil: unknown)
 	opaque   []string   // Ingresses it serves at a version that isn't known (taken as changed)
 	inRecord bool       // served is what RECORD holds
 	unknown  string     // why served is unknown
@@ -80,8 +80,8 @@ type seen struct {
 }
 
 // look is what the proxy runs now: its config file's digest and content, or its fingerprint (a
-// kic.Reader; "": it runs none). why: it can't be told.
-func look(ctx context.Context, exec Exec, call Caller, d kic.Driver, p0 kic.Plan) (digest string, data []byte, why string, err error) {
+// kii.Reader; "": it runs none). why: it can't be told.
+func look(ctx context.Context, exec Exec, call Caller, d kii.Driver, p0 kii.Plan) (digest string, data []byte, why string, err error) {
 	if p0.Config.Path != "" {
 		code, out, err := exec(ctx, ReadIfCmd(p0.Config.Path), nil)
 		switch {
@@ -94,7 +94,7 @@ func look(ctx context.Context, exec Exec, call Caller, d kic.Driver, p0 kic.Plan
 		}
 		return digestOf([]byte(out)), []byte(out), "", nil
 	}
-	rd, ok := d.(kic.Reader)
+	rd, ok := d.(kii.Reader)
 	if !ok || call == nil {
 		return "", nil, "this driver's proxy can't be asked what it runs", nil
 	}
@@ -112,7 +112,7 @@ func look(ctx context.Context, exec Exec, call Caller, d kic.Driver, p0 kic.Plan
 // readRecord establishes what the proxy serves: from the proxy, with the record's help (see the
 // top of this file). want is the class's desired state now (for a fresh render); p0 is any plan of
 // the driver's (for the paths).
-func readRecord(ctx context.Context, exec Exec, call Caller, d kic.Driver, p0 kic.Plan, want kic.State) (seen, error) {
+func readRecord(ctx context.Context, exec Exec, call Caller, d kii.Driver, p0 kii.Plan, want kii.State) (seen, error) {
 	path := RecordPath(p0)
 	read := func(p string) (*record, bool, error) {
 		code, out, err := exec(ctx, ReadIfCmd(p), nil)
@@ -184,12 +184,12 @@ func readRecord(ctx context.Context, exec Exec, call Caller, d kic.Driver, p0 ki
 	}
 	if p0.Config.Path == "" {
 		if digest == "" {
-			return seen{served: &kic.State{}, running: "", exact: true}, nil // the proxy runs no configuration
+			return seen{served: &kii.State{}, running: "", exact: true}, nil // the proxy runs no configuration
 		}
 		return seen{unknown: "the proxy runs a configuration its record of what was applied doesn't account for (the record is missing, from an older build, or not the last one)"}, nil
 	}
-	if !kic.Ours(data) {
-		return seen{served: &kic.State{}, running: digest, exact: true}, nil // the image's own config: nothing of ours
+	if !kii.Ours(data) {
+		return seen{served: &kii.State{}, running: digest, exact: true}, nil // the image's own config: nothing of ours
 	}
 	ref := cur
 	if ref == nil {
@@ -202,7 +202,7 @@ func readRecord(ctx context.Context, exec Exec, call Caller, d kic.Driver, p0 ki
 // of want: equal, it is what is served; differing only in Ingresses' own (marked) parts, those
 // Ingresses are served at a version that isn't known (opaque), unless ref, the record, says they
 // didn't change; anything else is unknown.
-func establish(d kic.Driver, data []byte, digest string, want kic.State, ref *record) seen {
+func establish(d kii.Driver, data []byte, digest string, want kii.State, ref *record) seen {
 	fresh, err := d.Render(want)
 	if err != nil {
 		return seen{unknown: "the proxy's configuration isn't the one recorded as applied, and the current state can't be rendered to compare: " + err.Error()}
@@ -211,8 +211,8 @@ func establish(d kic.Driver, data []byte, digest string, want kic.State, ref *re
 		s := want
 		return seen{served: &s, running: digest, exact: true}
 	}
-	outR, inR := kic.Sections(data)
-	outF, inF := kic.Sections(fresh.Config.Data)
+	outR, inR := kii.Sections(data)
+	outF, inF := kii.Sections(fresh.Config.Data)
 	if outR != outF {
 		return seen{unknown: "its configuration is neither the one recorded as applied nor a render of the current Ingresses, outside any one Ingress's part"}
 	}

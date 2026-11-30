@@ -371,7 +371,13 @@ func (s *Server) secretValue(ctx context.Context, w http.ResponseWriter, t targe
 		return
 	}
 	sec := obj.(*v1.Secret)
-	if !sec.Readable() {
+	host := false
+	if id, ok := IdentityFrom(ctx); ok && id.Type == "host" {
+		// Authorized only for a secret of kevaso-system a StorageClass or Provider names
+		// (authorizeRequest): kevasod hands it to the provider's driver like a silo is handed a
+		// delivered secret, write-only or not.
+		host = true
+	} else if !sec.Readable() {
 		writeErr(w, errf(http.StatusForbidden, "Forbidden", "secret %s/%s is write-only: nobody can read its value back, only silos can use it", sec.Namespace, sec.Name))
 		return
 	}
@@ -379,7 +385,13 @@ func (s *Server) secretValue(ctx context.Context, w http.ResponseWriter, t targe
 		writeErr(w, errf(http.StatusServiceUnavailable, "Unavailable", "this server has no KMS"))
 		return
 	}
-	data, ver, err := s.vault.PersonValue(ctx, sec)
+	var data map[string][]byte
+	var ver int64
+	if host {
+		data, ver, err = s.vault.Value(ctx, sec)
+	} else {
+		data, ver, err = s.vault.PersonValue(ctx, sec)
+	}
 	if errors.Is(err, secrets.ErrWriteOnly) {
 		writeErr(w, errf(http.StatusForbidden, "Forbidden", "secret %s/%s: this value was written while it was write-only, so nobody can read it back; write a new value to make it readable", sec.Namespace, sec.Name))
 		return

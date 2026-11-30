@@ -11,8 +11,8 @@ import (
 
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
-	kicdrivers "kevaso.com/core/builtin/kic"
-	"kevaso.com/core/builtin/kic/nginx"
+	kicdrivers "kevaso.com/core/builtin/kii"
+	"kevaso.com/core/builtin/kii/nginx"
 	"kevaso.com/core/internal/agent"
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/ingress"

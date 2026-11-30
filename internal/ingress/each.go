@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"kevaso.com/core/sdk/kic"
+	"kevaso.com/core/sdk/kii"
 )
 
 // Per-Ingress apply (design §0.8, 2026-11-14: "a held ingress class holds back only the broken
@@ -65,7 +65,7 @@ type Memory struct {
 	// Now is the clock for the retry backoff (nil: time.Now).
 	Now func() time.Time
 
-	served   *kic.State        // what the proxy last accepted from this Memory's applies (nil: ask the record)
+	served   *kii.State        // what the proxy last accepted from this Memory's applies (nil: ask the record)
 	seen     string            // what the proxy was seen to run with served: its config's digest, or its fingerprint
 	recorded string            // the state the silo's record holds (hashOf), "" if not known
 	verdicts map[string]string // fragment key → why it was refused
@@ -93,7 +93,7 @@ type EachResult struct {
 	Unknown string
 	// Served is the state now in effect (what the next change is compared with), valid when
 	// Held is empty and Result.Rejected is empty.
-	Served kic.State
+	Served kii.State
 	Tests  int // config test runs (and admin-API attempts) spent
 	// RecordProblem: the silo's record of what was applied couldn't be written. After a restart
 	// the class is then held until every Ingress passes.
@@ -105,12 +105,12 @@ type EachResult struct {
 
 // fragment is what one Ingress brings into a State.
 type fragment struct {
-	Routes       []kic.Route       `json:"routes,omitempty"`
-	Certificates []kic.Certificate `json:"certificates,omitempty"`
+	Routes       []kii.Route       `json:"routes,omitempty"`
+	Certificates []kii.Certificate `json:"certificates,omitempty"`
 }
 
-func split(s kic.State) (base kic.State, by map[string]fragment) {
-	base = kic.State{Class: s.Class, Options: s.Options, Challenges: s.Challenges}
+func split(s kii.State) (base kii.State, by map[string]fragment) {
+	base = kii.State{Class: s.Class, Options: s.Options, Challenges: s.Challenges}
 	by = map[string]fragment{}
 	for _, r := range s.Routes {
 		f := by[r.Ingress]
@@ -126,7 +126,7 @@ func split(s kic.State) (base kic.State, by map[string]fragment) {
 }
 
 // join is base with the fragments of who, in State order.
-func join(base kic.State, by map[string]fragment, who []string) kic.State {
+func join(base kii.State, by map[string]fragment, who []string) kii.State {
 	s := base
 	s.Routes, s.Certificates = nil, nil
 	for _, w := range who {
@@ -138,7 +138,7 @@ func join(base kic.State, by map[string]fragment, who []string) kic.State {
 }
 
 // sortState puts routes and certificates in the order Desire gives them.
-func sortState(s *kic.State) {
+func sortState(s *kii.State) {
 	sort.SliceStable(s.Routes, func(i, j int) bool {
 		a, b := s.Routes[i], s.Routes[j]
 		if a.Host != b.Host {
@@ -167,7 +167,7 @@ var errHold = errors.New("held")
 // kept); maxTests bounds the test runs one change may cost (0: DefaultTests). exec must reach the
 // controller silo for every driver (the record is kept there). An error means it couldn't be
 // done now (try again; nothing is remembered).
-func ApplyEach(ctx context.Context, exec Exec, call Caller, d kic.Driver, want Desired, lastGood *kic.State, last string, m *Memory, maxTests int) (EachResult, error) {
+func ApplyEach(ctx context.Context, exec Exec, call Caller, d kii.Driver, want Desired, lastGood *kii.State, last string, m *Memory, maxTests int) (EachResult, error) {
 	if maxTests <= 0 {
 		maxTests = DefaultTests
 	}
@@ -226,7 +226,7 @@ func ApplyEach(ctx context.Context, exec Exec, call Caller, d kic.Driver, want D
 	return r, nil
 }
 
-func applyEach(ctx context.Context, exec Exec, call Caller, d kic.Driver, want Desired, lastGood *kic.State, last string, m *Memory, maxTests int) (EachResult, error) {
+func applyEach(ctx context.Context, exec Exec, call Caller, d kii.Driver, want Desired, lastGood *kii.State, last string, m *Memory, maxTests int) (EachResult, error) {
 	if m.verdicts == nil {
 		m.verdicts = map[string]string{}
 	}
@@ -249,7 +249,7 @@ func applyEach(ctx context.Context, exec Exec, call Caller, d kic.Driver, want D
 	}
 
 	// The class's own part first: if even that can't go out, the class is held.
-	if err := kic.Validate(d, base); err != nil {
+	if err := kii.Validate(d, base); err != nil {
 		out.Held = err.Error()
 		return out, nil
 	}
@@ -300,7 +300,7 @@ func applyEach(ctx context.Context, exec Exec, call Caller, d kic.Driver, want D
 
 	alone := func(f fragment) error {
 		one := join(base, map[string]fragment{"": f}, []string{""})
-		if err := kic.Validate(d, one); err != nil {
+		if err := kii.Validate(d, one); err != nil {
 			return err
 		}
 		if _, err := d.Render(one); err != nil {
@@ -356,7 +356,7 @@ func applyEach(ctx context.Context, exec Exec, call Caller, d kic.Driver, want D
 				return false
 			}
 		}
-		f.Certificates = slices.DeleteFunc(slices.Clone(f.Certificates), func(c kic.Certificate) bool { // another one serves it now
+		f.Certificates = slices.DeleteFunc(slices.Clone(f.Certificates), func(c kii.Certificate) bool { // another one serves it now
 			_, taken := claims["certificate "+c.Name]
 			return taken
 		})
@@ -487,7 +487,7 @@ func applyEach(ctx context.Context, exec Exec, call Caller, d kic.Driver, want D
 
 	// put applies st (rendered as p) and keeps the silo's record of it (record.go).
 	recPath := RecordPath(p0)
-	put := func(st kic.State, p kic.Plan) (Result, error) {
+	put := func(st kii.State, p kii.Plan) (Result, error) {
 		h, staged := hashOf(st), false
 		rec := record{Driver: d.Info().Name, State: st}
 		if p.Config.Path != "" {
@@ -513,7 +513,7 @@ func applyEach(ctx context.Context, exec Exec, call Caller, d kic.Driver, want D
 		}
 		s := st
 		m.served, m.seen = &s, rec.Config
-		if rd, ok := d.(kic.Reader); ok && p.Config.Path == "" && call != nil {
+		if rd, ok := d.(kii.Reader); ok && p.Config.Path == "" && call != nil {
 			// The proxy's own word for what it runs now goes into the record: a restarted agent
 			// checks the record against it.
 			fp, why := "", ""
@@ -549,9 +549,9 @@ func applyEach(ctx context.Context, exec Exec, call Caller, d kic.Driver, want D
 		return r, nil
 	}
 	// try applies base with keep; it's a test too (the proxy checks before it loads anything).
-	try := func() (Result, kic.Plan, error) {
+	try := func() (Result, kii.Plan, error) {
 		if l := lost(keep); len(l) > 0 {
-			return Result{Hash: last}, kic.Plan{}, holdFor(l)
+			return Result{Hash: last}, kii.Plan{}, holdFor(l)
 		}
 		st := join(base, by, keep)
 		p, err := d.Render(st)
@@ -754,7 +754,7 @@ func intersect(a, b []string) []string {
 // Test runs the proxy's config test on p without changing what the proxy runs: its missing
 // supporting files and the config are written next to the running ones (PATH.test), the check
 // runs, and everything written is removed again. why is the proxy's refusal ("" if it passed).
-func Test(ctx context.Context, exec Exec, p kic.Plan) (why string, err error) {
+func Test(ctx context.Context, exec Exec, p kii.Plan) (why string, err error) {
 	if len(p.Check) == 0 || p.Config.Path == "" {
 		return "", fmt.Errorf("this driver's plans have no config test")
 	}
@@ -794,7 +794,7 @@ func Test(ctx context.Context, exec Exec, p kic.Plan) (why string, err error) {
 	}
 	argv := make([]string, len(p.Check))
 	for i, a := range p.Check {
-		argv[i] = strings.ReplaceAll(a, kic.ConfigToken, staged[0])
+		argv[i] = strings.ReplaceAll(a, kii.ConfigToken, staged[0])
 	}
 	code, out, err := exec(ctx, argv, nil)
 	if err != nil {

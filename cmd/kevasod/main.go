@@ -66,8 +66,8 @@ import (
 	"time"
 
 	"kevaso.com/core/api/client"
-	"kevaso.com/core/builtin/kcc/acme"
-	kccexec "kevaso.com/core/builtin/kcc/exec"
+	"kevaso.com/core/builtin/kci/acme"
+	kccexec "kevaso.com/core/builtin/kci/exec"
 	"kevaso.com/core/builtin/kri/cloudhypervisor"
 	"kevaso.com/core/builtin/kri/container/ocienv"
 	"kevaso.com/core/internal/agent"
@@ -84,8 +84,8 @@ import (
 	"kevaso.com/core/internal/store"
 	"kevaso.com/core/internal/version"
 	"kevaso.com/core/internal/worker"
-	"kevaso.com/core/sdk/kcc"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/driver"
+	"kevaso.com/core/sdk/kci"
 	"kevaso.com/core/sdk/kri"
 )
 
@@ -223,7 +223,7 @@ func runControlPlane(ctx context.Context, args []string) error {
 	fs.DurationVar(&cfg.Approvals.MaxFor, "approval-max-access", 12*time.Hour, "the longest approved access a silo may ask for")
 	fs.DurationVar(&cfg.Leases.Max, "lease-max", 24*time.Hour, "the longest a port may be open on a lease; a silo's lease.max above it is refused")
 	fs.DurationVar(&cfg.Leases.DefaultMax, "lease-default-max", time.Hour, "the longest lease of a silo whose lease sets no max")
-	pluginsDir := fs.String("plugins-dir", kplugin.Dir, "provider plugins' sockets: DIR/NAME/plugin.sock (\"\": none)")
+	pluginsDir := fs.String("plugins-dir", driver.Dir, "providers' sockets: DIR/NAME/{controller,node}.sock (\"\": none)")
 	var join multi
 	fs.Var(&join, "join", "first start of a new system node: a control plane of the cluster to join (repeatable, or comma-separated)")
 	joinToken := fs.String("join-token-file", "/etc/kevaso/join-token", "with --join: the one-time join token (role system-node)")
@@ -261,7 +261,7 @@ func runControlPlane(ctx context.Context, args []string) error {
 			return fmt.Errorf("--cert-controller %w", err)
 		}
 		if cfg.CertControllers == nil {
-			cfg.CertControllers = kcc.Registry{}
+			cfg.CertControllers = kci.Registry{}
 		}
 		cfg.CertControllers[n] = &kccexec.CertController{Name: n, Program: p}
 	}
@@ -291,8 +291,9 @@ func runControlPlane(ctx context.Context, args []string) error {
 		}
 		cfg.Worker = &worker.Config{Runtimes: runtimes, Labels: lbl, EgressExtraCA: *egressCA, GatewayScope: *gwScope,
 			DetectIPv6: worker.DetectIPv6,
-			Storage:    cloudhypervisor.StorageOptions{LoopFile: *loop, LoopSize: *loopSize, Device: *device}}
+			Storage:    cloudhypervisor.StorageOptions{LoopFile: *loop, LoopSize: *loopSize, Device: *device}, Supervise: true}
 	}
+	cfg.Supervise = true
 	logger := log.New(os.Stderr, "", log.LstdFlags)
 	cfg.Log = logger.Printf
 	if *pluginsDir != "" {
@@ -359,7 +360,7 @@ func runWorker(ctx context.Context, args []string) error {
 	contact.SetFence(true) // a worker only: the control plane is elsewhere and carries on without it
 	wc := worker.Config{HostName: jc.HostName, Runtimes: runtimes, DataDir: jc.DataDir, Clock: clock.Real{}, Log: logger.Printf,
 		DetectIPv6: worker.DetectIPv6,
-		Storage:    cloudhypervisor.StorageOptions{LoopFile: *loop, LoopSize: *loopSize, Device: *device}, Contact: contact, MeshSubnet: *withMesh, TartSoftnet: *tartSoftnet, TartUser: *tartUser, EgressExtraCA: *egressCA, GatewayScope: *gwScope, Watermark: wm}
+		Storage:    cloudhypervisor.StorageOptions{LoopFile: *loop, LoopSize: *loopSize, Device: *device}, Contact: contact, MeshSubnet: *withMesh, TartSoftnet: *tartSoftnet, TartUser: *tartUser, EgressExtraCA: *egressCA, GatewayScope: *gwScope, Watermark: wm, Supervise: true}
 	rts, err := worker.NewRuntimes(wc)
 	if err != nil {
 		return err

@@ -22,7 +22,8 @@ import (
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/scheduler"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/khi"
+	"kevaso.com/core/sdk/klbi"
 )
 
 // FinalizerVolumes holds a silo until its plugin volumes are deleted.
@@ -34,11 +35,17 @@ func Classes(r *plugins.Registry) map[string]scheduler.Class {
 	for _, p := range r.All() {
 		for _, c := range p.Info.LoadBalancers {
 			out[c.Name] = scheduler.Class{Plugin: p.Info.Name, OwnHostsOnly: c.OwnHostsOnly, NodePorts: c.NodePorts,
-				Reserve: c.Reserve, Follows: c.Follows, SendsFrom: c.SendsFrom, Exclusive: c.Exclusive}
+				Reserve: c.Reserve, Follows: c.Follows, SendsFrom: c.SendsFrom}
 		}
-		for _, c := range p.Info.Storage {
-			out[c.Name] = scheduler.Class{Plugin: p.Info.Name, OwnHostsOnly: c.OwnHostsOnly, Topology: c.Topology, Mount: c.Mounted()}
+	}
+	for _, name := range r.StorageClassNames() {
+		p, c, ok := r.Storage(name)
+		if !ok {
+			continue
 		}
+		d, _ := r.Resolve(name)
+		out[name] = scheduler.Class{Plugin: p.Info.Name, OwnHostsOnly: c.OwnHostsOnly, Topology: c.Topology, Mount: c.Mounted(),
+			Driver: p.Info.Name + "/" + d.Driver}
 	}
 	return out
 }
@@ -63,7 +70,7 @@ type Hosts struct {
 type asked struct {
 	key string
 	at  time.Time
-	st  *kplugin.LoadBalancerStatus // a balancer's answer, for one not asked again
+	st  *klbi.LoadBalancerStatus // a balancer's answer, for one not asked again
 }
 
 // fresh reports whether key was asked less than every ago (and remembers it was, if not).
@@ -127,7 +134,7 @@ func (c *Hosts) Reconcile(ctx context.Context, k engine.Key) (engine.Result, err
 		if !p.Info.Hosts {
 			continue
 		}
-		infos, err := p.Conn.DescribeHosts(ctx, []kplugin.Host{{Name: h.Name, InternalIP: h.Spec.InternalIP, ExternalIP: h.Spec.ExternalIP}})
+		infos, err := p.Conn.DescribeHosts(ctx, []khi.Host{{Name: h.Name, InternalIP: h.Spec.InternalIP, ExternalIP: h.Spec.ExternalIP}})
 		if err != nil {
 			return engine.Result{}, fmt.Errorf("plugin %s: %w", p.Info.Name, err)
 		}
@@ -160,8 +167,8 @@ func same(a, b *v1.HostProvider) bool {
 	return *a == *b
 }
 
-func info(name string, p *v1.HostProvider) kplugin.HostInfo {
-	return kplugin.HostInfo{Name: name, ID: p.ID, Region: p.Region, PrivateAddress: p.PrivateAddress}
+func info(name string, p *v1.HostProvider) khi.HostInfo {
+	return khi.HostInfo{Name: name, ID: p.ID, Region: p.Region, PrivateAddress: p.PrivateAddress}
 }
 
 // ── Shared helpers ───────────────────────────────────────────────────────────

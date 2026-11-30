@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"kevaso.com/core/sdk/kic"
+	"kevaso.com/core/sdk/kii"
 )
 
 // Applying a Plan to a proxy from outside. Everything goes through commands run in the controller
@@ -32,7 +32,7 @@ import (
 type Exec func(ctx context.Context, argv []string, stdin []byte) (code int, out string, err error)
 
 // Caller makes a call to the proxy's admin API in the silo, and returns the status and body.
-type Caller func(ctx context.Context, c kic.Call) (status int, body string, err error)
+type Caller func(ctx context.Context, c kii.Call) (status int, body string, err error)
 
 // The commands the applier runs in a silo (sh and the usual tools: every proxy image has them).
 // Paths are arguments, never part of a script.
@@ -71,7 +71,7 @@ type Result struct {
 // Apply makes p take effect in the silo, unless last (the hash of the plan this agent last applied
 // there, "" if it doesn't know) says it already has. An error means it couldn't be done now
 // (try again); a rejection is a Result.
-func Apply(ctx context.Context, exec Exec, call Caller, d kic.Driver, p kic.Plan, last string) (Result, error) {
+func Apply(ctx context.Context, exec Exec, call Caller, d kii.Driver, p kii.Plan, last string) (Result, error) {
 	hash := p.Hash()
 	if last == hash {
 		return Result{Hash: hash}, nil
@@ -127,7 +127,7 @@ func Apply(ctx context.Context, exec Exec, call Caller, d kic.Driver, p kic.Plan
 	if len(p.Check) > 0 {
 		argv := make([]string, len(p.Check))
 		for i, a := range p.Check {
-			argv[i] = strings.ReplaceAll(a, kic.ConfigToken, next)
+			argv[i] = strings.ReplaceAll(a, kii.ConfigToken, next)
 		}
 		code, out, err := exec(ctx, argv, nil)
 		if err != nil {
@@ -139,7 +139,7 @@ func Apply(ctx context.Context, exec Exec, call Caller, d kic.Driver, p kic.Plan
 			if r.Rejected == "" {
 				r.Rejected = fmt.Sprintf("%s exited %d", argv[0], code)
 			}
-			if b, ok := d.(kic.Blamer); ok {
+			if b, ok := d.(kii.Blamer); ok {
 				r.Blamed = b.Blame(p, strings.ReplaceAll(out, next, p.Config.Path))
 			}
 			return r, nil
@@ -161,7 +161,7 @@ func Apply(ctx context.Context, exec Exec, call Caller, d kic.Driver, p kic.Plan
 }
 
 // reload has the proxy load the config at its path again (an agent restart: it's there already).
-func reload(ctx context.Context, run func([]string, []byte) error, call Caller, d kic.Driver, p kic.Plan, hash string) error {
+func reload(ctx context.Context, run func([]string, []byte) error, call Caller, d kii.Driver, p kii.Plan, hash string) error {
 	switch {
 	case len(p.Reload.Exec) > 0:
 		if err := run(p.Reload.Exec, nil); err != nil {
@@ -180,7 +180,7 @@ func reload(ctx context.Context, run func([]string, []byte) error, call Caller, 
 }
 
 // finish removes the supporting files no plan names any more.
-func finish(run func([]string, []byte) error, p kic.Plan, have map[string]bool, hash string) (Result, error) {
+func finish(run func([]string, []byte) error, p kii.Plan, have map[string]bool, hash string) (Result, error) {
 	if p.Dir != "" {
 		want := map[string]bool{}
 		for _, f := range p.Files {
@@ -202,7 +202,7 @@ func finish(run func([]string, []byte) error, p kic.Plan, have map[string]bool, 
 	return Result{Hash: hash, Changed: true}, nil
 }
 
-func applyCall(ctx context.Context, call Caller, d kic.Driver, p kic.Plan, hash string) (Result, error) {
+func applyCall(ctx context.Context, call Caller, d kii.Driver, p kii.Plan, hash string) (Result, error) {
 	if p.Reload.Call == nil {
 		return Result{}, fmt.Errorf("driver %s: a plan with neither a config file nor an admin-API call", d.Info().Name)
 	}
@@ -215,7 +215,7 @@ func applyCall(ctx context.Context, call Caller, d kic.Driver, p kic.Plan, hash 
 	}
 	if status < 200 || status > 299 {
 		r := Result{Rejected: fmt.Sprintf("%d: %s", status, tail(body))}
-		if b, ok := d.(kic.Blamer); ok {
+		if b, ok := d.(kii.Blamer); ok {
 			r.Blamed = b.Blame(p, body)
 		}
 		return r, nil
@@ -223,7 +223,7 @@ func applyCall(ctx context.Context, call Caller, d kic.Driver, p kic.Plan, hash 
 	return Result{Hash: hash, Changed: true}, nil
 }
 
-func mode(f kic.File) string {
+func mode(f kii.File) string {
 	m := f.Mode.Perm()
 	if m == 0 {
 		m = 0o644

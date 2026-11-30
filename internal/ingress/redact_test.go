@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"kevaso.com/core/internal/ingress"
-	"kevaso.com/core/sdk/kic"
+	"kevaso.com/core/sdk/kii"
 )
 
 // K-085: a proxy's refusal can echo what it refused, keys included (Kong's errors carry the
@@ -34,7 +34,7 @@ func TestK085ARefusalThatEchoesAKeyIsRedacted(t *testing.T) {
 			}
 			if r.call != nil {
 				call := r.call
-				r.call = func(ctx context.Context, c kic.Call) (int, string, error) {
+				r.call = func(ctx context.Context, c kii.Call) (int, string, error) {
 					if strings.Contains(string(c.Body), poison) {
 						return 400, echo, nil
 					}
@@ -58,7 +58,7 @@ func TestK085ARefusalThatEchoesAKeyIsRedacted(t *testing.T) {
 				t.Errorf("key material in the result: %+v", res)
 			}
 			// The class's own part refused with the same echo: held, and its reason clean too.
-			w.State.Challenges = []kic.Challenge{{Token: poison, KeyAuthorization: poison + ".x"}}
+			w.State.Challenges = []kii.Challenge{{Token: poison, KeyAuthorization: poison + ".x"}}
 			res, err = ingress.ApplyEach(context.Background(), r.exec, r.call, r.driver, w, nil, "", &ingress.Memory{}, 0)
 			if err != nil || res.Held == "" {
 				t.Fatalf("%+v %v", res, err)
@@ -79,7 +79,7 @@ func TestK085ApplyRedactsWhatTheProxySays(t *testing.T) {
 				t.Fatal(err)
 			}
 			r.px.Check = func([]byte, map[string][]byte) string { return "bad: " + echoedKey }
-			call := func(context.Context, kic.Call) (int, string, error) { return 400, `{"key":"s3cr3t"} ` + echoedKey, nil }
+			call := func(context.Context, kii.Call) (int, string, error) { return 400, `{"key":"s3cr3t"} ` + echoedKey, nil }
 			res, err := ingress.Apply(context.Background(), r.exec, call, r.driver, p, "")
 			if err != nil || res.Rejected == "" || leaks(res.Rejected) {
 				t.Errorf("%+v %v", res, err)

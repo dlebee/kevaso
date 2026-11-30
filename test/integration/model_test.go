@@ -19,8 +19,8 @@ import (
 	"kevaso.com/core/internal/names"
 	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/worker"
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/drivertest"
+	"kevaso.com/core/sdk/khi"
 )
 
 // modelRig is a control plane with three workers, the design's mixed cluster (§7.0, "three ways
@@ -38,10 +38,10 @@ func newModelRig(t *testing.T) *modelRig {
 	t.Cleanup(cancel)
 	dir, _ := os.MkdirTemp("/tmp", "kvmd")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	fake := kplugintest.New()
-	fake.Machines["192.168.130.5"] = kplugin.HostInfo{ID: "7", Region: "ca-central", PrivateAddress: "192.168.130.5"}
+	fake := drivertest.New()
+	fake.Machines["192.168.130.5"] = khi.HostInfo{ID: "7", Region: "ca-central", PrivateAddress: "192.168.130.5"}
 	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
-	if err := reg.Add(ctx, fake); err != nil {
+	if err := reg.Add(ctx, plugins.Local("fake", "0.0.0", fake)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := controlplane.Start(ctx, controlplane.Config{Create: true, ClusterName: "it", HostName: "cp-1", InternalIP: "127.0.0.1",

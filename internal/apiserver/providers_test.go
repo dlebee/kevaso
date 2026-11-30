@@ -12,7 +12,7 @@ import (
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/klbi"
 )
 
 // Admission asks the providers what they declared (networking v2): balancers, Provider IPs,
@@ -26,7 +26,7 @@ func TestProvidersAreAskedAtAdmission(t *testing.T) {
 	}
 	srv.SetNetworking(plugins.Static{
 		"linode": {ProviderIPs: true, LoadBalancers: true, Regions: []string{"us-ord"}, NoProviderIPv6: "a /64 moves as one unit",
-			Annotations: []kplugin.Annotation{{Key: "nodebalancer", Type: "string"}, {Key: "tag", Type: "string", On: []string{kplugin.OnIP}}}},
+			Annotations: []klbi.Annotation{{Key: "nodebalancer", Type: "string"}, {Key: "tag", Type: "string", On: []string{klbi.OnIP}}}},
 		"azure": {ProviderIPs: true, ProviderIPv6: true, LoadBalancers: true, FrontWithIP: true},
 		"dns":   {},
 	})

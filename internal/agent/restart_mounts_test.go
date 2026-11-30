@@ -18,15 +18,15 @@ import (
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/drivertest"
 	"kevaso.com/core/sdk/kri"
 	"kevaso.com/core/sdk/kri/fake"
+	"kevaso.com/core/sdk/ksi"
 )
 
 // mountTable is a host whose mount table is what the fake plugin's node side has mounted.
 type mountTable struct {
-	share  *kplugintest.Fake
+	share  *drivertest.Fake
 	handle *string
 }
 
@@ -58,26 +58,26 @@ func TestALostNodeMountIsMountedAgain(t *testing.T) {
 	defer cancel() // before the server closes: the agent's watches end first
 	c := client.New(ts.URL)
 	_ = c.Create(ctx, &v1.Namespace{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Namespace"}, ObjectMeta: meta.ObjectMeta{Name: "dev"}})
-	share := kplugintest.New()
+	share := drivertest.New()
 	var handle string
 	rt := fake.New()
 	a := &agent.Agent{Client: c, HostName: "hv1", Runtimes: map[string]kri.Runtime{"docker": rt}, Clock: clock.Real{},
 		Nodes: &plugins.Registry{}, Host: mountTable{share, &handle}}
 	node := share.Node("hv1")
-	if err := a.Nodes.Add(ctx, node); err != nil {
+	if err := a.Nodes.Add(ctx, plugins.Local("fake", "0.0.0", node)); err != nil {
 		t.Fatal(err)
 	}
-	vs, _ := share.EnsureVolume(ctx, kplugin.Volume{Class: kplugintest.ClassShare, ID: "u/home"})
+	vs, _ := share.EnsureVolume(ctx, ksi.Volume{Class: drivertest.ClassShare, ID: "u/home"})
 	handle = vs.Handle
 	agent.RunForTest(t, ctx, a)
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "pad", Namespace: "dev"},
 		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "busybox"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
-			Volumes: []v1.Volume{{Name: "home", Class: kplugintest.ClassShare, Size: "5Gi", MountPath: "/home"}}}}
+			Volumes: []v1.Volume{{Name: "home", Class: drivertest.ClassShare, Size: "5Gi", MountPath: "/home"}}}}
 	if err := c.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}
 	s.Status.Host, s.Status.Phase = "hv1", "Scheduled"
-	s.Status.Volumes = []v1.VolumeStatus{{Name: "home", Class: kplugintest.ClassShare, Handle: vs.Handle, AttachedTo: "hv1"}}
+	s.Status.Volumes = []v1.VolumeStatus{{Name: "home", Class: drivertest.ClassShare, Handle: vs.Handle, AttachedTo: "hv1"}}
 	if err := c.UpdateStatus(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestALostNodeMountIsMountedAgain(t *testing.T) {
 		}
 	}
 	// The node side's mount goes away behind the agent's back.
-	if err := node.UnmountVolume(ctx, kplugin.NodeMount{Handle: vs.Handle, Path: path}); err != nil {
+	if err := node.UnmountVolume(ctx, ksi.NodeMount{Handle: vs.Handle, Path: path}); err != nil {
 		t.Fatal(err)
 	}
 	touch(t, ctx, c, "dev", "pad") // the agent looks again (as its 30s resync would)

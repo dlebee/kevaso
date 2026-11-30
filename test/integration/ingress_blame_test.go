@@ -9,11 +9,11 @@ import (
 
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/builtin/kic/nginx"
+	"kevaso.com/core/builtin/kii/nginx"
 	"kevaso.com/core/internal/agent"
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/ingress/ingresstest"
-	"kevaso.com/core/sdk/kic"
+	"kevaso.com/core/sdk/kii"
 	"kevaso.com/core/sdk/kri"
 	"kevaso.com/core/sdk/kri/fake"
 )
@@ -50,7 +50,7 @@ func TestIngressBlameFindsTheBrokenIngress(t *testing.T) {
 			}
 			for n := i + 1; n < len(lines); n++ { // its proxy_pass, inside the Ingress's marked section
 				if strings.Contains(lines[n], "proxy_pass") {
-					if got := kic.MarkedBlame(cfg, n+1); len(got) != 1 || got[0] != "shop/broken" {
+					if got := kii.MarkedBlame(cfg, n+1); len(got) != 1 || got[0] != "shop/broken" {
 						t.Errorf("line %d is in %v's section, not shop/broken's", n+1, got)
 					}
 					blamed++

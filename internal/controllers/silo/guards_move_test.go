@@ -9,7 +9,7 @@ import (
 	"kevaso.com/core/internal/controllers/silo"
 	"kevaso.com/core/internal/fence"
 	"kevaso.com/core/internal/scheduler"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/ksi"
 )
 
 // onHostLoss: Move carries the silo's data to another host, so it is restarted elsewhere without a
@@ -18,7 +18,7 @@ import (
 // would be left behind and the old copy might still run. (Admission refuses the combination; this
 // is the controller's own check for a silo written before that, or around it.)
 func TestAMoveSiloWithAHostLocalDiskIsNeverRestartedElsewhere(t *testing.T) {
-	env := scheduler.Env{Classes: map[string]scheduler.Class{"juicefs": {Plugin: "juicefs", Topology: kplugin.TopologyGlobal}}}
+	env := scheduler.Env{Classes: map[string]scheduler.Class{"juicefs": {Plugin: "juicefs", Topology: ksi.TopologyGlobal}}}
 	margin := silo.StopMargin(45 * time.Second)
 	env.Silence = func(string) time.Duration { return 45*time.Second + margin }
 	hosts := []*v1.Host{lostHost("hv1", now.Add(-time.Hour)), readyHost("hv2")}

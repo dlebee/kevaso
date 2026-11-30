@@ -91,6 +91,10 @@ func (a *Agent) serveExec(ctx context.Context, st net.Conn) {
 		_, _ = st.Write(append(b, '\n'))
 		return
 	}
+	if err := json.Unmarshal(line, &h); err == nil && h.Op == client.OpDriver {
+		a.spliceDriver(ctx, st, br, h.Provider)
+		return
+	}
 	if err := json.Unmarshal(line, &h); err != nil || len(h.Command) == 0 {
 		fail("bad exec header")
 		return

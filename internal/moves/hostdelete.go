@@ -7,7 +7,7 @@ import (
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/scheduler"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/ksi"
 )
 
 // CondUnschedulable is the silo condition set when its host was deleted and it cannot be
@@ -78,7 +78,7 @@ func ClassesForList(silos []*v1.Silo) map[string]scheduler.Class {
 	out := map[string]scheduler.Class{}
 	add := func(class string) {
 		if class != "" && class != v1.VolumeLocal {
-			out[class] = scheduler.Class{Topology: kplugin.TopologyGlobal}
+			out[class] = scheduler.Class{Topology: ksi.TopologyGlobal}
 		}
 	}
 	for _, s := range silos {

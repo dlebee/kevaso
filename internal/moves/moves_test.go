@@ -9,12 +9,12 @@ import (
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/scheduler"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/ksi"
 )
 
 var classes = map[string]scheduler.Class{
-	"linode-block": {Plugin: "linode", OwnHostsOnly: true, Topology: kplugin.TopologyRegion},
-	"juicefs":      {Plugin: "juicefs", Topology: kplugin.TopologyGlobal},
+	"linode-block": {Plugin: "linode", OwnHostsOnly: true, Topology: ksi.TopologyRegion},
+	"juicefs":      {Plugin: "juicefs", Topology: ksi.TopologyGlobal},
 	"vague":        {Plugin: "x"}, // says nothing: host-bound
 }
 
@@ -39,7 +39,7 @@ func TestMovabilityIsTheNarrowestDisk(t *testing.T) {
 		{"container on linode-block and juicefs", silo("podman", "", v1.Volume{Name: "a", Class: "juicefs"}, v1.Volume{Name: "b", Class: "linode-block"}), true, "region", ""},
 		{"a local volume pins it", silo("docker", "", v1.Volume{Name: "cache"}, v1.Volume{Name: "data", Class: "juicefs"}), false, "host", "volume cache uses local"},
 		{"a class that doesn't say", silo("docker", "", v1.Volume{Name: "x", Class: "vague"}), false, "host", "volume x uses vague"},
-		{"a class nobody serves", silo("docker", "", v1.Volume{Name: "x", Class: "gone"}), false, "host", "no plugin serves it"},
+		{"a class nobody serves", silo("docker", "", v1.Volume{Name: "x", Class: "gone"}), false, "host", "no provider serves it"},
 	} {
 		m := Of(tc.s, classes)
 		if m.WithData != tc.data || m.Scope != tc.scope || !strings.Contains(m.Pinned, tc.pinned) || (tc.pinned == "" && m.Pinned != "") {

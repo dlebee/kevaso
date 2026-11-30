@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"kevaso.com/core/builtin/kic/kong"
-	"kevaso.com/core/builtin/kic/nginx"
+	"kevaso.com/core/builtin/kii/kong"
+	"kevaso.com/core/builtin/kii/nginx"
 	"kevaso.com/core/internal/ingress"
 	"kevaso.com/core/internal/ingress/ingresstest"
-	"kevaso.com/core/sdk/kic"
-	"kevaso.com/core/sdk/kic/kictest"
+	"kevaso.com/core/sdk/kii"
+	"kevaso.com/core/sdk/kii/kiitest"
 )
 
 func execOn(p *ingresstest.Proxy) ingress.Exec {
@@ -22,7 +22,7 @@ func execOn(p *ingresstest.Proxy) ingress.Exec {
 	}
 }
 
-func render(t *testing.T, s kic.State) kic.Plan {
+func render(t *testing.T, s kii.State) kii.Plan {
 	t.Helper()
 	p, err := nginx.Driver{}.Render(s)
 	if err != nil {
@@ -34,7 +34,7 @@ func render(t *testing.T, s kic.State) kic.Plan {
 func TestApplyFiles(t *testing.T) {
 	ctx := context.Background()
 	px := ingresstest.New()
-	p := render(t, kictest.Sample(nil))
+	p := render(t, kiitest.Sample(nil))
 	r, err := ingress.Apply(ctx, execOn(px), nil, nginx.Driver{}, p, "")
 	if err != nil || !r.Changed || r.Hash != p.Hash() || r.Rejected != "" {
 		t.Fatalf("first: %+v %v", r, err)
@@ -69,8 +69,8 @@ func TestApplyFiles(t *testing.T) {
 	}
 
 	// The proxy refuses the next one: nothing of it stays, the running config is untouched.
-	s := kictest.Sample(nil)
-	s.Certificates[0].Chain = []byte(strings.Replace(kictest.Chain, "MIIB", "MIIC", 1))
+	s := kiitest.Sample(nil)
+	s.Certificates[0].Chain = []byte(strings.Replace(kiitest.Chain, "MIIB", "MIIC", 1))
 	bad := render(t, s)
 	px.Check = func(cfg []byte, _ map[string][]byte) string {
 		return "nginx: [emerg] cannot load certificate in " + nginx.ConfigPath + ".next:" + lineOf(cfg, "ssl_certificate ") + "\nnginx: configuration file " + nginx.ConfigPath + ".next test failed"
@@ -124,13 +124,13 @@ func lineOf(cfg []byte, s string) string {
 // An admin-API driver: the call is the check and the reload; refused, Kong keeps what it had.
 func TestApplyCall(t *testing.T) {
 	ctx := context.Background()
-	p, err := kong.Driver{}.Render(kictest.Sample(nil))
+	p, err := kong.Driver{}.Render(kiitest.Sample(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var calls []kic.Call
+	var calls []kii.Call
 	status, body := 201, ""
-	call := func(_ context.Context, c kic.Call) (int, string, error) {
+	call := func(_ context.Context, c kii.Call) (int, string, error) {
 		calls = append(calls, c)
 		return status, body, nil
 	}
@@ -146,10 +146,10 @@ func TestApplyCall(t *testing.T) {
 		t.Fatalf("unchanged: %+v %v", r, err)
 	}
 	status, body = 400, `{"name":"invalid declarative configuration","flattened_errors":[{"entity_name":"shop.plain.3"}]}`
-	s := kictest.Sample(nil)
+	s := kiitest.Sample(nil)
 	s.Routes = s.Routes[:3]
 	p2, _ := kong.Driver{}.Render(s)
-	s.Routes = kictest.Sample(nil).Routes
+	s.Routes = kiitest.Sample(nil).Routes
 	p3, _ := kong.Driver{}.Render(s)
 	if r, err := ingress.Apply(ctx, noExec, call, kong.Driver{}, p2, p3.Hash()); err != nil || r.Changed || !strings.HasPrefix(r.Rejected, "400:") {
 		t.Fatalf("refused: %+v %v", r, err)

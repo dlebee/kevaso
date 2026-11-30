@@ -8,25 +8,29 @@ import (
 	"strings"
 	"testing"
 
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/driver"
+	"kevaso.com/core/sdk/drivertest"
+	"kevaso.com/core/sdk/klbi"
+	"kevaso.com/core/sdk/ksi"
 )
 
-// declaring is a fake plugin under another name, declaring what it is told (nil: nothing).
+// declaring is a fake provider under another name, declaring what it is told (nil: nothing).
 type declaring struct {
-	*kplugintest.Fake
+	*drivertest.Fake
 	name string
-	n    *kplugin.Networking
+	n    *klbi.Networking
 }
 
-func (d *declaring) Info(context.Context) (kplugin.Info, error) {
-	return kplugin.Info{Name: d.name, Version: "1.0.0", Protocol: kplugin.Protocol, Revision: kplugin.Revision, Networking: d.n}, nil
+func (d *declaring) LoadBalancerInfo(ctx context.Context) (klbi.Info, error) {
+	return klbi.Info{Networking: d.n}, nil
 }
+func (d *declaring) StorageClasses(context.Context) ([]ksi.Class, error) { return nil, nil }
+func (d *declaring) DNSProviders(context.Context) ([]string, error)      { return nil, nil }
 
-// both runs f against the registry (plugins registered over their sockets) and Static over the
+// both runs f against the registry (providers registered over their sockets) and Static over the
 // same declarations: the fake answers what the real one does.
 func both(t *testing.T, f func(t *testing.T, n Networking)) {
-	decl := map[string]*kplugin.Networking{"linode": kplugintest.FakeNetworking(), "old": nil}
+	decl := map[string]*klbi.Networking{"linode": drivertest.FakeNetworking(), "old": nil}
 	t.Run("registry", func(t *testing.T) {
 		dir, err := os.MkdirTemp("", "kpn")
 		if err != nil {
@@ -37,9 +41,9 @@ func both(t *testing.T, f func(t *testing.T, n Networking)) {
 			if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			serveNamed(t, filepath.Join(dir, name, kplugin.ControllerSocket), &declaring{Fake: kplugintest.New(), name: name, n: n})
+			serveSide(t, filepath.Join(dir, name, driver.ControllerSocket), name, &declaring{Fake: drivertest.New(), name: name, n: n})
 		}
-		r := &Registry{Dir: dir, Manifests: t.TempDir()}
+		r := &Registry{Dir: dir}
 		r.scan(context.Background(), dir)
 		t.Cleanup(func() {
 			for _, p := range r.All() {
@@ -61,7 +65,7 @@ func TestNetworkingValidation(t *testing.T) {
 			t.Errorf("good: %v", err)
 		}
 		err := n.ValidateServiceAnnotations("linode", map[string]string{"linode.kevaso.com/balancr": "edge"})
-		var ae *kplugin.AnnotationError
+		var ae *klbi.AnnotationError
 		if !errors.As(err, &ae) || ae.Name != "linode.kevaso.com/balancr" || !strings.Contains(err.Error(), "provider linode: annotation linode.kevaso.com/balancr: not an annotation linode accepts on a service; did you mean linode.kevaso.com/balancer?") {
 			t.Errorf("typo: %v", err)
 		}
@@ -71,7 +75,7 @@ func TestNetworkingValidation(t *testing.T) {
 		if err := n.ValidateIPAnnotations("linode", map[string]string{"linode.kevaso.com/balancer-size": "large"}); err == nil {
 			t.Error("a service's annotation accepted on an IP")
 		}
-		// A plugin that declares nothing: its annotations go to it unchecked.
+		// A provider that declares nothing: its annotations go to it unchecked.
 		if err := n.ValidateServiceAnnotations("old", map[string]string{"old.kevaso.com/anything": "x"}); err != nil {
 			t.Errorf("old: %v", err)
 		}
@@ -94,7 +98,7 @@ func TestNetworkingCapabilities(t *testing.T) {
 		if err := n.ValidateLoadBalancer("linode"); err != nil {
 			t.Error(err)
 		}
-		if err := n.ValidateLoadBalancer("old"); err == nil || !strings.Contains(err.Error(), "declares nothing about networking") {
+		if err := n.ValidateLoadBalancer("old"); err == nil || !strings.Contains(err.Error(), "declares no networking") {
 			t.Errorf("old balancer: %v", err)
 		}
 		if err := n.ValidateProviderIP("linode", "us-ord", ""); err != nil {
@@ -112,17 +116,17 @@ func TestNetworkingCapabilities(t *testing.T) {
 			t.Errorf("unknown: %v", err)
 		}
 		r, err := n.Reach("linode")
-		if err != nil || r.Scope != kplugin.FollowsRegion || !r.OwnHostsOnly || strings.Join(r.Regions, ",") != "ca-central,us-ord" {
+		if err != nil || r.Scope != klbi.FollowsRegion || !r.OwnHostsOnly || strings.Join(r.Regions, ",") != "ca-central,us-ord" {
 			t.Errorf("reach %+v %v", r, err)
 		}
 		if _, err := n.Reach("old"); err == nil {
-			t.Error("reach of a plugin that declares nothing")
+			t.Error("reach of a provider that declares nothing")
 		}
 	})
 }
 
 func TestStaticDoesNothingCapableWithoutDeclaring(t *testing.T) {
-	s := Static{"bare": &kplugin.Networking{}}
+	s := Static{"bare": &klbi.Networking{}}
 	if err := s.ValidateProviderIP("bare", "x", ""); err == nil || err.Error() != "provider bare doesn't make IPs of type Provider" {
 		t.Errorf("ip: %v", err)
 	}
@@ -132,22 +136,22 @@ func TestStaticDoesNothingCapableWithoutDeclaring(t *testing.T) {
 	if err := s.ValidateServiceAnnotations("bare", map[string]string{"bare.kevaso.com/x": "1"}); err == nil || !strings.Contains(err.Error(), "(it accepts none)") {
 		t.Errorf("annotations: %v", err)
 	}
-	if err := (Static{}).ValidateLoadBalancer("x"); err == nil || !strings.Contains(err.Error(), "none is installed") {
+	if err := (Static{}).ValidateLoadBalancer("x"); err == nil || !strings.Contains(err.Error(), "no Provider of that name") {
 		t.Errorf("empty: %v", err)
 	}
 }
 
-// A plugin declaring what Kevaso can't check is refused, saying what; one that is fine still
+// A provider declaring what Kevaso can't check is refused, saying what; one that is fine still
 // registers beside it.
 func TestABadNetworkingDeclarationIsRefused(t *testing.T) {
 	var logged []string
 	r := &Registry{Log: func(f string, a ...any) { logged = append(logged, f) }}
-	bad := &declaring{Fake: kplugintest.New(), name: "bad", n: &kplugin.Networking{Annotations: []kplugin.Annotation{{Key: "size", Type: "enum"}}}}
-	err := r.Add(context.Background(), bad)
+	bad := &declaring{Fake: drivertest.New(), name: "bad", n: &klbi.Networking{Annotations: []klbi.Annotation{{Key: "size", Type: "enum"}}}}
+	err := r.Add(context.Background(), Local("bad", "1.0.0", bad))
 	if err == nil || !strings.Contains(err.Error(), "it declares networking Kevaso can't check (annotation size: an enum needs values)") {
 		t.Fatalf("bad: %v", err)
 	}
-	if err := r.Add(context.Background(), &declaring{Fake: kplugintest.New(), name: "good", n: kplugintest.FakeNetworking()}); err != nil {
+	if err := r.Add(context.Background(), Local("good", "1.0.0", &declaring{Fake: drivertest.New(), name: "good", n: drivertest.FakeNetworking()})); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(r.Providers(), ","); got != "good" {

@@ -302,6 +302,36 @@ Grant spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/run/s/a:b"}]
   Grant g: secret k: path "/run/s/a:b" must be under /run/ (tmpfs: a secret file never reaches the silo's disk), a clean path of letters, digits, . _ - and /
 Grant spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/etc/k"}]
   Grant g: secret k: path "/etc/k" must be under /run/ (tmpfs: a secret file never reaches the silo's disk), a clean path of letters, digits, . _ - and /
+StorageClass metadata.name="local"
+  StorageClass local: local is the built-in class (the host's own disk): give this class another name
+StorageClass metadata.name="Shared"
+  StorageClass Shared: a StorageClass's name is lower-case letters, digits and -, at most 63 (volumes name it)
+StorageClass spec.provider="Juice"
+  StorageClass shared: spec.provider is a Provider's name
+StorageClass spec.driver=""
+  StorageClass shared: spec.driver is a storage driver its provider serves (kvo get provider NAME lists them)
+StorageClass spec.secretRef={"name":"Bad"}
+  StorageClass shared: spec.secretRef.name is a Secret's name in kevaso-system
+Provider metadata.name="9juice"
+  Provider 9juice: a Provider's name is a lower-case letter, then letters, digits and -, at most 31
+Provider spec.version=""
+  Provider juicefs: spec.version is needed (the provider's version)
+Provider spec.drivers=["csi"]
+  Provider juicefs: spec.drivers lists the interfaces it brings: khi, ksi, klbi, kai, kdi
+Provider spec.nodeSide!
+  Provider juicefs: a Provider has a node side, a controller side, or both
+Provider spec.secretRef={"name":"Bad"}
+  Provider juicefs: spec.secretRef.name is a Secret's name in kevaso-system
+Provider spec.nodeSide={"sources":[{"os":"linux","arch":"amd64","url":"https://example.com/n","sha256":"abc"}]}
+  Provider juicefs: each side has sources, one per OS (linux, darwin) and CPU (amd64, arm64), each with the binary's url and sha256 (64 hex digits)
+Provider spec.controllerSide={"placement":{"on":"anywhere"},"sources":[{"os":"linux","arch":"amd64","url":"https://example.com/c","sha256":"ababababababababababababababa…
+  Provider juicefs: controllerSide.placement.on is workers (the default) or systemNodes; copies is 0 or more
+Provider spec.devicePrefixes=["/dev/sd"]
+  Provider juicefs: spec.devicePrefixes: device prefix "/dev/sd": the start of a device's name under /dev/disk/by-id/ (e.g. /dev/disk/by-id/scsi-0Linode_Volume_)
+Provider spec.nodeSide={"needs":{"hostMounts":true},"sources":[{"os":"linux","arch":"amd64","url":"https://example.com/n","sha256":"ababababababababababababababababababa…
+  Provider juicefs: nodeSide.needs: hostMounts needs root
+Provider spec.nodeSide={"sources":[{"os":"linux","arch":"amd64","url":"ftp://example.com/n","sha256":"abababababababababababababababababababababababababababababababab"}]…
+  Provider juicefs: nodeSide.sources[linux/amd64].url "ftp://example.com/n": an http(s) URL
 LeaderLease spec.leaseDurationSeconds=0
   LeaderLease ctl: spec.leaseDurationSeconds is from 1 to 3600
 IngressClass spec.controller.driver=""

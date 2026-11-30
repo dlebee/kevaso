@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	v1 "kevaso.com/core/api/v1"
-	kicdrivers "kevaso.com/core/builtin/kic"
+	kicdrivers "kevaso.com/core/builtin/kii"
 )
 
 // kvo ingress install: one command for a class served by the vendor's proxy image behind a

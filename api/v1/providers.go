@@ -1,0 +1,148 @@
+package v1
+
+import "kevaso.com/core/api/meta"
+
+// Providers (tools-and-extensions, "Interfaces, drivers and providers"): a Provider is a set of
+// drivers someone else ships, applied by a cluster admin. It says where each side's binary is (per
+// OS and CPU, with its sha256), which drivers it brings, and its config and secret. kevasod on every
+// matching host fetches the side, checks its sha256, runs it as a hardened systemd unit and
+// registers what it serves (GetInfo); each host says how that went in the Provider's status. Core
+// never runs provider code in its own process.
+
+// Provider is a provider's drivers. Cluster-scoped; only cluster admins may write one.
+type Provider struct {
+	meta.TypeMeta   `json:",inline"`
+	meta.ObjectMeta `json:"metadata"`
+	Spec            ProviderSpec   `json:"spec"`
+	Status          ProviderStatus `json:"status,omitempty"`
+}
+
+// ProviderSpec is what a provider ships and where it runs.
+type ProviderSpec struct {
+	Version string `json:"version"`
+	// Drivers are the interfaces the provider brings (khi, ksi, klbi, kai, kdi): a side that
+	// serves one it didn't declare is refused.
+	Drivers []string `json:"drivers"`
+	// Config is handed to both sides as a file (config.json), not secret.
+	Config map[string]string `json:"config,omitempty"`
+	// SecretRef names a Secret in kevaso-system; only the controller side gets it, as systemd
+	// credentials (one file per key), and is restarted when it changes.
+	SecretRef *ClassSecretRef `json:"secretRef,omitempty"`
+	// DevicePrefixes are where the provider's attached devices appear, under /dev/disk/by-id/: a
+	// device its KSI driver names elsewhere is refused (K-038).
+	DevicePrefixes []string      `json:"devicePrefixes,omitempty"`
+	NodeSide       *ProviderSide `json:"nodeSide,omitempty"`
+	ControllerSide *ProviderSide `json:"controllerSide,omitempty"`
+}
+
+// ProviderSide is one side's binary, where it runs and what it may do.
+type ProviderSide struct {
+	// HostSelector picks the hosts by label; empty: every host (node side), or the placement's.
+	HostSelector map[string]string `json:"hostSelector,omitempty"`
+	Sources      []ProviderSource  `json:"sources"`
+	// Needs are what the side's unit is granted beyond its hardened default: a cluster admin
+	// applying the Provider grants them.
+	Needs ProviderNeeds `json:"needs,omitempty"`
+	// Placement is where a controller side runs (controller side only).
+	Placement *ProviderPlacement `json:"placement,omitempty"`
+}
+
+// ProviderSource is a side's binary for one OS and CPU. kevasod refuses one whose sha256 differs,
+// and says so in the Provider's status.
+type ProviderSource struct {
+	OS     string `json:"os"`   // linux | darwin
+	Arch   string `json:"arch"` // amd64 | arm64
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256"`
+}
+
+// ProviderPlacement is where a controller side runs: on workers (the default; the leader reaches
+// it through the worker's tunnel) or on the system nodes (the leader uses its own copy).
+type ProviderPlacement struct {
+	On           string            `json:"on,omitempty"` // workers | systemNodes
+	HostSelector map[string]string `json:"hostSelector,omitempty"`
+	Copies       int               `json:"copies,omitempty"` // default 1 (workers), every system node (systemNodes)
+}
+
+// Where a controller side runs.
+const (
+	PlacementWorkers     = "workers"
+	PlacementSystemNodes = "systemNodes"
+)
+
+// ProviderNeeds is what a side's unit needs beyond the default: by default it runs as its own
+// dynamic user with no capabilities, no devices, a read-only system and a mount namespace of its own.
+type ProviderNeeds struct {
+	// Root: it runs as root (uid 0) instead of a dynamic user, e.g. to mount file systems.
+	Root bool `json:"root,omitempty"`
+	// Capabilities it keeps (everything else is dropped), e.g. CAP_SYS_ADMIN to mount.
+	Capabilities []string `json:"capabilities,omitempty"`
+	// Devices it opens (read-write), e.g. /dev/fuse; no other device is reachable.
+	Devices []string `json:"devices,omitempty"`
+	// HostMounts: the mounts it makes are the host's (kevasod, container runtimes and virtiofsd see
+	// them), so it gets no mount namespace of its own, and none of the hardening that needs one.
+	// Needs root.
+	HostMounts bool `json:"hostMounts,omitempty"`
+	// WritePaths are folders it writes; the rest of the system is read-only to it. Only the
+	// provider's own folders (ProviderWritePaths): /var/lib, /var/cache or /var/log's
+	// kevaso-provider-NAME, or /srv/NAME.
+	WritePaths []string `json:"writePaths,omitempty"`
+}
+
+// ProviderStatus is how each host's sides are doing.
+type ProviderStatus struct {
+	Hosts []ProviderHostStatus `json:"hosts,omitempty"`
+}
+
+// ProviderHostStatus is one host's side of a Provider.
+type ProviderHostStatus struct {
+	Host string `json:"host"`
+	Side string `json:"side"` // node | controller
+	// Phase is Fetching, Refused (sha256 or OS/CPU), Starting, Registered or Failed; Message says why.
+	Phase   string `json:"phase"`
+	Message string `json:"message,omitempty"`
+	// Drivers are the interfaces that registered there, with the version picked (ksi v1).
+	Drivers map[string]string `json:"drivers,omitempty"`
+	// Active is set on the controller side the leader uses (the others are standbys).
+	Active bool `json:"active,omitempty"`
+}
+
+// The phases of a Provider's side on a host.
+const (
+	ProviderFetching   = "Fetching"
+	ProviderRefused    = "Refused"
+	ProviderStarting   = "Starting"
+	ProviderRegistered = "Registered"
+	ProviderFailed     = "Failed"
+)
+
+// The sides.
+const (
+	SideNode       = "node"
+	SideController = "controller"
+)
+
+// StorageClass is a kind of volume: it picks a provider's KSI driver and its parameters. A silo's
+// volume names one (spec.volumes[].class, spec.disk.class); "local", the host's own disk, is built
+// in and has no object. Cluster-scoped.
+type StorageClass struct {
+	meta.TypeMeta   `json:",inline"`
+	meta.ObjectMeta `json:"metadata"`
+	Spec            StorageClassSpec `json:"spec"`
+}
+
+// StorageClassSpec is the provider, its driver (a class its KSI side's GetInfo names), the
+// driver's parameters and its secret.
+type StorageClassSpec struct {
+	Provider   string            `json:"provider"`
+	Driver     string            `json:"driver"`
+	Parameters map[string]string `json:"parameters,omitempty"`
+	// SecretRef names a Secret in kevaso-system handed to the driver with each call (its keys are
+	// the driver's).
+	SecretRef ClassSecretRef `json:"secretRef,omitempty"`
+}
+
+// ClassSecretRef names a Secret in kevaso-system (SystemNamespace).
+type ClassSecretRef struct {
+	Name string `json:"name"`
+}
