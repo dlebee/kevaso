@@ -144,7 +144,7 @@ func TestPlanOrder(t *testing.T) {
 		"remove containers", "stop docker", "remove Kevaso's podman containers",
 		"delete links", "delete docker0", "delete Docker's iptables chains", "delete addresses", "delete the IPv6 addresses", "delete nftables tables", "restore net.ipv4.ip_forward",
 		"restore net.ipv6.conf.all.forwarding",
-		"remove volume group", "purge docker.io",
+		"remove volume group", "finish an interrupted package install", "purge docker.io",
 		"unmount what is mounted", "remove Kevaso's files", "remove the tests' /etc/hosts", "remove kevaso-* users",
 		RecordStep,
 	}
