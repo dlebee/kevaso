@@ -104,8 +104,11 @@ func TestHostWritesSecrets(t *testing.T) {
 			return read(name, "/run/secrets/tls.pem") == "-----BEGIN KEY-----" && read(name, agent.EnvFile) == "LEGACY_TOKEN='tok'\\''en'\n"
 		})
 		fi, _ := os.Stat(filepath.Join(rootOf(name), "/run/secrets/tls.pem"))
-		if fi.Mode().Perm() != 0o400 {
+		if fi.Mode().Perm() != agent.SecretFileMode {
 			t.Fatalf("%s: mode %v", name, fi.Mode().Perm())
+		}
+		if d, _ := os.Stat(filepath.Join(rootOf(name), "/run/secrets")); d.Mode().Perm() != 0o755 {
+			t.Fatalf("%s: folder mode %v", name, d.Mode().Perm())
 		}
 		var s v1.Silo
 		_ = c.admin.Get(c.ctx, "Silo", "web3", name, &s)
