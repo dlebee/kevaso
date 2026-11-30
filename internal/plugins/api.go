@@ -23,6 +23,13 @@ func (r *Registry) FromAPI(c *client.Client, classes, providers *informer.Inform
 		}
 		return out
 	}
+	r.LocalClass = func() *v1.StorageClass {
+		if o, ok := classes.Get("", v1.VolumeLocal); ok {
+			sc, _ := o.(*v1.StorageClass)
+			return sc
+		}
+		return nil
+	}
 	r.DevicePrefixes = func(name string) ([]string, bool) {
 		o, ok := providers.Get("", name)
 		if !ok {

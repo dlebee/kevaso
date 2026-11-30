@@ -329,7 +329,7 @@ func TestMetalVolumes(t *testing.T) {
 	c := metal(t)
 	ns := "vols"
 	c.namespace(ns)
-	c.apply(`apiVersion: kevaso/v1
+	c.apply(localClaim(ns, "db-data", "1Gi") + `apiVersion: kevaso/v1
 kind: Silo
 metadata: { name: db, namespace: ` + ns + ` }
 spec:
@@ -337,7 +337,7 @@ spec:
   vm: { image: ubuntu-24.04 }
   resources: { cpu: 1, memory: 768Mi }
   disk: { size: 5Gi }
-  volumes: [{ name: data, size: 1Gi, mountPath: /data }]
+  volumes: [{ name: data, claim: db-data, mountPath: /data }]
 `)
 	c.waitRunning(ns, 20*time.Minute, "db")
 	marker := randomValue(t, "vol-")

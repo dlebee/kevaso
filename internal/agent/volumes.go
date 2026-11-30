@@ -71,7 +71,14 @@ func (a *Agent) mountVolumes(ctx context.Context, s *v1.Silo) (vols []kri.Volume
 	for _, v := range s.Spec.Volumes {
 		size, _ := v1.ParseBytes(v.Size)
 		kv := kri.Volume{Name: v.Name, MountPath: v.MountPath, SizeBytes: size}
-		if v.Class == "" || v.Class == v1.VolumeLocal {
+		if v.Class == v1.VolumeLocal {
+			// The claim's Volume, its data on this host: the runtime keeps it under the Volume's
+			// name (made on first use), never the silo's.
+			vol, why := a.localVolume(s, v)
+			if vol == nil {
+				return nil, false, why, nil
+			}
+			kv.ID = vol.Name
 			vols = append(vols, kv)
 			continue
 		}

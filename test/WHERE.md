@@ -28,12 +28,12 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestIngressHTTPS | test/e2e/ingress_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestDaemonsAndUpkeep | test/e2e/keep_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestKvoadmInitMakesAReadyHost | test/e2e/kvoadm_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
+| TestLocalVolumeClaims | test/e2e/localclaims_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestLoopMachineRunsMicroVMs | test/e2e/loop_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | **runs** |
 | TestManyHosts | test/e2e/mesh_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestMoves | test/e2e/moves_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestOpenShellSilos | test/e2e/openshell_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestPanes | test/e2e/panes_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
-| TestLocalVolumeReclaim | test/e2e/reclaim_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestBackupAndRestore | test/e2e/restore_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestSecretsInASilo | test/e2e/secrets_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestServicesAndExposure | test/e2e/services_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |

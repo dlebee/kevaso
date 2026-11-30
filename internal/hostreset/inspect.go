@@ -50,10 +50,10 @@ echo '== lvs'
 lvs --noheadings -o lv_name,lv_size --units g ` + VG + ` 2>/dev/null | awk '$1 != "silos" {print $1, $2}'
 echo '== engvols'
 if command -v docker >/dev/null && systemctl is-active -q docker; then
-  docker volume ls -q --filter label=kevaso.com/uid || echo unreadable
+  docker volume ls -q --filter label=kevaso.com/volume || echo unreadable
 fi
 if command -v podman >/dev/null; then
-  podman volume ls -q --filter label=kevaso.com/uid || echo unreadable
+  podman volume ls -q --filter label=kevaso.com/volume || echo unreadable
 fi
 # What the inspection attached, it detaches (K-078): a kevasod started next must find its pool on
 # a writable device.
@@ -108,8 +108,8 @@ type Inspection struct {
 	Silos           []string // "vm UNIT", "container NS/NAME" or "openshell NS/NAME"
 	PVs             []PV     // the volume group's physical volumes (none: no volume group)
 	Volumes         []string // its logical volumes but the thin pool, "NAME SIZE"
-	// EngineVolumes are docker and podman volumes labelled kevaso.com/uid. EngineVolumesUnknown
-	// means a list failed: they may be there.
+	// EngineVolumes are docker and podman volumes labelled kevaso.com/volume (local Volumes'
+	// data). EngineVolumesUnknown means a list failed: they may be there.
 	EngineVolumes        []string
 	EngineVolumesUnknown bool
 	// StorageFile is Kevaso's loop file when it exists ("PATH SIZE"), attached or not.
@@ -303,9 +303,9 @@ func Decide(in Inspection, f Flags) (Decision, error) {
 	}
 
 	vgBefore := in.Record != nil && in.Record.VGBefore
-	// K-114: volumes with no silo here: a deleted silo's local volumes, kept under its class's
-	// reclaimPolicy Retain (the default), or those of a copy that went (moved, or unknown to a
-	// restore); a volume group that couldn't be read; labelled docker and podman volumes, or their
+	// K-114: volumes with no silo here: local Volumes' data (kept past their silos, as all local
+	// data is, until its Volume is deleted), or a copy's that went (moved, or unknown to a restore);
+	// a volume group that couldn't be read; labelled docker and podman volumes, or their
 	// list unreadable. They go only when the person says so (--wipe-storage), and the refusal names
 	// every one, on the engine and on Kevaso's storage file.
 	if len(in.Silos) == 0 && !f.WipeStorage {
@@ -328,7 +328,7 @@ func Decide(in Inspection, f Flags) (Decision, error) {
 			stray = append(stray, what)
 		}
 		if len(stray) > 0 {
-			return Decision{}, fmt.Errorf("%w: %s, with no silo on this host using them (a deleted silo's local volumes kept under reclaimPolicy Retain, or a copy's that went). Look at them first; reset with --wipe-storage to remove them with the rest",
+			return Decision{}, fmt.Errorf("%w: %s, with no silo on this host using them (local Volumes' data, kept past their silos, or a copy's that went). Look at them first; reset with --wipe-storage to remove them with the rest",
 				ErrStrayVolumes, strings.Join(stray, "; "))
 		}
 	}

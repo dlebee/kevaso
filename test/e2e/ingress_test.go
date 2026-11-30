@@ -192,14 +192,13 @@ chmod 0755 /etc/kevaso/dns-providers/challtest`); err != nil {
 	useAdminKvo(t, "e2e") // kvo's own context is a plain user; these steps are an admin's
 
 	app := func(name, ns, port, page string) string {
-		return fmt.Sprintf(`---
-apiVersion: kevaso/v1
+		return "---\n" + localClaim(ns, name+"-site", "1Gi") + fmt.Sprintf(`apiVersion: kevaso/v1
 kind: Silo
 metadata: { name: %[1]s, namespace: %[2]s }
 spec:
   runtime: docker
   container: { image: docker.io/library/python:3.12-slim, command: [python3, -m, http.server, "%[3]s", --directory, /site] }
-  volumes: [{ name: site, mountPath: /site }]
+  volumes: [{ name: site, claim: %[1]s-site, mountPath: /site }]
   ports: [{ name: http, port: %[3]s }]
   services:
     - ports: [{ port: http }]

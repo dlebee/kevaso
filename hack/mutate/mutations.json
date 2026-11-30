@@ -2461,8 +2461,8 @@
   "id": "G-486",
   "guard": "the group listing refuses the root LV's own name",
   "file": "builtin/kri/cloudhypervisor/runtime.go",
-  "find": "if f == n.LV || strings.HasPrefix(f, n.LV+\"-\") { // the root LV's own name, not only its local volumes",
-  "replace": "if strings.HasPrefix(f, n.LV+\"-\") { // the root LV's own name, not only its local volumes",
+  "find": "if f == n.LV { // the root LV's own name",
+  "replace": "if false { // the root LV's own name",
   "mutation": "a root LV listed under its own name is made over",
   "packages": [
    "./builtin/kri/cloudhypervisor"
@@ -4523,15 +4523,15 @@
  },
  {
   "id": "G-852",
-  "guard": "a travelling disk is dropped only when this host holds no volume of its own",
+  "guard": "a travelling disk's copy is dropped only when this host holds no root LV of it",
   "file": "internal/agent/agent.go",
-  "find": "return !own, nil // a host-local volume is a disk this host owns",
-  "replace": "return true || !own, nil // a host-local volume is a disk this host owns",
-  "mutation": "a kept copy is dropped even when it holds a host-local volume",
+  "find": "return !own, nil // a root LV here is a disk this host owns",
+  "replace": "return true || !own, nil // a root LV here is a disk this host owns",
+  "mutation": "a kept copy is dropped even when it holds a root LV here",
   "packages": [
    "./internal/agent"
   ],
-  "protects": "a host-local disk is kept until a delete the system saw"
+  "protects": "a disk of this host's is kept until a delete the system saw"
  },
  {
   "id": "G-853",
@@ -4655,15 +4655,15 @@
  },
  {
   "id": "G-871",
-  "guard": "a volume LV left out of the spec is still this host's disk",
+  "guard": "the root LV is this copy's own disk",
   "file": "builtin/kri/cloudhypervisor/runtime.go",
-  "find": "if f == n.LV || strings.HasPrefix(f, n.LV+\"-\") { // root LV, or a volume LV kept after it left the spec",
-  "replace": "if f == n.LV { // root LV, or a volume LV kept after it left the spec",
-  "mutation": "a volume LV is not counted as this host's disk",
+  "find": "if f == n.LV { // its root LV",
+  "replace": "if f == n.LV+\"-never\" { // its root LV",
+  "mutation": "a root LV is not counted as this host's disk",
   "packages": [
    "./builtin/kri/cloudhypervisor"
   ],
-  "protects": "a local volume that has left the spec is still storage this host holds"
+  "protects": "HasHostStorage sees the copy's root LV"
  },
  {
   "id": "G-872",
@@ -4762,18 +4762,6 @@
   "protects": "recording a volume unmounted changes only the mounted flag"
  },
  {
-  "id": "G-891",
-  "guard": "a volume LV is counted and the root LV is not",
-  "file": "builtin/kri/cloudhypervisor/runtime.go",
-  "find": "if strings.HasPrefix(f, n.LV+\"-\") { // a volume LV, not the root disk",
-  "replace": "if f == n.LV || strings.HasPrefix(f, n.LV+\"-\") { // a volume LV, not the root disk",
-  "mutation": "a root disk counts as a volume left on this host",
-  "packages": [
-   "./builtin/kri/cloudhypervisor"
-  ],
-  "protects": "a handoff removes a root disk and keeps a volume LV"
- },
- {
   "id": "G-892",
   "guard": "an away write leaves routing as stored",
   "file": "internal/agent/agent.go",
@@ -4825,8 +4813,8 @@
   "id": "G-896",
   "guard": "a drop asks about the listed copy",
   "file": "internal/agent/agent.go",
-  "find": "own, err := a.hostStorage(ctx, rt, id, s) // the listed copy",
-  "replace": "own, err := a.hostStorage(ctx, rt, idOf(s), s) // the listed copy",
+  "find": "own, err := a.hostStorage(ctx, rt, id) // the listed copy",
+  "replace": "own, err := a.hostStorage(ctx, rt, idOf(s)) // the listed copy",
   "mutation": "a drop asks about the silo instead of the listed copy",
   "packages": [
    "./internal/agent"
@@ -5302,30 +5290,6 @@
   "protects": "what a provider made is deleted through it before it goes"
  },
  {
-  "id": "G-956",
-  "guard": "removeEverywhere: local volume data is never this cleanup's to delete",
-  "file": "internal/agent/agent.go",
-  "find": "fate := volumesStay // local volume data is never this cleanup's to delete",
-  "replace": "fate := volumesGo // local volume data is never this cleanup's to delete",
-  "mutation": "local volumes deleted with a copy placed elsewhere or gone",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "local volume data survives a move or a restore"
- },
- {
-  "id": "G-957",
-  "guard": "forgetCopy: Retain keeps a deleted silo's local volumes (kri.VolumeKeeper)",
-  "file": "internal/agent/agent.go",
-  "find": "if keeper, ok := rt.(kri.VolumeKeeper); ok && a.keepsVolumes(fate) {",
-  "replace": "if keeper, ok := rt.(kri.VolumeKeeper); ok && false {",
-  "mutation": "keep dropped",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "reclaimPolicy Retain keeps the data"
- },
- {
   "id": "G-958",
   "guard": "volumes controller: a claim's volume is only detached by its silo, never deleted (its data is its claim's Volume's)",
   "file": "internal/controllers/provider/volumes.go",
@@ -5372,5 +5336,113 @@
    "./internal/apiserver"
   ],
   "protects": "a HostDaemon is only ever what a host really runs"
+ },
+ {
+  "id": "G-962",
+  "guard": "a runtime refuses to delete a local Volume a silo still has (cloud-hypervisor)",
+  "file": "builtin/kri/cloudhypervisor/volumes.go",
+  "find": "if v.HostPath == \"\" && v.ID == id {",
+  "replace": "if v.HostPath == \"never\" && v.ID == id {",
+  "mutation": "a local Volume's LV removed under a silo that has it",
+  "packages": [
+   "./builtin/kri/cloudhypervisor"
+  ],
+  "protects": "a local Volume's data goes only once no silo has it"
+ },
+ {
+  "id": "G-963",
+  "guard": "a runtime refuses to delete a local Volume a silo still has (container)",
+  "file": "builtin/kri/container/runtime.go",
+  "find": "if v.HostPath == \"\" && v.ID == id {",
+  "replace": "if v.HostPath == \"never\" && v.ID == id {",
+  "mutation": "a local Volume's engine volume removed under a silo that has it",
+  "packages": [
+   "./builtin/kri/container"
+  ],
+  "protects": "a local Volume's data goes only once no silo has it"
+ },
+ {
+  "id": "G-964",
+  "guard": "an agent deletes only the local Volumes whose data is on its own host",
+  "file": "internal/agent/localvolumes.go",
+  "find": "if vol.DeletionTimestamp != nil && vol.Spec.Class == v1.VolumeLocal && vol.Status.Host == a.HostName {",
+  "replace": "if vol.DeletionTimestamp != nil && vol.Spec.Class == v1.VolumeLocal {",
+  "mutation": "a host deletes data of another host's Volume of that name",
+  "packages": [
+   "./internal/agent"
+  ],
+  "protects": "a Volume being deleted deletes its data on its host only"
+ },
+ {
+  "id": "G-965",
+  "guard": "an agent mounts a local claim only where its Volume's data is",
+  "file": "internal/agent/localvolumes.go",
+  "find": "case vol.Status.Host != a.HostName:",
+  "replace": "case false:",
+  "mutation": "a silo gets a fresh empty volume on a host its data isn't on",
+  "packages": [
+   "./internal/agent"
+  ],
+  "protects": "a local Volume's data is used where it is, never made again elsewhere"
+ },
+ {
+  "id": "G-966",
+  "guard": "a local Volume goes once its host no longer lists it",
+  "file": "internal/controllers/provider/local.go",
+  "find": "if reported, holds := holdsLocal(&h, g, vol.Name); reported && !holds {",
+  "replace": "if reported, _ := holdsLocal(&h, g, vol.Name); reported {",
+  "mutation": "a local Volume removed while its host still holds its data",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a deleted local Volume's object stays until its data is gone"
+ },
+ {
+  "id": "G-967",
+  "guard": "a local Volume's host is set once",
+  "file": "internal/controllers/provider/local.go",
+  "find": "if st.Host == \"\" { // only ever set once: its latest copy decides",
+  "replace": "if true { // only ever set once: its latest copy decides",
+  "mutation": "a local Volume's data moves to a later silo's host",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a local Volume's data never moves"
+ },
+ {
+  "id": "G-968",
+  "guard": "the scheduler places a silo where its local Volume's data is",
+  "file": "internal/scheduler/scheduler.go",
+  "find": "if pin != \"\" && h.Name != pin {",
+  "replace": "if false {",
+  "mutation": "a silo placed on a host its local data isn't on",
+  "packages": [
+   "./internal/scheduler"
+  ],
+  "protects": "every silo using a local Volume runs on its host"
+ },
+ {
+  "id": "G-969",
+  "guard": "a restored local Volume is checked by its host's list in the restored history only",
+  "file": "internal/controllers/provider/local.go",
+  "find": "if r == nil || (g != nil && g.Spec.History != \"\" && r.History != g.Spec.History) {",
+  "replace": "if r == nil {",
+  "mutation": "the backup's list confirms a restored local Volume",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a restored local Volume isn't used before its host says it holds the data"
+ },
+ {
+  "id": "G-970",
+  "guard": "a restored local Volume with data placed is checked",
+  "file": "internal/controllers/provider/claims.go",
+  "find": "if made := vol.Status.Handle != \"\" || (vol.Spec.Class == v1.VolumeLocal && vol.Status.Host != \"\"); !made {",
+  "replace": "if made := vol.Status.Handle != \"\"; !made {",
+  "mutation": "restored local Volumes are never checked",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a restored local Volume isn't used before its host says it holds the data"
  }
 ]

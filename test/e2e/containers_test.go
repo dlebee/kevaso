@@ -145,15 +145,14 @@ func TestContainerSilos(t *testing.T) {
 	must(kvo.Run, apiKey, "create", "secret", "api-key", "-n", "shop", "--from-file", "token=-", "--allow", "inject", "--write-only")
 	must(kvo.Run, dbPassword, "create", "secret", "db-password", "-n", "shop", "--from-file", "password=-")
 	box := func(name, runtime string) string {
-		return fmt.Sprintf(`---
-apiVersion: kevaso/v1
+		return "---\n" + localClaim("shop", name+"-data", "1Gi") + fmt.Sprintf(`apiVersion: kevaso/v1
 kind: Silo
 metadata: { name: %[1]s, namespace: shop }
 spec:
   runtime: %[2]s
   container: { image: ubuntu-24.04 }
   resources: { cpu: 1, memory: 512Mi }
-  volumes: [{ name: data, mountPath: /data }]
+  volumes: [{ name: data, claim: %[1]s-data, mountPath: /data }]
   grants: [app]
   init:
     steps:

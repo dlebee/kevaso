@@ -20,7 +20,7 @@ func NewVM() *VM { return &VM{Runtime: New(), guest: map[kri.ID][]kri.Volume{}} 
 func volumesKey(vs []kri.Volume) []kri.Volume {
 	out := make([]kri.Volume, len(vs))
 	for i, v := range vs {
-		out[i] = kri.Volume{Name: v.Name, MountPath: v.MountPath, HostPath: v.HostPath}
+		out[i] = kri.Volume{Name: v.Name, MountPath: v.MountPath, HostPath: v.HostPath, ID: v.ID}
 	}
 	slices.SortFunc(out, func(a, b kri.Volume) int {
 		if a.Name < b.Name {
@@ -50,6 +50,7 @@ func (r *VM) SetVolumes(_ context.Context, id kri.ID, vols []kri.Volume) (bool, 
 	}
 	r.record("set-volumes", id)
 	s.spec.Volumes = append([]kri.Volume(nil), vols...)
+	r.holdLocal(vols)
 	delete(r.guest, id)
 	return false, nil
 }

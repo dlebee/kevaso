@@ -122,9 +122,6 @@ type Agent struct {
 	// Nodes are the plugins' node sides on this host (NAME/node.sock), which mount the volumes of
 	// mount-reach storage classes (juicefs) and hold their credentials; nil: none.
 	Nodes *plugins.Registry
-	// LocalReclaim is the local class's reclaimPolicy (its StorageClass object, if any): Retain
-	// keeps a deleted silo's local volumes on this host. Nil, or nothing known: Retain.
-	LocalReclaim func() string
 	// Probe looks at a mount-reach volume's folder; it's not answering while it hasn't returned
 	// (default: a lookup in it). Tests replace it.
 	Probe func(dir string) error
@@ -153,22 +150,27 @@ type Agent struct {
 	secrets     *informer.Informer
 	grants      *informer.Informer
 	policies    *informer.Informer
-	fenced      atomic.Bool
-	silosSynced atomic.Bool
-	fencePrev   fence.Record  // the fence record as an earlier run left it (FenceDir)
-	started     time.Time     // when this run began (Run)
-	startedBoot time.Duration // the same, on the boot clock
-	fenceMu     sync.Mutex    // the record: built and written by one at a time
-	recorded    map[string]fence.Silo
-	goneChecked time.Time
-	endpoint    *Endpoint
-	delivered   sync.Map // silo uid → delivered: its file and env secrets as this agent last wrote them
-	leftovers   sync.Map // silo uid → struct{}: looked at for what an earlier run delivered (deliveries.go)
-	paneRuns    sync.Map // silo uid → paneRun: its pane fetcher
-	panesMu     sync.Mutex
-	runCtx      context.Context
-	kept        sync.Map // silo uid → keptState: its daemons and upkeep as this agent last decided
-	probed      sync.Map // silo uid → probeState: its probes as this agent last decided
+	// volumes are the Volumes (a silo's local claim volume is its Volume's data on this host);
+	// volumesKick has runLocalVolumes look sooner. volumeDeleteLogged: a refused data delete, logged once.
+	volumes            *informer.Informer
+	volumesKick        chan struct{}
+	volumeDeleteLogged sync.Map
+	fenced             atomic.Bool
+	silosSynced        atomic.Bool
+	fencePrev          fence.Record  // the fence record as an earlier run left it (FenceDir)
+	started            time.Time     // when this run began (Run)
+	startedBoot        time.Duration // the same, on the boot clock
+	fenceMu            sync.Mutex    // the record: built and written by one at a time
+	recorded           map[string]fence.Silo
+	goneChecked        time.Time
+	endpoint           *Endpoint
+	delivered          sync.Map // silo uid → delivered: its file and env secrets as this agent last wrote them
+	leftovers          sync.Map // silo uid → struct{}: looked at for what an earlier run delivered (deliveries.go)
+	paneRuns           sync.Map // silo uid → paneRun: its pane fetcher
+	panesMu            sync.Mutex
+	runCtx             context.Context
+	kept               sync.Map // silo uid → keptState: its daemons and upkeep as this agent last decided
+	probed             sync.Map // silo uid → probeState: its probes as this agent last decided
 	// nodeMounts: volume path → handle, mounted here by a node side during this agent's run.
 	nodeMounts sync.Map
 	// probes: a mount-reach volume's folder → its probe going (probe.go); probeSaid: → what the
@@ -176,9 +178,6 @@ type Agent struct {
 	probes, probeSaid sync.Map
 	// guestMounted: silo uid → the volumes its guest last mounted (runtimes with kri.GuestVolumes).
 	guestMounted sync.Map
-	// heldBack: silo uid → struct{}: an old copy kept here, stopped, for its host-local volumes
-	// (removeEverywhere).
-	heldBack sync.Map
 	// seenDeleted: silo uid → struct{}: a delete of that silo this agent saw on its own watch.
 	// Only such a delete removes a silo's disk and volumes (design §0.7): a silo that is merely
 	// missing from the API (a control plane restored from an older backup, a re-made cluster) is
@@ -374,6 +373,7 @@ func (a *Agent) Run(ctx context.Context) {
 	a.silos = informer.New(a.Client, "Silo")
 	a.secrets, a.grants = informer.New(a.Client, "Secret"), informer.New(a.Client, "Grant")
 	a.policies = informer.New(a.Client, "OpenShellPolicy")
+	a.volumes, a.volumesKick = informer.New(a.Client, "Volume"), make(chan struct{}, 1)
 	a.runCtx = ctx
 	a.started, a.startedBoot = a.Clock.Now(), boottime.Now()
 	a.endpoint = &Endpoint{Client: a.Client, HostName: a.HostName, Log: a.Log, Bound: a.Bound, Held: a.ControlPlaneHeld,
@@ -417,6 +417,36 @@ func (a *Agent) Run(ctx context.Context) {
 		inf.AddHandler(func(k informer.Key) { a.fanOut(kind, k.Namespace, k.Name) })
 		go inf.Run(ctx)
 	}
+	// A Volume changing (placed on a host, bound, being deleted) looks again at the silos here that
+	// name its claim, and at the local Volumes held here.
+	a.volumes.AddHandler(func(k informer.Key) {
+		select {
+		case a.volumesKick <- struct{}{}:
+		default:
+		}
+		o, ok := a.volumes.Get("", k.Name)
+		if !ok {
+			return
+		}
+		r := o.(*v1.StorageVolume).Spec.ClaimRef
+		if r == nil {
+			return
+		}
+		for _, so := range a.silos.List() {
+			sl := so.(*v1.Silo)
+			if sl.Namespace != r.Namespace || sl.Status.Host != a.HostName {
+				continue
+			}
+			for _, v := range sl.Spec.Volumes {
+				if v.Claim == r.Name {
+					e.Changed(engine.Key{Kind: "Silo", Namespace: sl.Namespace, Name: sl.Name})
+					break
+				}
+			}
+		}
+	})
+	go a.volumes.Run(ctx)
+	go a.runLocalVolumes(ctx)
 	go a.RunTunnels(ctx)
 	go a.RunUsage(ctx)
 	go a.runIngress(ctx)
@@ -1744,7 +1774,7 @@ func (a *Agent) removeEverywhere(ctx context.Context, k engine.Key, s *v1.Silo) 
 					}
 					if drop { // a kept copy of a disk that travelled
 						a.log("dropping %s on %s: it was kept here and its disk travels on %s, so this host starts from the silo's current state", id, rt.Info().Name, sharedClasses(s))
-						if err := a.forgetCopy(ctx, rt, id, s, volumesGo); err != nil {
+						if err := a.forgetCopy(ctx, rt, id, s); err != nil {
 							return err
 						}
 						continue
@@ -1757,8 +1787,8 @@ func (a *Agent) removeEverywhere(ctx context.Context, k engine.Key, s *v1.Silo) 
 			// kubelet's does (the owner: a worker that comes back is a bonus, never planned on; what
 			// it ran is assumed lost once the store has it elsewhere or not at all, a restore's
 			// answer included). Only an answer this host trusts decides (mayRemove: a system node
-			// behind never deletes a live copy). Its own root disk goes with it; its local volumes
-			// stay unless its delete released them under a local class whose reclaimPolicy is Delete.
+			// behind never deletes a live copy). Its own root disk goes with it; its local Volumes
+			// are theirs, not the copy's, and stay (deleting a Volume deletes them: deleteVolumes).
 			remove, why, err := a.mayRemove(ctx, id)
 			if err != nil {
 				return err
@@ -1777,27 +1807,9 @@ func (a *Agent) removeEverywhere(ctx context.Context, k engine.Key, s *v1.Silo) 
 				}
 				continue
 			}
-			fate := volumesStay // local volume data is never this cleanup's to delete
-			if why == whyDeleting || why == whyDeleteSeen {
-				fate = volumesByPolicy // its delete released them
-			}
-			if _, keeper := rt.(kri.VolumeKeeper); !keeper && a.keepsVolumes(fate) {
-				if own, err := a.hostVolume(ctx, rt, id, s); err != nil || own {
-					// A runtime that can't delete the silo without its local volumes: the copy stays,
-					// stopped, so the volumes do.
-					if err := rt.Stop(ctx, id); err != nil && !errors.Is(err, kri.ErrNotFound) {
-						return err
-					}
-					if _, logged := a.keptNoted.LoadOrStore(id.UID, keptCopy{runtime: rtName, id: id, name: keptName(id, rt.Info().Name+", stopped: its local volumes stay")}); !logged {
-						a.log("keeping %s on %s, stopped: %s, but %s can't delete it without its local volumes, which stay", id, rt.Info().Name, why, rt.Info().Name)
-					}
-					continue
-				}
-			}
 			a.keptNoted.Delete(id.UID)
-			a.heldBack.Delete(id.UID)
 			a.log("removing %s from %s: %s", id, rt.Info().Name, why)
-			if err := a.forgetCopy(ctx, rt, id, s, fate); err != nil {
+			if err := a.forgetCopy(ctx, rt, id, s); err != nil {
 				return err
 			}
 		}
@@ -1805,24 +1817,10 @@ func (a *Agent) removeEverywhere(ctx context.Context, k engine.Key, s *v1.Silo) 
 	return a.stopUnlisted(ctx, k, s, listed)
 }
 
-// volumeFate is what forgetCopy does with a copy's local volumes.
-type volumeFate int
-
-const (
-	volumesGo       volumeFate = iota // a copy that holds none of its own (a travelling disk, a kept copy dropped)
-	volumesByPolicy                   // its silo was deleted: the local class's reclaimPolicy
-	volumesStay                       // placed elsewhere, or gone without a delete seen: never deleted here
-)
-
-// keepsVolumes says whether fate keeps a copy's local volumes on this host.
-func (a *Agent) keepsVolumes(fate volumeFate) bool {
-	return fate == volumesStay || (fate == volumesByPolicy && a.localReclaim() == v1.ReclaimRetain)
-}
-
 // forgetCopy removes this host's runtime state for id and unmounts what this host mounted.
 // A root image on a travelling class is not this host's file: the runtime leaves it. Its own root
-// disk goes; its local volumes go or stay as fate says (kri.VolumeKeeper).
-func (a *Agent) forgetCopy(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1.Silo, fate volumeFate) error {
+// disk goes; its local Volumes stay (kri.LocalVolumes: they are the Volumes').
+func (a *Agent) forgetCopy(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1.Silo) error {
 	if err := rt.Stop(ctx, id); err != nil && !errors.Is(err, kri.ErrNotFound) {
 		return err
 	}
@@ -1830,7 +1828,6 @@ func (a *Agent) forgetCopy(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1
 		return err
 	}
 	a.keptNoted.Delete(id.UID)
-	a.heldBack.Delete(id.UID)
 	if a.endpoint != nil {
 		a.endpoint.Unregister(id.UID)
 	}
@@ -1838,18 +1835,7 @@ func (a *Agent) forgetCopy(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1
 	a.delivered.Delete(id.UID)
 	a.guestMounted.Delete(id.UID)
 	a.kept.Delete(id.UID)
-	del := rt.Delete
-	if keeper, ok := rt.(kri.VolumeKeeper); ok && a.keepsVolumes(fate) {
-		if own, err := a.hostVolume(ctx, rt, id, s); err != nil || own || s == nil { // with the silo gone it can't tell: it says so anyway
-			why := "it isn't placed here any more"
-			if fate == volumesByPolicy {
-				why = "the local class's reclaimPolicy is Retain"
-			}
-			a.log("%s: its local volumes stay on this host (%s); its own disk goes", id, why)
-		}
-		del = keeper.DeleteKeepingVolumes
-	}
-	if err := del(ctx, id); err != nil {
+	if err := rt.Delete(ctx, id); err != nil {
 		return err
 	}
 	a.forgetDelete(id.UID) // nothing of it left here
@@ -1860,24 +1846,13 @@ func (a *Agent) forgetCopy(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1
 
 const whyHandoff = "handed off from here"
 
-// mayRemove's whys for a silo that was deleted (its volumes are released: forgetCopy), and for
-// one the store doesn't have, with no delete of it seen here (assumed lost: its local volumes stay).
+// mayRemove's whys for a silo that was deleted, and for one the store doesn't have, with no
+// delete of it seen here (assumed lost). Its local Volumes stay either way: they are the Volumes'.
 const (
 	whyDeleting   = "being deleted"
 	whyDeleteSeen = "its delete was seen here"
 	whyGone       = "the control plane doesn't have it"
 )
-
-// localReclaim is the local class's reclaimPolicy: Retain unless its object says Delete.
-func (a *Agent) localReclaim() string {
-	if a.LocalReclaim == nil {
-		return v1.ReclaimRetain
-	}
-	if p := a.LocalReclaim(); p == v1.ReclaimDelete {
-		return p
-	}
-	return v1.ReclaimRetain
-}
 
 // keptCopy is a copy kept here that the control plane doesn't know (keptNoted): the runtime that
 // holds it (its key in Runtimes), and how it is listed.
@@ -1935,8 +1910,6 @@ func (a *Agent) mayRemove(ctx context.Context, id kri.ID) (remove bool, why stri
 // travelsWithoutLocalDisk reports that s's root disk is on a class that travels and this host
 // holds no storage of its own for it. A kept copy then has no disk to keep (the image stays
 // where the class put it) and is dropped, so a later return starts from the silo's current state.
-// What the copy holds is read from the host, not from the spec: a volume taken out of the spec
-// keeps its logical volume until the silo is deleted.
 func (a *Agent) travelsWithoutLocalDisk(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1.Silo) (bool, error) {
 	if s == nil {
 		return false, nil
@@ -1944,31 +1917,20 @@ func (a *Agent) travelsWithoutLocalDisk(ctx context.Context, rt kri.Runtime, id 
 	if _, ok := v1.DiskVolume(s); !ok {
 		return false, nil
 	}
-	own, err := a.hostStorage(ctx, rt, id, s) // the listed copy
+	own, err := a.hostStorage(ctx, rt, id) // the listed copy
 	if err != nil {
 		return false, err
 	}
-	return !own, nil // a host-local volume is a disk this host owns
+	return !own, nil // a root LV here is a disk this host owns
 }
 
-// hostStorage reports whether this host holds storage for id that deleting the copy would
-// remove: a root LV, or any volume LV of that silo. A runtime that can look says so from the
-// host. One that cannot is answered from the spec's host-local volumes.
-func (a *Agent) hostStorage(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1.Silo) (bool, error) {
+// hostStorage reports whether this host holds a disk of id's own that deleting the copy would
+// remove (its root LV). A runtime that can't look holds none (its local Volumes are not the copy's).
+func (a *Agent) hostStorage(ctx context.Context, rt kri.Runtime, id kri.ID) (bool, error) {
 	if d, ok := rt.(kri.HostStorage); ok { // what this copy holds on this host, not the spec
 		return d.HasHostStorage(ctx, id)
 	}
-	return len(hostLocalVolumes(s)) > 0, nil
-}
-
-// hostVolume reports whether this host holds a volume LV of id (a name kv-…-), not its root
-// disk. A handoff keeps the copy for that volume and removes a root disk with the copy. A
-// runtime that cannot say is answered from the spec's host-local volumes.
-func (a *Agent) hostVolume(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1.Silo) (bool, error) {
-	if d, ok := rt.(kri.HostVolume); ok { // a volume LV, not the root disk
-		return d.HasHostVolume(ctx, id)
-	}
-	return len(hostLocalVolumes(s)) > 0, nil
+	return false, nil
 }
 
 // sharedClasses lists the storage classes of s's travelling disk and volumes, in spec order.
@@ -2015,7 +1977,7 @@ func guestKeyOf(rt kri.Runtime, id kri.ID) (string, bool) {
 }
 
 // adoptGuestHostKey pins the key the silo reports when this host still has state for a
-// travelling disk (a host-local volume kept the copy here). The disk itself is not touched.
+// travelling disk (a kept copy). The disk itself is not touched.
 func (a *Agent) adoptGuestHostKey(ctx context.Context, rt kri.Runtime, s *v1.Silo) error {
 	key := guestHostKeyFor(s)
 	if key == "" {
@@ -2026,20 +1988,6 @@ func (a *Agent) adoptGuestHostKey(ctx context.Context, rt kri.Runtime, s *v1.Sil
 		return nil
 	}
 	return setter.SetGuestHostKey(ctx, idOf(s), key)
-}
-
-// hostLocalVolumes are the names of s's volumes on this host's own disks (class local).
-func hostLocalVolumes(s *v1.Silo) []string {
-	if s == nil {
-		return nil
-	}
-	var out []string
-	for _, v := range s.Spec.Volumes {
-		if v.Class == "" || v.Class == v1.VolumeLocal {
-			out = append(out, v.Name)
-		}
-	}
-	return out
 }
 
 // fanOut looks again at the local silos a changed secret, grant or OpenShellPolicy reaches.

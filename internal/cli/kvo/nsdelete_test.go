@@ -50,7 +50,11 @@ func nsRig(t *testing.T) (context.Context, *client.Client) {
 		s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
 			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}}}
 		if i < 2 {
-			s.Spec.Volumes = []v1.Volume{{Name: "data", MountPath: "/data"}}
+			if err := c.Create(ctx, &v1.VolumeClaim{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "VolumeClaim"}, ObjectMeta: meta.ObjectMeta{Name: name + "-data", Namespace: "dev"},
+				Spec: v1.VolumeClaimSpec{Class: v1.VolumeLocal, Size: "1Gi"}}); err != nil {
+				t.Fatal(err)
+			}
+			s.Spec.Volumes = []v1.Volume{{Name: "data", Claim: name + "-data", MountPath: "/data"}}
 		}
 		if err := c.Create(ctx, s); err != nil {
 			t.Fatal(err)
@@ -82,7 +86,7 @@ func silosIn(t *testing.T, ctx context.Context, c *client.Client, ns string) int
 	return len(l.Items)
 }
 
-const devHolds = "namespace dev still holds resources: 3 silos (2 with disks), 1 role."
+const devHolds = "namespace dev still holds resources: 3 silos (2 with disks), 2 volumeclaims, 1 role."
 
 func TestDeleteNamespaceAsksOnceThenCascades(t *testing.T) {
 	ctx, c := nsRig(t)
@@ -155,7 +159,7 @@ func TestRawNamespaceDeleteIsStillRefused(t *testing.T) {
 	}
 	// A dry-run cascade plans and deletes nothing.
 	p, err := c.PlanNamespaceDelete(ctx, "dev")
-	if err != nil || p.Summary != "3 silos (2 with disks), 1 role" || len(p.Items) != 4 || p.Items[0].Kind != "Silo" {
+	if err != nil || p.Summary != "3 silos (2 with disks), 2 volumeclaims, 1 role" || len(p.Items) != 6 || p.Items[0].Kind != "Silo" {
 		t.Fatalf("plan %+v %v", p, err)
 	}
 	if silosIn(t, ctx, c, "dev") != 3 {
@@ -166,7 +170,7 @@ func TestRawNamespaceDeleteIsStillRefused(t *testing.T) {
 		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.DeleteNamespace(ctx, "dev", client.DeleteOptions{Cascade: true, Plan: p.ID}); err == nil || !strings.Contains(err.Error(), "holds something else now (4 silos (2 with disks), 1 role)") {
+	if err := c.DeleteNamespace(ctx, "dev", client.DeleteOptions{Cascade: true, Plan: p.ID}); err == nil || !strings.Contains(err.Error(), "holds something else now (4 silos (2 with disks), 2 volumeclaims, 1 role)") {
 		t.Fatalf("stale plan: %v", err)
 	}
 	if err := c.Get(ctx, "Namespace", "", "dev", &n); err != nil || n.Status.Phase == "Terminating" || silosIn(t, ctx, c, "dev") != 4 {
@@ -179,7 +183,7 @@ func TestDeleteAllKeepsTheNamespace(t *testing.T) {
 	onTerminal(t, false)
 	var out, errb bytes.Buffer
 	if code := Run(ctx, []string{"delete", "all", "-n", "dev"}, strings.NewReader(""), &out, &errb); code == 0 ||
-		!strings.Contains(errb.String(), "namespace dev holds resources: 3 silos (2 with disks), 1 role.") || !strings.Contains(errb.String(), "--yes") {
+		!strings.Contains(errb.String(), "namespace dev holds resources: 3 silos (2 with disks), 2 volumeclaims, 1 role.") || !strings.Contains(errb.String(), "--yes") {
 		t.Fatalf("without a terminal: code %d %s", code, errb.String())
 	}
 	onTerminal(t, true)
@@ -188,7 +192,7 @@ func TestDeleteAllKeepsTheNamespace(t *testing.T) {
 	if code := Run(ctx, []string{"delete", "all", "-n", "dev"}, strings.NewReader("y\n"), &out, &errb); code != 0 {
 		t.Fatalf("delete all: code %d\n%s\n%s", code, out.String(), errb.String())
 	}
-	if !strings.HasPrefix(out.String(), "namespace dev holds resources: 3 silos (2 with disks), 1 role.\nThis deletes all of them (stop silos, remove load balancers, release IPs, delete the rest, delete secrets and access); the namespace stays. Are you sure? [y/N] ") ||
+	if !strings.HasPrefix(out.String(), "namespace dev holds resources: 3 silos (2 with disks), 2 volumeclaims, 1 role.\nThis deletes all of them (stop silos, remove load balancers, release IPs, delete the rest, delete secrets and access); the namespace stays. Are you sure? [y/N] ") ||
 		!strings.HasSuffix(out.String(), "deleted everything in namespace dev\n") {
 		t.Fatalf("output:\n%s", out.String())
 	}

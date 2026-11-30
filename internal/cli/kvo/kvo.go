@@ -831,7 +831,7 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 	case "VolumeClaim":
 		head = append(head, "CLASS", "SIZE", "STATUS", "VOLUME")
 	case "Volume":
-		head = append(head, "CLASS", "SIZE", "RECLAIM", "STATUS", "CLAIM")
+		head = append(head, "CLASS", "SIZE", "RECLAIM", "STATUS", "CLAIM", "HOST") // HOST: where a local one's data is
 	case "StorageClass":
 		head = append(head, "PROVIDER", "DRIVER", "RECLAIM")
 	}
@@ -992,7 +992,7 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 			if r := o.Spec.ClaimRef; r != nil {
 				claim = r.Namespace + "/" + r.Name
 			}
-			row = append(row, o.Spec.Class, o.Spec.Size, o.Reclaim(), dash(o.Status.Phase), claim)
+			row = append(row, o.Spec.Class, o.Spec.Size, o.Reclaim(), dash(o.Status.Phase), claim, dash(o.Status.Host))
 		case *v1.StorageClass:
 			row = append(row, dash(o.Spec.Provider), dash(o.Spec.Driver), o.Reclaim())
 		}

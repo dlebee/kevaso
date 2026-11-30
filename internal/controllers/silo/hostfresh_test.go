@@ -42,8 +42,12 @@ func TestASiloOnAHostTheCacheMissesIsNotMarkedDeleted(t *testing.T) {
 	if err := c.UpdateStatus(ctx, h); err != nil {
 		t.Fatal(err)
 	}
+	if err := c.Create(ctx, &v1.VolumeClaim{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "VolumeClaim"}, ObjectMeta: meta.ObjectMeta{Name: "pin-data", Namespace: "dev"},
+		Spec: v1.VolumeClaimSpec{Class: v1.VolumeLocal, Size: "1Gi"}}); err != nil {
+		t.Fatal(err)
+	}
 	s := newSilo("pin")
-	s.Spec.Volumes = []v1.Volume{{Name: "data", Class: v1.VolumeLocal, Size: "1Gi", MountPath: "/data"}}
+	s.Spec.Volumes = []v1.Volume{{Name: "data", Claim: "pin-data", MountPath: "/data"}}
 	if err := c.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}

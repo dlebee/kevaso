@@ -379,18 +379,18 @@ func TestDecideRefusesStrayVolumesWithoutWipeStorage(t *testing.T) {
 	}
 }
 
-// Seen on the Intel after a docker silo and a microVM were deleted under the default Retain: the
-// refusal named only the docker volume and called it "a kept copy's" (kept copies are gone). It
-// names both, on the engine and on the storage file, as what Retain leaves.
+// Seen on the Intel after a docker silo and a microVM were deleted: the refusal named only the
+// docker volume and called it "a kept copy's" (kept copies are gone). It names both, on the engine
+// and on the storage file, as local Volumes' data.
 func TestStrayVolumesAreAllNamed(t *testing.T) {
 	rec := Record{State: fresh}
-	in := Inspection{Record: &rec, PVs: []PV{{"/dev/loop3", StorageImage}}, Volumes: []string{"kv-8d-1c 1.00g"},
-		EngineVolumes: []string{"kv-09-data"}, StorageFile: StorageImage + " 20G", Now: afterInstall}
+	in := Inspection{Record: &rec, PVs: []PV{{"/dev/loop3", StorageImage}}, Volumes: []string{"kvl-vol-8d 1.00g"},
+		EngineVolumes: []string{"kvl-vol-09"}, StorageFile: StorageImage + " 20G", Now: afterInstall}
 	_, err := Decide(in, Flags{})
 	if !errors.Is(err, ErrStrayVolumes) {
 		t.Fatalf("%v, want ErrStrayVolumes", err)
 	}
-	for _, want := range []string{"kv-09-data (docker or podman)", "kv-8d-1c 1.00g (on Kevaso's storage file", "reclaimPolicy Retain", "--wipe-storage"} {
+	for _, want := range []string{"kvl-vol-09 (docker or podman)", "kvl-vol-8d 1.00g (on Kevaso's storage file", "local Volumes' data", "--wipe-storage"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal says no %q:\n%v", want, err)
 		}

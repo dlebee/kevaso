@@ -38,6 +38,9 @@ type Runtime struct {
 	// one CPU second per Usage call. Usage is never recorded in Calls (the agent samples it).
 	UsageOf func(id kri.ID) kri.Usage
 	cpu     map[kri.ID]float64
+	// local are the local Volumes held (kri.LocalVolumes): made by a Create or SetVolumes that
+	// names one, kept past every silo, gone only by DeleteLocalVolume.
+	local map[string]bool
 }
 
 type silo struct {
@@ -71,7 +74,56 @@ func (r *Runtime) Create(_ context.Context, spec kri.Spec) error {
 		return nil
 	}
 	r.silos[spec.ID] = &silo{spec: spec, state: kri.Created}
+	r.holdLocal(spec.Volumes)
 	return nil
+}
+
+func (r *Runtime) holdLocal(vols []kri.Volume) {
+	for _, v := range vols {
+		if v.HostPath == "" && v.ID != "" {
+			if r.local == nil {
+				r.local = map[string]bool{}
+			}
+			r.local[v.ID] = true
+		}
+	}
+}
+
+// ListLocalVolumes implements kri.LocalVolumes.
+func (r *Runtime) ListLocalVolumes(context.Context) ([]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for id := range r.local {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// DeleteLocalVolume implements kri.LocalVolumes: refused while a silo here has it.
+func (r *Runtime) DeleteLocalVolume(_ context.Context, id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.Calls = append(r.Calls, "delete-volume "+id)
+	for sid, s := range r.silos {
+		for _, v := range s.spec.Volumes {
+			if v.HostPath == "" && v.ID == id {
+				return fmt.Errorf("local volume %s: silo %s still has it", id, sid)
+			}
+		}
+	}
+	delete(r.local, id)
+	return nil
+}
+
+// HoldLocal puts local Volumes on the fake host, as if made before (a test's starting state).
+func (r *Runtime) HoldLocal(ids ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, id := range ids {
+		r.holdLocal([]kri.Volume{{ID: id}})
+	}
 }
 
 // Spec returns what the silo was created with (its volumes' host paths, say).
@@ -313,4 +365,7 @@ func lastField(s string) string {
 	return strings.Trim(f[len(f)-1], "'\"")
 }
 
-var _ kri.Runtime = (*Runtime)(nil)
+var (
+	_ kri.Runtime      = (*Runtime)(nil)
+	_ kri.LocalVolumes = (*Runtime)(nil)
+)

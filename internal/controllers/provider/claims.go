@@ -89,7 +89,11 @@ func (c *Claims) Reconcile(ctx context.Context, k engine.Key) (engine.Result, er
 		if err := c.Client.Create(ctx, vol); err != nil && !client.IsAlreadyExists(err) {
 			return engine.Result{}, err
 		}
-		if err := c.setVolumePhase(ctx, name, v1.VolumeBound, "made at its provider when a silo first uses it"); err != nil {
+		made := "made at its provider when a silo first uses it"
+		if cl.Spec.Class == v1.VolumeLocal {
+			made = "made on a host's own disk when a silo first uses it, where that silo runs"
+		}
+		if err := c.setVolumePhase(ctx, name, v1.VolumeBound, made); err != nil {
 			return engine.Result{}, err
 		}
 	case holds(vol, &cl) && vol.Status.Phase == v1.VolumeLost:
@@ -282,23 +286,32 @@ type VolumeData struct {
 	Poll    time.Duration
 }
 
-// Map implements engine.Mapper: a restored history (its gate) has every Volume checked.
+// Map implements engine.Mapper: a restored history (its gate) has every Volume checked; a host's
+// change (its list of local Volumes) looks again at the local Volumes on it that wait for that list.
 func (c *VolumeData) Map(changed engine.Key) []engine.Key {
-	if changed.Kind != "RestoreGate" || c.Volumes == nil {
+	if (changed.Kind != "RestoreGate" && changed.Kind != "Host") || c.Volumes == nil {
 		return nil
 	}
 	var out []engine.Key
 	for _, o := range c.Volumes.List() {
-		out = append(out, engine.Key{Kind: "Volume", Name: o.(*v1.StorageVolume).Name})
+		vol := o.(*v1.StorageVolume)
+		if changed.Kind == "Host" && (vol.Spec.Class != v1.VolumeLocal || vol.Status.Host != changed.Name ||
+			(vol.DeletionTimestamp == nil && vol.Status.Phase != v1.VolumeUnverified)) {
+			continue // only the ones waiting on that host's list (heartbeats change Hosts often)
+		}
+		out = append(out, engine.Key{Kind: "Volume", Name: vol.Name})
 	}
 	return out
 }
 
 // Unverified reports whether vol, made before the restored history g began, still has to be
-// confirmed by its provider in that history (the owner: check restored volumes before binding).
-// A Volume with no data made yet has nothing to check.
+// confirmed in that history, by its provider or, for a local one, its host (the owner: check
+// restored volumes before binding). A Volume with no data made yet has nothing to check.
 func Unverified(vol *v1.StorageVolume, g *v1.RestoreGate) bool {
-	if vol == nil || g == nil || g.Spec.History == "" || vol.Status.Handle == "" || vol.Status.Verified == g.Spec.History {
+	if vol == nil || g == nil || g.Spec.History == "" || vol.Status.Verified == g.Spec.History {
+		return false
+	}
+	if made := vol.Status.Handle != "" || (vol.Spec.Class == v1.VolumeLocal && vol.Status.Host != ""); !made {
 		return false
 	}
 	return vol.CreationTimestamp == nil || vol.CreationTimestamp.Before(g.Spec.Started)
@@ -308,6 +321,9 @@ func Unverified(vol *v1.StorageVolume, g *v1.RestoreGate) bool {
 // Volume is what it was (Bound or Released); gone, it is Lost (its claim too); a provider that
 // can't say keeps it Unverified, asked again later.
 func (c *VolumeData) verify(ctx context.Context, vol *v1.StorageVolume, g *v1.RestoreGate, poll time.Duration) (engine.Result, error) {
+	if vol.Spec.Class == v1.VolumeLocal {
+		return c.verifyLocal(ctx, vol, g, poll)
+	}
 	set := func(phase, msg, verified string) error {
 		return SetVolumeStatus(ctx, c.Client, vol.Name, func(st *v1.StorageVolumeStatus) { st.Phase, st.Message, st.Verified = phase, msg, verified })
 	}
@@ -370,6 +386,9 @@ func (c *VolumeData) Reconcile(ctx context.Context, k engine.Key) (engine.Result
 	}
 	if !hasString(vol.Finalizers, FinalizerVolumeData) {
 		return engine.Result{}, nil
+	}
+	if vol.Spec.Class == v1.VolumeLocal {
+		return c.deleteLocal(ctx, &vol, poll)
 	}
 	if vol.Status.Handle != "" {
 		p, _, ok := c.Plugins.Storage(vol.Spec.Class)

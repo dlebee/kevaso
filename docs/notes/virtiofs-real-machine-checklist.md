@@ -112,6 +112,11 @@ metadata: { name: vm-home, namespace: notes }
 spec: { class: juicefs, size: 5Gi }
 ---
 apiVersion: kevaso/v1
+kind: VolumeClaim
+metadata: { name: vm-scratch, namespace: notes }
+spec: { class: local, size: 2Gi }
+---
+apiVersion: kevaso/v1
 kind: Silo
 metadata: { name: vm, namespace: notes }
 spec:
@@ -120,7 +125,7 @@ spec:
   resources: { cpu: 2, memory: 2Gi }
   volumes:
     - { name: home, claim: vm-home, mountPath: /home/data }
-    - { name: scratch, size: 2Gi, mountPath: /scratch }
+    - { name: scratch, claim: vm-scratch, mountPath: /scratch }
 ```
 
 ### 2a. The host side
@@ -227,8 +232,9 @@ guest's `/proc/sys/kernel/random/boot_id` that it really rebooted.
 Then add a volume to the spec and apply: the silo restarts (`Ready=False VolumesChanged`), comes
 back with the new mount, and `/scratch` still holds what it held. **✓**, and its file system is
 the same (`blkid` UUID), also after `kvo reset silo vm` (a fresh root disk, both volumes and their
-data kept). Deleting the silo leaves no LV, unit, virtiofsd, mount or silo folder on the host,
-and the plugin deletes the volume's folder.
+data kept). Deleting the silo leaves no LV of its own, unit, virtiofsd, mount or silo folder on
+the host; the claims' data stays (the local one's LV is its Volume's, `kvl-VOLUME`), and deleting
+a claim follows its class's reclaimPolicy (Delete: the plugin deletes the volume's folder).
 
 ### 2d. Stop order and the move handoff
 

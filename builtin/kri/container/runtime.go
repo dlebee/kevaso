@@ -100,8 +100,72 @@ func NamesFor(id kri.ID) Names {
 		Init: "kv-" + n.Short + "-init", Veth: n.Tap, Peer: "kvp" + n.Short}
 }
 
-// VolumeName is a silo volume's name in the engine.
-func VolumeName(id kri.ID, vol string) string { return "kv-" + NamesFor(id).Short + "-" + vol }
+// LocalVolumePrefix starts every local Volume's engine volume: kvl-VOLUME.
+const LocalVolumePrefix = "kvl-"
+
+// VolumeName is a local Volume's engine volume: named after the Volume, not a silo, so it outlives
+// every silo that uses it (kri.LocalVolumes).
+func VolumeName(id string) string { return LocalVolumePrefix + id }
+
+// validVolumeID: a Volume's name, as an engine volume's name takes it (lower-case letters, digits, -).
+func validVolumeID(id string) bool {
+	if id == "" || len(id) > 100 {
+		return false
+	}
+	for _, c := range id {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// ListLocalVolumes implements kri.LocalVolumes: the local Volumes this engine holds.
+func (r *Runtime) ListLocalVolumes(ctx context.Context) ([]string, error) {
+	out, err := r.eng(ctx, nil, "volume", "ls", "-q")
+	if err != nil { // a failed list is never "none held"
+		return nil, fmt.Errorf("%s volumes could not be listed: %w", r.engine(), err)
+	}
+	var ids []string
+	for _, f := range strings.Fields(string(out)) {
+		if id, ok := strings.CutPrefix(f, LocalVolumePrefix); ok && validVolumeID(id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+// DeleteLocalVolume implements kri.LocalVolumes: its engine volume goes, unless a silo of this
+// engine still has it among its volumes (and the engine refuses one a container still uses).
+func (r *Runtime) DeleteLocalVolume(ctx context.Context, id string) error {
+	if !validVolumeID(id) {
+		return fmt.Errorf("local volume %q: not a Volume's name", id)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if bad := r.Unreadable(ctx); len(bad) > 0 { // a silo it can't read may use it
+		return fmt.Errorf("local volume %s: not deleted while a silo's state is unreadable (%s)", id, strings.Join(bad, ", "))
+	}
+	ids, err := r.List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, sid := range ids {
+		s, ok := r.load(sid)
+		if !ok {
+			continue
+		}
+		for _, v := range s.Volumes {
+			if v.HostPath == "" && v.ID == id {
+				return fmt.Errorf("local volume %s: silo %s still has it", id, sid)
+			}
+		}
+	}
+	if _, err := r.eng(ctx, nil, "volume", "rm", VolumeName(id)); err != nil && !strings.Contains(strings.ToLower(err.Error()), "no such") {
+		return err
+	}
+	return nil
+}
 
 // ImageRef is the reference an image pulls: a silo's image is a registry reference, used as it
 // is; only Kevaso's built-in OS image (ubuntu-24.04) has a name of its own (design §0.2).
@@ -513,11 +577,14 @@ func (r *Runtime) Create(ctx context.Context, spec kri.Spec) error {
 		if v.HostPath != "" {
 			continue // the agent mounted it
 		}
-		name := VolumeName(s.ID, v.Name)
+		if !validVolumeID(v.ID) {
+			return fmt.Errorf("%s: volume %s: no local Volume named for it (%q)", s.ID, v.Name, v.ID)
+		}
+		name := VolumeName(v.ID)
 		if _, err := r.eng(ctx, nil, "volume", "inspect", name); err == nil {
 			continue
 		}
-		if _, err := r.eng(ctx, nil, "volume", "create", "--label", "kevaso.com/uid="+s.ID.UID, name); err != nil {
+		if _, err := r.eng(ctx, nil, "volume", "create", "--label", "kevaso.com/volume="+v.ID, name); err != nil {
 			return err
 		}
 	}
@@ -565,7 +632,10 @@ func (r *Runtime) runArgs(s state, name string) ([]string, error) {
 			args = append(args, "-v", v.HostPath+":"+v.MountPath)
 			continue
 		}
-		args = append(args, "-v", VolumeName(s.ID, v.Name)+":"+v.MountPath)
+		if !validVolumeID(v.ID) {
+			return nil, fmt.Errorf("%s: volume %s: no local Volume named for it (%q)", s.ID, v.Name, v.ID)
+		}
+		args = append(args, "-v", VolumeName(v.ID)+":"+v.MountPath)
 	}
 	sec, err := secretArgs(s)
 	if err != nil {
@@ -818,22 +888,13 @@ func (r *Runtime) ResetGated(ctx context.Context, spec kri.Spec, gate func(conte
 	return r.Create(ctx, spec) // pulls the new image, makes any new volume; the state is kept
 }
 
-// Delete implements kri.Runtime: the containers, volumes, veth and state.
+// Delete implements kri.Runtime: the containers (their writable layers: a silo's own files are
+// never kept), veth and state. Its local Volumes' engine volumes are the Volumes', not the
+// silo's: they stay (kri.LocalVolumes).
 func (r *Runtime) Delete(ctx context.Context, id kri.ID) error {
-	return r.delete(ctx, id, false)
-}
-
-// DeleteKeepingVolumes implements kri.VolumeKeeper: Delete, but the silo's engine volumes (its
-// local volumes, kv-SHORT-NAME, labelled with its UID) stay (reclaimPolicy Retain). Its own files
-// (the container's writable layer) go: they are never kept.
-func (r *Runtime) DeleteKeepingVolumes(ctx context.Context, id kri.ID) error {
-	return r.delete(ctx, id, true)
-}
-
-func (r *Runtime) delete(ctx context.Context, id kri.ID, keepVolumes bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s, ok := r.load(id)
+	_, ok := r.load(id)
 	if !ok {
 		return nil
 	}
@@ -841,11 +902,6 @@ func (r *Runtime) delete(ctx context.Context, id kri.ID, keepVolumes bool) error
 	for _, c := range []string{n.Main, n.Init, n.Pause} {
 		if _, err := r.eng(ctx, nil, "rm", "-f", c); err != nil && !strings.Contains(strings.ToLower(err.Error()), "no such") {
 			return err
-		}
-	}
-	for _, v := range s.Volumes {
-		if v.HostPath == "" && !keepVolumes {
-			_, _ = r.eng(ctx, nil, "volume", "rm", "-f", VolumeName(id, v.Name))
 		}
 	}
 	_, _ = r.cmd(ctx, nil, "ip", "link", "del", n.Veth)
@@ -1039,6 +1095,7 @@ var (
 	_ kri.InitContainers = (*Runtime)(nil)
 	_ kri.HostSecrets    = (*Runtime)(nil)
 	_ kri.EnvPath        = (*Runtime)(nil)
+	_ kri.LocalVolumes   = (*Runtime)(nil)
 )
 
 // vethAdd makes the silo's veth pair; its peer (the container's eth0) gets the silo's fixed MAC.

@@ -36,10 +36,16 @@ func TestVolumeNamesTooLongForTheProviderLabelAreRefused(t *testing.T) {
 	if err := claim("dev", "abcdefghijklmnopqrs"); code(err) != http.StatusUnprocessableEntity { // 27
 		t.Fatalf("27 characters: %v", err)
 	}
-	// Local volumes have no provider label: any name that is valid.
+	// Local claims have no provider label: any name that is valid.
+	for _, n := range []string{"payments-db-data", "payments-db-wal-log"} {
+		if err := e.admin.Create(e.ctx, &v1.VolumeClaim{TypeMeta: accessTM("VolumeClaim"), ObjectMeta: meta.ObjectMeta{Name: n, Namespace: "production"},
+			Spec: v1.VolumeClaimSpec{Class: v1.VolumeLocal, Size: "10Gi"}}); err != nil {
+			t.Fatalf("a local claim %s: %v", n, err)
+		}
+	}
 	local := &v1.Silo{TypeMeta: accessTM("Silo"), ObjectMeta: meta.ObjectMeta{Name: "payments-db", Namespace: "production"},
 		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "nginx:1.27"},
-			Volumes: []v1.Volume{{Name: "data", MountPath: "/data"}, {Name: "wal", MountPath: "/wal"}}}}
+			Volumes: []v1.Volume{{Name: "data", Claim: "payments-db-data", MountPath: "/data"}, {Name: "wal", Claim: "payments-db-wal-log", MountPath: "/wal"}}}}
 	if err := e.admin.Create(e.ctx, local); err != nil {
 		t.Fatalf("local volumes: %v", err)
 	}

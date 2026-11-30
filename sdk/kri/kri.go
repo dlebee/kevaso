@@ -88,6 +88,18 @@ type Volume struct {
 	// HostPath, if set, is a folder on the host that already holds the volume (a provider's block
 	// volume, mounted by the agent): the runtime binds it instead of making storage of its own.
 	HostPath string
+	// ID, when HostPath is empty, is the local Volume's name (class local: the host's own disk).
+	// The runtime keeps its storage under that name, made on first use and kept as it is after:
+	// it is the Volume's, not the silo's, so deleting the silo never removes it (LocalVolumes).
+	ID string
+}
+
+// LocalVolumes is a runtime that keeps local Volumes' storage on this host (Volume.ID). List
+// says which it holds (every one, whichever silo used it); Delete removes one, which no silo of
+// this host uses any more (the agent makes sure): the Volume itself is being deleted.
+type LocalVolumes interface {
+	ListLocalVolumes(ctx context.Context) ([]string, error)
+	DeleteLocalVolume(ctx context.Context, id string) error
 }
 
 // VolumeSetter is a runtime whose silos' volumes are fixed while they run (a VM's disks and shares
@@ -116,27 +128,10 @@ type GuestHostKeySetter interface {
 	SetGuestHostKey(ctx context.Context, id ID, pub string) error
 }
 
-// HostStorage is a runtime that can say whether a copy holds storage of its own on this host:
-// a root logical volume, or any volume logical volume of that silo. A volume taken out of the
-// spec keeps its volume until the silo is deleted, so the spec is not the answer.
+// HostStorage is a runtime that can say whether a copy holds a disk of its own on this host (a
+// root logical volume; local Volumes are not the copy's: LocalVolumes).
 type HostStorage interface {
 	HasHostStorage(ctx context.Context, id ID) (bool, error)
-}
-
-// HostVolume is a runtime that can say whether a copy holds a volume logical volume on this
-// host (a name kv-…-), apart from its root disk. A handoff keeps the copy for that volume.
-// The root disk is not one: a recreate removes it with the copy.
-type HostVolume interface {
-	HasHostVolume(ctx context.Context, id ID) (bool, error)
-}
-
-// VolumeKeeper is a runtime whose local volumes (a silo's volumes on the host's own disk, class
-// local) can outlive the silo: DeleteKeepingVolumes removes the silo like Delete, its root disk
-// with it (a silo's own disk is ephemeral), but leaves every local volume of it on this host, for
-// the local class's reclaimPolicy: Retain. A runtime without local volumes needs none: Delete
-// keeps nothing because it has nothing to keep.
-type VolumeKeeper interface {
-	DeleteKeepingVolumes(ctx context.Context, id ID) error
 }
 
 // InitStep is one init step (design §0.2): a script run by a shell or any interpreter.

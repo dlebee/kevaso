@@ -14,6 +14,7 @@
 //     of them at once;
 //  8. for a plugin's storage class: be one of that plugin's machines, in the region the silo's
 //     volumes already are.
+//  9. for a local claim's Volume whose data is made: be the host it is on (it never moves).
 //
 // Some reasons hold for every host and clear by themselves (an IP not held yet, no free IPSet
 // member, a Provider IP without its address yet, no worker with the address a host port asks
@@ -114,6 +115,36 @@ type Env struct {
 	// IPSets and SiloSets are for own (a SiloSet instance's IPSet member, by ordinal).
 	IPSets   []*v1.IPSet
 	SiloSets []*v1.SiloSet
+	// LocalVolume says where the data of a local claim's Volume is (namespace, claim): host is
+	// "" while none is made yet; wait says why the silo can't be placed yet (the claim isn't
+	// bound). Nil: no local claims are looked up (tests).
+	LocalVolume func(namespace, claim string) (host, wait string)
+}
+
+// localPin is the host a silo's local claims' data is on ("": none made yet), or why it can't be
+// placed yet: a local Volume's data never moves, so every silo using it runs where it is.
+func localPin(silo *v1.Silo, env Env) (pin, wait string) {
+	if env.LocalVolume == nil {
+		return "", ""
+	}
+	pinnedBy := ""
+	for _, v := range silo.Spec.Volumes {
+		if v.Class != v1.VolumeLocal {
+			continue
+		}
+		host, why := env.LocalVolume(silo.Namespace, v.Claim)
+		if why != "" {
+			return "", "volume " + v.Name + ": " + why
+		}
+		if host == "" {
+			continue
+		}
+		if pin != "" && host != pin {
+			return "", fmt.Sprintf("its local volumes' data is on two hosts (volume %s on %s, volume %s on %s): a silo runs on one", pinnedBy, pin, v.Name, host)
+		}
+		pin, pinnedBy = host, v.Name
+	}
+	return pin, ""
 }
 
 // Claimed are values held on one host.
@@ -162,6 +193,15 @@ func ScheduleIn(silo *v1.Silo, hosts []*v1.Host, placed []*v1.Silo, env Env) (De
 	}
 	spread := spreadCounts(silo, hosts, placed)
 	d := Decision{Excluded: map[string]string{}}
+	pin, wait := localPin(silo, env)
+	if wait != "" {
+		d.Reason = wait
+		return d, nil
+	}
+	if pin != "" && !slices.ContainsFunc(hosts, func(h *v1.Host) bool { return h.Name == pin }) {
+		d.Reason = "its local volumes' data is on " + pin + ", which isn't a host now: it runs only there (if " + pin + " joins again, it starts there)"
+		return d, nil
+	}
 	limits, wait := addressLimits(silo, env)
 	if wait != "" {
 		d.Reason = wait
@@ -179,6 +219,9 @@ func ScheduleIn(silo *v1.Silo, hosts []*v1.Host, placed []*v1.Silo, env Env) (De
 			continue // not a worker: not even a candidate
 		}
 		reason := filter(silo, h, w, used[h.Name], needMem, runtimeCount[h.Name+"\x00"+silo.Spec.Runtime])
+		if pin != "" && h.Name != pin {
+			reason = "its local volumes' data is on " + pin
+		}
 		if reason == "" {
 			reason = netFilter(silo, h, placed, env)
 			if w, ok := missingAddress(silo, h); ok && reason != "" {

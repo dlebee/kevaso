@@ -45,6 +45,7 @@ worker-only host.
 | `internal/agent.Run` | list, watch | Grant | all | Deliver files and env, apply a runtime policy, fan out a grant change | Grants named by silos placed here. |
 | `internal/agent.Run` | list, watch | OpenShellPolicy | all | Apply a runtime policy and fan out a policy change | OpenShellPolicies named by `spec.openshellPolicies` of silos placed here. |
 | `internal/agent.Run` | list, watch | Secret | all | Fan out a secret change onto the silos here that receive it | The object is not read (no value is in it). The handler looks at grants to see which local silos name the secret. |
+| `internal/agent.Run`, `runLocalVolumes` | list, watch | Volume | cluster | Mount a silo's local claim; list and delete local Volumes' data | The Volume bound to a local claim a silo here names (its `status.host` must be this host), and the local Volumes being deleted whose `status.host` is this host. A Volume carries no data, only its class, size, claim and where its data is. |
 | `internal/agent.runIngress` | list, watch | IngressClass | all | Find controller silos on this host and report their status | Classes for which `Controller.Runs` is true of a silo here. |
 | `internal/agent` ingress report | get | IngressClass | cluster | Read-modify-write of this silo's entry in the class status | The class that silo runs. |
 | `internal/agent.RunTunnels` | list | Host | cluster | One dial-out tunnel per system node that serves the API | Every Host's `spec.components.controlPlane` and `status.controlPlane.apiURL`. |
