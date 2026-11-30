@@ -22,7 +22,7 @@ import (
 const letsEncryptStaging = "https://acme-staging-v02.api.letsencrypt.org/directory"
 
 // TestMetalIngress is ingress through a stock nginx (design §7.3, ADR 0008) on a real external
-// IP: kvoadm ingress install puts the vendor's image in a silo with HostPort, worker: external; an
+// IP: kvo ingress install puts the vendor's image in a silo with HostPort, worker: external; an
 // Ingress to a silo's service with tls: none answers this Mac on port 80, and one with no tls:
 // block (HTTPS, the default) redirects port 80 there; an Ingress with a broken annotation is
 // refused (or holds the class at its last good config) while traffic keeps flowing; and, only
@@ -45,16 +45,16 @@ func TestMetalIngress(t *testing.T) {
 	})
 	since := strings.TrimSpace(c.mustSh("date -u '+%Y-%m-%d %H:%M:%S'"))
 	name := "site." + strings.ReplaceAll(c.cfg.ExternalIP, ".", "-") + ".sslip.io" // a name; the test sends it as Host, no DNS needed
-	args := []string{"ingress", "install", "--host-port", "external", "--context", metalCluster,
+	args := []string{"kvo", "--cluster", metalCluster, "ingress", "install", "--host-port", "external",
 		"--host", name + "=" + ns, "--host", "tls." + name + "=" + ns, "--host", "broken." + name + "=" + ns}
 	if c.cfg.Hostname != "" {
 		args = append(args, "--host", c.cfg.Hostname+"="+ns)
 	}
 	var o strings.Builder
 	if code := kvoadm.Run(c.ctx, args, strings.NewReader(""), &o, &o); code != 0 {
-		t.Fatalf("kvoadm ingress install: exit %d\n%s", code, o.String())
+		t.Fatalf("kvoadm kvo ingress install: exit %d\n%s", code, o.String())
 	}
-	t.Logf("kvoadm ingress install:\n%s", o.String())
+	t.Logf("kvoadm kvo ingress install:\n%s", o.String())
 	c.apply(boxEcho(ns, "app", 8080) + `  ports: [{ name: http, port: 8080 }]
   services:
     - ports: [{ port: http }]
@@ -65,7 +65,7 @@ metadata: { name: site, namespace: ` + ns + ` }
 spec:
   ingressClass: public
   hosts: [` + name + `]
-  tls: { none: true }   # plain HTTP: allowed on a class that isn't public (kvoadm ingress install without --public)
+  tls: { none: true }   # plain HTTP: allowed on a class that isn't public (kvo ingress install without --public)
   rules: [{ path: /, service: { name: app, port: http } }]
 ---
 apiVersion: kevaso/v1

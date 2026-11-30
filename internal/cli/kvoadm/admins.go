@@ -319,7 +319,7 @@ func adminListed(kc *admconfig.Config, name string) bool {
 	return slices.ContainsFunc(kc.Shared.Admins, func(a admconfig.Admin) bool { return a.Name == name })
 }
 
-// syncAdminsTo puts the admins' keys on one host kvoadm just set up (host add, init), best effort.
+// syncAdminsTo puts the admins' keys on one host kvoadm just set up (worker install, init), best effort.
 func syncAdminsTo(ctx context.Context, kc *admconfig.Config, conn *sshboot.Conn, o InitOptions, say func(string, ...any)) {
 	if kc == nil || len(kc.Shared.Admins) == 0 {
 		return

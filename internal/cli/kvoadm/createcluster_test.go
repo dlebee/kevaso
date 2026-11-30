@@ -18,7 +18,7 @@ import (
 // kvoadm system install must run `kevasod admin create-cluster --cluster <o.Cluster> --data /var/lib/kevaso`
 // over SSH after bootstrap and before installUnits, on the path without --restore only (a restore
 // brings the record from the backup, and `kevasod admin restore` marks it). The test reads
-// systemInstall's source, because systemInstall talks to a real SSH connection.
+// installFirst's source, because installFirst talks to a real SSH connection.
 func TestK032InitCreatesTheClusterExplicitly(t *testing.T) {
 	src, err := os.ReadFile("kvoadm.go")
 	if err != nil {
@@ -31,18 +31,18 @@ func TestK032InitCreatesTheClusterExplicitly(t *testing.T) {
 	}
 	var body string
 	ast.Inspect(f, func(n ast.Node) bool {
-		if fd, ok := n.(*ast.FuncDecl); ok && fd.Name.Name == "systemInstall" {
+		if fd, ok := n.(*ast.FuncDecl); ok && fd.Name.Name == "installFirst" {
 			body = string(src[fset.Position(fd.Pos()).Offset:fset.Position(fd.End()).Offset])
 			return false
 		}
 		return true
 	})
 	if body == "" {
-		t.Fatal("no systemInstall in kvoadm.go")
+		t.Fatal("no installFirst in kvoadm.go")
 	}
 	create, install := strings.Index(body, "kevasod admin create-cluster"), strings.Index(body, "installUnits(")
 	if create < 0 || install < 0 || create > install {
-		t.Fatalf("systemInstall must run `kevasod admin create-cluster --cluster NAME --data /var/lib/kevaso` before installUnits (create at %d, installUnits at %d)", create, install)
+		t.Fatalf("installFirst must run `kevasod admin create-cluster --cluster NAME --data /var/lib/kevaso` before installUnits (create at %d, installUnits at %d)", create, install)
 	}
 	if !strings.Contains(body[:install], "--cluster") {
 		t.Fatal("create-cluster must name the cluster (--cluster o.Cluster)")

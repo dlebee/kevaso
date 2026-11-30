@@ -30,7 +30,7 @@ func TestAWipedSystemNodeIsToldTheFixThatMatchesWhatItWas(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	member := []string{"kvoadm host remove cp-1", "kvoadm reset", "kvoadm host add cp-1 --install control-plane", "kvoadm system install --restore"}
+	member := []string{"kvoadm host remove cp-1", "kvoadm reset", "kvoadm system add --host cp-1=ADDRESS", "kvoadm system install --restore"}
 	for _, tc := range []struct {
 		name   string
 		cfg    func(*testing.T, string) Config
@@ -75,7 +75,7 @@ func TestAWipedSystemNodeIsToldTheFixThatMatchesWhatItWas(t *testing.T) {
 	}
 }
 
-// A system node added with kvoadm host add keeps --join in its unit after the one-time token is
+// A system node added with kvoadm worker install keeps --join in its unit after the one-time token is
 // spent. Wiping /var/lib/kevaso leaves no store and no token: kevasod must refuse (ExitRefused,
 // which the unit does not restart) and say to remove it and add it again. The Linode run exited 1
 // with "joining needs the one-time join token" and systemd restarted it 42 times.
@@ -93,7 +93,7 @@ func TestAJoiningSystemNodeWhoseDataWasWipedRefusesOnce(t *testing.T) {
 	if !errors.As(err, &ce) {
 		t.Fatalf("not a refusal (exit %d): %v", ExitCode(err), err)
 	}
-	for _, w := range []string{"not starting", "kvoadm host remove cp2", "kvoadm reset", "kvoadm host add cp2 --install control-plane"} {
+	for _, w := range []string{"not starting", "kvoadm host remove cp2", "kvoadm reset", "kvoadm system add --host cp2=ADDRESS"} {
 		if !strings.Contains(err.Error(), w) {
 			t.Errorf("the refusal doesn't say %q:\n%v", w, err)
 		}

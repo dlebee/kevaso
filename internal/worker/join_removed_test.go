@@ -124,7 +124,7 @@ func TestJoinAgainAfterRemovalMovesPKIAside(t *testing.T) {
 	}
 	_ = os.Remove(tokenFile)
 	_, err = Join(ctx, cfg)
-	if err == nil || !strings.Contains(err.Error(), filepath.Join(data, "pki")) || !strings.Contains(err.Error(), "kvoadm host add") {
+	if err == nil || !strings.Contains(err.Error(), filepath.Join(data, "pki")) || !strings.Contains(err.Error(), "kvoadm worker install") {
 		t.Fatalf("removed, no token: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(data, "pki", "host.crt")); err != nil {
@@ -155,7 +155,7 @@ func TestHeartbeatRemovalIsFinal(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
-		_ = json.NewEncoder(w).Encode(client.Error{Code: http.StatusUnauthorized, Reason: client.ReasonHostRemoved, Message: "host hv1 was removed from the cluster; join it again with kvoadm host add"})
+		_ = json.NewEncoder(w).Encode(client.Error{Code: http.StatusUnauthorized, Reason: client.ReasonHostRemoved, Message: "host hv1 was removed from the cluster; join it again with kvoadm worker install"})
 	}))
 	defer srv.Close()
 	fired := make(chan struct{}, 1)

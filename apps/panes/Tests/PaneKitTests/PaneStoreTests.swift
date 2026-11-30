@@ -59,8 +59,8 @@ final class PaneStoreTests: XCTestCase {
         let spec = Pane.Spec(silo: "payments-api", siloUID: "s1", pane: "overview", kind: "status", title: "claude · refactor",
                              state: "needs-you", progress: 0.57, message: "Keep legacy rounding in roundCents()?",
                              fields: [.init(label: "tests", value: "212/240")], bundle: nil, data: nil, ttl: "60s")
-        let id = PaneIdentity(silo: "payments-api", siloUID: "s1", namespace: "team", host: "mac-mini-2", trust: .trusted)
-        let bad = PaneIdentity(silo: "sandbox-untrusted", siloUID: "s2", namespace: "team", host: "worker-02", trust: .untrusted)
+        let id = PaneIdentity(silo: "payments-api", siloUID: "s1", namespace: "team", host: "mac-mini-2")
+        let bad = PaneIdentity(silo: "sandbox-untrusted", siloUID: "s2", namespace: "team", host: "worker-02")
         let v = NSHostingView(rootView: HStack {
             PaneFrame(identity: id, paneName: "overview", stale: true, needsYou: true) { StatusPaneView(spec: spec, rim: id.rim) }
                 .frame(width: 340, height: 220)

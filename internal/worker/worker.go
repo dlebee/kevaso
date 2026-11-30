@@ -509,7 +509,8 @@ func UpdateHost(ctx context.Context, c *client.Client, cfg Config, states map[st
 			h.Status.Network.ExternalIPv6 = detected
 		}
 		if h.Spec.Components.Worker == nil {
-			w := &v1.WorkerSpec{Labels: cfg.Labels}
+			w := &v1.WorkerSpec{}
+			AddLabels(&h, cfg.Labels)
 			for _, name := range cfg.Runtimes {
 				rs := v1.RuntimeSpec{Name: name}
 				if strings.HasPrefix(name, "openshell") {
@@ -574,4 +575,17 @@ func memTotalLinux() int64 {
 		}
 	}
 	return 4 << 30
+}
+
+// AddLabels gives h the labels it doesn't carry yet (kevasod worker --label, when the worker is
+// first declared): a label already on the Host, set since by a person, wins.
+func AddLabels(h *v1.Host, labels map[string]string) {
+	for k, v := range labels {
+		if h.Labels == nil {
+			h.Labels = map[string]string{}
+		}
+		if _, ok := h.Labels[k]; !ok {
+			h.Labels[k] = v
+		}
+	}
 }

@@ -49,7 +49,7 @@ ServicePort      {port, allowFrom, hostPort, as, sources, lease, loadBalancer}
   load balancer); a leased port's sources are the port's own (the narrowing `lease.allowFrom` did
   is now just `sources` on that port).
 - **The `worker-ip` class is gone.** It was "the host's own address, the service's ports": that is
-  `hostPort` now, with the address named (`[external]`, `[internal]`). `kvoadm ingress install`
+  `hostPort` now, with the address named (`[external]`, `[internal]`). `kvo ingress install`
   opens the proxy's ports with `--host-port external` (the default) or `--lb-class CLASS`.
 - `loadBalancer: true` puts one port on the service's load-balancer address, at its `as` number;
   the class, `ip` and `dedicated` stay on `service.loadBalancer`, which is refused when no port has

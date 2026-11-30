@@ -1,4 +1,4 @@
-package kvoadm
+package kvo
 
 import (
 	"reflect"
@@ -9,7 +9,7 @@ import (
 	kicdrivers "kevaso.com/core/builtin/kic"
 )
 
-// kvoadm ingress install: one command for a class served by the vendor's proxy image behind a
+// kvo ingress install: one command for a class served by the vendor's proxy image behind a
 // service whose ports open on its host's external IP (or internal, or a load balancer).
 func TestIngressObjects(t *testing.T) {
 	o, err := parseIngress([]string{"install", "--public", "--option", "worker-connections=4096"})

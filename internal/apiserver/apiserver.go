@@ -1105,6 +1105,7 @@ func setField(obj meta.Object, name string, val any) {
 // ensureBuiltins creates the built-in roles and the cluster-admins binding if they're missing.
 // (Changing them is allowed; deleting one brings it back on the next start.)
 func (s *Server) ensureBuiltins(ctx context.Context) error {
+	ctx = context.WithValue(ctx, identityKey, Component) // the server's own write (kevaso.com/builtin)
 	var objs []meta.Object
 	for _, r := range rbac.BuiltinRoles() {
 		objs = append(objs, r)

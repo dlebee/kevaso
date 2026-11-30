@@ -431,6 +431,12 @@ func (s *Server) wrap(next http.Handler) http.Handler {
 				return
 			}
 		}
+		if id.Type == "user" && r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+			if err := s.checkUserCert(r.Context(), id, r.TLS.PeerCertificates[0]); err != nil {
+				writeErr(w, err)
+				return
+			}
+		}
 		ctx := context.WithValue(context.WithValue(r.Context(), identityKey, id), groupsKey, groups)
 		if id.Type == "host" {
 			var cert *x509.Certificate
@@ -521,6 +527,9 @@ type CertRequest struct {
 	Role  string `json:"role,omitempty"`  // /enroll: worker (a system node joins at /join/system-node); /admin/certs: cluster-admin (default) or user
 	Name  string `json:"name,omitempty"`  // /admin/certs: the user's name
 	CSR   string `json:"csr"`             // PEM
+	// Replace (/admin/certs): every certificate of this name issued before this one, of any role,
+	// is refused from now on (usercerts.go).
+	Replace bool `json:"replace,omitempty"`
 }
 
 // CertResponse returns the certificate and the CA to trust.
@@ -612,6 +621,15 @@ func (s *Server) issueUserCert(w http.ResponseWriter, r *http.Request, caller pk
 		writeErr(w, errf(http.StatusBadRequest, "BadRequest", "%s", err))
 		return
 	}
+	if req.Replace {
+		cert, err := s.replaceUserCerts(r.Context(), []byte(req.CSR), id)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, CertResponse{Certificate: string(cert), CA: string(s.auth.CA.PEM)})
+		return
+	}
 	s.signAndReply(r.Context(), w, []byte(req.CSR), id, hostCertBound{})
 }
 
@@ -663,6 +681,14 @@ func (s *Server) signAndReply(ctx context.Context, w http.ResponseWriter, csr []
 			// serial on whatever removal stands now.
 			earliest = rec.RemovedAt.Add(time.Second)
 		}
+	}
+	if id.Type == "user" { // after a replacement, every new certificate is later than it
+		e, err := s.userCertEarliest(ctx, id.Name)
+		if err != nil {
+			writeErr(w, errf(http.StatusServiceUnavailable, "Unavailable", "%s; try again", err))
+			return
+		}
+		earliest = e
 	}
 	cert, err := s.auth.CA.SignCSRNotBefore(csr, id, now, s.certTTL(), earliest)
 	if err != nil {

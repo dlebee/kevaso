@@ -134,16 +134,16 @@ final class PaneAPITests: XCTestCase {
         XCTAssertThrowsError(try PaneAPI(ServerConfig(server: URL(string: "https://kevaso.example.com")!)), "the system roots must never be used")
     }
 
-    /// The silo's host and trust come from the Silo object (labels), read with the same token.
-    func testSiloInfoAndTrustLabel() async throws {
+    /// The silo's host comes from the Silo object, read with the same token.
+    func testSiloInfo() async throws {
         fake.routes.with {
-            $0["/apis/kevaso/v1/namespaces/team/silos/scrape"] = .init(body: Data(#"{"metadata":{"name":"scrape","labels":{"kevaso.com/trust":"untrusted"}},"spec":{"runtime":"microvm"},"status":{"host":"w2"}}"#.utf8))
-            $0["/apis/kevaso/v1/namespaces/team/silos/api"] = .init(body: Data(#"{"metadata":{"name":"api","labels":{"kevaso.com/trust":"trusted-ish"}},"status":{"host":"w1"}}"#.utf8))
+            $0["/apis/kevaso/v1/namespaces/team/silos/scrape"] = .init(body: Data(#"{"metadata":{"name":"scrape"},"spec":{"runtime":"microvm"},"status":{"host":"w2"}}"#.utf8))
+            $0["/apis/kevaso/v1/namespaces/team/silos/api"] = .init(body: Data(#"{"metadata":{"name":"api"},"status":{"host":"w1"}}"#.utf8))
         }
         let s = try await api.silo("scrape")
-        XCTAssertEqual(s, SiloInfo(host: "w2", trust: .untrusted))
+        XCTAssertEqual(s, SiloInfo(host: "w2"))
         let a = try await api.silo("api")
-        XCTAssertEqual(a, SiloInfo(host: "w1", trust: .trusted))
+        XCTAssertEqual(a, SiloInfo(host: "w1"))
         await XCTAssertThrowsAsync(try await api.silo("missing"))
     }
 
@@ -223,15 +223,5 @@ final class PaneUnitTests: XCTestCase {
     func testIdentityRimIsStable() {
         let a = PaneIdentity(silo: "api", siloUID: "1", namespace: "team", host: "h1")
         XCTAssertEqual(a.rimIndex, PaneIdentity(silo: "api", siloUID: "2", namespace: "team", host: nil).rimIndex)
-    }
-
-    /// Striped unless the client read the Silo object and it isn't marked untrusted.
-    func testStripedRim() {
-        for (t, striped) in [(SiloTrust.trusted, false), (.untrusted, true), (.unknown, true)] {
-            XCTAssertEqual(PaneIdentity(silo: "a", siloUID: "1", namespace: "n", host: nil, trust: t).striped, striped)
-        }
-        XCTAssertEqual(SiloTrust.from(labels: ["kevaso.com/trust": "untrusted"]), .untrusted)
-        XCTAssertEqual(SiloTrust.from(labels: nil), .trusted)
-        XCTAssertEqual(SiloTrust.from(labels: ["trust": "untrusted"]), .trusted)
     }
 }

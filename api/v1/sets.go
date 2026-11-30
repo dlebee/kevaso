@@ -214,10 +214,9 @@ const (
 
 // Labels a set puts on its instances.
 const (
-	LabelSiloSet   = "kevaso.com/siloset"
-	LabelRevision  = "kevaso.com/revision"
-	LabelStandby   = "kevaso.com/standby"
-	LabelProtected = "kevaso.com/protected" // "true": never removed by scale-in (kvo protect)
+	LabelSiloSet  = "kevaso.com/siloset"
+	LabelRevision = "kevaso.com/revision"
+	LabelStandby  = "kevaso.com/standby"
 )
 
 // SiloSetStatus is the set as its controller sees it.
@@ -404,6 +403,7 @@ func (s *SiloSet) InstanceSpec() SiloSpec {
 		cc.Command = append([]string(nil), c.Command...)
 		if c.Pull != nil {
 			p := *c.Pull
+			p.Secrets = append([]string(nil), c.Pull.Secrets...)
 			cc.Pull = &p
 		}
 		spec.Container = &cc

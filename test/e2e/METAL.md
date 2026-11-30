@@ -239,7 +239,7 @@ export KEVASO_METAL2_EXTERNAL_IP=54.39.243.98
 ```
 
 The cluster: machine 1 is the system node only (`kvoadm system install` without `--worker`). Machine 2
-joins as a worker over the external IPs (`kvoadm host add --install worker`), with the mesh
+joins as a worker over the external IPs (`kvoadm worker install`), with the mesh
 between them. The tests that need two workers make machine 1 a worker too (`kvoadm host
 enable-worker`), and label both hosts `kvt/host=NAME` so a silo can be placed on either. Both
 machines are reset at the start and at the end. The two suites use different clusters, so run

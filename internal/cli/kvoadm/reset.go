@@ -251,7 +251,7 @@ func runReset(ctx context.Context, h hostRunner, o ResetOptions, in *bufio.Reade
 	if len(failed) > 0 {
 		return fmt.Errorf("%d step(s) failed, though the checklist found nothing left", len(failed))
 	}
-	_, _ = fmt.Fprintf(out, "\n→ %s is clean: every checklist item passed. kvoadm system install or host add can set it up again.\n", o.Address)
+	_, _ = fmt.Fprintf(out, "\n→ %s is clean: every checklist item passed. kvoadm system install or worker install can set it up again.\n", o.Address)
 	return nil
 }
 

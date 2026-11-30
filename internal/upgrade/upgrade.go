@@ -249,7 +249,7 @@ func MakePlan(nodes []Node, target string, batch int) (Plan, error) {
 				return p, fmt.Errorf("%d of %d system nodes are Ready: restarting one more would lose the store's majority; fix the others first", ready, voters)
 			}
 		case voters == 2:
-			return p, errors.New("two system nodes and no third vote: restarting either stops the store; add a light node first (kvoadm host add … --install control-plane --state-only)")
+			return p, errors.New("two system nodes and no third vote: restarting either stops the store; add a db-only host first (kvoadm system add --host NAME=ADDRESS,db-only)")
 		}
 	}
 	sort.SliceStable(sys, func(i, j int) bool {

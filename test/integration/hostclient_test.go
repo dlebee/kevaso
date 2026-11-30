@@ -10,7 +10,7 @@ import (
 )
 
 // hostClient is the client a host's agent uses: a host certificate for name (a worker), enrolled
-// with a one-time join token as kvoadm host add and kevasod worker do. An agent on the admin
+// with a one-time join token as kvoadm worker install and kevasod worker do. An agent on the admin
 // socket writes with root's trust, not a host's: since a handoff is ended only by the host it is
 // moving from (moves.HostWrite), an agent must write as its host.
 func hostClient(t *testing.T, ctx context.Context, admin *client.Client, cp *controlplane.Running, name string) *client.Client {

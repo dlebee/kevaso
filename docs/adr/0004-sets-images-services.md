@@ -27,14 +27,12 @@
 1a. **Private registries** (design §0.2, "Private registries"). A Secret of `type: registry` holds
    `server` and `username`, with the password or token as its sealed value; it's write-only by
    default and never delivered to a silo (every grant delivery is refused). A silo (or a SiloSet's
-   template) names it in `spec.imagePull.secretRef`; naming it needs `use` on it, checked like a
-   grant's secrets and run with the other guards, after mutation policies. It must be a registry
-   secret for the image's own registry. A namespace's default for a registry host is a registry
-   secret labelled `kevaso.com/default-pull: "true"`: a label, not a field on the Namespace,
-   because the Namespace has no spec and is cluster-scoped (writing it is an operator's job), while
-   the default belongs with the credential, written by whoever manages the namespace's secrets, and
-   goes when the secret goes. Labelling one needs `use` on it too (it hands it to every silo there),
-   and a host has one default per namespace. The host's agent pulls before Create and Reset
+   template) lists them in `container.pull.secrets`; naming one needs `use` on it, checked like a
+   grant's secrets and run with the other guards, after mutation policies. A silo may also name a
+   ServiceAccount (`spec.serviceAccount`, no implicit default), whose `imagePullSecrets` come after
+   its own list, as in Kubernetes. A pull uses the first of them, in that order, that is for the
+   image's registry; none is: no credentials. There is no namespace default (it was a
+   `kevaso.com/default-pull` label, removed with the reserved `kevaso.com/` prefix). The host's agent pulls before Create and Reset
    (`kri.Puller`), asking the control plane for the credential through the broker path
    (`pull-credential`, an op the agent's silo-facing broker never forwards): the control plane gives
    it only for a silo placed on the asking host, and only for that silo's image. docker gets a
@@ -60,7 +58,7 @@
    deletes them). Nothing is replaced to heal. The pure planner (`internal/controllers/siloset`):
    - **Scaling out** takes a booted `standby` instance first, then the lowest free name.
    - **Scaling in** removes not-Ready instances first, then follows `scaleInPolicy`
-     (`NewestFirst`/`OldestFirst`), and never removes a protected one (`kevaso.com/protected`,
+     (`NewestFirst`/`OldestFirst`), and never removes a protected one (`spec.protected`,
      `kvo protect`). `kvo scale` lists what it would delete and wants `--yes`.
    - **Rollouts.** A new template or image is a new *revision* (a hash, labelled on instances):
      for containers, a new reference; for cloud-hypervisor, a new Image version.
