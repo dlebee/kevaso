@@ -68,7 +68,10 @@ func binaryVersionOf(bin string) string {
 // only the version it was built with. A flag that names a different version is refused.
 func UpgradeTarget(stamped, flag string) (string, error) {
 	if stamped == "" || stamped == devVersion {
-		return "", fmt.Errorf("this kevasod carries no version (build it with -X %s=vX.Y.Z): --version is refused", versionVar)
+		if flag != "" {
+			return "", fmt.Errorf("this kevasod carries no version (build it with -X %s=vX.Y.Z): --version %s is refused", versionVar, flag)
+		}
+		return "", fmt.Errorf("this kevasod carries no version: build it with -X %s=vX.Y.Z", versionVar)
 	}
 	if flag != "" && flag != stamped {
 		return "", fmt.Errorf("--version %s is refused: this kevasod reports %s", flag, stamped)
