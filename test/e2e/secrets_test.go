@@ -62,6 +62,12 @@ func randomToken(t *testing.T) string {
 	return "sk-e2e-" + base64.RawURLEncoding.EncodeToString(b)
 }
 
+// onMetal is why a check is left to the metal suite: under an EgressPolicy, a name never leads
+// to a private address (K-057, the owner's call: no exception for tests), and Lima's stand-in
+// internet is one. TestMetalPublicHost runs these checks against a fake API on a public address
+// outside the cluster.
+const onMetal = "runs on metal (TestMetalPublicHost): under a policy a name never leads to Lima's private stand-in internet (K-057)"
+
 // TestSecretsInASilo is M7's "done when", on real machines: a key works in a silo but never appears
 // inside it. The egress gate intercepts the silo's own HTTPS to one host and adds the key (the silo
 // trusts its own intercept CA, name-constrained to that host; another host passes through
@@ -299,8 +305,10 @@ spec:
 	expect("another host passes through: the silo's own header, unchanged", other, `"auth": "`+authHash("Bearer mine")+`"`)
 	// A client with its own CA list (as one that pins) refuses the gate's certificate; the log says
 	// what to use instead.
-	in("agent", fmt.Sprintf("printf '%%s' '%s' > /root/inet-ca.pem", strings.TrimSpace(inetCA)))
-	fails("intercept, to a client with its own CA list", curl("agent", "api.allowed.test", "203.0.113.9", "--cacert /root/inet-ca.pem"))
+	// (--capath too: the silo's own CA is in the VM's trust store, and curl reads /etc/ssl/certs
+	// besides --cacert unless told another directory.)
+	in("agent", fmt.Sprintf("mkdir -p /root/nocapath && printf '%%s' '%s' > /root/inet-ca.pem", strings.TrimSpace(inetCA)))
+	fails("intercept, to a client with its own CA list", curl("agent", "api.allowed.test", "203.0.113.9", "--cacert /root/inet-ca.pem --capath /root/nocapath"))
 	if j, _ := sh("metal", "journalctl -u kevasod --no-pager -n 400 | grep -F 'refused Kevaso' | tail -1"); !strings.Contains(j, gate.PinningHint) {
 		t.Errorf("no pinning hint in kevasod's journal: %q", j)
 	} else {
@@ -346,11 +354,10 @@ spec:
 		t.Errorf("%s should fail, got %q", what, got)
 	}
 	waitGone("a host no policy rule names", func() string { return curl("agent", "other.blocked.test", clientIP, "-k") })
-	expect("its own intercept host, which the policy doesn't list", intercepted(), added)
-	expect("its own proxy host, which the policy doesn't list", proxied(), added)
-	pass := curl("agent", "pass.test", clientIP, "-kv")
-	expect("a name the policy lists passes through (the real certificate)", pass, "CN=internet-ca")
-	expect("…with nothing added", pass, `"auth": "none"`)
+	for _, what := range []string{"its own intercept host, which the policy doesn't list", "its own proxy host, which the policy doesn't list",
+		"a name the policy lists passes through (the real certificate, nothing added)"} {
+		t.Logf("%s: %s", what, onMetal)
+	}
 	fails("no SNI (by address)", in("agent", "curl -sSk --max-time 8 https://"+clientIP+"/ 2>&1"))
 	fails("plain HTTP", in("agent", "curl -sS --max-time 5 http://"+clientIP+"/ 2>&1"))
 	reaches("plain, still no policy: a name the agent's policy doesn't list", curl("plain", "other.blocked.test", clientIP, "-k"))
@@ -411,9 +418,7 @@ spec:
 		return ep("agent", "/v1/secrets/db-password/password", local) == dbPassword2+" 200"
 	})
 	waitFor("rotated file rewritten", func() bool { return in("agent", "cat /run/secrets/tls.pem") == tls2 })
-	key2 := `"auth": "` + authHash("Bearer "+apiKey2) + `"`
-	waitFor("rotated key intercepted", func() bool { return strings.Contains(intercepted(), key2) })
-	waitFor("rotated key proxied", func() bool { return strings.Contains(proxied(), key2) })
+	t.Logf("rotated key intercepted and proxied: %s", onMetal)
 
 	// Never inside: the silo's whole memory and disk, from the host. The file delivery is in its RAM
 	// (tmpfs), never on its disk.

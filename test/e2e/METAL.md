@@ -134,7 +134,7 @@ go test -tags metal -run '^TestMetalModel$' -v -count=1 -timeout 90m ./test/e2e/
 
 The tests are `TestMetalModel`, `TestMetalNames`, `TestMetalImages`, `TestMetalRegistry`,
 `TestMetalSecrets`, `TestMetalSecretKeys`, `TestMetalIngress`, `TestMetalProbes`, `TestMetalLeases`, `TestMetalPanes`,
-`TestMetalFence`, `TestMetalVolumes`, `TestMetalIPv6`, `TestMetalPodman` and `TestMetalReboot`. Each one can run
+`TestMetalFence`, `TestMetalVolumes`, `TestMetalIPv6`, `TestMetalPublicHost` (with a third machine: see below), `TestMetalPodman` and `TestMetalReboot`. Each one can run
 alone. Files run in name order, so podman and the reboot (in `metal_zlast_test.go`) come last.
 The reboot takes the machine down and waits up to 15 minutes for it to come back with the same
 pinned host key.
@@ -174,6 +174,36 @@ machine afterwards:
 ```bash
 go test -tags metal -run '^TestMetalReset$' -v -count=1 ./test/e2e/
 ```
+
+### Egress by name to a public host (TestMetalPublicHost)
+
+Under an EgressPolicy, a name never leads to a private address, nor to a cluster host's (K-057;
+the owner's call: no exception for tests). Lima's stand-in internet is private, so TestSecretsInASilo
+and TestContainerSilos log those checks as left to metal, and `TestMetalPublicHost` runs them:
+a silo's own intercept and proxy host (which the policy doesn't list), the name the policy lists,
+a name nothing lists and the bare address (refused), and the key rotated; from a microVM and a
+container. The fake API runs on a third machine, outside the cluster, with a public IPv4, python3
+and 443 free and open to the cluster's machine. The test serves the API there as a transient unit
+(`kvt-pubapi`) and removes it when it ends; nothing of Kevaso's is installed there. Its variables
+mirror the first machine's (the key is shared unless `KEVASO_METAL_INET_KEY` is set):
+
+```bash
+export KEVASO_METAL_INET_HOST=ubuntu@198.51.100.20
+```
+
+```bash
+export KEVASO_METAL_INET_HOSTKEY=SHA256:paste-its-fingerprint-from-its-console
+```
+
+```bash
+export KEVASO_METAL_INET_EXTERNAL_IP=198.51.100.20
+```
+
+```bash
+go test -tags metal -run '^TestMetalPublicHost$' -v -count=1 -timeout 90m ./test/e2e/ 2>&1 | tee /tmp/metal-publichost.log
+```
+
+Without those variables it skips. It refuses a machine that is the cluster's own.
 
 ## Iterating fast
 
