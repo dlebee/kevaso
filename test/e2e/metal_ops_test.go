@@ -306,7 +306,8 @@ func TestMetalFence(t *testing.T) {
 
 // TestMetalVolumes is a local volume on a microVM (design §0.3): data written to it survives the
 // guest rebooting, its VMM stopped and started from the host, and kvo reset (which makes the root
-// disk fresh: a file there is gone); deleting the silo removes the volume's logical volume.
+// disk fresh: a file there is gone). The volume is the claim's (kvl-VOLUME), so deleting the silo
+// keeps it; deleting the claim and its Volume (the local class keeps it: Retain) removes it.
 //
 // Listens on nothing outside.
 func TestMetalVolumes(t *testing.T) {
@@ -330,11 +331,12 @@ spec:
 	}
 	s := c.silo(ns, "db")
 	n := cloudhypervisor.NamesFor(kri.ID{Namespace: s.Namespace, Name: s.Name, UID: s.UID})
+	volLV := c.localVolumeLV(ns, "db-data") // the claim's Volume's, kvl-VOLUME: not the silo's
 	lvs := func() string {
-		return strings.TrimSpace(c.mustSh("lvs --noheadings -o lv_name " + cloudhypervisor.VG + " 2>/dev/null | tr -d ' ' | grep '^" + n.LV + "-' || true"))
+		return strings.TrimSpace(c.mustSh("lvs --noheadings -o lv_name " + cloudhypervisor.VG + " 2>/dev/null | tr -d ' ' | grep -x '" + volLV + "' || true"))
 	}
 	if lvs() == "" {
-		t.Fatalf("no logical volume for db's volume (want %s-*)", n.LV)
+		t.Fatalf("no logical volume for db's volume (want %s)", volLV)
 	}
 	hasMarker := func(what string) {
 		t.Helper()
@@ -361,7 +363,24 @@ spec:
 	hasMarker("after kvo reset")
 
 	c.must("", "delete", "silo", "db", "-n", ns)
-	c.eventually("deleted: the volume's logical volume is gone", 5*time.Minute, func() (bool, string) {
+	c.eventually("the silo deleted", 5*time.Minute, func() (bool, string) {
+		out, _ := c.kvo("", "get", "silo", "db", "-n", ns)
+		return strings.Contains(out, "NotFound"), out
+	})
+	if lvs() == "" {
+		t.Fatalf("the silo's delete took the claim's volume %s with it", volLV)
+	}
+	var cl v1.VolumeClaim
+	_ = json.Unmarshal([]byte(c.must("", "get", "volumeclaim", "db-data", "-n", ns, "-o", "json")), &cl)
+	c.must("", "delete", "volumeclaim", "db-data", "-n", ns)
+	c.eventually("the claim deleted: its Volume is Released (Retain)", 2*time.Minute, func() (bool, string) {
+		out, _ := c.kvo("", "get", "volume", cl.Status.Volume, "-o", "json")
+		var vol v1.StorageVolume
+		_ = json.Unmarshal([]byte(out), &vol)
+		return vol.Status.Phase == v1.VolumeReleased, vol.Status.Phase
+	})
+	c.must("", "delete", "volume", cl.Status.Volume)
+	c.eventually("the Volume deleted: its logical volume is gone", 5*time.Minute, func() (bool, string) {
 		l := lvs()
 		return l == "", l
 	})

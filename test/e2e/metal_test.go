@@ -636,7 +636,7 @@ var heldKinds = regexp.MustCompile(`(\d+) ([A-Za-z]+)(?: \(([a-z0-9.-]+)\))? \(`
 func (c *mt) deleteNamespace(ns string) {
 	c.t.Helper()
 	for round := 0; ; round++ {
-		o, code := c.kvo("", "delete", "namespace", ns)
+		o, code := c.kvo("", "delete", "namespace", ns, "--yes") // a test's namespace: what is left goes too
 		if code == 0 || strings.Contains(o, "NotFound") {
 			return
 		}
