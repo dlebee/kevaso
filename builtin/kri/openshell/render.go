@@ -197,12 +197,14 @@ SystemCallErrorNumber=EPERM
 
 // ── policy and providers (E037) ──────────────────────────────────────────────
 
-// basePolicy is OpenShell's default filesystem policy (what `policy get --full` shows).
+// basePolicy is OpenShell's default filesystem policy (what `policy get --full` shows), with
+// /dev/shm writable: a tmpfs the sandbox's user (the one Kevaso writes file and once secrets as)
+// may write, where /run is root's and /tmp is on disk.
 const basePolicy = `version: 1
 filesystem_policy:
   include_workdir: true
   read_only: [/bin, /usr, /lib, /proc, /dev/urandom, /etc, /var/log]
-  read_write: [/tmp, /dev/null]
+  read_write: [/tmp, /dev/null, /dev/shm]
 landlock:
   compatibility: best_effort
 `

@@ -197,7 +197,7 @@ func hostDeliveries(sp *v1.SiloSpec, name string, have []string) []hostDelivery 
 	for _, e := range sp.Secrets {
 		if mode := e.Delivery(); e.Name == name && (mode == v1.DeliverFile || mode == v1.DeliverOnce) {
 			for _, k := range e.Keys(have) {
-				out = append(out, hostDelivery{secret: name, key: k, mode: mode, path: e.FilePath(k)})
+				out = append(out, hostDelivery{secret: name, key: k, mode: mode, path: e.FilePathOn(sp.Runtime, k)})
 			}
 		}
 	}

@@ -212,6 +212,15 @@ func deliveriesKey(ds []client.Delivery) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// forRoot is a script, or one of the paths above, for silos whose tmpfs is root (v1.TmpfsRoot):
+// /run as written, or /dev/shm on an OpenShell sandbox, which the agent writes as its own user.
+func forRoot(script, root string) string {
+	if root == "" || root == "/run" {
+		return script
+	}
+	return strings.ReplaceAll(script, "/run", root)
+}
+
 // onceMarker is the name of a read-once file's marker in OnceDir: its path, / as _.
 func onceMarker(p string) string { return strings.ReplaceAll(p, "/", "_") }
 
@@ -253,12 +262,12 @@ func (a *Agent) deliver(ctx context.Context, rt kri.Runtime, s *v1.Silo) error {
 	if !v1.HostWrites(s) && !had && !hostSecrets {
 		// Nothing for it, and nothing written by this run: but an earlier run may have written what
 		// was taken away while kevasod was down. Looked at once per run.
-		if _, checked := a.leftovers.LoadOrStore(s.UID, struct{}{}); checked || !a.hasDeliveries(ctx, rt, id) {
+		if _, checked := a.leftovers.LoadOrStore(s.UID, struct{}{}); checked || !a.hasDeliveries(ctx, rt, id, v1.TmpfsRoot(s.Spec.Runtime)) {
 			return nil
 		}
 		a.log("silo %s/%s has secrets an earlier run delivered and it no longer receives: removing them", s.Namespace, s.Name)
 		// Nothing is delivered: no need to ask the control plane, only to remove what's listed.
-		note, err := a.writeDeliveries(ctx, rt, id, nil, nil)
+		note, err := a.writeDeliveries(ctx, rt, id, v1.TmpfsRoot(s.Spec.Runtime), nil, nil)
 		if err != nil {
 			a.leftovers.Delete(s.UID) // looked at again next time
 			a.log("silo %s/%s: removing secrets no longer delivered: %v", s.Namespace, s.Name, err)
@@ -286,12 +295,12 @@ func (a *Agent) deliver(ctx context.Context, rt kri.Runtime, s *v1.Silo) error {
 	key := deliveriesKey(list.Deliveries) + caHash(ca)
 	if had && last.(delivered).key == key {
 		// Unchanged, unless the silo rebooted behind our back (/run is a tmpfs: it'd be empty).
-		if code, err := rt.Exec(ctx, id, kri.ExecRequest{Command: []string{"test", "-f", DeliveredFile}}); err != nil || code == 0 {
+		if code, err := rt.Exec(ctx, id, kri.ExecRequest{Command: []string{"test", "-f", forRoot(DeliveredFile, v1.TmpfsRoot(s.Spec.Runtime))}}); err != nil || code == 0 {
 			return err
 		}
 		a.log("silo %s/%s lost its secrets (rebooted?): writing them again", s.Namespace, s.Name)
 	}
-	note, werr := a.writeDeliveries(ctx, rt, id, list.Deliveries, ask)
+	note, werr := a.writeDeliveries(ctx, rt, id, v1.TmpfsRoot(s.Spec.Runtime), list.Deliveries, ask)
 	if werr == nil && (len(ca) > 0 || had) {
 		var how string
 		if how, werr = execIn(ctx, rt, id, nil, caScript, string(ca), caHash(ca)); werr != nil {
@@ -348,8 +357,8 @@ func (a *Agent) remember(uid, key, note string, any bool) {
 }
 
 // hasDeliveries reports whether the silo holds a list of deliveries an earlier run wrote.
-func (a *Agent) hasDeliveries(ctx context.Context, rt kri.Runtime, id kri.ID) bool {
-	code, err := rt.Exec(ctx, id, kri.ExecRequest{Command: []string{"sh", "-c", scriptEnv + `test -s "$R` + DeliveredFile + `"`}})
+func (a *Agent) hasDeliveries(ctx context.Context, rt kri.Runtime, id kri.ID, root string) bool {
+	code, err := rt.Exec(ctx, id, kri.ExecRequest{Command: []string{"sh", "-c", scriptEnv + `test -s "$R` + forRoot(DeliveredFile, root) + `"`}})
 	return err == nil && code == 0
 }
 
@@ -473,7 +482,8 @@ func (a *Agent) setHostSecrets(ctx context.Context, hs kri.HostSecrets, s *v1.Si
 }
 
 // writeDeliveries does the writing; note is the condition's message.
-func (a *Agent) writeDeliveries(ctx context.Context, rt kri.Runtime, id kri.ID, ds []client.Delivery, ask func(string) (client.BrokerResponse, error)) (string, error) {
+func (a *Agent) writeDeliveries(ctx context.Context, rt kri.Runtime, id kri.ID, root string, ds []client.Delivery, ask func(string) (client.BrokerResponse, error)) (string, error) {
+	sc := func(script string) string { return forRoot(script, root) }
 	var written []string
 	files, envs := 0, 0
 	if len(ds) > 0 {
@@ -491,20 +501,20 @@ func (a *Agent) writeDeliveries(ctx context.Context, rt kri.Runtime, id kri.ID, 
 			switch d.Mode {
 			case v1.DeliverFile:
 				p := path.Clean(d.Path)
-				if !strings.HasPrefix(p, "/run/") {
-					return "", fmt.Errorf("secret %s: %s isn't under /run (tmpfs)", d.Name, d.Path)
+				if !strings.HasPrefix(p, root+"/") {
+					return "", fmt.Errorf("secret %s: %s isn't under %s (tmpfs)", d.Name, d.Path, root)
 				}
-				if _, err := execIn(ctx, rt, id, d.Value, writeScript, p, fmt.Sprintf("%04o", SecretFileMode), "secret"); err != nil {
+				if _, err := execIn(ctx, rt, id, d.Value, sc(writeScript), p, fmt.Sprintf("%04o", SecretFileMode), "secret"); err != nil {
 					return "", fmt.Errorf("secret %s to %s: %w", d.Name, p, err)
 				}
 				written = append(written, p)
 				files++
 			case v1.DeliverOnce:
 				p := path.Clean(d.Path)
-				if !strings.HasPrefix(p, "/run/") {
-					return "", fmt.Errorf("secret %s: %s isn't under /run (tmpfs)", d.Name, d.Path)
+				if !strings.HasPrefix(p, root+"/") {
+					return "", fmt.Errorf("secret %s: %s isn't under %s (tmpfs)", d.Name, d.Path, root)
 				}
-				if _, err := execIn(ctx, rt, id, d.Value, onceScript, p, onceMarker(p)); err != nil {
+				if _, err := execIn(ctx, rt, id, d.Value, sc(onceScript), p, onceMarker(p)); err != nil {
 					return "", fmt.Errorf("secret %s to %s (read once): %w", d.Name, p, err)
 				}
 				written = append(written, p)
@@ -516,18 +526,20 @@ func (a *Agent) writeDeliveries(ctx context.Context, rt kri.Runtime, id kri.ID, 
 		}
 		if len(env) > 0 {
 			text := envFileText(env)
-			_, err := execIn(ctx, rt, id, text, writeScript, EnvFile, fmt.Sprintf("%04o", SecretFileMode), "secret") // read by a login shell of any user, as the files are
+			_, err := execIn(ctx, rt, id, text, sc(writeScript), forRoot(EnvFile, root), fmt.Sprintf("%04o", SecretFileMode), "secret") // read by a login shell of any user, as the files are
 			clear(text)
 			if err != nil {
 				return "", fmt.Errorf("env secrets: %w", err)
 			}
-			written = append(written, EnvFile)
-			if _, err := execIn(ctx, rt, id, []byte(envProfileText), writeScript, EnvProfile, "0644", "plain"); err != nil {
-				return "", fmt.Errorf("env secrets' profile script: %w", err)
+			written = append(written, forRoot(EnvFile, root))
+			if root == "/run" { // a login shell sources it (an OpenShell sandbox's /etc is read-only)
+				if _, err := execIn(ctx, rt, id, []byte(envProfileText), writeScript, EnvProfile, "0644", "plain"); err != nil {
+					return "", fmt.Errorf("env secrets' profile script: %w", err)
+				}
 			}
 		}
 	}
-	if _, err := execIn(ctx, rt, id, nil, cleanScript, written...); err != nil {
+	if _, err := execIn(ctx, rt, id, nil, sc(cleanScript), written...); err != nil {
 		return "", fmt.Errorf("removing secrets no longer delivered: %w", err)
 	}
 	return fmt.Sprintf("%d files, %d environment variables (tmpfs)", files, envs), nil

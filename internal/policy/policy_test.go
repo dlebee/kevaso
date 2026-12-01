@@ -56,7 +56,7 @@ func TestCheck(t *testing.T) {
 	s.Spec.ServiceAccount = "app"
 	s.Spec.Secrets = []v1.SiloSecret{{Name: "db"}}
 	got := strings.Join(Check(s, []*v1.EgressPolicy{bad}, nil), "\n")
-	for _, want := range []string{"address range", "needs ports", "at most 16", "can't deliver secrets"} {
+	for _, want := range []string{"address range", "needs ports", "at most 16", "can't deliver broker yet"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
@@ -68,9 +68,18 @@ func TestCheck(t *testing.T) {
 	} {
 		s := osSilo("agent", nil)
 		s.Spec.Env, s.Spec.EnvFrom, s.Spec.Secrets = sp.Env, sp.EnvFrom, sp.Secrets
-		if got := Check(s, nil, nil); len(got) != 1 || !strings.Contains(got[0], "can't deliver secrets") {
+		if got := Check(s, nil, nil); len(got) != 1 || !strings.Contains(got[0], "can't deliver") {
 			t.Errorf("%+v: %v", sp, got)
 		}
+	}
+	// file and once: written through exec into the sandbox's /dev/shm.
+	ok := osSilo("agent", nil)
+	ok.Spec.Secrets = []v1.SiloSecret{{Name: "tls", Deliver: v1.DeliverFile}, {Name: "seed", Key: "v", Deliver: v1.DeliverOnce}}
+	if got := Check(ok, nil, nil); len(got) != 0 {
+		t.Errorf("file and once on openshell: %v", got)
+	}
+	if p := ok.Spec.Secrets[1].FilePathOn(ok.Spec.Runtime, "v"); p != "/dev/shm/secrets/seed/v" {
+		t.Errorf("once path on openshell: %s", p)
 	}
 	if !SelfEnforced("openshell-container") || SelfEnforced("cloud-hypervisor") {
 		t.Error("SelfEnforced")

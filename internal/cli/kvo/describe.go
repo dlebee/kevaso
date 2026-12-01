@@ -746,9 +746,9 @@ func secretLines(sp *v1.SiloSpec) []string {
 		}
 		file := func() string {
 			if e.Key == "" {
-				return strings.TrimSuffix(e.FilePath("KEY"), "/KEY") + "/ (a folder, a file per key)"
+				return strings.TrimSuffix(e.FilePathOn(sp.Runtime, "KEY"), "/KEY") + "/ (a folder, a file per key)"
 			}
-			return e.FilePath(e.Key)
+			return e.FilePathOn(sp.Runtime, e.Key)
 		}
 		var how string
 		switch e.Delivery() {

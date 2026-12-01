@@ -94,16 +94,20 @@ func For(s *v1.Silo, egress []*v1.EgressPolicy, policies []*v1.OpenShellPolicy) 
 	return p, problems
 }
 
-// SecretProblems are the silo's secrets a runtime that enforces egress itself can't deliver: all
-// of them. The host can't put a file or a variable in an OpenShell sandbox without something of
-// Kevaso's inside it (its exec runs as the sandbox's own user, not root, and no folder of the
-// host's is mounted in; its environment is OpenShell's), and its sandbox can't reach the host's
-// local endpoint (ADR 0009). Pure.
+// SecretProblems are the silo's secrets a runtime that enforces egress itself can't deliver yet.
+// file and once are written through exec into the sandbox's /dev/shm, as its own user
+// (v1.TmpfsRoot); env, broker, sign, proxy and intercept are not built on OpenShell yet. Pure.
 func SecretProblems(s *v1.Silo) []string {
-	if !s.Spec.UsesSecrets() {
-		return nil
+	var out []string
+	if len(s.Spec.Env) > 0 || len(s.Spec.EnvFrom) > 0 {
+		out = append(out, fmt.Sprintf("%s can't deliver env or envFrom secrets yet", s.Spec.Runtime))
 	}
-	return []string{fmt.Sprintf("%s can't deliver secrets (env, envFrom, secrets): the host can't put a file or a variable in its sandbox without something of Kevaso's inside it, and the sandbox can't reach the host's local endpoint (ADR 0009)", s.Spec.Runtime)}
+	for _, e := range s.Spec.Secrets {
+		if d := e.Delivery(); d != v1.DeliverFile && d != v1.DeliverOnce {
+			out = append(out, fmt.Sprintf("secret %s: %s can't deliver %s yet (file and once it can)", e.Name, s.Spec.Runtime, d))
+		}
+	}
+	return out
 }
 
 func contains(l []string, v string) bool {

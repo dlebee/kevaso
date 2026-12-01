@@ -86,19 +86,33 @@ func (e SiloSecret) Keys(have []string) []string {
 	return nil
 }
 
-// FilePath is where key k is written (file, once). With a key: its path (default
-// /run/secrets/NAME/KEY). Without: FOLDER/KEY, the folder its path (default /run/secrets/NAME).
-// Pure.
-func (e SiloSecret) FilePath(k string) string {
+// TmpfsRoot is where a runtime's silos have a tmpfs the host can write secrets on: /run, except
+// an OpenShell sandbox, whose /run its own user can't write (Kevaso writes as that user there):
+// /dev/shm.
+func TmpfsRoot(runtime string) string {
+	if runtime == "openshell" || runtime == "openshell-container" {
+		return "/dev/shm"
+	}
+	return "/run"
+}
+
+// FilePath is where key k is written (file, once) on most runtimes: FilePathOn("", k).
+func (e SiloSecret) FilePath(k string) string { return e.FilePathOn("", k) }
+
+// FilePathOn is where key k is written (file, once) on runtime. With a key: its path (default
+// ROOT/secrets/NAME/KEY). Without: FOLDER/KEY, the folder its path (default ROOT/secrets/NAME).
+// ROOT is TmpfsRoot(runtime). Pure.
+func (e SiloSecret) FilePathOn(runtime, k string) string {
+	root := TmpfsRoot(runtime) + "/secrets/"
 	switch {
 	case e.Key != "" && e.Path != "":
 		return e.Path
 	case e.Key != "":
-		return "/run/secrets/" + e.Name + "/" + k
+		return root + e.Name + "/" + k
 	}
 	p := e.Path
 	if p == "" {
-		p = "/run/secrets/" + e.Name
+		p = root + e.Name
 	}
 	return p + "/" + k
 }
@@ -270,12 +284,12 @@ func (sp *SiloSpec) SecretProblems() []string {
 			out = append(out, fmt.Sprintf("%s: path is for file and once only", where))
 		}
 		if mode == DeliverFile || mode == DeliverOnce {
-			p := e.FilePath("KEY")
+			p := e.FilePathOn(sp.Runtime, "KEY")
 			if e.Key != "" {
-				p = e.FilePath(e.Key)
+				p = e.FilePathOn(sp.Runtime, e.Key)
 			}
-			if !CleanMountPath(p) || len(p) < 6 || p[:5] != "/run/" {
-				out = append(out, fmt.Sprintf("%s: path %s must be a clean path under /run/", where, p))
+			if root := TmpfsRoot(sp.Runtime) + "/"; !CleanMountPath(p) || !strings.HasPrefix(p, root) {
+				out = append(out, fmt.Sprintf("%s: path %s must be a clean path under %s", where, p, root))
 			}
 			dir := e.Path
 			if dir == "" || e.Key != "" {

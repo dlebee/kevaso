@@ -101,7 +101,7 @@ func TestHostWrittenDeliveries(t *testing.T) {
 	a := &Agent{}
 	tls := client.Delivery{Name: "tls-key", Mode: v1.DeliverFile, Path: "/run/secrets/tls.pem", Version: 1, Value: []byte("-----BEGIN KEY-----")}
 	legacy := client.Delivery{Name: "legacy-token", Mode: v1.DeliverEnv, Env: "LEGACY_TOKEN", Version: 1, Value: []byte("tok'en")}
-	note, err := a.writeDeliveries(ctx, s, id, []client.Delivery{tls, legacy}, values(tls, legacy))
+	note, err := a.writeDeliveries(ctx, s, id, "/run", []client.Delivery{tls, legacy}, values(tls, legacy))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestHostWrittenDeliveries(t *testing.T) {
 
 	// Rotation rewrites; a delivery that's gone is removed (and the profile with the last env var).
 	tls.Version, tls.Value = 2, []byte("-----BEGIN KEY v2-----")
-	if _, err := a.writeDeliveries(ctx, s, id, []client.Delivery{tls}, values(tls)); err != nil {
+	if _, err := a.writeDeliveries(ctx, s, id, "/run", []client.Delivery{tls}, values(tls)); err != nil {
 		t.Fatal(err)
 	}
 	if v, _ := s.read(t, "/run/secrets/tls.pem"); v != "-----BEGIN KEY v2-----" {
@@ -145,7 +145,7 @@ func TestHostWrittenDeliveries(t *testing.T) {
 		t.Fatalf("delivered list: %q", v)
 	}
 	// The secret goes from the silo's spec: nothing is left.
-	if _, err := a.writeDeliveries(ctx, s, id, nil, values()); err != nil {
+	if _, err := a.writeDeliveries(ctx, s, id, "/run", nil, values()); err != nil {
 		t.Fatal(err)
 	}
 	if !s.gone("/run/secrets/tls.pem") {
@@ -153,7 +153,7 @@ func TestHostWrittenDeliveries(t *testing.T) {
 	}
 	// Not under /run: refused before anything runs.
 	bad := client.Delivery{Name: "x", Mode: v1.DeliverFile, Path: "/etc/x", Version: 1, Value: []byte("v")}
-	if _, err := a.writeDeliveries(ctx, s, id, []client.Delivery{bad}, values(bad)); err == nil || !strings.Contains(err.Error(), "under /run") || !s.gone("/etc/x") {
+	if _, err := a.writeDeliveries(ctx, s, id, "/run", []client.Delivery{bad}, values(bad)); err == nil || !strings.Contains(err.Error(), "under /run") || !s.gone("/etc/x") {
 		t.Fatalf("outside /run: %v", err)
 	}
 	// A list a hostile silo edited never makes the host remove anything outside /run.
@@ -161,7 +161,7 @@ func TestHostWrittenDeliveries(t *testing.T) {
 	_ = os.MkdirAll(filepath.Dir(keep), 0o755)
 	_ = os.WriteFile(keep, []byte("x"), 0o644)
 	_ = os.WriteFile(filepath.Join(s.root, DeliveredFile), []byte("/etc/keep\n"), 0o600)
-	if _, err := a.writeDeliveries(ctx, s, id, nil, values()); err != nil || s.gone("/etc/keep") {
+	if _, err := a.writeDeliveries(ctx, s, id, "/run", nil, values()); err != nil || s.gone("/etc/keep") {
 		t.Fatalf("removed outside /run: %v", err)
 	}
 }
@@ -170,7 +170,7 @@ func TestHostWrittenDeliveries(t *testing.T) {
 func TestDeliveriesOnlyOnTmpfs(t *testing.T) {
 	s, id := newShSilo(t, "ext4")
 	tls := client.Delivery{Name: "tls-key", Mode: v1.DeliverFile, Path: "/run/secrets/tls.pem", Version: 1, Value: []byte("k")}
-	_, err := (&Agent{}).writeDeliveries(context.Background(), s, id, []client.Delivery{tls}, values(tls))
+	_, err := (&Agent{}).writeDeliveries(context.Background(), s, id, "/run", []client.Delivery{tls}, values(tls))
 	if err == nil || !strings.Contains(err.Error(), "not tmpfs") {
 		t.Fatalf("on ext4: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestReadOnceDeliveryInVM(t *testing.T) {
 	s, id := newShSilo(t, "tmpfs")
 	a := &Agent{}
 	seed := client.Delivery{Name: "seed", Key: "value", Mode: v1.DeliverOnce, Path: "/run/secrets/seed/value", Version: 1, Value: []byte("S-1")}
-	if _, err := a.writeDeliveries(ctx, s, id, []client.Delivery{seed}, values(seed)); err != nil {
+	if _, err := a.writeDeliveries(ctx, s, id, "/run", []client.Delivery{seed}, values(seed)); err != nil {
 		t.Fatal(err)
 	}
 	p := filepath.Join(s.root, "run/secrets/seed/value")
@@ -237,7 +237,7 @@ func TestReadOnceDeliveryInVM(t *testing.T) {
 	waitGone("after its first read")
 	// A rotation: not given again.
 	seed.Version, seed.Value = 2, []byte("S-2")
-	if _, err := a.writeDeliveries(ctx, s, id, []client.Delivery{seed}, values(seed)); err != nil {
+	if _, err := a.writeDeliveries(ctx, s, id, "/run", []client.Delivery{seed}, values(seed)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(p); !os.IsNotExist(err) {
@@ -245,14 +245,55 @@ func TestReadOnceDeliveryInVM(t *testing.T) {
 	}
 	// The silo starts afresh (/run cleared): given again, and taken away unread when no longer delivered.
 	_ = os.RemoveAll(filepath.Join(s.root, "run/kevaso"))
-	if _, err := a.writeDeliveries(ctx, s, id, []client.Delivery{seed}, values(seed)); err != nil {
+	if _, err := a.writeDeliveries(ctx, s, id, "/run", []client.Delivery{seed}, values(seed)); err != nil {
 		t.Fatal(err)
 	}
 	if fi, err := os.Lstat(p); err != nil || fi.Mode()&os.ModeNamedPipe == 0 {
 		t.Fatalf("after a fresh start: %v %v", fi, err)
 	}
-	if _, err := a.writeDeliveries(ctx, s, id, nil, values()); err != nil {
+	if _, err := a.writeDeliveries(ctx, s, id, "/run", nil, values()); err != nil {
 		t.Fatal(err)
 	}
 	waitGone("no longer delivered")
+}
+
+// On an OpenShell sandbox the agent writes as the sandbox's own user, whose /run is root's: file and
+// once secrets (and the agent's own list) go on /dev/shm instead, the same scripts, nothing in /run.
+func TestDeliveriesOnDevShm(t *testing.T) {
+	if _, err := exec.LookPath("mkfifo"); err != nil {
+		t.Skip("no mkfifo here")
+	}
+	ctx := context.Background()
+	s, id := newShSilo(t, "tmpfs")
+	_ = os.WriteFile(s.mounts, []byte("/dev/vda1 / ext4 rw 0 0\nnone /dev/shm tmpfs rw 0 0\n"), 0o644)
+	a := &Agent{}
+	tls := client.Delivery{Name: "tls", Key: "crt", Mode: v1.DeliverFile, Path: "/dev/shm/secrets/tls/crt", Version: 1, Value: []byte("CRT")}
+	seed := client.Delivery{Name: "seed", Key: "v", Mode: v1.DeliverOnce, Path: "/dev/shm/secrets/seed/v", Version: 1, Value: []byte("S")}
+	if _, err := a.writeDeliveries(ctx, s, id, "/dev/shm", []client.Delivery{tls, seed}, values(tls, seed)); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := s.read(t, "/dev/shm/secrets/tls/crt"); v != "CRT" {
+		t.Fatalf("file: %q", v)
+	}
+	if fi, err := os.Lstat(filepath.Join(s.root, "dev/shm/secrets/seed/v")); err != nil || fi.Mode()&os.ModeNamedPipe == 0 {
+		t.Fatalf("once: %v %v", fi, err)
+	}
+	if v, _ := s.read(t, "/dev/shm/kevaso/delivered"); !strings.Contains(v, "/dev/shm/secrets/tls/crt") {
+		t.Fatalf("the list: %q", v)
+	}
+	if _, err := os.Stat(filepath.Join(s.root, "run")); err == nil {
+		t.Fatal("something was written under /run")
+	}
+	// /run is refused there.
+	bad := client.Delivery{Name: "x", Mode: v1.DeliverFile, Path: "/run/secrets/x", Version: 1, Value: []byte("v")}
+	if _, err := a.writeDeliveries(ctx, s, id, "/dev/shm", []client.Delivery{bad}, values(bad)); err == nil || !strings.Contains(err.Error(), "isn't under /dev/shm") {
+		t.Fatalf("a /run path on /dev/shm: %v", err)
+	}
+	// Taken away: the FIFO's server gets an end, the path goes.
+	if _, err := a.writeDeliveries(ctx, s, id, "/dev/shm", nil, values()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(s.root, "dev/shm/secrets/seed/v")); !os.IsNotExist(err) {
+		t.Fatalf("once kept: %v", err)
+	}
 }
