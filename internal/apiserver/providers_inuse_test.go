@@ -31,7 +31,10 @@ func TestProvidersAndClassesInUseAreNotDeleted(t *testing.T) {
 	if err := c.Delete(ctx, "Provider", "", "juicefs"); err == nil || !strings.Contains(err.Error(), "provider juicefs is in use: StorageClass shared;") {
 		t.Fatalf("deleting a Provider a class names: %v", err)
 	}
-	if err := c.Delete(ctx, "StorageClass", "", "shared"); err == nil || !strings.Contains(err.Error(), "StorageClass shared is in use: the volumes of silo dev/notes are on it") {
+	// The silo and its claim at once (seen on bare metal: the refusal named only the silo, and
+	// deleting the silo left the claim on the class), in the order they go.
+	if err := c.Delete(ctx, "StorageClass", "", "shared"); err == nil || !strings.Contains(err.Error(),
+		"StorageClass shared is in use: silo dev/notes, claim dev/notes-data are on it; delete the silos, then their claims") {
 		t.Fatalf("deleting a class a silo uses: %v", err)
 	}
 	if err := c.Delete(ctx, "Silo", "dev", "notes"); err != nil {

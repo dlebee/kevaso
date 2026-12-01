@@ -160,10 +160,6 @@ func (s *Server) checkDeleteInUse(ctx context.Context, obj meta.Object) error {
 				users = append(users, silo.Namespace+"/"+silo.Name)
 			}
 		}
-		if len(users) > 0 {
-			sort.Strings(users)
-			return errf(http.StatusConflict, "InUse", "StorageClass %s is in use: the volumes of silo %s are on it; delete those silos (or their volumes) first", o.Name, strings.Join(users, ", "))
-		}
 		var data []string // claims and Volumes on it: their data was made by its driver
 		for _, co := range s.listKind(ctx, "VolumeClaim") {
 			if cl, ok := co.(*v1.VolumeClaim); ok && cl.Spec.Class == o.Name {
@@ -175,10 +171,23 @@ func (s *Server) checkDeleteInUse(ctx context.Context, obj meta.Object) error {
 				data = append(data, "Volume "+vol.Name)
 			}
 		}
-		if len(data) > 0 {
-			sort.Strings(data)
-			return errf(http.StatusConflict, "InUse", "StorageClass %s is in use: %s are on it; delete those first (a Volume's data is deleted through its class)", o.Name, strings.Join(data, ", "))
+		if len(users) == 0 && len(data) == 0 {
+			return nil
 		}
+		// Everything on it at once, in the order it goes: a silo's volume is its claim's, so deleting
+		// the silo alone leaves the claim (and its Volume) on the class.
+		sort.Strings(users)
+		sort.Strings(data)
+		var on []string
+		for _, u := range users {
+			on = append(on, "silo "+u)
+		}
+		on = append(on, data...)
+		order := "delete those first (a Volume's data is deleted through its class)"
+		if len(users) > 0 {
+			order = "delete the silos, then their claims (each claim's Volume follows its reclaimPolicy; its data is deleted through its class)"
+		}
+		return errf(http.StatusConflict, "InUse", "StorageClass %s is in use: %s are on it; %s", o.Name, strings.Join(on, ", "), order)
 	}
 	return nil
 }

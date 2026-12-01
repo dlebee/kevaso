@@ -1043,8 +1043,45 @@ func del(ctx context.Context, c *client.Client, o opts, stdin io.Reader, stdout 
 	if err := c.Delete(ctx, k.Kind, ns, o.args[1], pre); err != nil {
 		return deleteRefusal(k.Kind, err)
 	}
-	_, _ = fmt.Fprintf(stdout, "%s/%s deleted\n", strings.ToLower(k.Kind), o.args[1])
+	_, _ = fmt.Fprintln(stdout, deletedLine(ctx, c, k.Kind, ns, o.args[1]))
 	return nil
+}
+
+// deletedLine says what a delete that was accepted did: gone, or held by a finalizer until what
+// holds it lets go (a claim a silo still uses), naming it and, where the object says why, why.
+func deletedLine(ctx context.Context, c *client.Client, kind, ns, name string) string {
+	what := strings.ToLower(kind) + "/" + name
+	p, err := client.Path(kind, ns, name)
+	if _, builtin := v1.Lookup(kind); !builtin { // a kind a KindDefinition made (a Session)
+		var r v1.APIResource
+		if r, err = c.Resolve(ctx, kind); err == nil {
+			p = r.PathFor(ns, name)
+		}
+	}
+	if err != nil {
+		return what + " deleted"
+	}
+	b, err := c.Raw(ctx, http.MethodGet, p)
+	if err != nil {
+		return what + " deleted" // gone already (or unreadable now: the delete itself was accepted)
+	}
+	var held struct {
+		Metadata struct {
+			DeletionTimestamp *time.Time `json:"deletionTimestamp"`
+			Finalizers        []string   `json:"finalizers"`
+		} `json:"metadata"`
+		Status struct {
+			Message string `json:"message"`
+		} `json:"status"`
+	}
+	if json.Unmarshal(b, &held) != nil || held.Metadata.DeletionTimestamp == nil || len(held.Metadata.Finalizers) == 0 {
+		return what + " deleted"
+	}
+	line := what + " is being deleted, waiting on " + strings.Join(held.Metadata.Finalizers, ", ")
+	if m := held.Status.Message; m != "" {
+		line += ": " + m
+	}
+	return line
 }
 
 // execIn runs o.command in a silo, wiring this process's streams to it.
