@@ -10,7 +10,7 @@ for linux and darwin (`make vet-tags`), so tagged code cannot rot, but compiling
 
 | Tag | Where it can run | Tests | Run in CI |
 |---|---|---|---|
-| `e2e` | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | 20 | 1 |
+| `e2e` | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | 21 | 1 |
 | `metal` | bare metal (test/e2e/METAL.md) | 11 | 0 |
 | `metal` | two bare-metal machines (test/e2e/METAL.md) | 48 | 0 |
 | `metal` | one bare-metal machine (test/e2e/METAL.md) | 32 | 0 |
@@ -25,6 +25,7 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestApprovals | test/e2e/approvals_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestVolumeClaimsOnAProvider | test/e2e/claims_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestContainerSilos | test/e2e/containers_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
+| TestHostFirewall | test/e2e/hostfirewall_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestIngressHTTPS | test/e2e/ingress_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestDaemonsAndUpkeep | test/e2e/keep_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestKvoadmInitMakesAReadyHost | test/e2e/kvoadm_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
