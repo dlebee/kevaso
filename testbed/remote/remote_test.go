@@ -26,9 +26,10 @@ import (
 )
 
 var fresh = State{
-	Packages:  []string{"bash", "iproute2", "lvm2", "nftables", "openssh-server", "systemd"},
-	Tables:    []string{"inet provider"},
-	IPForward: "0",
+	Packages:   []string{"bash", "iproute2", "lvm2", "nftables", "openssh-server", "systemd"},
+	Tables:     []string{"inet provider"},
+	IPForward:  "0",
+	IPForward6: "0",
 }
 
 // fakeMachine is an in-process SSH server: key auth for one client key, exec requests answered by
@@ -457,6 +458,7 @@ func TestResetRunsThePlanThenTheChecklist(t *testing.T) {
 	dirty.Packages = append(slices.Clone(fresh.Packages), "docker.io")
 	dirty.Tables = append(slices.Clone(fresh.Tables), "inet kevaso")
 	dirty.IPForward = "1"
+	dirty.IPForward6 = "1" // kevasod turns IPv6 forwarding on too: the reset puts the baseline's back
 	st := &machineState{baseline: fresh.Render(), now: dirty, after: fresh}
 	m.setHandler(st.handle)
 
@@ -465,7 +467,7 @@ func TestResetRunsThePlanThenTheChecklist(t *testing.T) {
 	}
 	cmds, _, _ := m.seen()
 	all := strings.Join(cmds, "\n")
-	for _, want := range []string{"p='docker.io'", " purge -y -qq $p", "nft delete table inet kevaso", "ip_forward=0"} {
+	for _, want := range []string{"p='docker.io'", " purge -y -qq $p", "nft delete table inet kevaso", "ip_forward=0", "net.ipv6.conf.all.forwarding=0"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the reset never ran %q", want)
 		}
