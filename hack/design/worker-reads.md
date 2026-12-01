@@ -71,7 +71,7 @@ Role, RoleBinding, ClusterRole, ClusterRoleBinding, Namespace, IP, Issuer, Certi
 SiloSet, Approval, Pane, KindDefinition, ValidationPolicy, MutationPolicy, Plugin, ServiceAccount,
 and any kind defined at runtime.
 
-Pane documents are not read. The agent asks the silo for its panes and POSTs them to the broker;
+Pane documents are not read. A silo pushes its panes to its host's local endpoint (ADR 0014), and the agent POSTs them to the broker;
 the control plane writes the Pane. Approval objects are not read. The broker's answer carries a
 pending approval's name. Volumes are not a kind: they are fields of the Silo. A lease is the Lease
 kind above; the silo asks for one through the broker.

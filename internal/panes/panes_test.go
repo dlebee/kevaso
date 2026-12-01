@@ -10,7 +10,7 @@ import (
 	v1 "kevaso.com/core/api/v1"
 )
 
-var on = &v1.PaneConfig{HTTP: &v1.PaneHTTP{Port: 7070}, Allow: []string{"status", "html"}, MaxPanes: 2}
+var on = &v1.PaneConfig{Allow: []string{"status", "html"}, MaxPanes: 2}
 
 func status() v1.PaneReport {
 	p := 0.57
@@ -26,7 +26,7 @@ func TestCheck(t *testing.T) {
 	if err := Check(on, html, nil, Defaults); err != nil {
 		t.Fatal(err)
 	}
-	if err := Check(&v1.PaneConfig{HTTP: &v1.PaneHTTP{Port: 7070}}, html, nil, Defaults); !errors.Is(err, ErrKind) {
+	if err := Check(&v1.PaneConfig{}, html, nil, Defaults); !errors.Is(err, ErrKind) {
 		t.Fatalf("html when only status is allowed (the default): %v", err)
 	}
 	for name, tc := range map[string]struct {
@@ -36,7 +36,6 @@ func TestCheck(t *testing.T) {
 		want string
 	}{
 		"off":              {nil, nil, nil, "off"},
-		"disabled":         {&v1.PaneConfig{}, nil, nil, "off"},
 		"bad name":         {on, func(r *v1.PaneReport) { r.Pane = "../etc" }, nil, "pane name"},
 		"too many":         {on, func(r *v1.PaneReport) { r.Pane = "third" }, []string{"a", "b"}, "too many"},
 		"bad state":        {on, func(r *v1.PaneReport) { r.State = "<b>pwned</b>" }, nil, "state"},
@@ -68,6 +67,16 @@ func TestCheck(t *testing.T) {
 		if err := Check(on, r, nil, Defaults); err == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+func TestMaxPush(t *testing.T) {
+	one := int64(Defaults.MaxReport + Defaults.MaxData + 1<<10) // 16K + 64K + 1K
+	if got := MaxPush(&v1.PaneConfig{}, Defaults); got != 4*one {
+		t.Fatalf("default 4 panes: %d, want %d", got, 4*one)
+	}
+	if got := MaxPush(&v1.PaneConfig{MaxPanes: 16}, Defaults); got != 16*one {
+		t.Fatalf("maxPanes 16: %d, want %d", got, 16*one)
 	}
 }
 

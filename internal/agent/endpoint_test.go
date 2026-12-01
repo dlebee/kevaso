@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"kevaso.com/core/api/client"
+	"kevaso.com/core/api/meta"
+	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/agent"
 	"kevaso.com/core/sdk/kri"
 )
@@ -361,5 +363,65 @@ func TestEndpointSecretKeys(t *testing.T) {
 	}
 	if resp, _ := r.do(t, "GET", "/v1/secrets/db/password/more", nil, nil); resp.StatusCode != 404 {
 		t.Fatalf("a deeper path: %d", resp.StatusCode)
+	}
+}
+
+func TestEndpointPanesRoutes(t *testing.T) {
+	r := newEndpoint(t)
+	silo := &v1.Silo{
+		ObjectMeta: meta.ObjectMeta{Namespace: nodeID.Namespace, Name: nodeID.Name, UID: nodeID.UID},
+		Spec:       v1.SiloSpec{Panes: &v1.PaneConfig{Allow: []string{v1.PaneStatus}}},
+	}
+	r.ep.Panes = &agent.PaneInbox{
+		Client: r.ep.Client, HostName: r.ep.HostName,
+		Silo: func(id kri.ID) (*v1.Silo, bool) {
+			if id.UID != nodeID.UID {
+				return nil, false
+			}
+			return silo, true
+		},
+	}
+	body := []byte(`{"panes":[{"pane":"build","kind":"status","state":"idle","silo":"other","siloUID":"x"}]}`)
+	jsonType := func(q *http.Request) { q.Header.Set("Content-Type", "application/json") }
+	resp, text := r.do(t, http.MethodPost, "/v1/panes", body, jsonType)
+	if resp.StatusCode != 204 {
+		t.Fatalf("post: %d %s", resp.StatusCode, text)
+	}
+	got := r.cp.calls()
+	if len(got) != 1 || got[0].Request.Op != client.OpPane || got[0].Namespace != "web3" || got[0].Name != "node" || got[0].UID != "uid-node" || got[0].Host != "hv1" {
+		t.Fatalf("relayed %+v", got)
+	}
+	if got[0].Request.Pane == nil || got[0].Request.Pane.Silo != "" || got[0].Request.Pane.SiloUID != "" || got[0].Request.Pane.Pane != "build" {
+		t.Fatalf("pane %+v", got[0].Request.Pane)
+	}
+	if resp, _ = r.do(t, http.MethodGet, "/v1/panes", nil, nil); resp.StatusCode != 405 || resp.Header.Get("Allow") != http.MethodPost {
+		t.Fatalf("GET: %d allow %q", resp.StatusCode, resp.Header.Get("Allow"))
+	}
+	if resp, text = r.do(t, http.MethodPost, "/v1/panes/", nil, nil); resp.StatusCode != 404 {
+		t.Fatalf("slash: %d %s", resp.StatusCode, text)
+	}
+	if resp, text = r.do(t, http.MethodPut, "/v1/panes/bundles/sha256:zz", []byte("x"), nil); resp.StatusCode != 404 {
+		t.Fatalf("bad digest: %d %s", resp.StatusCode, text)
+	}
+	if resp, _ = r.do(t, http.MethodPost, "/v1/panes", body, func(q *http.Request) { q.Header.Del("Kevaso-Local") }); resp.StatusCode != 403 {
+		t.Fatalf("no header: %d", resp.StatusCode)
+	}
+	if len(r.cp.calls()) != 1 {
+		t.Fatal("a refused route reached the control plane")
+	}
+	r.ep.Unregister(nodeID.UID)
+	if resp, text = r.do(t, http.MethodPost, "/v1/panes", body, jsonType); resp.StatusCode != 404 {
+		t.Fatalf("unregistered: %d %s", resp.StatusCode, text)
+	}
+	if len(r.cp.calls()) != 1 {
+		t.Fatal("an address that's no silo was relayed")
+	}
+	r.ep.Register(netip.MustParseAddr("127.0.0.1"), nodeID)
+	r.ep.Panes = nil
+	if resp, text = r.do(t, http.MethodPost, "/v1/panes", body, jsonType); resp.StatusCode != 404 || !strings.Contains(text, "no panes") {
+		t.Fatalf("nil panes: %d %s", resp.StatusCode, text)
+	}
+	if len(r.cp.calls()) != 1 {
+		t.Fatal("no pane routes, but something was relayed")
 	}
 }

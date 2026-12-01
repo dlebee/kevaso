@@ -1,13 +1,12 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -18,27 +17,45 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/panes"
+	"kevaso.com/core/sdk/kri"
 )
 
-// paneCP stands in for the control plane: it records relayed reports and bundles.
+// paneCP stands in for the control plane: it records relayed reports and bundles,
+// and can answer with an error.
 type paneCP struct {
 	mu      sync.Mutex
 	reports []v1.PaneReport
 	bundles [][]byte
+	calls   []client.AgentBrokerRequest
+	err     string
 }
 
 func (c *paneCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var req client.AgentBrokerRequest
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if json.NewDecoder(r.Body).Decode(&req) != nil || r.URL.Path != client.PathAgentBroker {
+		http.Error(w, "no", http.StatusBadRequest)
+		return
+	}
 	c.mu.Lock()
+	c.calls = append(c.calls, req)
 	switch req.Request.Op {
 	case client.OpPane:
-		c.reports = append(c.reports, *req.Request.Pane)
+		if req.Request.Pane != nil {
+			c.reports = append(c.reports, *req.Request.Pane)
+		}
 	case client.OpPaneBundle:
-		c.bundles = append(c.bundles, req.Request.Payload)
+		c.bundles = append(c.bundles, append([]byte(nil), req.Request.Payload...))
 	}
+	msg := c.err
 	c.mu.Unlock()
-	_ = json.NewEncoder(w).Encode(client.BrokerResponse{})
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(client.BrokerResponse{Error: msg})
+}
+
+func (c *paneCP) setErr(msg string) {
+	c.mu.Lock()
+	c.err = msg
+	c.mu.Unlock()
 }
 
 func (c *paneCP) counts() (int, int) {
@@ -47,244 +64,429 @@ func (c *paneCP) counts() (int, int) {
 	return len(c.reports), len(c.bundles)
 }
 
-type paneRig struct {
-	f      *PaneFetcher
-	cp     *paneCP
-	clk    *clock.Fake
-	hits   map[string]int
-	mu     sync.Mutex
-	silo   http.HandlerFunc // the silo's pane server, swappable
-	states []string
+func (c *paneCP) report(i int) v1.PaneReport {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.reports[i]
 }
 
-func newPaneRig(t *testing.T, cfg *v1.PaneConfig) *paneRig {
+func (c *paneCP) call(i int) client.AgentBrokerRequest {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.calls[i]
+}
+
+type paneInboxRig struct {
+	in     *PaneInbox
+	cp     *paneCP
+	clk    *clock.Fake
+	silo   *v1.Silo
+	id     kri.ID
+	states []string
+	known  bool
+}
+
+func newPaneInbox(t *testing.T, cfg *v1.PaneConfig) *paneInboxRig {
 	t.Helper()
-	r := &paneRig{cp: &paneCP{}, clk: clock.NewFake(time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)), hits: map[string]int{}}
-	cps := httptest.NewServer(r.cp)
-	t.Cleanup(cps.Close)
-	silo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-		r.mu.Lock()
-		r.hits[q.URL.Path]++
-		h := r.silo
-		r.mu.Unlock()
-		// The host's request carries nothing: no query, no body, no identity.
-		if q.Method != http.MethodGet || q.URL.RawQuery != "" || q.Header.Get("Authorization") != "" || q.Header.Get("Cookie") != "" || q.ContentLength > 0 {
-			t.Errorf("the host's request carried something: %s %s %v", q.Method, q.URL, q.Header)
-		}
-		h(w, q)
-	}))
-	t.Cleanup(silo.Close)
-	host, port, _ := net.SplitHostPort(strings.TrimPrefix(silo.URL, "http://"))
-	cfg.HTTP.Port, _ = strconv.Atoi(port)
-	s := &v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "ux", Name: "agent", UID: "u1"}, Spec: v1.SiloSpec{Panes: cfg}}
-	r.f = &PaneFetcher{Client: client.New(cps.URL), HostName: "hv1", Silo: s, Address: host, Clock: r.clk,
-		OnState: func(ok bool, reason, msg string) { r.states = append(r.states, reason+": "+msg) }}
+	r := &paneInboxRig{
+		cp:    &paneCP{},
+		clk:   clock.NewFake(time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)),
+		id:    kri.ID{Namespace: "ux", Name: "agent", UID: "u1"},
+		known: true,
+	}
+	r.silo = &v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "ux", Name: "agent", UID: "u1"}, Spec: v1.SiloSpec{Panes: cfg}}
+	srv := httptest.NewServer(r.cp)
+	t.Cleanup(srv.Close)
+	r.in = &PaneInbox{
+		Client:   client.New(srv.URL),
+		HostName: "hv1",
+		Clock:    r.clk,
+		Silo: func(kri.ID) (*v1.Silo, bool) {
+			if !r.known {
+				return nil, false
+			}
+			return r.silo, true
+		},
+		OnState: func(_ *v1.Silo, _ bool, reason, msg string) bool {
+			r.states = append(r.states, reason+": "+msg)
+			return true
+		},
+	}
 	return r
 }
 
-func (r *paneRig) serve(h http.HandlerFunc) {
-	r.mu.Lock()
-	r.silo = h
-	r.mu.Unlock()
+func (r *paneInboxRig) post(body string) *httptest.ResponseRecorder {
+	return r.postType(body, "application/json")
 }
 
-func (r *paneRig) hit(path string) int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.hits[path]
-}
-
-func jsonList(body string) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, body)
+func (r *paneInboxRig) postType(body, contentType string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/v1/panes", strings.NewReader(body))
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
+	w := httptest.NewRecorder()
+	r.in.ServeReports(w, req, r.id)
+	return w
 }
 
-const bundleHTML = "<!doctype html><p>hi</p>"
+func (r *paneInboxRig) put(digest string, body []byte) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPut, "/v1/panes/bundles/"+digest, bytes.NewReader(body))
+	w := httptest.NewRecorder()
+	r.in.ServeBundle(w, req, r.id, digest)
+	return w
+}
 
-func htmlPaneServer(digest string, bundle string) http.HandlerFunc {
-	return func(w http.ResponseWriter, q *http.Request) {
-		if q.URL.Path == "/panes/bundles/"+digest {
-			w.Header().Set("Content-Type", "application/octet-stream")
-			_, _ = io.WriteString(w, bundle)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"panes": [{"pane": "preview", "kind": "html", "bundle": %q, "data": {"n": 1}}]}`, digest)
+func (r *paneInboxRig) last() string {
+	if len(r.states) == 0 {
+		return ""
 	}
+	return r.states[len(r.states)-1]
 }
 
-func on(allow ...string) *v1.PaneConfig {
-	return &v1.PaneConfig{HTTP: &v1.PaneHTTP{}, Allow: allow, MaxPanes: 2, Every: "2s"}
-}
+const (
+	goodPane = `{"panes":[{"pane":"build","kind":"status","state":"running","silo":"someone-else","siloUID":"x"}]}`
+	goodIdle = `{"panes":[{"pane":"a","kind":"status","state":"idle"}]}`
+	badField = `{"panes":[{"pane":"a","kind":"status","nope":1}]}`
+)
 
-func TestPaneFetchRelaysWhatChanged(t *testing.T) {
-	r := newPaneRig(t, on("status", "html"))
-	r.serve(jsonList(`{"panes": [{"pane": "build", "kind": "status", "state": "running", "progress": 0.4, "silo": "someone-else", "siloUID": "x"}]}`))
-	if err := r.f.Fetch(t.Context()); err != nil {
-		t.Fatal(err)
+func TestPanePushAccepted(t *testing.T) {
+	r := newPaneInbox(t, &v1.PaneConfig{Allow: []string{"status"}})
+	w := r.post(goodPane)
+	if w.Code != 204 {
+		t.Fatalf("push: %d %s", w.Code, w.Body)
 	}
 	n, _ := r.cp.counts()
-	if n != 1 || r.cp.reports[0].Silo != "" || r.cp.reports[0].SiloUID != "" {
-		t.Fatalf("relayed %+v (the silo's own silo fields must not go through)", r.cp.reports)
+	got := r.cp.report(0)
+	call := r.cp.call(0)
+	if n != 1 || got.Silo != "" || got.SiloUID != "" || got.TTL != "1m0s" || got.Pane != "build" {
+		t.Fatalf("relayed %+v", got)
 	}
-	if r.cp.reports[0].TTL != "10s" {
-		t.Fatalf("no TTL given: the host gives one so a silo that stops answering goes stale, got %q", r.cp.reports[0].TTL)
+	if call.Namespace != "ux" || call.Name != "agent" || call.UID != "u1" || call.Host != "hv1" || call.Request.Op != client.OpPane {
+		t.Fatalf("broker %+v", call)
 	}
-	// Unchanged: not relayed again until it would go stale.
-	r.clk.Step(time.Second)
-	_ = r.f.Fetch(t.Context())
-	if n, _ := r.cp.counts(); n != 1 {
+	if w = r.post(goodPane); w.Code != 204 {
+		t.Fatalf("again: %d %s", w.Code, w.Body)
+	}
+	if n, _ = r.cp.counts(); n != 1 {
 		t.Fatalf("unchanged report relayed again (%d)", n)
 	}
-	r.clk.Step(5 * time.Second)
-	_ = r.f.Fetch(t.Context())
-	if n, _ := r.cp.counts(); n != 2 {
-		t.Fatalf("a report about to go stale wasn't refreshed (%d)", n)
+	r.clk.Step(30 * time.Second)
+	if w = r.post(goodPane); w.Code != 204 {
+		t.Fatalf("refresh: %d %s", w.Code, w.Body)
 	}
-	// An HTML pane: its bundle is fetched once per digest, checked, relayed before its report.
-	digest := panes.Digest([]byte(bundleHTML))
-	r.serve(htmlPaneServer(digest, bundleHTML))
-	for range 3 {
-		r.clk.Step(time.Second)
-		if err := r.f.Fetch(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+	if n, _ = r.cp.counts(); n != 2 {
+		t.Fatalf("a report halfway to stale wasn't refreshed (%d)", n)
 	}
-	if _, b := r.cp.counts(); b != 1 || string(r.cp.bundles[0]) != bundleHTML || r.hit("/panes/bundles/"+digest) != 1 {
-		t.Fatalf("bundle relayed %d times, fetched %d", b, r.hit("/panes/bundles/"+digest))
-	}
-	if !strings.HasPrefix(r.states[len(r.states)-1], "Fetched") {
-		t.Fatalf("state %v", r.states)
+	if r.last() != "Pushed: " {
+		t.Fatalf("state %q", r.last())
 	}
 }
 
-// Hostile answers cut the silo off: nothing relayed, a reason, and its panes go stale.
-func TestPaneFetchCutsOffHostileSilos(t *testing.T) {
-	paneListTimeout, paneBundleTimeout = 300*time.Millisecond, 300*time.Millisecond
-	t.Cleanup(func() { paneListTimeout, paneBundleTimeout = 2*time.Second, 5*time.Second })
-	digest := panes.Digest([]byte(bundleHTML))
-	for name, c := range map[string]struct {
-		cfg  *v1.PaneConfig
-		h    http.HandlerFunc
-		want string
+func TestPanePushOff(t *testing.T) {
+	r := newPaneInbox(t, nil)
+	w := r.post(goodPane)
+	if w.Code != 403 || !strings.Contains(w.Body.String(), "spec.panes") {
+		t.Fatalf("off: %d %s", w.Code, w.Body)
+	}
+	if len(r.states) != 0 {
+		t.Fatalf("cut off with panes off: %v", r.states)
+	}
+	if n, b := r.cp.counts(); n != 0 || b != 0 {
+		t.Fatalf("relayed %d reports, %d bundles", n, b)
+	}
+	if w = r.post(goodPane); w.Code != 403 {
+		t.Fatalf("still off, not cut off: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestPanePushUnknownSilo(t *testing.T) {
+	r := newPaneInbox(t, &v1.PaneConfig{Allow: []string{"status"}})
+	r.known = false
+	w := r.post(goodPane)
+	if w.Code != 404 || !strings.Contains(w.Body.String(), "no such silo") {
+		t.Fatalf("unknown: %d %s", w.Code, w.Body)
+	}
+	if n, b := r.cp.counts(); n != 0 || b != 0 {
+		t.Fatalf("relayed %d reports, %d bundles", n, b)
+	}
+}
+
+func TestPanePushCaps(t *testing.T) {
+	status := &v1.PaneConfig{Allow: []string{"status"}, MaxPanes: 2}
+	over := strings.Repeat("x", int(panes.MaxPush(status, panes.Defaults))+1)
+	htmlBundle := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	long := strings.Repeat("m", panes.Defaults.MaxReport+1)
+	for _, c := range []struct {
+		name   string
+		cfg    *v1.PaneConfig
+		body   string
+		status int
 	}{
-		"huge": {on("status"), func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"panes": [{"pane": "a", "kind": "status", "message": "`+strings.Repeat("x", 300<<10)+`"}]}`)
-		}, "more than"},
-		"huge, declared": {on("status"), func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Content-Length", strconv.Itoa(10<<20))
-			_, _ = io.WriteString(w, "{")
-		}, "bytes, at most"},
-		"slow": {on("status"), func(w http.ResponseWriter, q *http.Request) {
-			select {
-			case <-q.Context().Done():
-			case <-time.After(2 * time.Second):
-			}
-		}, "no answer within"},
-		"slow body": {on("status"), func(w http.ResponseWriter, q *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"panes": [`)
-			w.(http.Flusher).Flush()
-			select {
-			case <-q.Context().Done():
-			case <-time.After(2 * time.Second):
-			}
-		}, "within"},
-		"redirect": {on("status"), func(w http.ResponseWriter, q *http.Request) {
-			http.Redirect(w, q, "http://203.0.113.1/elsewhere", http.StatusFound)
-		}, "redirect"},
-		"wrong content type": {on("status"), func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "text/html")
-			_, _ = io.WriteString(w, `{"panes": []}`)
-		}, "Content-Type"},
-		"not 200":       {on("status"), func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) }, "answered 500"},
-		"unknown field": {on("status"), jsonList(`{"panes": [{"pane": "a", "kind": "status", "script": "x"}]}`), "isn't"},
-		"too many panes": {on("status"), jsonList(`{"panes": [{"pane": "a", "kind": "status"}, {"pane": "b", "kind": "status"}, {"pane": "c", "kind": "status"}]}`),
-			"3 panes, at most 2"},
-		"same pane twice":  {on("status"), jsonList(`{"panes": [{"pane": "a", "kind": "status"}, {"pane": "a", "kind": "status"}]}`), "twice"},
-		"kind not allowed": {on("status"), htmlPaneServer(digest, bundleHTML), "isn't allowed"},
-		"bad report":       {on("status"), jsonList(`{"panes": [{"pane": "a", "kind": "status", "state": "pwned"}]}`), "state"},
-		"digest mismatch":  {on("status", "html"), htmlPaneServer(digest, bundleHTML+"<script>evil()</script>"), "digest"},
-		"huge bundle":      {on("status", "html"), htmlPaneServer(digest, strings.Repeat("x", v1.PaneBundleMaxBytes+1)), "more than"},
+		{"body over MaxPush", status, over, 413},
+		{"more panes than maxPanes", status, `{"panes":[{"pane":"a","kind":"status"},{"pane":"b","kind":"status"},{"pane":"c","kind":"status"}]}`, 413},
+		{"kind not allowed", status, `{"panes":[{"pane":"preview","kind":"html","bundle":"` + htmlBundle + `"}]}`, 403},
+		{"report over MaxReport", status, `{"panes":[{"pane":"a","kind":"status","message":"` + long + `"}]}`, 413},
+		{"unknown field", status, badField, 400},
 	} {
-		t.Run(name, func(t *testing.T) {
-			r := newPaneRig(t, c.cfg)
-			r.serve(c.h)
-			err := r.f.Fetch(t.Context())
-			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Fatalf("err %v, want %q", err, c.want)
+		t.Run(c.name, func(t *testing.T) {
+			r := newPaneInbox(t, c.cfg)
+			w := r.post(c.body)
+			if w.Code != c.status {
+				t.Fatalf("status %d, want %d (%s)", w.Code, c.status, w.Body)
+			}
+			if !strings.HasPrefix(r.last(), "CutOff") {
+				t.Fatalf("state %q", r.last())
+			}
+			w = r.post(goodIdle)
+			if w.Code != 429 || w.Header().Get("Retry-After") != "60" {
+				t.Fatalf("next: %d retry %q (%s)", w.Code, w.Header().Get("Retry-After"), w.Body)
 			}
 			if n, b := r.cp.counts(); n != 0 || b != 0 {
 				t.Fatalf("relayed %d reports, %d bundles", n, b)
-			}
-			if st := r.states[len(r.states)-1]; !strings.HasPrefix(st, "CutOff: ") || !strings.Contains(st, "stale") {
-				t.Fatalf("state %q", st)
-			}
-			if name == "redirect" && r.hit("/elsewhere") != 0 {
-				t.Fatal("followed a redirect")
 			}
 		})
 	}
 }
 
-func TestPaneFetchCutOffAndBack(t *testing.T) {
-	r := newPaneRig(t, on("status"))
-	r.serve(func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Content-Type", "text/plain") })
-	_ = r.f.Fetch(t.Context())
-	if r.hit("/panes") != 1 {
-		t.Fatal("not asked")
+func TestPanePushBackoff(t *testing.T) {
+	r := newPaneInbox(t, &v1.PaneConfig{Allow: []string{"status"}})
+	w := r.post(badField)
+	if w.Code != 400 || !strings.Contains(r.last(), "refused for 1m0s") {
+		t.Fatalf("first cut: %d %s", w.Code, r.last())
 	}
-	// Cut off: not asked at all for a minute.
-	r.clk.Step(30 * time.Second)
-	_ = r.f.Fetch(t.Context())
-	if r.hit("/panes") != 1 {
-		t.Fatal("asked while cut off")
+	r.clk.Step(61 * time.Second)
+	w = r.post(badField)
+	if w.Code != 400 || !strings.Contains(r.last(), "refused for 2m0s") {
+		t.Fatalf("second cut: %d %s", w.Code, r.last())
 	}
-	r.clk.Step(31 * time.Second)
-	_ = r.f.Fetch(t.Context()) // still wrong: two minutes now
-	if r.hit("/panes") != 2 || !strings.Contains(r.states[len(r.states)-1], "2m0s") {
-		t.Fatalf("hits %d, state %v", r.hit("/panes"), r.states)
+	w = r.post(goodIdle)
+	if w.Code != 429 || w.Header().Get("Retry-After") != "120" {
+		t.Fatalf("while cut off: %d retry %q (%s)", w.Code, w.Header().Get("Retry-After"), w.Body)
 	}
-	r.serve(jsonList(`{"panes": [{"pane": "a", "kind": "status", "state": "idle"}]}`))
-	r.clk.Step(2*time.Minute + time.Second)
-	if err := r.f.Fetch(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if n, _ := r.cp.counts(); n != 1 || r.f.backoff != 0 {
-		t.Fatalf("after a good answer: %d relayed, backoff %s", n, r.f.backoff)
-	}
-	// Too often: a silo whose reports change on every ask, faster than the rate, is cut off too.
-	r.f.Limits = panes.Limits{MaxReport: 16 << 10, MaxData: 64 << 10, MaxBundle: v1.PaneBundleMaxBytes, Rate: 0.1, Burst: 1, MaxTTL: time.Hour}
-	i := 0
-	r.serve(func(w http.ResponseWriter, _ *http.Request) {
-		i++
-		jsonList(fmt.Sprintf(`{"panes": [{"pane": "a", "kind": "status", "message": "%d"}]}`, i))(w, nil)
-	})
-	var err error
-	for range 3 {
-		r.clk.Step(time.Second)
-		if err = r.f.Fetch(t.Context()); err != nil {
-			break
+	// 2m, then 4m, 8m, and the cap of 15m held the time after that.
+	for _, step := range []struct {
+		wait, want string
+	}{
+		{"2m", "4m0s"},
+		{"4m", "8m0s"},
+		{"8m", "15m0s"},
+		{"15m", "15m0s"},
+	} {
+		d, err := time.ParseDuration(step.wait)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.clk.Step(d)
+		w = r.post(badField)
+		if w.Code != 400 || !strings.Contains(r.last(), "refused for "+step.want) {
+			t.Fatalf("after %s: %d %s", step.wait, w.Code, r.last())
 		}
 	}
-	if err == nil || !strings.Contains(err.Error(), "faster than") {
-		t.Fatalf("too often: %v", err)
+	w = r.post(goodIdle)
+	if w.Code != 429 || w.Header().Get("Retry-After") != "900" {
+		t.Fatalf("capped: %d retry %q (%s)", w.Code, w.Header().Get("Retry-After"), w.Body)
+	}
+	r.clk.Step(15 * time.Minute)
+	if w = r.post(goodIdle); w.Code != 204 {
+		t.Fatalf("after the cut: %d %s", w.Code, w.Body)
+	}
+	w = r.post(badField)
+	if w.Code != 400 || !strings.Contains(r.last(), "refused for 1m0s") {
+		t.Fatalf("backoff reset: %d %s", w.Code, r.last())
+	}
+	w = r.post(goodIdle)
+	if w.Code != 429 || w.Header().Get("Retry-After") != "60" {
+		t.Fatalf("a minute again: %d retry %q", w.Code, w.Header().Get("Retry-After"))
 	}
 }
 
-// Nothing listening yet isn't held against a silo: no cut-off, Unreachable.
-func TestPaneFetchUnreachable(t *testing.T) {
-	r := newPaneRig(t, on("status"))
-	r.f.Address = "127.0.0.1"
-	r.f.Silo.Spec.Panes.HTTP.Port = 1
-	if err := r.f.Fetch(t.Context()); err == nil {
-		t.Fatal("no error")
+func TestPanePushRate(t *testing.T) {
+	r := newPaneInbox(t, &v1.PaneConfig{Allow: []string{"status"}})
+	lim := panes.Defaults
+	lim.Rate = 1
+	lim.Burst = 2
+	r.in.Limits = lim
+	var codes []int
+	for range 3 {
+		codes = append(codes, r.post(goodIdle).Code)
 	}
-	if st := r.states[len(r.states)-1]; !strings.HasPrefix(st, "Unreachable") || !r.f.cutUntil.IsZero() {
-		t.Fatalf("state %q, cut until %v", st, r.f.cutUntil)
+	if codes[0] != 204 || codes[1] != 204 || codes[2] != 429 {
+		t.Fatalf("codes %v", codes)
 	}
+	if !strings.HasPrefix(r.last(), "CutOff") || !strings.Contains(r.last(), "faster than") {
+		t.Fatalf("state %q", r.last())
+	}
+}
+
+func TestPanePushWrongContentType(t *testing.T) {
+	r := newPaneInbox(t, &v1.PaneConfig{Allow: []string{"status"}})
+	w := r.postType(goodIdle, "text/plain")
+	if w.Code != 415 {
+		t.Fatalf("type: %d %s", w.Code, w.Body)
+	}
+	if len(r.states) != 0 {
+		t.Fatalf("wrong type cut the silo off: %v", r.states)
+	}
+	if w = r.post(goodIdle); w.Code != 204 {
+		t.Fatalf("then a good push: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestPaneBundle(t *testing.T) {
+	body := []byte("<!doctype html><p>hi</p>")
+	digest := panes.Digest(body)
+	r := newPaneInbox(t, &v1.PaneConfig{Allow: []string{"status", "html"}})
+	w := r.put(digest, body)
+	if w.Code != 204 {
+		t.Fatalf("put: %d %s", w.Code, w.Body)
+	}
+	_, n := r.cp.counts()
+	if n != 1 || string(r.cp.bundles[0]) != string(body) || r.cp.call(0).Request.Op != client.OpPaneBundle {
+		t.Fatalf("bundle relayed %d times", n)
+	}
+	// The control plane keeps only a few bundles per silo and deletes older ones, so a second PUT
+	// of the same bundle is relayed again (it was checked, sized, hashed, and cost a token).
+	if w = r.put(digest, body); w.Code != 204 {
+		t.Fatalf("put again: %d %s", w.Code, w.Body)
+	}
+	if _, n = r.cp.counts(); n != 2 || string(r.cp.bundles[1]) != string(body) {
+		t.Fatalf("a second put of the same bundle wasn't relayed (%d)", n)
+	}
+	if w = r.put(digest, append(append([]byte(nil), body...), 'x')); w.Code != 400 || !strings.HasPrefix(r.last(), "CutOff") {
+		t.Fatalf("bad digest: %d %s state %q", w.Code, w.Body, r.last())
+	}
+	if !strings.Contains(w.Body.String(), "its sha256 isn't "+digest) {
+		t.Fatalf("digest message: %s", w.Body)
+	}
+	only := newPaneInbox(t, &v1.PaneConfig{Allow: []string{"status"}})
+	if w = only.put(digest, body); w.Code != 403 {
+		t.Fatalf("status only: %d %s", w.Code, w.Body)
+	}
+	if _, n = only.cp.counts(); n != 0 {
+		t.Fatal("relayed a bundle for a status-only silo")
+	}
+	// The bad digest cut this silo off. Once that minute passes, the report relays.
+	r.clk.Step(61 * time.Second)
+	report := fmt.Sprintf(`{"panes":[{"pane":"preview","kind":"html","bundle":%q,"data":{"n":1}}]}`, digest)
+	if w = r.post(report); w.Code != 204 {
+		t.Fatalf("html report: %d %s", w.Code, w.Body)
+	}
+	reports, bundles := r.cp.counts()
+	if reports != 1 || bundles != 2 || r.cp.report(0).Bundle != digest {
+		t.Fatalf("report %+v (reports %d bundles %d)", r.cp.report(0), reports, bundles)
+	}
+}
+
+func TestPaneRelayTimeout(t *testing.T) {
+	prev := paneRelayTimeout
+	paneRelayTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { paneRelayTimeout = prev })
+
+	// The control plane never answers until the test ends. The channel is closed in cleanup
+	// before the server is, so a handler still blocked here can return and the server can shut down.
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-release
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+
+	r := &paneInboxRig{
+		clk: clock.NewFake(time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)),
+		id:  kri.ID{Namespace: "ux", Name: "agent", UID: "u1"},
+	}
+	r.silo = &v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "ux", Name: "agent", UID: "u1"}, Spec: v1.SiloSpec{Panes: &v1.PaneConfig{Allow: []string{"status"}}}}
+	r.in = &PaneInbox{
+		Client:   client.New(srv.URL),
+		HostName: "hv1",
+		Clock:    r.clk,
+		Silo:     func(kri.ID) (*v1.Silo, bool) { return r.silo, true },
+	}
+	push := func() *httptest.ResponseRecorder {
+		t.Helper()
+		ch := make(chan *httptest.ResponseRecorder, 1)
+		go func() { ch <- r.post(goodIdle) }()
+		select {
+		case w := <-ch:
+			return w
+		case <-time.After(time.Second):
+			t.Fatal("no answer within a second")
+			return nil
+		}
+	}
+	if w := push(); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("push: %d %s", w.Code, w.Body)
+	}
+	if w := push(); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("second push stuck on the lock: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestPaneStateWriteRetried(t *testing.T) {
+	r := newPaneInbox(t, &v1.PaneConfig{Allow: []string{"status"}})
+	var oks []bool
+	r.in.OnState = func(_ *v1.Silo, ok bool, _, _ string) bool {
+		if !ok {
+			return true
+		}
+		oks = append(oks, true)
+		return len(oks) > 1
+	}
+	if w := r.post(goodIdle); w.Code != 204 {
+		t.Fatalf("first: %d %s", w.Code, w.Body)
+	}
+	if w := r.post(goodIdle); w.Code != 204 {
+		t.Fatalf("second: %d %s", w.Code, w.Body)
+	}
+	if len(oks) != 2 {
+		t.Fatalf("OnState with ok=true was called %d times", len(oks))
+	}
+}
+
+func TestPanePushControlPlaneRefuses(t *testing.T) {
+	r := newPaneInbox(t, &v1.PaneConfig{Allow: []string{"status"}})
+	r.cp.setErr("x")
+	w := r.post(goodIdle)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "x") {
+		t.Fatalf("refused: %d %s", w.Code, w.Body)
+	}
+	if strings.HasPrefix(r.last(), "CutOff") {
+		t.Fatalf("a refusal cut the silo off: %q", r.last())
+	}
+	r.cp.setErr("")
+	if w = r.post(goodIdle); w.Code != 204 {
+		t.Fatalf("not cut off, but the next push: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestPaneTTLGoesStale(t *testing.T) {
+	r := newPaneInbox(t, &v1.PaneConfig{Allow: []string{"status"}})
+	if w := r.post(goodPane); w.Code != 204 {
+		t.Fatalf("push: %d %s", w.Code, w.Body)
+	}
+	now := r.clk.Now()
+	p := &v1.Pane{Spec: r.cp.report(0), Status: v1.PaneState{UpdatedAt: &now}}
+	if p.Spec.TTL != "1m0s" {
+		t.Fatalf("ttl %q", p.Spec.TTL)
+	}
+	if p.Stale(now.Add(59 * time.Second)) {
+		t.Fatal("stale at 59s")
+	}
+	if !p.Stale(now.Add(61 * time.Second)) {
+		t.Fatal("not stale at 61s")
+	}
+}
+
+func TestForget(t *testing.T) {
+	r := newPaneInbox(t, &v1.PaneConfig{Allow: []string{"status"}})
+	if w := r.post(badField); w.Code != 400 || !strings.HasPrefix(r.last(), "CutOff") {
+		t.Fatalf("cut: %d %s", w.Code, r.last())
+	}
+	r.in.Forget(r.id.UID)
+	if w := r.post(goodIdle); w.Code != 204 {
+		t.Fatalf("after forget: %d %s", w.Code, w.Body)
+	}
+	var none *PaneInbox
+	none.Forget("x")
 }

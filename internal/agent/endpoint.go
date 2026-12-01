@@ -44,6 +44,8 @@ import (
 //	GET  /v1/keys/KEY                                        200 the public key, hex
 //	POST /v1/ports/NAME/open[?for=D&wait=D&approval=A]       200 {"port": NAME, "until": TIME, "clamped": BOOL}
 //	POST /v1/ports/NAME/close                                200 {"port": NAME, "closed": true}
+//	POST /v1/panes                                   body {"panes": [REPORT, …]} (application/json); 204
+//	PUT  /v1/panes/bundles/sha256:HEX                body: an HTML pane's bundle (ADR 0007); 204
 //
 // A call that needs a person's yes (§8.7) answers 428 {"pending": {"namespace", "name",
 // "expiresAt"}, "error": …} (and Kevaso-Approval: NAME): the client asks again with approval=NAME
@@ -74,6 +76,8 @@ type Endpoint struct {
 	// no route.
 	API    *client.Client
 	APIFor func(kri.ID) bool
+	// Panes takes pushed panes; nil: no pane routes.
+	Panes *PaneInbox
 
 	mu       sync.Mutex
 	byAddr   map[netip.Addr]kri.ID
@@ -187,6 +191,10 @@ func (e *Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case !slices.Contains(hosts, r.Host):
 		endpointFail(w, http.StatusForbidden, "Host must be "+v1.EndpointAddress)
+		return
+	}
+	if r.URL.Path == "/v1/panes" || strings.HasPrefix(r.URL.Path, "/v1/panes/") {
+		e.servePanes(w, r, id)
 		return
 	}
 	if r.URL.Path == v1.SiloAPIPath || strings.HasPrefix(r.URL.Path, v1.SiloAPIPath+"/") {
@@ -469,6 +477,56 @@ func Affected(silos []*v1.Silo, grants []*v1.Grant, kind, namespace, name string
 		}
 	}
 	return out
+}
+
+// paneDigest is the only name PUT /v1/panes/bundles/ accepts.
+var paneDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// servePanes is POST /v1/panes and PUT /v1/panes/bundles/sha256:HEX. Exact paths only.
+func (e *Endpoint) servePanes(w http.ResponseWriter, r *http.Request, id kri.ID) {
+	if e.Panes == nil {
+		endpointFail(w, http.StatusNotFound, "this host takes no panes")
+		return
+	}
+	bundle := false
+	var digest string
+	switch {
+	case r.URL.Path == "/v1/panes":
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			endpointFail(w, http.StatusMethodNotAllowed, r.Method+" "+r.URL.Path+": use POST")
+			return
+		}
+	case strings.HasPrefix(r.URL.Path, "/v1/panes/bundles/"):
+		digest = strings.TrimPrefix(r.URL.Path, "/v1/panes/bundles/")
+		if !paneDigest.MatchString(digest) {
+			endpointFail(w, http.StatusNotFound, "no such route: "+r.URL.Path)
+			return
+		}
+		if r.Method != http.MethodPut {
+			w.Header().Set("Allow", http.MethodPut)
+			endpointFail(w, http.StatusMethodNotAllowed, r.Method+" "+r.URL.Path+": use PUT")
+			return
+		}
+		bundle = true
+	default:
+		endpointFail(w, http.StatusNotFound, "no such route: "+r.URL.Path)
+		return
+	}
+	if e.Held != nil && e.Held() {
+		endpointFail(w, http.StatusServiceUnavailable, "this host is held (its control plane is older than what it saw): nothing is asked of it until that ends")
+		return
+	}
+	if !e.enter(id.UID) {
+		endpointFail(w, http.StatusTooManyRequests, "too many requests at once from this silo")
+		return
+	}
+	defer e.leave(id.UID)
+	if !bundle {
+		e.Panes.ServeReports(w, r, id)
+		return
+	}
+	e.Panes.ServeBundle(w, r, id, digest)
 }
 
 // apiPaths are the API's routes a silo may reach through its endpoint: the API itself and who it

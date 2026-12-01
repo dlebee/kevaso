@@ -5672,5 +5672,109 @@
    "./internal/sshboot"
   ],
   "protects": "the password is asked for once"
+ },
+ {
+  "id": "G-998",
+  "guard": "panes: a silo without spec.panes may not push",
+  "file": "internal/agent/panes.go",
+  "find": "if !s.Spec.Panes.On() {",
+  "replace": "if false {",
+  "mutation": "check removed",
+  "packages": [
+   "./internal/agent",
+   "./test/integration"
+  ],
+  "protects": "a silo pushes panes only when its spec.panes says so"
+ },
+ {
+  "id": "G-999",
+  "guard": "panes: a cut-off silo's pushes are refused until the cut ends",
+  "file": "internal/agent/panes.go",
+  "find": "if now := p.now(); now.Before(ps.cutUntil) {",
+  "replace": "if now := p.now(); false && now.Before(ps.cutUntil) {",
+  "mutation": "cut-off ignored",
+  "packages": [
+   "./internal/agent",
+   "./test/integration"
+  ],
+  "protects": "a silo that pushed too much, too fast or wrongly is refused for a while"
+ },
+ {
+  "id": "G-1000",
+  "guard": "panes: what a report says about its silo is dropped",
+  "file": "internal/agent/panes.go",
+  "find": "rep.Silo, rep.SiloUID = \"\", \"\"",
+  "replace": "_ = rep",
+  "mutation": "the report's silo fields relayed",
+  "packages": [
+   "./internal/agent",
+   "./test/integration"
+  ],
+  "protects": "who pushes is where the request arrived, never what it says"
+ },
+ {
+  "id": "G-1001",
+  "guard": "panes: a bundle's body must be its digest",
+  "file": "internal/agent/panes.go",
+  "find": "if err := panes.CheckBundle(digest, body, l); err != nil {",
+  "replace": "if err := error(nil); err != nil {",
+  "mutation": "digest and size not checked",
+  "packages": [
+   "./internal/agent",
+   "./test/integration"
+  ],
+  "protects": "a bundle is stored only under its own sha256"
+ },
+ {
+  "id": "G-1002",
+  "guard": "panes: every report costs a token from the silo's bucket",
+  "file": "internal/agent/panes.go",
+  "find": "for range max(1, len(list.Panes)) {",
+  "replace": "for range 0 {",
+  "mutation": "no rate limit",
+  "packages": [
+   "./internal/agent",
+   "./test/integration"
+  ],
+  "protects": "a silo pushes no faster than its rate"
+ },
+ {
+  "id": "G-1003",
+  "guard": "panes: a push is read only up to maxPanes full reports",
+  "file": "internal/agent/panes.go",
+  "find": "body, err := readLimited(w, r.Body, maxN)",
+  "replace": "body, err := readLimited(w, r.Body, 1<<40)",
+  "mutation": "no size limit",
+  "packages": [
+   "./internal/agent",
+   "./test/integration"
+  ],
+  "protects": "a push is read only up to its size limit"
+ },
+ {
+  "id": "G-1004",
+  "guard": "panes: a push holds at most maxPanes reports",
+  "file": "internal/agent/panes.go",
+  "find": "if len(list.Panes) > maxPanes {",
+  "replace": "if false {",
+  "mutation": "check removed",
+  "packages": [
+   "./internal/agent",
+   "./test/integration"
+  ],
+  "protects": "a silo has at most spec.panes.maxPanes panes"
+ },
+ {
+  "id": "G-1005",
+  "guard": "endpoint: a silo with spec.panes has an endpoint",
+  "file": "api/v1/endpoint.go",
+  "find": "if s.Spec.Panes != nil {",
+  "replace": "if false {",
+  "mutation": "no endpoint for panes",
+  "packages": [
+   "./internal/worker",
+   "./api/v1"
+  ],
+  "protects": "a silo with spec.panes can push them"
  }
 ]

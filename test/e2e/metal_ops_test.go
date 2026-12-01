@@ -132,16 +132,16 @@ except urllib.error.HTTPError as e:
     print(e.code, e.read().decode())
 `
 
-// TestMetalPanes is panes with no guest helper (ADR 0009) in both runtimes: a silo serves its
-// panes over HTTP inside, the host fetches them (host → silo address, the real firewall in
-// between) and kvo get panes shows them; a silo that answers too much is cut off, saying so.
+// TestMetalPanes is panes with no guest helper (ADR 0014) in both runtimes. A silo pushes a
+// status pane to its host's local endpoint (python3, nothing of Kevaso's) and kvo get panes
+// shows it. A silo that pushes too much is cut off, saying so.
 //
-// Listens on nothing outside (the host dials the silos on their private addresses).
+// Listens on nothing outside.
 func TestMetalPanes(t *testing.T) {
 	c := metal(t)
 	ns := "panes"
 	c.namespace(ns)
-	spec := "  panes: { http: { port: 7070, path: /panes }, every: 1s, allow: [status] }\n"
+	spec := "  panes: { allow: [status] }\n"
 	c.apply(`apiVersion: kevaso/v1
 kind: Silo
 metadata: { name: vm, namespace: ` + ns + ` }
@@ -150,36 +150,40 @@ spec:
   vm: { image: ubuntu-24.04 }
   resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
-  daemons:
-    - { name: panes, run: "mkdir -p /srv/panes; while [ ! -f /usr/local/bin/pane-server ]; do sleep 1; done; exec python3 /usr/local/bin/pane-server" }
 ` + spec + `---
 apiVersion: kevaso/v1
 kind: Silo
 metadata: { name: box, namespace: ` + ns + ` }
 spec:
   runtime: docker
-  container: { image: docker.io/library/python:3.12-slim, command: [sh, -c, "mkdir -p /srv/panes; while [ ! -f /usr/local/bin/pane-server ]; do sleep 1; done; exec python3 /usr/local/bin/pane-server"] }
+  container: { image: docker.io/library/python:3.12-slim, command: [sleep, infinity] }
   resources: { requests: { cpu: 1, memory: 256Mi } }
 ` + spec)
 	c.waitRunning(ns, 20*time.Minute, "vm", "box")
 	for _, silo := range []string{"vm", "box"} {
 		t.Run(silo, func(t *testing.T) {
 			c := &mt{metalSuite: c.metalSuite, t: t, ctx: c.ctx}
+			c.upload(ns, silo, "/usr/local/bin/pane-push", panePush)
+			if out, code := c.in(ns, silo, "chmod +x /usr/local/bin/pane-push"); code != 0 {
+				t.Fatalf("chmod: %d %s", code, out)
+			}
 			report := func(list string) {
 				t.Helper()
-				c.upload(ns, silo, "/srv/panes/list.json.new", list)
-				if out, code := c.in(ns, silo, "mv /srv/panes/list.json.new /srv/panes/list.json"); code != 0 {
-					t.Fatalf("pane list: %d %s", code, out)
+				c.upload(ns, silo, "/srv/panes/list.json", list)
+				if out, code := c.in(ns, silo, "python3 /usr/local/bin/pane-push /srv/panes/list.json"); code != 0 {
+					t.Fatalf("pane-push: %d %s", code, out)
 				}
 			}
 			report(`{"panes": [{"pane": "build", "kind": "status", "state": "running", "progress": 0.5, "title": "Building", "ttl": "5m"}]}`)
-			c.upload(ns, silo, "/usr/local/bin/pane-server", metalPaneServer)
-			c.eventually("the host fetched the pane: kvo get panes shows it", 2*time.Minute, func() (bool, string) {
+			c.eventually("kvo get panes shows the pushed pane", 2*time.Minute, func() (bool, string) {
 				out, _ := c.kvo("", "get", "panes", "-n", ns)
 				return strings.Contains(out, silo+".build"), out
 			})
-			report(`{"panes": [{"pane": "build", "kind": "status", "message": "` + strings.Repeat("x", 400<<10) + `"}]}`)
-			c.eventually("an oversized answer cuts the silo off", time.Minute, func() (bool, string) {
+			c.upload(ns, silo, "/srv/panes/list.json", `{"panes": [{"pane": "build", "kind": "status", "message": "`+strings.Repeat("x", 400<<10)+`"}]}`)
+			if out, code := c.in(ns, silo, "python3 /usr/local/bin/pane-push /srv/panes/list.json"); code == 0 {
+				t.Fatalf("oversized was accepted: %s", out)
+			}
+			c.eventually("an oversized push cuts the silo off", time.Minute, func() (bool, string) {
 				for _, cd := range c.silo(ns, silo).Status.Conditions {
 					if cd.Type == "Panes" && cd.Reason == "CutOff" {
 						return true, cd.Message
@@ -190,26 +194,6 @@ spec:
 		})
 	}
 }
-
-// metalPaneServer answers the pane protocol (ADR 0009) from /srv/panes/list.json on port 7070.
-const metalPaneServer = `#!/usr/bin/env python3
-import http.server
-class H(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.path != "/panes":
-            self.send_error(404); return
-        try:
-            b = open("/srv/panes/list.json", "rb").read()
-        except OSError:
-            self.send_error(404); return
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(b)))
-        self.end_headers()
-        self.wfile.write(b)
-    def log_message(self, *a): pass
-http.server.ThreadingHTTPServer(("", 7070), H).serve_forever()
-`
 
 // TestMetalFence is restarts and the fence on the one machine (§0.7): a quick systemctl restart
 // kevasod stops no silo; kevasod stopped past a silo's after stops that silo only if it asked

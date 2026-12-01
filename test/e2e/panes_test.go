@@ -20,11 +20,11 @@ import (
 	"kevaso.com/core/testbed"
 )
 
-// TestPanes is design §10.1 on real machines (ADR 0009): a cloud-hypervisor silo with spec.panes
-// runs a small pane server of its own (python3, nothing of Kevaso's) and its host fetches from it:
-// a status pane and an HTML pane; kvo get panes and kvo pane watch show the status pane, and follow
-// an update; kvo pane bundle -o FILE saves the HTML pane's bundle byte for byte; a silo without
-// spec.panes, running the same server, is never fetched.
+// TestPanes is design §10.1 on real machines (ADR 0014): a cloud-hypervisor silo with spec.panes
+// pushes reports to its host's local endpoint. The program inside is python3, nothing of Kevaso's.
+// A status pane and an HTML pane show up in kvo get panes. kvo pane watch shows the status pane
+// and follows an update. kvo pane bundle -o FILE saves the HTML pane's bundle byte for byte.
+// A silo without spec.panes cannot push. A silo that pushes too much is cut off.
 //
 //	metal-1  control plane + worker with KVM (cloud-hypervisor) and docker
 func TestPanes(t *testing.T) {
@@ -48,7 +48,7 @@ spec:
   vm: { image: ubuntu-24.04 }
   resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
-  panes: { http: { port: 7070, path: /panes }, every: 1s, allow: [status, html] }
+  panes: { allow: [status, html] }
 ---
 apiVersion: kevaso/v1
 kind: Silo
@@ -60,16 +60,18 @@ spec:
   disk: { size: 5Gi }
 `, "apply", "-f", "-")
 	r.waitRunning("ux", 30*time.Minute, "metal", "agent", "quiet")
-	// The silos' own software: the pane protocol's two GETs, from files the test writes.
+	// The silos' own software. It pushes to the host. Nothing of Kevaso's is in the image.
 	for _, s := range []string{"agent", "quiet"} {
-		r.upload("ux", s, "/usr/local/bin/pane-server", []byte(paneServer))
-		r.in("ux", s, "mkdir -p /srv/panes && printf '{\"panes\": []}' > /srv/panes/list.json && (setsid /usr/local/bin/pane-server >/var/log/pane-server.log 2>&1 &)")
+		if out, code := r.in("ux", s, "mkdir -p /srv/panes"); code != 0 {
+			t.Fatalf("mkdir in %s: %d %s", s, code, out)
+		}
+		r.upload("ux", s, "/usr/local/bin/pane-push", []byte(panePush))
 	}
 	report := func(silo, list string) {
 		t.Helper()
-		r.upload("ux", silo, "/srv/panes/list.json.new", []byte(list))
-		if out, code := r.in("ux", silo, "mv /srv/panes/list.json.new /srv/panes/list.json"); code != 0 {
-			t.Fatalf("pane list in %s: %d %s", silo, code, out)
+		r.upload("ux", silo, "/srv/panes/list.json", []byte(list))
+		if out, code := r.in("ux", silo, "python3 /usr/local/bin/pane-push /srv/panes/list.json"); code != 0 {
+			t.Fatalf("pane-push in %s: %d %s", silo, code, out)
 		}
 	}
 
@@ -87,7 +89,7 @@ spec:
 	// A status pane, with what a terminal must never get: an escape sequence in the message.
 	report("agent", `{"panes": [{"pane": "build", "kind": "status", "state": "running", "progress": 0.4, "title": "Building the site",
 		"message": "step 2 of 5\u001b[2J", "fields": [{"label": "commit", "value": "abc123"}], "ttl": "5m"}]}`)
-	r.eventually("the host fetched the status pane", time.Minute, func() (bool, string) {
+	r.eventually("the status pane was pushed", time.Minute, func() (bool, string) {
 		out, _ := r.kvo("", "get", "panes", "-n", "ux")
 		return strings.Contains(out, "agent.build"), out
 	})
@@ -112,10 +114,13 @@ spec:
 	bundle := []byte("<!doctype html><meta charset=utf-8><title>pane</title><script>document.body.textContent='hi ✓'</script>\n\x00\xff binary tail")
 	sum := sha256.Sum256(bundle)
 	digest := hex.EncodeToString(sum[:])
-	r.upload("ux", "agent", "/srv/panes/"+digest, bundle)
+	r.upload("ux", "agent", "/srv/panes/bundle", bundle)
+	if out, code := r.in("ux", "agent", "python3 /usr/local/bin/pane-push --bundle /srv/panes/bundle"); code != 0 {
+		t.Fatalf("pane-push --bundle: %d %s", code, out)
+	}
 	report("agent", `{"panes": [{"pane": "build", "kind": "status", "state": "done", "progress": 1, "title": "Building the site", "ttl": "5m"},
 		{"pane": "preview", "kind": "html", "bundle": "sha256:`+digest+`", "data": {"visitors": 3}, "title": "Preview"}]}`)
-	r.eventually("the host fetched the html pane", time.Minute, func() (bool, string) {
+	r.eventually("the html pane was pushed", time.Minute, func() (bool, string) {
 		out, _ := r.kvo("", "get", "panes", "-n", "ux")
 		return strings.Contains(out, "agent.preview"), out
 	})
@@ -135,18 +140,24 @@ spec:
 		t.Errorf("a status pane's bundle: %q", out)
 	}
 
-	// A silo without spec.panes answers the same protocol, and is never asked.
-	report("quiet", `{"panes": [{"pane": "build", "kind": "status", "state": "running"}]}`)
-	time.Sleep(5 * time.Second)
+	// A silo without spec.panes is not registered. Its push fails, and no pane appears.
+	r.upload("ux", "quiet", "/srv/panes/list.json", []byte(`{"panes": [{"pane": "build", "kind": "status", "state": "running"}]}`))
+	if out, code := r.in("ux", "quiet", "python3 /usr/local/bin/pane-push /srv/panes/list.json"); code == 0 {
+		t.Fatalf("a silo without spec.panes pushed: %s", out)
+	}
 	if strings.Contains(r.must(kvo.Run, "", "get", "panes", "-n", "ux"), "quiet.") {
-		t.Error("a pane of the silo without spec.panes was fetched")
+		t.Error("a pane of the silo without spec.panes was stored")
 	}
-	if out, _ := r.in("ux", "quiet", "cat /var/log/pane-server.log"); strings.Contains(out, "GET") {
-		t.Errorf("the host asked a silo without spec.panes: %s", out)
+	// A silo that pushes too much is cut off: the push is refused, then the next one waits.
+	r.upload("ux", "agent", "/srv/panes/list.json", []byte(`{"panes": [{"pane": "build", "kind": "status", "message": "`+strings.Repeat("x", 400<<10)+`"}]}`))
+	if out, code := r.in("ux", "agent", "python3 /usr/local/bin/pane-push /srv/panes/list.json"); code != 1 || !strings.Contains(out, "413") {
+		t.Fatalf("oversized push: %d %s", code, out)
 	}
-	// A silo that answers too much is cut off: its condition says why.
-	report("agent", `{"panes": [{"pane": "build", "kind": "status", "message": "`+strings.Repeat("x", 400<<10)+`"}]}`)
-	r.eventually("an oversized answer cuts the silo off", time.Minute, func() (bool, string) {
+	r.upload("ux", "agent", "/srv/panes/list.json", []byte(`{"panes": [{"pane": "build", "kind": "status", "state": "done", "ttl": "5m"}]}`))
+	if out, code := r.in("ux", "agent", "python3 /usr/local/bin/pane-push /srv/panes/list.json"); !strings.Contains(out, "429") {
+		t.Fatalf("while cut off: %d %s", code, out)
+	}
+	r.eventually("an oversized push cuts the silo off", time.Minute, func() (bool, string) {
 		s := r.silo("ux", "agent")
 		for _, c := range s.Status.Conditions {
 			if c.Type == "Panes" && c.Reason == "CutOff" {
@@ -159,30 +170,3 @@ spec:
 	wg.Wait()
 	t.Logf("kvo pane watch printed:\n%s", watched.String())
 }
-
-// safeBuffer is a buffer written by one goroutine and read by another.
-
-// paneServer is what a silo runs to answer the pane protocol (ADR 0009): GET /panes is
-// /srv/panes/list.json, GET /panes/bundles/sha256:HEX is /srv/panes/HEX.
-const paneServer = `#!/usr/bin/env python3
-import http.server, re
-class H(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        m = re.fullmatch(r"/panes/bundles/sha256:([0-9a-f]{64})", self.path)
-        if self.path == "/panes":
-            f, t = "/srv/panes/list.json", "application/json"
-        elif m:
-            f, t = "/srv/panes/" + m.group(1), "application/octet-stream"
-        else:
-            self.send_error(404); return
-        try:
-            b = open(f, "rb").read()
-        except OSError:
-            self.send_error(404); return
-        self.send_response(200)
-        self.send_header("Content-Type", t)
-        self.send_header("Content-Length", str(len(b)))
-        self.end_headers()
-        self.wfile.write(b)
-http.server.ThreadingHTTPServer(("", 7070), H).serve_forever()
-`

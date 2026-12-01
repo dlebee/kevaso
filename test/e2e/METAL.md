@@ -355,7 +355,7 @@ machine, 6443 (the API, mutual TLS) is open from the first test to the final res
 | TestMetalIngress | 80, 443 | stock nginx 1.27: the test's site (`tls: none`), a 308 to HTTPS for the Ingress without `tls:` (HTTPS is the default), 404 for unknown hosts |
 | TestMetalProbes | 18110 (only while ready), 18111 | echo |
 | TestMetalLeases | 18120 (for its 1-minute lease), 18121 (once approved, until closed) | echo |
-| TestMetalPanes | nothing (the host dials the silos privately) | |
+| TestMetalPanes | nothing (silos push to the local endpoint) | |
 | TestMetalFence | nothing | |
 | TestMetalVolumes | nothing | |
 | TestMetalPodman | 18130 | echo, in a podman silo |

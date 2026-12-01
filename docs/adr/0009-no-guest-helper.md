@@ -1,4 +1,4 @@
-# ADR 0009: Nothing inside a silo: the local endpoint, host-written secrets, host-fetched panes
+# ADR 0009: Nothing inside a silo: the local endpoint, host-written secrets, panes
 
 **Status:** accepted · **Date:** 2026-11-13 · **Design:** §8.2 ("there is no guest helper"), §8.5,
 §8.7, §7.2d, §10.1
@@ -16,7 +16,7 @@ outside:
 | An injected credential | The egress gate, outside the silo (unchanged) |
 | A `file` or `env` secret | Written into the silo by its host, through the runtime |
 | A `broker` secret, a signature, a public key, a port lease | A plain HTTP endpoint only that silo can reach |
-| Panes | Fetched by the host from where the silo's spec says it answers |
+| Panes | Pushed to the same endpoint (ADR 0014) |
 
 Who may get what is decided where it was: the control plane (`internal/apiserver/broker.go`,
 `approvals.go`, `leases.go`). Only the transport changes.
@@ -47,8 +47,9 @@ from the runtime's own status, never from the API or the silo). That's unforgeab
 Nothing in a request (no header, token, parameter or body field) names a silo.
 
 **Off unless a grant needs it.** A silo has an endpoint only when it has a `broker` secret, a `sign`
-operation, or a leased port (`v1.NeedsEndpoint`). For any other silo there is no firewall rule (its
-packets to the address are dropped) and the server doesn't know its address (it would answer 404).
+operation, a leased port, or pane reports (`spec.panes`) (`v1.NeedsEndpoint`). For any other silo
+there is no firewall rule (its packets to the address are dropped) and the server doesn't know its
+address (it would answer 404).
 
 **Not reachable by accident.** Every request must carry `Kevaso-Local: 1`. A browser can't add a
 custom header without a CORS preflight (`OPTIONS`), which the endpoint refuses, and a server-side
@@ -60,8 +61,8 @@ URL fetcher tricked into fetching the address doesn't send it. The endpoint also
   redirects unclean paths and trailing slashes), no CORS headers ever.
 
 **Small limits.** Headers 8 KiB, the whole request read within 10 s (headers 5 s), answers written
-within 30 s, idle connections closed after 30 s, a body only for `sign` (at most 512 KiB), at most 8
-requests at once per silo (`429` past that).
+within 30 s, idle connections closed after 30 s, a body for `sign` (at most 512 KiB) and for panes
+(ADR 0014), at most 8 requests at once per silo (`429` past that).
 
 **Approvals (§8.7).** A call that needs a person's yes answers `428` with the pending approval;
 the client polls the same URL with `approval=NAME` (which doesn't replace the pending request;
@@ -82,6 +83,8 @@ approved, how long the request may wait for an answer; the cluster's defaults ot
 | `GET /v1/keys/KEY` | `200`, the public key, hex, `text/plain` |
 | `POST /v1/ports/NAME/open[?for=D&wait=D&approval=A]` | `200` `{"port":"debug","until":"2026-11-13T15:04:05Z","clamped":false}` |
 | `POST /v1/ports/NAME/close` | `200` `{"port":"debug","closed":true}` |
+| `POST /v1/panes`, body `{"panes":[…]}` | `204`. See ADR 0014 |
+| `PUT /v1/panes/bundles/sha256:HEX`, body = the bundle | `204`. See ADR 0014 |
 
 **Several ports: one call each.** A lease belongs to its port (§7.2d): each has its own terms, its
 own lease and, when its lease needs one, its own approval. A silo opening `debug` and `preview` makes
@@ -178,6 +181,9 @@ pointed at by those variables only: programs that ignore them won't trust the ga
 
 ### 4. Panes: fetched by the host
 
+**Superseded by ADR 0014 (2026-12-01): a silo pushes its panes to the local endpoint; `spec.panes.http`,
+`every` and the host's fetcher are gone.** What follows is kept as history.
+
 `spec.panes` gains `http: { port, path }` (where the silo answers, on its own address) and `every`
 (how often the host asks: default 5s, at least 1s, at most 5m); `allow` and `maxPanes` stay.
 `enabled` goes: without `http`, panes are off and nothing is ever fetched.
@@ -216,14 +222,14 @@ an answer that's fine. Meanwhile its panes go stale. The silo's `Panes` conditio
 VMs and its systemd service; `kri.Broker` and the per-silo JSON-lines listeners (vsock, the
 containers' `/run/kevaso/broker.sock` and `KVO_GUEST_BROKER`); the silo-side ops `deliveries`
 (now the host's own, with `delivery-values`), `watch`, `pane`, `pane-bundle` (now ops the host uses
-after fetching). The host's own ops stay as they were: the gate's `injections` and `ask-inject`,
+after a silo pushes). The host's own ops stay as they were: the gate's `injections` and `ask-inject`,
 and `pull-credential` (a registry secret for one image pull, handed to the engine; the endpoint
 has no route to it, and the integration tests check a silo can't reach it).
 
 ## Consequences
 
 - A silo's image needs nothing of Kevaso's: `curl` (or any HTTP client) for on-demand secrets,
-  signatures and leases; any small web server for panes.
+  signatures, leases and panes (ADR 0014).
 - A secret on demand is one HTTP call away for anything in the silo that has the header, which is
   the same trust as the old helper's socket (anything in the silo could call it).
 - OpenShell silos get `file` / `env` secrets by exec where their sandbox allows it, but no

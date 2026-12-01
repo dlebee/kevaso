@@ -103,7 +103,7 @@ After a reboot every silo therefore starts default-denied, and gets its own rule
 | ACME account key | store, sealed | stored before registration; a failed registration left every later order without an account (R-12) | — | `TestAnAccountWhoseRegistrationFailedIsRegisteredNextTime` |
 | HTTP-01 challenges, DNS-01 TXT records | store rows; external DNS | a kill mid-issue leaves the TXT record and the row (the row expires) (low, open) | (d): undetermined whether a lost term cancels a running Issue | none |
 | Issued certificate | Secret, then status | a kill between the two orders again (one more ACME order) (low, open) | — | none |
-| Pane fetchers (cut-off, backoff) | memory | reset, so a hostile silo is asked again at once (low, open) | — | `panes_internal_test` |
+| Pane push state (cut-off, backoff, rate bucket, what was relayed) | memory | reset, so a cut-off silo may push again at once and unchanged reports are relayed once more (low, open) | — | `panes_internal_test` |
 
 ## Moves, drains, fencing
 
