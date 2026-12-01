@@ -17,6 +17,7 @@ import (
 	"kevaso.com/core/internal/cli/kvoadm"
 	"kevaso.com/core/internal/sshboot"
 	"kevaso.com/core/sdk/kri"
+	"kevaso.com/core/testbed/remote"
 )
 
 // TestMetal2HeldServesLastState is network-3's N3-4 (K-097, K-122): machine 1's store copied
@@ -88,11 +89,24 @@ func TestMetal2HeldServesLastState(t *testing.T) {
 		return r[len(r)-1][1] == "000", fmt.Sprint(r[len(r)-1])
 	})
 
-	trust := func() {
-		cfg := p.m2.cfg
+	// trust ends the hold on machine 2, and on machine 1 too when it is a worker: the older
+	// store put back holds machine 1's own worker as well (its watermark saw past it), and a
+	// worker left held runs nothing new for every test after this one. Machine 2 first: it holds
+	// the silo (kvoadm: trust the host the silo is placed on before another).
+	trustOne := func(name string, cfg remote.Config) {
 		var o bytes.Buffer
 		code := kvoadm.Run(c.ctx, []string{"host", "trust-control-plane", cfg.SSHTarget(), "--ssh-port", strconv.Itoa(cfg.Port), "--ssh-key", cfg.KeyFile, "--host-key", cfg.HostKey, "--yes"}, strings.NewReader(""), &o, &o)
-		t.Logf("kvoadm host trust-control-plane %s: exit %d\n%s", metalHost2, code, metalRedact(o.String()))
+		t.Logf("kvoadm host trust-control-plane %s: exit %d\n%s", name, code, metalRedact(o.String()))
+	}
+	m1Held := func() bool {
+		_, err := p.c1.sh(`grep -q '"held":true' /var/lib/kevaso/control-plane-watermark.json`)
+		return err == nil
+	}
+	trust := func() {
+		trustOne(metalHost2, p.m2.cfg)
+		if m1Held() {
+			trustOne(metalHost, p.m1.cfg)
+		}
 	}
 	held := false
 	t.Cleanup(func() { // never leave the cluster held
@@ -145,8 +159,15 @@ KH="$kh" CG="$cg" IP=%s sh -c 'echo $$ > "/sys/fs/cgroup$CG/cgroup.procs" && exe
 
 	trust()
 	c.eventually("trust-control-plane ends the hold", 5*time.Minute, func() (bool, string) {
-		b := meta.FindCondition(c.hostNamed(metalHost2).Status.Conditions, agent.ConditionControlPlaneBehind)
-		return b == nil || b.Status != meta.ConditionTrue, fmt.Sprint(b)
+		for _, h := range []string{metalHost2, metalHost} {
+			if b := meta.FindCondition(c.hostNamed(h).Status.Conditions, agent.ConditionControlPlaneBehind); b != nil && b.Status == meta.ConditionTrue {
+				return false, h + ": " + fmt.Sprint(b)
+			}
+		}
+		if m1Held() {
+			return false, metalHost + ": its watermark still holds"
+		}
+		return true, ""
 	})
 	held = false
 	n := 0
