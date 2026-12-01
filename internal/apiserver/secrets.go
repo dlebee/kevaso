@@ -448,6 +448,11 @@ func secretFits(sec *v1.Secret, name, what string, uses []v1.SecretUse) error {
 	}
 	have := sec.Status.Keys
 	for _, u := range uses {
+		// A key or delivery the silo's own format refuses is that check's to say (it runs after
+		// the guards): "leave key out for every key" helps where "no key \"*\"" doesn't.
+		if (u.Key != "" && !v1.ValidKey(u.Key)) || !slices.Contains(v1.Deliveries, u.Mode) {
+			continue
+		}
 		if !sec.Allows(u.Mode) {
 			return errf(http.StatusUnprocessableEntity, "Invalid", "%ssecret %s doesn't allow delivery %s (it allows %s)", pre(what), name, u.Mode, allowedList(sec))
 		}

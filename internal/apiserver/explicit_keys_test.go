@@ -113,11 +113,11 @@ func TestExplicitKeysGrantAdmission(t *testing.T) {
 		sp   v1.SiloSpec
 		want string
 	}{
-		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Key: v1.AllKeys}}}, `key "*"`},
+		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Key: v1.AllKeys}}}, `key "*": letters, digits, - _ and . (starting and ending with a letter or a digit); leave it out for every key`}, // the format, not "no key \"*\""
 		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Deliver: v1.DeliverEnv}}}, "deliver env goes in env"},
 		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Deliver: "inject"}}}, `deliver "inject"`},
 		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Key: "value"}}}, `secret db has no key "value" (its keys: password, username)`},
-		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Key: "a b"}}}, `key "a b"`},
+		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Key: "a b"}}}, `key "a b": letters, digits`},
 		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Deliver: v1.DeliverFile, Approval: &v1.ApprovalRule{Required: true}}}}, "approval is for broker, sign, proxy and intercept"},
 		{v1.SiloSpec{Env: []v1.EnvVar{{Name: "PW", ValueFrom: ref("")}}}, "name one key"},
 		{v1.SiloSpec{Env: []v1.EnvVar{{Name: "PW", ValueFrom: ref("nope")}}}, `has no key "nope"`},
