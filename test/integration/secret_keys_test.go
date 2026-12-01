@@ -218,7 +218,7 @@ func TestSecretKeysAdmission(t *testing.T) {
 		f   func(*v1.SiloSpec)
 	}{
 		{`secretKeyRef.key "": name one key`, func(sp *v1.SiloSpec) { sp.Env = []v1.EnvVar{env("API", "api", "")} }},
-		{`has no key "*"`, func(sp *v1.SiloSpec) { sp.Env = []v1.EnvVar{env("API", "api", v1.AllKeys)} }},
+		{`secretKeyRef.key "*": name one key`, func(sp *v1.SiloSpec) { sp.Env = []v1.EnvVar{env("API", "api", v1.AllKeys)} }}, // the format's message, before the stored secret's
 		{"env API is set twice", func(sp *v1.SiloSpec) { sp.Env = []v1.EnvVar{env("API", "api", "id"), env("API", "api", "token")} }},
 		{`prefix "1X"`, func(sp *v1.SiloSpec) {
 			sp.EnvFrom = []v1.EnvFromSource{{SecretRef: &v1.SecretReference{Name: "api"}, Prefix: "1X"}}
@@ -228,7 +228,7 @@ func TestSecretKeysAdmission(t *testing.T) {
 		{`has no key "nope"`, func(sp *v1.SiloSpec) {
 			sp.Secrets = []v1.SiloSecret{{Name: "api", Key: "nope", Deliver: v1.DeliverFile}}
 		}},
-		{`has no key "*"`, func(sp *v1.SiloSpec) {
+		{`key "*": letters, digits, - _ and . (starting and ending with a letter or a digit); leave it out for every key`, func(sp *v1.SiloSpec) {
 			sp.Secrets = []v1.SiloSecret{{Name: "api", Key: v1.AllKeys, Deliver: v1.DeliverFile}}
 		}},
 		{"bad/key", func(sp *v1.SiloSpec) {
