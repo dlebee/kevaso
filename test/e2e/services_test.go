@@ -287,7 +287,9 @@ metadata: { name: ops }
 	} else {
 		t.Log("silo an empty EgressPolicy selects → the client: refused")
 	}
-	refused("a public name from a silo that reaches nothing outside (not forwarded)", inside("ops", "metrics", "getent hosts ubuntu.com && echo sees"))
+	// The guest's own resolver cached ubuntu.com from the forwarded lookup above: flush it, so the
+	// answer comes from the worker's DNS.
+	refused("a public name from a silo that reaches nothing outside (not forwarded)", inside("ops", "metrics", "resolvectl flush-caches 2>/dev/null; getent hosts ubuntu.com && echo sees"))
 	expect("…a private name still resolves", inside("ops", "metrics", "getent hosts eth-node.web3.kevaso"), "eth-node.web3.kevaso")
 	expect("…and allowFrom between silos still works", inside("ops", "metrics", "nc -w3 eth-node.web3.kevaso 8545 </dev/null"), "eth-node sees")
 	expect("a public name from a silo no policy selects (still forwarded)", inside("web3", "eth-node", "getent hosts ubuntu.com && echo sees"), "sees")
