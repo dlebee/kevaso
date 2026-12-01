@@ -15,7 +15,8 @@ import (
 // DeleteWatchFile is the last silo-watch revision this host saw, beside its control-plane
 // watermark. The next run resumes there, so a delete that happened while kevasod was down is
 // still in the log. A missing or unreadable file starts at the list's revision, which is what a
-// host that has never watched does: those deletes stay unseen and the copies stay.
+// host that has never watched does: those deletes stay unseen, and such a copy is removed for
+// another reason, the control plane not having it (whyGone), as a kubelet does.
 const DeleteWatchFile = "delete-watch.json"
 
 // deleteWatchFile is the persisted revision and the history it belongs to (Watermark.history,
@@ -49,7 +50,7 @@ func (a *Agent) savedDeleteWatch() (deleteWatchFile, bool) {
 		err = json.Unmarshal(b, &saved)
 	}
 	if err != nil || saved.Revision == "" {
-		a.log("delete watch %s: %v: starting at the list's revision, so a delete while this host was away is not seen and that copy is kept", path, err)
+		a.log("delete watch %s: %v: starting at the list's revision: a delete while this host was away is not seen as one, and its copy is removed as one the control plane doesn't have", path, err)
 		return deleteWatchFile{}, false
 	}
 	return saved, true

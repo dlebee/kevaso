@@ -2236,10 +2236,11 @@ func (a *Agent) watchDeletes(ctx context.Context, e *engine.Engine) {
 			}
 			ch, err = a.Client.Watch(wctx, "Silo", "", from)
 			if watchCompacted(err) && from != l.Metadata.ResourceVersion {
-				// The log no longer has that revision. The deletes in the gap were not seen, so
-				// those copies stay. The next watch starts at the list, and that revision is what
+				// The log no longer has that revision. The deletes in the gap were not seen as
+				// deletes: those copies are removed as ones the control plane doesn't have
+				// (whyGone). The next watch starts at the list, and that revision is what
 				// a later restart resumes from: retrying the compacted one would loop.
-				a.log("delete watch: revision %s was compacted; a delete since then was not seen, and that copy is kept", from)
+				a.log("delete watch: revision %s was compacted; a delete since then is not seen as one, and its copy is removed as one the control plane doesn't have", from)
 				if wm.acceptedSince(m0) {
 					a.saveDeleteWatch(histNow, l.Metadata.ResourceVersion)
 				}
