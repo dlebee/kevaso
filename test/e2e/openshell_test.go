@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/cli/kvo"
 	"kevaso.com/core/internal/cli/kvoadm"
 	"kevaso.com/core/testbed"
@@ -28,8 +29,10 @@ import (
 // allows what its policy lists); an EgressPolicy selecting it becomes OpenShell's policy, applied
 // to the running sandbox: the name it lists answers, everything else is refused. Secrets: file and
 // once are written into the sandbox's /dev/shm as its own user (a file rewritten on rotation, a
-// once file read once, then gone); every other way (env, envFrom, broker, sign, proxy, intercept)
-// is refused at apply.
+// once file read once, then gone); broker and proxy go to the host's sandbox endpoint
+// (https://10.66.0.1:15443), where OpenShell's proxy puts the silo's identity token in place of
+// the placeholder in $KEVASO_TOKEN (the sandbox never holds the token, and without it the endpoint
+// knows no silo); env, envFrom and intercept are refused at apply.
 //
 //	metal-1  control plane + worker with openshell and openshell-container
 //	client   "the internet": HTTPS for api.*, pass.* and other.* (names from sslip.io)
@@ -148,6 +151,9 @@ func TestOpenShellSilos(t *testing.T) {
 	shm, shmOnce := randomToken(t), randomToken(t)
 	must(kvo.Run, shm, "create", "secret", "shm", "-n", "agents", "--from-file", "token=-")
 	must(kvo.Run, shmOnce, "create", "secret", "shm-once", "-n", "agents", "--from-file", "token=-")
+	brk, prx := randomToken(t), randomToken(t)
+	must(kvo.Run, brk, "create", "secret", "brk", "-n", "agents", "--from-file", "token=-")
+	must(kvo.Run, prx, "create", "secret", "prx", "-n", "agents", "--from-file", "token=-")
 	osSilo := func(name, runtime string) string {
 		return fmt.Sprintf(`---
 apiVersion: kevaso/v1
@@ -160,13 +166,13 @@ spec:
   secrets:
     - { name: shm, key: token, deliver: file }
     - { name: shm-once, key: token, deliver: once }
-`, name, runtime)
+    - { name: brk, key: token }
+    - { name: prx, key: token, deliver: proxy, to: { host: %s } }
+`, name, runtime, apiHost)
 	}
-	// Every other way in is refused at apply, saying why.
+	// What OpenShell can't do yet is refused at apply, saying why.
 	for _, rt := range []string{"openshell", "openshell-container"} {
 		for mode, entry := range map[string]string{
-			"broker":    "{ name: shm, key: token }",
-			"proxy":     "{ name: shm, key: token, deliver: proxy, to: { host: " + apiHost + " } }",
 			"intercept": "{ name: shm, key: token, deliver: intercept, to: { host: " + apiHost + " } }",
 		} {
 			m := fmt.Sprintf("apiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: refused, namespace: agents }\nspec:\n  runtime: %s\n  container: { image: ubuntu-24.04 }\n  resources: { requests: { cpu: 1, memory: 1Gi } }\n  secrets: [%s]\n", rt, entry)
@@ -256,6 +262,27 @@ spec:
 				t.Errorf("a once secret, after its first read: %q", gone)
 			} else {
 				t.Log("a once secret: read once, then gone")
+			}
+			// broker and proxy: the sandbox endpoint, the identity token added on the way.
+			ep := fmt.Sprintf("https://%s:%d", v1.SandboxEndpointAddress, v1.SandboxEndpointPort)
+			tok := `"` + v1.TokenHeader + `=$` + v1.TokenEnv + `"`
+			if got := in(s, "echo $"+v1.TokenEnv); !strings.HasPrefix(got, "openshell:") {
+				t.Errorf("$%s in the sandbox should be OpenShell's placeholder: %q", v1.TokenEnv, got)
+			}
+			if got := in(s, "/sandbox/hget "+ep+"/v1/secrets/brk/token "+v1.EndpointHeader+"=1 "+tok); !strings.HasPrefix(got, "200 ") || !strings.Contains(got, brk) {
+				t.Errorf("broker through the sandbox endpoint: %q", got)
+			} else {
+				t.Log("broker through the sandbox endpoint: the silo's secret")
+			}
+			if got := in(s, "/sandbox/hget "+ep+"/v1/secrets/brk/token "+v1.EndpointHeader+"=1"); strings.HasPrefix(got, "200 ") || strings.Contains(got, brk) {
+				t.Errorf("the sandbox endpoint without the token answered: %q", got)
+			} else {
+				t.Logf("the sandbox endpoint without the token: refused (%s)", firstLine(got))
+			}
+			if got := in(s, "/sandbox/hget "+ep+"/proxy/"+apiHost+"/v1/models "+tok); !strings.Contains(got, `"auth": "`+authHash("Bearer "+prx)+`"`) {
+				t.Errorf("proxy through the sandbox endpoint: %q", got)
+			} else {
+				t.Log("proxy through the sandbox endpoint: the header added, https called by the host")
 			}
 		})
 	}
