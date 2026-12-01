@@ -7,11 +7,12 @@ import (
 	"kevaso.com/core/api/meta"
 )
 
-// Panes (design §10.1, ADR 0009): a silo says what its status looks like; its host fetches the
-// reports from where the silo answers, the control plane keeps the latest report per pane and
-// relays it; clients render it. One way only: nothing flows back to the silo, and the host's
-// request carries nothing. Off unless the silo says where it answers (spec.panes.http), and a
-// client only shows panes it asked for.
+// Panes (design §10.1, ADR 0009): a silo says what its status looks like. It pushes reports
+// (POST http://169.254.42.1/v1/panes) and bundles
+// (PUT http://169.254.42.1/v1/panes/bundles/sha256:HEX) to its host's local endpoint, which relays
+// them to the control plane. The control plane keeps the latest report per pane; clients render
+// it. One way only: nothing flows back to the silo. Off unless spec.panes is there, and a client
+// only shows panes it asked for.
 
 // Pane kinds.
 const (
@@ -22,41 +23,24 @@ const (
 // Pane states (status panes).
 var PaneStates = []string{"idle", "running", "needs-you", "done", "failed"}
 
-// PaneConfig is a silo's spec.panes. Without HTTP, panes are off and nothing is ever fetched.
+// PaneConfig is a silo's spec.panes. Present, the silo may push pane reports to its host's local
+// endpoint (POST /v1/panes); absent, panes are off and the endpoint refuses them (403).
 type PaneConfig struct {
-	// HTTP is where the silo answers, on its own private address: GET PATH lists its reports
-	// ({"panes": [PaneReport, …]}), GET PATH/bundles/sha256:HEX is an HTML pane's bundle.
-	HTTP *PaneHTTP `json:"http,omitempty"`
-	// Every is how often its host asks (a Go duration: default 5s, from 1s to 5m).
-	Every    string   `json:"every,omitempty"`
 	Allow    []string `json:"allow,omitempty"`    // status, html (default: status)
 	MaxPanes int      `json:"maxPanes,omitempty"` // default 4, at most 16
 }
 
-// PaneHTTP is where a silo answers its host's pane requests.
-type PaneHTTP struct {
-	Port int    `json:"port"`
-	Path string `json:"path,omitempty"` // default /panes
-}
+// On reports whether panes are on: spec.panes is there.
+func (c *PaneConfig) On() bool { return c != nil }
 
-// On reports whether panes are on: the silo says where it answers.
-func (c *PaneConfig) On() bool { return c != nil && c.HTTP != nil && c.HTTP.Port > 0 }
-
-// PanePath is where the list is (default /panes).
-func (c *PaneConfig) PanePath() string {
-	if c == nil || c.HTTP == nil || c.HTTP.Path == "" {
-		return "/panes"
-	}
-	return c.HTTP.Path
-}
-
-// PaneList is what a silo answers to GET spec.panes.http.path.
+// PaneList is what a silo sends in POST /v1/panes on its local endpoint.
 type PaneList struct {
 	Panes []PaneReport `json:"panes"`
 }
 
 // Pane is one pane's latest report. Namespaced; named SILO.PANE. Only the control plane writes
-// them (from what the silo's host fetched); people read them with get/list/watch on panes.
+// them (from what the silo pushed, POST http://169.254.42.1/v1/panes, relayed by its host); people
+// read them with get/list/watch on panes.
 type Pane struct {
 	meta.TypeMeta   `json:",inline"`
 	meta.ObjectMeta `json:"metadata"`
@@ -64,8 +48,8 @@ type Pane struct {
 	Status          PaneState  `json:"status,omitempty"`
 }
 
-// PaneReport is what the silo answered. Text is plain text, always. Silo and SiloUID are the
-// control plane's, never the silo's.
+// PaneReport is what the silo pushes (POST http://169.254.42.1/v1/panes). Text is plain text,
+// always. Silo and SiloUID are the control plane's, never the silo's.
 type PaneReport struct {
 	Silo     string      `json:"silo"`
 	SiloUID  string      `json:"siloUID"`
@@ -112,10 +96,11 @@ func (p *Pane) Stale(now time.Time) bool {
 //     PaneBundleMaxUnpacked bytes;
 //   - anything else: the pane's index.html, as it is.
 //
-// Either way it's at most PaneBundleMaxBytes, and named by its sha256 digest. The silo serves it;
-// its host and the control plane only weigh and hash it: it's opened by the panes app, which
-// refuses anything else. (Packing a folder deterministically, with sorted names, zeroed times and
-// owners and modes 0644 and 0755, keeps the same files at the same digest.)
+// Either way it's at most PaneBundleMaxBytes, and named by its sha256 digest. The silo uploads it
+// (PUT http://169.254.42.1/v1/panes/bundles/sha256:HEX); its host and the control plane only weigh
+// and hash it: it's opened by the panes app, which refuses anything else. (Packing a folder
+// deterministically, with sorted names, zeroed times and owners and modes 0644 and 0755, keeps the
+// same files at the same digest.)
 const (
 	PaneBundleMaxBytes    = 512 << 10
 	PaneBundleMaxFiles    = 256

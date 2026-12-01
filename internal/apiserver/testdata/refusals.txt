@@ -86,14 +86,12 @@ Silo spec.upkeep=[{"name":"u","every":"6h","check":"c","fix":"f"},{"name":"u","e
   Silo s: upkeep names must be unique
 Silo spec.upkeep=[{"name":"u","every":"10s","check":"c","fix":"f"}]
   Silo s: upkeep u: every "10s": want a duration of at least 1m (e.g. 6h)
-Silo spec.panes={"allow":["js"],"http":{"port":8080}}
+Silo spec.panes={"allow":["js"]}
   Silo s: panes.allow: status, html
-Silo spec.panes={"maxPanes":17,"http":{"port":8080}}
+Silo spec.panes={"maxPanes":17}
   Silo s: panes.maxPanes: 0 to 16
-Silo spec.panes={"maxPanes":1}
-  Silo s: panes needs http.port (1 to 65535): where the silo answers its host's pane requests; without spec.panes there are none
-Silo spec.panes={"http":{"port":8080,"path":"/x?y"}}
-  Silo s: panes.http.path: an absolute path (starting with /), no query, at most 200 characters
+Silo spec.panes={"http":{"port":8080}}
+  Silo: json: unknown field "http"
 Silo spec.container.pull={"secrets":[]}
   Silo s: container.pull needs secrets: 1 to 16 registry secrets in the namespace, tried in order before the service account's
 Silo spec.placement={"spread":{"by":"rack","selector":{"a":"b"}}}

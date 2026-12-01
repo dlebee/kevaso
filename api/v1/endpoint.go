@@ -18,10 +18,14 @@ const (
 )
 
 // NeedsEndpoint reports whether a silo has anything to ask its endpoint for: a broker secret, a
-// signing key, a leased port, or the cluster API (it runs as a service account). A silo that doesn't has no endpoint at all. Pure.
+// signing key, a leased port, pane reports, or the cluster API (it runs as a service account). A
+// silo that doesn't has no endpoint at all. Pure.
 func NeedsEndpoint(s *Silo, grants []*Grant) bool {
 	if s.Spec.ServiceAccount != "" {
 		return true // the cluster API, through it (SiloAPIPath)
+	}
+	if s.Spec.Panes != nil {
+		return true // it pushes panes (POST /v1/panes)
 	}
 	for _, sv := range s.Spec.Services {
 		for _, p := range sv.Ports {

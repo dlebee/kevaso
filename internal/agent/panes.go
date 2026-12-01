@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"io"
 	"mime"
-	"net"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"kevaso.com/core/api/client"
@@ -19,57 +19,55 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/panes"
+	"kevaso.com/core/sdk/kri"
 )
 
-// Panes fetched by the host (design §10.1, ADR 0009). A silo that says where it answers
-// (spec.panes.http) is asked, every spec.panes.every, from the host itself at the silo's own
-// private address: GET PATH for its reports ({"panes": [...]}), and GET PATH/bundles/sha256:HEX
-// once per HTML bundle. The request carries nothing (no parameters, identity or state), no
-// redirect is followed, and what comes back is untrusted data: read within size and time limits,
-// decoded strictly, checked with internal/panes, and relayed to the control plane only when it
-// changed (or would go stale). A silo that answers too much, too slowly, too often or wrongly is
-// cut off for a while (its panes go stale) and its Panes condition says why.
+// Panes a silo pushes to its host (design §10.1, ADR 0014). Reports go to POST /v1/panes
+// ({"panes": [...]}, application/json) and an HTML pane's bundle to
+// PUT /v1/panes/bundles/sha256:HEX, on the host's local endpoint. Who is pushing is where the
+// request arrived (ADR 0009 §1): nothing in the body is identity, so a report's Silo and SiloUID
+// are cleared and the relay names the silo the endpoint already identified. The body is untrusted
+// and read within the panes limits (how big one push may be, how big a bundle may be, maxPanes,
+// and Check). Too much, too often or wrong cuts the silo off, first for a minute, then twice as
+// long, up to 15 minutes. Its panes go stale on their TTL, a minute when a report gives none.
+// Its Panes condition says why. The control plane being unreachable, or refusing a report, is
+// not a cut-off: the silo tries again.
 
-// Pane fetch limits (variables for tests).
+// Variables for tests. A cut-off lasts paneCutOffFirst, then twice as long, up to paneCutOffMax.
+// paneRelayTimeout and paneStatusTimeout bound the calls made while a silo's lock is held.
 var (
-	paneListTimeout   = 2 * time.Second
-	paneBundleTimeout = 5 * time.Second
 	paneCutOffFirst   = time.Minute
 	paneCutOffMax     = 15 * time.Minute
+	paneRelayTimeout  = 10 * time.Second
+	paneStatusTimeout = 10 * time.Second
 )
 
-const paneReportSlack = 1 << 10
-
-// errCutOff marks an answer that cuts the silo off; anything else (nothing listening yet) isn't
-// held against it.
-var errCutOff = errors.New("cut off")
-
-type cutOff struct{ why string }
-
-func (c cutOff) Error() string { return c.why }
-func (c cutOff) Unwrap() error { return errCutOff }
-
-func cut(f string, a ...any) error { return cutOff{fmt.Sprintf(f, a...)} }
-
-// PaneFetcher fetches one silo's panes and relays them. Its fields are set once; Fetch and Run are
-// one goroutine's.
-type PaneFetcher struct {
+// PaneInbox takes the pane reports and bundles a host's silos push to its local endpoint
+// (design §10.1, ADR 0014).
+type PaneInbox struct {
 	Client   *client.Client
 	HostName string
-	Silo     *v1.Silo // namespace, name, uid and spec.panes
-	Address  string   // the silo's private address (no port)
 	Clock    clock.Clock
-	// Dial reaches the silo (nil: a plain dial from the host).
-	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
-	// OnState hears how it's going: ok, else the Panes condition's reason and message.
-	OnState func(ok bool, reason, msg string)
-	Limits  panes.Limits // zero: panes.Defaults
+	Limits   panes.Limits // zero: panes.Defaults
+	// Silo is the silo the id names, as this host knows it now (its spec.panes); false: none here.
+	Silo func(id kri.ID) (*v1.Silo, bool)
+	// OnState hears how a silo's pushes go: ok, else its Panes condition's reason and message.
+	// True: the state was recorded.
+	OnState func(s *v1.Silo, ok bool, reason, msg string) bool
 
+	mu     sync.Mutex
+	bySilo map[string]*paneSilo // by silo uid
+}
+
+// paneSilo is one silo's push state. One push at a time.
+type paneSilo struct {
+	mu       sync.Mutex
 	bucket   panes.Bucket
 	sent     map[string]sentPane // by pane name
-	bundles  map[string]bool     // digests the control plane has from us
 	cutUntil time.Time
 	backoff  time.Duration
+	why      string
+	lastOK   *bool
 }
 
 type sentPane struct {
@@ -78,296 +76,316 @@ type sentPane struct {
 	ttl  time.Duration
 }
 
-func (f *PaneFetcher) limits() panes.Limits {
-	if f.Limits == (panes.Limits{}) {
-		return panes.Defaults
+// Forget drops a silo's push state. A nil inbox does nothing.
+func (p *PaneInbox) Forget(uid string) {
+	if p == nil {
+		return
 	}
-	return f.Limits
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.bySilo, uid)
 }
 
-func (f *PaneFetcher) now() time.Time {
-	if f.Clock == nil {
-		return time.Now()
+// ServeReports is POST /v1/panes. Success is 204 No Content.
+func (p *PaneInbox) ServeReports(w http.ResponseWriter, r *http.Request, id kri.ID) {
+	s, ps, ok := p.begin(w, id)
+	if !ok {
+		return
 	}
-	return f.Clock.Now()
-}
-
-func (f *PaneFetcher) state(ok bool, reason, msg string) {
-	if f.OnState != nil {
-		f.OnState(ok, reason, msg)
+	defer ps.mu.Unlock()
+	// A wrong type is not a cut-off: nothing was read.
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mt != "application/json" {
+		endpointFail(w, http.StatusUnsupportedMediaType, "send Content-Type: application/json")
+		return
 	}
-}
-
-func (f *PaneFetcher) http() *http.Client {
-	dial := f.Dial
-	if dial == nil {
-		var d net.Dialer
-		dial = d.DialContext
-	}
-	return &http.Client{
-		Transport:     &http.Transport{DialContext: dial, DisableKeepAlives: true, Proxy: nil, MaxResponseHeaderBytes: 8 << 10},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-}
-
-// get fetches url, at most max bytes within limit, wanting one of types.
-func (f *PaneFetcher) get(ctx context.Context, url string, max int64, limit time.Duration, types ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	cfg, l := s.Spec.Panes, p.limits()
+	maxN := panes.MaxPush(cfg, l)
+	body, err := readLimited(w, r.Body, maxN)
 	if err != nil {
-		return nil, err
-	}
-	req.Header = http.Header{"User-Agent": {"kevaso-panes"}, "Accept": {types[0]}}
-	resp, err := f.http().Do(req)
-	if err != nil {
-		var op *net.OpError
-		if errors.As(err, &op) && op.Op == "dial" {
-			return nil, err // nothing listening (yet), or not reachable: not held against it
+		var too *http.MaxBytesError
+		if errors.As(err, &too) {
+			p.cutOff(w, ps, s, http.StatusRequestEntityTooLarge, fmt.Sprintf("more than %d bytes", maxN))
+			return
 		}
-		var ne net.Error
-		if ctx.Err() != nil || (errors.As(err, &ne) && ne.Timeout()) {
-			return nil, cut("no answer within %s", limit)
-		}
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return nil, cut("answered a redirect (%d): none is followed", resp.StatusCode)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, cut("answered %d", resp.StatusCode)
-	}
-	mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	okType := false
-	for _, t := range types {
-		okType = okType || mt == t
-	}
-	if !okType {
-		return nil, cut("answered Content-Type %q, want %s", resp.Header.Get("Content-Type"), types[0])
-	}
-	if resp.ContentLength > max {
-		return nil, cut("answered %d bytes, at most %d", resp.ContentLength, max)
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, cut("no full answer within %s", limit)
-		}
-		return nil, cut("answer cut short: %v", err)
-	}
-	if int64(len(b)) > max {
-		return nil, cut("answered more than %d bytes", max)
-	}
-	return b, nil
-}
-
-func (f *PaneFetcher) base() string {
-	cfg := f.Silo.Spec.Panes
-	return "http://" + net.JoinHostPort(f.Address, strconv.Itoa(cfg.HTTP.Port)) + cfg.PanePath()
-}
-
-// Fetch asks once and relays what changed. While cut off it does nothing.
-func (f *PaneFetcher) Fetch(ctx context.Context) error {
-	now := f.now()
-	if now.Before(f.cutUntil) {
-		return nil
-	}
-	err := f.fetch(ctx)
-	switch {
-	case err == nil:
-		f.backoff = 0
-		f.state(true, "Fetched", "")
-	case errors.Is(err, errCutOff):
-		if f.backoff == 0 {
-			f.backoff = paneCutOffFirst
-		} else {
-			f.backoff = min(2*f.backoff, paneCutOffMax)
-		}
-		f.cutUntil = f.now().Add(f.backoff)
-		f.state(false, "CutOff", fmt.Sprintf("%v: not asked again for %s, its panes go stale", err, f.backoff))
-	default:
-		f.state(false, "Unreachable", fmt.Sprintf("%s: %v", f.base(), shortError(err)))
-	}
-	return err
-}
-
-func shortError(err error) string { return tail(err.Error(), 200) }
-
-func (f *PaneFetcher) fetch(ctx context.Context) error {
-	cfg, l := f.Silo.Spec.Panes, f.limits()
-	maxPanes := panes.MaxPanes(cfg)
-	body, err := f.get(ctx, f.base(), int64(maxPanes*(l.MaxReport+l.MaxData+paneReportSlack)), paneListTimeout, "application/json")
-	if err != nil {
-		return err
+		p.cutOff(w, ps, s, http.StatusBadRequest, fmt.Sprintf("the body isn't {\"panes\": [...]}: %v", err))
+		return
 	}
 	var list v1.PaneList
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&list); err != nil || dec.More() {
-		return cut("the list isn't {\"panes\": [...]}: %v", err)
+	if err := dec.Decode(&list); err != nil {
+		p.cutOff(w, ps, s, http.StatusBadRequest, fmt.Sprintf("the body isn't {\"panes\": [...]}: %v", err))
+		return
 	}
+	if dec.More() {
+		p.cutOff(w, ps, s, http.StatusBadRequest, `the body isn't {"panes": [...]}: more after it`)
+		return
+	}
+	maxPanes := panes.MaxPanes(cfg)
 	if len(list.Panes) > maxPanes {
-		return cut("%d panes, at most %d (spec.panes.maxPanes)", len(list.Panes), maxPanes)
+		p.cutOff(w, ps, s, http.StatusRequestEntityTooLarge, fmt.Sprintf("%d panes, at most %d (spec.panes.maxPanes)", len(list.Panes), maxPanes))
+		return
 	}
-	defTTL := max(3*panes.Every(cfg), 10*time.Second)
 	var names []string
 	seen := map[string]bool{}
 	for i := range list.Panes {
-		r := &list.Panes[i]
-		r.Silo, r.SiloUID = "", ""
-		if seen[r.Pane] {
-			return cut("pane %q twice", r.Pane)
+		rep := &list.Panes[i]
+		rep.Silo, rep.SiloUID = "", ""
+		if seen[rep.Pane] {
+			p.cutOff(w, ps, s, http.StatusBadRequest, fmt.Sprintf("pane %q twice", rep.Pane))
+			return
 		}
-		seen[r.Pane] = true
-		if r.TTL == "" {
-			r.TTL = min(defTTL, l.MaxTTL).String()
+		seen[rep.Pane] = true
+		if rep.TTL == "" {
+			rep.TTL = min(panes.DefaultTTL, l.MaxTTL).String()
 		}
-		if err := panes.Check(cfg, *r, names, l); err != nil {
-			return cut("pane %q: %v", r.Pane, err)
+		if err := panes.Check(cfg, *rep, names, l); err != nil {
+			status := http.StatusBadRequest
+			switch {
+			case errors.Is(err, panes.ErrKind):
+				status = http.StatusForbidden
+			case errors.Is(err, panes.ErrTooMany), errors.Is(err, panes.ErrLimit):
+				status = http.StatusRequestEntityTooLarge
+			}
+			p.cutOff(w, ps, s, status, fmt.Sprintf("pane %q: %v", rep.Pane, err))
+			return
 		}
-		names = append(names, r.Pane)
+		names = append(names, rep.Pane)
 	}
-	if f.sent == nil {
-		f.sent, f.bundles = map[string]sentPane{}, map[string]bool{}
+	// One token per report. An empty push still costs one. All of them, before anything is relayed.
+	now := p.now()
+	for range max(1, len(list.Panes)) {
+		var took bool
+		ps.bucket, took = panes.Take(ps.bucket, l, now)
+		if !took {
+			p.cutOff(w, ps, s, http.StatusTooManyRequests, fmt.Sprintf("pushing faster than %g reports a second", l.Rate))
+			return
+		}
 	}
-	for _, r := range list.Panes {
-		b, _ := json.Marshal(r)
+	if ps.sent == nil {
+		ps.sent = map[string]sentPane{}
+	}
+	for _, rep := range list.Panes {
+		b, _ := json.Marshal(rep)
 		h := sha256.Sum256(b)
-		ttl, _ := time.ParseDuration(r.TTL)
-		last, ok := f.sent[r.Pane]
-		now := f.now()
-		if ok && last.hash == h && now.Sub(last.at) < ttl/2 {
-			continue // unchanged and not about to go stale
+		ttl, _ := time.ParseDuration(rep.TTL)
+		at := p.now()
+		if last, ok := ps.sent[rep.Pane]; ok && last.hash == h && at.Sub(last.at) < ttl/2 {
+			continue // unchanged, and not yet halfway to going stale
 		}
-		var bundle []byte
-		if r.Kind == v1.PaneHTML && !f.bundles[r.Bundle] {
-			bundle, err = f.get(ctx, f.base()+"/bundles/"+r.Bundle, int64(l.MaxBundle), paneBundleTimeout,
-				"application/octet-stream", "application/x-tar", "text/html")
-			if err != nil {
-				return err
-			}
-			if err := panes.CheckBundle(r.Bundle, bundle, l); err != nil {
-				return cut("bundle %s: %v", r.Bundle, err)
-			}
+		one := rep
+		if !p.relay(w, r, s, client.BrokerRequest{Op: client.OpPane, Pane: &one}, rep.Pane) {
+			return
 		}
-		if bundle != nil {
-			if !f.take(now, l) {
-				return cut("reports change faster than %g a second", l.Rate)
-			}
-			if err := f.relay(ctx, client.BrokerRequest{Op: client.OpPaneBundle, Payload: bundle}); err != nil {
-				return err
-			}
-			f.bundles[r.Bundle] = true
-		}
-		if !f.take(now, l) {
-			return cut("reports change faster than %g a second", l.Rate)
-		}
-		rep := r
-		if err := f.relay(ctx, client.BrokerRequest{Op: client.OpPane, Pane: &rep}); err != nil {
-			return err
-		}
-		f.sent[r.Pane] = sentPane{hash: h, at: now, ttl: ttl}
+		ps.sent[rep.Pane] = sentPane{hash: h, at: at, ttl: ttl}
 	}
-	return nil
+	p.pushed(w, ps, s)
 }
 
-func (f *PaneFetcher) take(now time.Time, l panes.Limits) bool {
-	b, ok := panes.Take(f.bucket, l, now)
-	f.bucket = b
-	return ok
+// ServeBundle is PUT /v1/panes/bundles/sha256:HEX. digest already matches that form.
+// Success is 204 No Content.
+func (p *PaneInbox) ServeBundle(w http.ResponseWriter, r *http.Request, id kri.ID, digest string) {
+	s, ps, ok := p.begin(w, id)
+	if !ok {
+		return
+	}
+	defer ps.mu.Unlock()
+	cfg, l := s.Spec.Panes, p.limits()
+	if !panes.Allowed(cfg, v1.PaneHTML) {
+		p.cutOff(w, ps, s, http.StatusForbidden, "html panes aren't allowed for this silo (spec.panes.allow)")
+		return
+	}
+	body, err := readLimited(w, r.Body, int64(l.MaxBundle))
+	if err != nil {
+		var too *http.MaxBytesError
+		if errors.As(err, &too) {
+			p.cutOff(w, ps, s, http.StatusRequestEntityTooLarge, fmt.Sprintf("bundle is more than %d bytes", l.MaxBundle))
+			return
+		}
+		p.cutOff(w, ps, s, http.StatusBadRequest, fmt.Sprintf("bundle: %v", err))
+		return
+	}
+	if err := panes.CheckBundle(digest, body, l); err != nil {
+		if errors.Is(err, panes.ErrDigest) {
+			p.cutOff(w, ps, s, http.StatusBadRequest, fmt.Sprintf("bundle: its sha256 isn't %s", digest))
+			return
+		}
+		status := http.StatusBadRequest
+		if errors.Is(err, panes.ErrLimit) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		p.cutOff(w, ps, s, status, err.Error())
+		return
+	}
+	var took bool
+	ps.bucket, took = panes.Take(ps.bucket, l, p.now())
+	if !took {
+		p.cutOff(w, ps, s, http.StatusTooManyRequests, fmt.Sprintf("pushing faster than %g reports a second", l.Rate))
+		return
+	}
+	// Every accepted PUT is relayed. The control plane keeps only a few bundles per silo and
+	// deletes older ones, so a digest it had can be gone.
+	if !p.relay(w, r, s, client.BrokerRequest{Op: client.OpPaneBundle, Payload: body}, "") {
+		return
+	}
+	p.pushed(w, ps, s)
 }
 
-// relay hands one report or bundle to the control plane, which checks it again.
-func (f *PaneFetcher) relay(ctx context.Context, req client.BrokerRequest) error {
-	s := f.Silo
+// begin resolves the silo and locks its state. False: the response is already written
+// and the lock is not held.
+func (p *PaneInbox) begin(w http.ResponseWriter, id kri.ID) (*v1.Silo, *paneSilo, bool) {
+	s, ok := p.Silo(id)
+	if !ok || s == nil || s.UID != id.UID {
+		endpointFail(w, http.StatusNotFound, "no such silo on this host")
+		return nil, nil, false
+	}
+	if !s.Spec.Panes.On() {
+		endpointFail(w, http.StatusForbidden, "panes are off for this silo: add spec.panes to push them")
+		return nil, nil, false
+	}
+	ps := p.siloState(s.UID)
+	ps.mu.Lock()
+	if now := p.now(); now.Before(ps.cutUntil) {
+		secs := retryAfter(ps.cutUntil.Sub(now))
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		endpointFail(w, http.StatusTooManyRequests, fmt.Sprintf("cut off for %s: %s", time.Duration(secs)*time.Second, ps.why))
+		ps.mu.Unlock()
+		return nil, nil, false
+	}
+	return s, ps, true
+}
+
+func (p *PaneInbox) siloState(uid string) *paneSilo {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.bySilo == nil {
+		p.bySilo = map[string]*paneSilo{}
+	}
+	ps := p.bySilo[uid]
+	if ps == nil {
+		ps = &paneSilo{}
+		p.bySilo[uid] = ps
+	}
+	return ps
+}
+
+// cutOff refuses this push and the ones after it, for longer each time, up to paneCutOffMax.
+func (p *PaneInbox) cutOff(w http.ResponseWriter, ps *paneSilo, s *v1.Silo, status int, msg string) {
+	if ps.backoff == 0 {
+		ps.backoff = paneCutOffFirst
+	} else {
+		ps.backoff = min(2*ps.backoff, paneCutOffMax)
+	}
+	ps.cutUntil = p.now().Add(ps.backoff)
+	ps.why = msg
+	ps.state(p, s, false, "CutOff", fmt.Sprintf("%s: refused for %s, its panes go stale", msg, ps.backoff))
+	endpointFail(w, status, msg)
+}
+
+// pushed is a push the control plane accepted.
+func (p *PaneInbox) pushed(w http.ResponseWriter, ps *paneSilo, s *v1.Silo) {
+	ps.backoff = 0
+	ps.state(p, s, true, "Pushed", "")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// state tells OnState when the outcome changes, and on every failure. lastOK moves only when
+// that was recorded (OnState is nil, or it returns true), so a write that failed is tried again.
+func (ps *paneSilo) state(p *PaneInbox, s *v1.Silo, ok bool, reason, msg string) {
+	if ok && ps.lastOK != nil && *ps.lastOK {
+		return
+	}
+	if p.OnState != nil && !p.OnState(s, ok, reason, msg) {
+		return
+	}
+	v := ok
+	ps.lastOK = &v
+}
+
+// relay sends one report or bundle. pane is the report's name; empty for a bundle.
+// It waits at most paneRelayTimeout. False: the response is written. Neither answer is a cut-off.
+func (p *PaneInbox) relay(w http.ResponseWriter, r *http.Request, s *v1.Silo, req client.BrokerRequest, pane string) bool {
+	ctx, cancel := context.WithTimeout(r.Context(), paneRelayTimeout)
+	defer cancel()
 	var resp client.BrokerResponse
-	if err := f.Client.Call(ctx, http.MethodPost, client.PathAgentBroker, client.AgentBrokerRequest{
-		Namespace: s.Namespace, Name: s.Name, UID: s.UID, Host: f.HostName, Request: req}, &resp); err != nil {
-		return fmt.Errorf("the control plane: %w", err)
+	err := p.Client.Call(ctx, http.MethodPost, client.PathAgentBroker, client.AgentBrokerRequest{
+		Namespace: s.Namespace, Name: s.Name, UID: s.UID, Host: p.HostName, Request: req}, &resp)
+	if err != nil {
+		endpointFail(w, http.StatusServiceUnavailable, "the control plane can't be reached; try again")
+		return false
 	}
 	if resp.Error != "" {
-		return fmt.Errorf("the control plane refused it: %s", resp.Error)
-	}
-	return nil
-}
-
-// Run fetches every spec.panes.every until ctx ends.
-func (f *PaneFetcher) Run(ctx context.Context) {
-	every := panes.Every(f.Silo.Spec.Panes)
-	for {
-		_ = f.Fetch(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(every):
+		if pane == "" {
+			endpointFail(w, http.StatusConflict, fmt.Sprintf("the control plane refused the bundle: %s", resp.Error))
+		} else {
+			endpointFail(w, http.StatusConflict, fmt.Sprintf("the control plane refused pane %q: %s", pane, resp.Error))
 		}
+		return false
 	}
+	return true
 }
 
-// paneRun is a silo's running fetcher, and what it was started for.
-type paneRun struct {
-	key    string
-	cancel context.CancelFunc
+func (p *PaneInbox) limits() panes.Limits {
+	if p.Limits == (panes.Limits{}) {
+		return panes.Defaults
+	}
+	return p.Limits
 }
 
-// paneKey is what restarts a silo's fetcher when it changes.
-func paneKey(s *v1.Silo, address string) string {
-	b, _ := json.Marshal(s.Spec.Panes)
-	return s.UID + "|" + address + "|" + string(b)
+func (p *PaneInbox) now() time.Time {
+	if p.Clock == nil {
+		return time.Now()
+	}
+	return p.Clock.Now()
 }
 
-// keepPanes runs the silo's pane fetcher while panes are on and it has an address; any other
-// silo has none, and nothing is ever fetched from it.
-func (a *Agent) keepPanes(ctx context.Context, s *v1.Silo, address string) {
-	a.panesMu.Lock()
-	defer a.panesMu.Unlock()
-	cur, running := a.paneRuns.Load(s.UID)
-	if !s.Spec.Panes.On() || address == "" {
-		if running {
-			cur.(paneRun).cancel()
-			a.paneRuns.Delete(s.UID)
-		}
-		return
+// retryAfter is the whole seconds left, rounded up, at least 1.
+func retryAfter(left time.Duration) int {
+	secs := int((left + time.Second - 1) / time.Second)
+	if secs < 1 {
+		return 1
 	}
-	key := paneKey(s, address)
-	if running && cur.(paneRun).key == key {
-		return
-	}
-	if running {
-		cur.(paneRun).cancel()
-	}
-	parent := a.runCtx
-	if parent == nil {
-		parent = context.WithoutCancel(ctx)
-	}
-	rctx, cancel := context.WithCancel(parent)
-	a.paneRuns.Store(s.UID, paneRun{key: key, cancel: cancel})
-	silo := &v1.Silo{TypeMeta: s.TypeMeta, ObjectMeta: s.ObjectMeta, Spec: s.Spec}
-	var lastOK *bool
-	f := &PaneFetcher{Client: a.Client, HostName: a.HostName, Silo: silo, Address: address, Clock: a.Clock, Dial: a.dial, // as the probes reach it
-		OnState: func(ok bool, reason, msg string) {
-			if lastOK != nil && *lastOK && ok {
-				return // still fine: nothing to write
-			}
-			lastOK = &ok
-			status := meta.ConditionTrue
-			if !ok {
-				status = meta.ConditionFalse
-			}
-			_ = a.setStatus(rctx, silo, func(st *v1.SiloStatus) {
-				setCond(st, "Panes", status, reason, msg, silo.Generation, a.now())
-			})
-		}}
-	go f.Run(rctx)
+	return secs
 }
 
-// stopPanes ends a silo's pane fetcher (it's gone from this host).
-func (a *Agent) stopPanes(uid string) {
-	a.panesMu.Lock()
-	defer a.panesMu.Unlock()
-	if cur, ok := a.paneRuns.Load(uid); ok {
-		cur.(paneRun).cancel()
-		a.paneRuns.Delete(uid)
+func readLimited(w http.ResponseWriter, r io.ReadCloser, max int64) ([]byte, error) {
+	if r == nil {
+		r = http.NoBody
 	}
+	return io.ReadAll(http.MaxBytesReader(w, r, max))
+}
+
+// paneSilo is the silo id names, from this agent's informer, if it is that very silo.
+func (a *Agent) paneSilo(id kri.ID) (*v1.Silo, bool) {
+	if a.silos == nil {
+		return nil, false
+	}
+	o, ok := a.silos.Get(id.Namespace, id.Name)
+	if !ok {
+		return nil, false
+	}
+	s := o.(*v1.Silo)
+	if s.UID != id.UID || s.DeletionTimestamp != nil {
+		return nil, false
+	}
+	return s, true
+}
+
+// paneState writes the silo's Panes condition, waiting at most paneStatusTimeout.
+// It reports whether that write landed (setStatus's error is nil).
+func (a *Agent) paneState(s *v1.Silo, ok bool, reason, msg string) bool {
+	base := a.runCtx
+	if base == nil {
+		base = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(base, paneStatusTimeout)
+	defer cancel()
+	status := meta.ConditionTrue
+	if !ok {
+		status = meta.ConditionFalse
+	}
+	return a.setStatus(ctx, s, func(st *v1.SiloStatus) {
+		setCond(st, "Panes", status, reason, msg, s.Generation, a.now())
+	}) == nil
 }

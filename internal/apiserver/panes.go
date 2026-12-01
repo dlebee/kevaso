@@ -18,9 +18,9 @@ import (
 	"kevaso.com/core/internal/store"
 )
 
-// Panes on the control plane (design §10.1). The silo's host fetches its reports and bundles and
-// relays them (the silo named by the host, as for secrets: ADR 0009); the control plane checks the
-// limits again, keeps the latest report
+// Panes on the control plane (design §10.1). The silo pushes its reports and bundles to its host's
+// local endpoint (ADR 0009 as amended by ADR 0014); the host checks and relays them, the silo named
+// by where the request arrived. The control plane checks the limits again, keeps the latest report
 // per pane as a Pane object, and keeps HTML bundles as opaque blobs: weighed and hashed, never
 // read. A bundle leaves only through GET …/panes/NAME/bundle, as a download no browser renders.
 // Its format (ADR 0007, v1.PaneBundleMaxBytes) is between the silo and the panes app: nothing

@@ -287,7 +287,7 @@ type Host struct {
 	// host-port DNAT for one of them is left out. Nil means this host adds none.
 	Reserved map[int]string
 	// Self is the cgroup (v2, from the root: system.slice/kevasod.service) of this host's own
-	// agent, the one process on the host that reaches its silos directly: its probes, panes and a
+	// agent, the one process on the host that reaches its silos directly: its probes and a
 	// VM's SSH. Any other host process reaches a silo here only through a host port whose sources
 	// list the host. "": not known, and then host processes are not held back (reported).
 	Self string

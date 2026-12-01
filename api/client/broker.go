@@ -8,10 +8,10 @@ import (
 
 // The secret broker (design §8.2): a host relays to the control plane (POST /agent/broker) what
 // one of its silos asked its local endpoint (internal/agent/endpoint.go, ADR 0009), and asks for
-// what it does for its silos itself (file and env deliveries, injections, panes it fetched). A
-// request names a secret; which silo it's for is the host's to say, from where the silo's request
-// arrived, never from the silo's words, and the control plane checks the silo is placed on that
-// host. There's no call to list or search secrets, and no call returns a signing key.
+// what it does for its silos itself (file and env deliveries, injections, panes pushed to it by
+// its silos). A request names a secret; which silo it's for is the host's to say, from where the
+// silo's request arrived, never from the silo's words, and the control plane checks the silo is
+// placed on that host. There's no call to list or search secrets, and no call returns a signing key.
 
 // Ops a silo asks for (through its local endpoint).
 const (
@@ -24,8 +24,9 @@ const (
 
 // Ops a host asks for its own silos (never forwarded from a silo): the file and env deliveries it
 // writes into them (names and versions; with the values), the egress gate's injections and, for
-// one that needs a person's yes, whether this request may have it (design §8.7), and the panes it
-// fetched (design §10.1): a report, or an HTML pane's bundle (Payload; format: v1.PaneBundleMaxBytes).
+// one that needs a person's yes, whether this request may have it (design §8.7), and the panes
+// pushed to it by its silos (design §10.1): a report, or an HTML pane's bundle (Payload; format:
+// v1.PaneBundleMaxBytes).
 const (
 	OpDeliveries     = "deliveries"
 	OpDeliveryValues = "delivery-values"

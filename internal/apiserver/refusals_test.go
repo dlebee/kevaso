@@ -97,10 +97,9 @@ var refusals = []refusal{
 	{"Silo", []string{`spec.upkeep=[{"name":"u","every":"6h","check":"true","fix":""}]`}, "every upkeep task needs"},
 	{"Silo", []string{`spec.upkeep=[{"name":"u","every":"6h","check":"c","fix":"f"},{"name":"u","every":"6h","check":"c","fix":"f"}]`}, "upkeep names must be unique"},
 	{"Silo", []string{`spec.upkeep=[{"name":"u","every":"10s","check":"c","fix":"f"}]`}, "upkeep u: every \"10s\": want a duration of at least 1m"},
-	{"Silo", []string{`spec.panes={"allow":["js"],"http":{"port":8080}}`}, "panes.allow: status, html"},
-	{"Silo", []string{`spec.panes={"maxPanes":17,"http":{"port":8080}}`}, "panes.maxPanes: 0 to 16"},
-	{"Silo", []string{`spec.panes={"maxPanes":1}`}, "panes needs http.port"},
-	{"Silo", []string{`spec.panes={"http":{"port":8080,"path":"/x?y"}}`}, "panes.http.path: an absolute path"},
+	{"Silo", []string{`spec.panes={"allow":["js"]}`}, "panes.allow: status, html"},
+	{"Silo", []string{`spec.panes={"maxPanes":17}`}, "panes.maxPanes: 0 to 16"},
+	{"Silo", []string{`spec.panes={"http":{"port":8080}}`}, "http"},
 	{"Silo", []string{`spec.container.pull={"secrets":[]}`}, "container.pull needs secrets"},
 	{"Silo", []string{`spec.placement={"spread":{"by":"rack","selector":{"a":"b"}}}`}, "placement.spread needs by"},
 	// Silo: ports and service (checkPorts)

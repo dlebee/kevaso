@@ -170,10 +170,9 @@ type Agent struct {
 	recorded    map[string]fence.Silo
 	goneChecked time.Time
 	endpoint    *Endpoint
-	delivered   sync.Map // silo uid → delivered: its file and env secrets as this agent last wrote them
-	leftovers   sync.Map // silo uid → struct{}: looked at for what an earlier run delivered (deliveries.go)
-	paneRuns    sync.Map // silo uid → paneRun: its pane fetcher
-	panesMu     sync.Mutex
+	delivered   sync.Map   // silo uid → delivered: its file and env secrets as this agent last wrote them
+	leftovers   sync.Map   // silo uid → struct{}: looked at for what an earlier run delivered (deliveries.go)
+	panes       *PaneInbox // takes the panes its silos push to the local endpoint
 	runCtx      context.Context
 	kept        sync.Map // silo uid → keptState: its daemons and upkeep as this agent last decided
 	probed      sync.Map // silo uid → probeState: its probes as this agent last decided
@@ -382,8 +381,9 @@ func (a *Agent) Run(ctx context.Context) {
 	a.volumes, a.volumesKick = informer.New(a.Client, "Volume"), make(chan struct{}, 1)
 	a.runCtx = ctx
 	a.started, a.startedBoot = a.Clock.Now(), boottime.Now()
+	a.panes = &PaneInbox{Client: a.Client, HostName: a.HostName, Clock: a.Clock, Silo: a.paneSilo, OnState: a.paneState}
 	a.endpoint = &Endpoint{Client: a.Client, HostName: a.HostName, Log: a.Log, Bound: a.Bound, Held: a.ControlPlaneHeld,
-		API: a.siloAPI(), APIFor: a.runsAsAccount}
+		API: a.siloAPI(), APIFor: a.runsAsAccount, Panes: a.panes}
 	if a.EndpointListen != "" {
 		go a.endpoint.ServeEndpoint(ctx, a.EndpointListen)
 	}
@@ -1001,7 +1001,7 @@ func (a *Agent) restartAsked(ctx context.Context, rt kri.Runtime, s *v1.Silo) er
 func (a *Agent) reconcileRunning(ctx, inside context.Context, rt kri.Runtime, s *v1.Silo, rs kri.Status, vols []kri.Volume, image string) (engine.Result, error) {
 	// Running: its guest mounts its volumes (VMs), the silo's policy (runtimes that enforce grants
 	// themselves), its local endpoint, its file and env secrets (written by the host), then init
-	// steps, then Ready. Its panes are fetched while it runs.
+	// steps, then Ready. Its panes are pushed by the silo to its endpoint.
 	//
 	// Until it is reported Running here, its start claim is kept fresh (a VM's and an OpenShell
 	// sandbox's init steps run now, through Exec). A start this run of the agent didn't make (kevasod
@@ -1044,7 +1044,6 @@ func (a *Agent) reconcileRunning(ctx, inside context.Context, rt kri.Runtime, s 
 	if err := a.deliver(sctx, rt, s); err != nil {
 		return starting(err)
 	}
-	a.keepPanes(ctx, s, rs.Address)
 	if done, err := a.runInit(sctx, rt, s); err != nil || !done {
 		return starting(err)
 	}
@@ -1858,7 +1857,7 @@ func (a *Agent) forgetCopy(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1
 	if a.endpoint != nil {
 		a.endpoint.Unregister(id.UID)
 	}
-	a.stopPanes(id.UID)
+	a.panes.Forget(id.UID)
 	a.delivered.Delete(id.UID)
 	a.guestMounted.Delete(id.UID)
 	a.kept.Delete(id.UID)

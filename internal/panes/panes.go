@@ -33,21 +33,8 @@ var Defaults = Limits{MaxReport: 16 << 10, MaxData: 64 << 10, MaxBundle: v1.Pane
 
 const defaultMaxPanes = 4
 
-// How often a host asks a silo for its panes (spec.panes.every).
-const (
-	DefaultEvery = 5 * time.Second
-	MinEvery     = time.Second
-	MaxEvery     = 5 * time.Minute
-)
-
-// Every is how often the host asks: spec.panes.every within the cluster's bounds.
-func Every(cfg *v1.PaneConfig) time.Duration {
-	d, err := time.ParseDuration(cfg.Every)
-	if cfg.Every == "" || err != nil || d <= 0 {
-		return DefaultEvery
-	}
-	return min(max(d, MinEvery), MaxEvery)
-}
+// DefaultTTL is a pushed report's TTL when it has none: a silo that stops pushing goes stale.
+const DefaultTTL = time.Minute
 
 // MaxPanes is spec.panes.maxPanes, or the default.
 func MaxPanes(cfg *v1.PaneConfig) int {
@@ -55,6 +42,11 @@ func MaxPanes(cfg *v1.PaneConfig) int {
 		return cfg.MaxPanes
 	}
 	return defaultMaxPanes
+}
+
+// MaxPush is the most bytes one POST /v1/panes may carry for cfg: maxPanes full reports.
+func MaxPush(cfg *v1.PaneConfig, l Limits) int64 {
+	return int64(MaxPanes(cfg) * (l.MaxReport + l.MaxData + 1<<10))
 }
 
 // Allowed reports whether the silo may report panes of kind.
@@ -67,7 +59,7 @@ func Name(silo, pane string) string { return silo + "." + pane }
 
 // Errors a report is refused with.
 var (
-	ErrOff     = errors.New("panes are off for this silo (no spec.panes.http)")
+	ErrOff     = errors.New("panes are off for this silo (no spec.panes)")
 	ErrKind    = errors.New("this kind of pane isn't allowed for this silo (spec.panes.allow)")
 	ErrTooMany = errors.New("too many panes")
 	ErrLimit   = errors.New("over the limit")
