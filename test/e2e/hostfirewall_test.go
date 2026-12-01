@@ -246,6 +246,7 @@ spec:
   runtime: docker
   container: { image: docker.io/library/python:3.12-slim, command: [python3, -m, http.server, "8080"] }
   resources: { requests: { cpu: 1, memory: 256Mi } }
+  availability: { onHostLoss: Recreate }
   ports: [{ name: http, port: 8080 }]
   services:
     - type: HostPort
