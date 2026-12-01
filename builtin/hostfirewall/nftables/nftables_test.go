@@ -1,4 +1,4 @@
-package hostfirewall
+package nftables
 
 import (
 	"context"
@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"kevaso.com/core/builtin/hostfirewall"
 )
 
 func addrs(l ...string) []netip.Addr {
@@ -21,7 +23,7 @@ func addrs(l ...string) []netip.Addr {
 // A worker: SSH always, the mesh port from its peers only (both families), nothing of a system
 // node's, a default drop; forward lets in only what a DNAT made or a reply.
 func TestWorkerRules(t *testing.T) {
-	got, err := Rules(Spec{SSHPorts: []int{22, 2222, 22}, MeshPorts: []int{MeshPort},
+	got, err := Rules(hostfirewall.Spec{SSHPorts: []int{22, 2222, 22}, MeshPorts: []int{hostfirewall.MeshPort},
 		MeshPeers: addrs("203.0.113.10", "2001:db8::10", "::ffff:198.51.100.7", "203.0.113.10")})
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +59,7 @@ func TestWorkerRules(t *testing.T) {
 // A system node opens the API to all, etcd's peer port to the other system nodes only; with a
 // host behind NAT in the cluster, the mesh port is open from anywhere.
 func TestSystemNodeAndNATRules(t *testing.T) {
-	got, err := Rules(Spec{SSHPorts: []int{22}, MeshPorts: []int{51820}, AnyMeshPeer: true, MeshPeers: addrs("203.0.113.10"),
+	got, err := Rules(hostfirewall.Spec{SSHPorts: []int{22}, MeshPorts: []int{51820}, AnyMeshPeer: true, MeshPeers: addrs("203.0.113.10"),
 		SystemNode: true, EtcdPeers: addrs("203.0.113.11", "2001:db8::11")})
 	if err != nil {
 		t.Fatal(err)
@@ -79,10 +81,10 @@ func TestSystemNodeAndNATRules(t *testing.T) {
 
 // No SSH port: refused, never written. Odd input is dropped, not written.
 func TestRulesRefusals(t *testing.T) {
-	if _, err := Rules(Spec{SSHPorts: []int{0, 70000}}); err == nil {
+	if _, err := Rules(hostfirewall.Spec{SSHPorts: []int{0, 70000}}); err == nil {
 		t.Fatal("a firewall with no SSH port")
 	}
-	got, err := Rules(Spec{SSHPorts: []int{22}, Inside: []string{"kvbr0", `x"; accept #`, "waytoolonginterfacename0", "br-*"}})
+	got, err := Rules(hostfirewall.Spec{SSHPorts: []int{22}, Inside: []string{"kvbr0", `x"; accept #`, "waytoolonginterfacename0", "br-*"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +143,7 @@ func TestRealNFTTakesTheFirewall(t *testing.T) {
 		t.Skip("KNI_REAL_NFT=1 runs nft -c on the generated rules (Linux, CAP_NET_ADMIN)")
 	}
 	dir := t.TempDir()
-	for name, s := range map[string]Spec{
+	for name, s := range map[string]hostfirewall.Spec{
 		"worker":  {SSHPorts: []int{22}, MeshPorts: []int{51820}, MeshPeers: addrs("203.0.113.10", "2001:db8::10")},
 		"system":  {SSHPorts: []int{22, 2222}, MeshPorts: []int{51820}, AnyMeshPeer: true, SystemNode: true, EtcdPeers: addrs("203.0.113.11", "2001:db8::11")},
 		"bare":    {SSHPorts: []int{22}},
@@ -158,5 +160,28 @@ func TestRealNFTTakesTheFirewall(t *testing.T) {
 		if out, err := exec.Command("nft", "-c", "-f", p).CombinedOutput(); err != nil {
 			t.Errorf("%s: nft -c refused it: %v\n%s\n%s", name, err, out, text)
 		}
+	}
+}
+
+// The driver is the package's own pieces: its name names the kept file, Render is Rules, and
+// Conflicts asks the host it was given.
+func TestDriver(t *testing.T) {
+	d := Driver{Run: func(_ context.Context, name string, args ...string) (string, int, error) {
+		if name == "systemctl" && args[len(args)-1] == "firewalld" {
+			return "active\n", 0, nil
+		}
+		return "inactive\n", 3, nil
+	}}
+	if hostfirewall.KeptFile(d) != "hostfirewall.nftables" {
+		t.Fatal(hostfirewall.KeptFile(d))
+	}
+	s := hostfirewall.Spec{SSHPorts: []int{22}}
+	got, err := d.Render(s)
+	want, _ := Rules(s)
+	if err != nil || got != want {
+		t.Fatalf("render: %v", err)
+	}
+	if why, err := d.Conflicts(context.Background()); err != nil || !strings.Contains(why, "firewalld is active") {
+		t.Fatalf("conflicts: %q %v", why, err)
 	}
 }

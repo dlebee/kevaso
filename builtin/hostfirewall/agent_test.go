@@ -3,6 +3,7 @@ package hostfirewall
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -75,20 +76,19 @@ func TestAgentKeep(t *testing.T) {
 	removed := 0
 	conflict := ""
 	off := false
-	a := &Agent{HostName: "w1", DataDir: dir,
-		Off:       func(*v1.Host) bool { return off },
-		Apply:     func(_ context.Context, r string) error { applied = append(applied, r); return nil },
-		Remove:    func(context.Context) error { removed++; return nil },
-		Conflicts: func(context.Context) (string, error) { return conflict, nil }}
-	a.defaults()
+	d := &fakeDriver{
+		load:      func(r string) error { applied = append(applied, r); return nil },
+		remove:    func() { removed++ },
+		conflicts: func() string { return conflict }}
+	a := &Agent{HostName: "w1", DataDir: dir, Driver: d, Off: func(*v1.Host) bool { return off }}
 	w1 := host("w1", "10.0.0.11", "", false, false)
 	hosts := []*v1.Host{w1, host("cp1", "10.0.0.1", "", true, false)}
 
 	st, reason, _ := a.keep(ctx, w1, hosts)
-	if st != meta.ConditionTrue || reason != "Applied" || len(applied) != 1 || !strings.Contains(applied[0], "policy drop") {
+	if st != meta.ConditionTrue || reason != "Applied" || len(applied) != 1 || !strings.Contains(applied[0], "ssh=[22]") {
 		t.Fatalf("applied: %v %s %d", st, reason, len(applied))
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, RulesFile)); err != nil || string(b) != applied[0] {
+	if b, err := os.ReadFile(filepath.Join(dir, KeptFile(d))); err != nil || string(b) != applied[0] {
 		t.Fatalf("kept: %v", err)
 	}
 	conflict = "ufw is active on this host"
@@ -99,12 +99,29 @@ func TestAgentKeep(t *testing.T) {
 	if st, reason, _ := a.keep(ctx, w1, hosts); st != meta.ConditionFalse || reason != "Off" || removed != 1 {
 		t.Fatalf("off: %v %s %d", st, reason, removed)
 	}
-	if _, err := os.Stat(filepath.Join(dir, RulesFile)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, KeptFile(d))); !os.IsNotExist(err) {
 		t.Fatal("rules kept for a host turned off")
 	}
 	off = false
-	a.Apply = func(context.Context, string) error { return errors.New("nft: syntax error") }
+	d.load = func(string) error { return errors.New("nft: syntax error") }
 	if st, reason, msg := a.keep(ctx, w1, hosts); st != meta.ConditionFalse || reason != "Failed" || !strings.Contains(msg, "syntax") {
 		t.Fatalf("failed: %v %s %q", st, reason, msg)
 	}
+}
+
+// fakeDriver renders a spec as a line of text and records what the agent asks of it.
+type fakeDriver struct {
+	load      func(string) error
+	remove    func()
+	conflicts func() string
+}
+
+func (*fakeDriver) Name() string { return "fake" }
+func (*fakeDriver) Render(s Spec) (string, error) {
+	return fmt.Sprintf("ssh=%v mesh=%v peers=%v system=%v", s.SSHPorts, s.MeshPorts, s.MeshPeers, s.SystemNode), nil
+}
+func (d *fakeDriver) Load(_ context.Context, r string) error { return d.load(r) }
+func (d *fakeDriver) Remove(context.Context) error           { d.remove(); return nil }
+func (d *fakeDriver) Conflicts(context.Context) (string, error) {
+	return d.conflicts(), nil
 }

@@ -1,15 +1,12 @@
 package hostfirewall
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net/netip"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"kevaso.com/core/api/client"
@@ -27,10 +24,10 @@ const Condition = "HostFirewall"
 // and nothing else needs to change.
 func On(_ *v1.Host) bool { return true }
 
-// RulesFile is where the agent keeps the rules it last applied, in its data folder: a start
-// applies them before it hears from the control plane, so a host that reboots while cut off is
-// not left open.
-const RulesFile = "hostfirewall.nft"
+// KeptFile is where the agent keeps the rules d last loaded, in its data folder
+// ("hostfirewall.nftables"): a start loads them before it hears from the control plane, so a host
+// that reboots while cut off is not left open.
+func KeptFile(d Driver) string { return "hostfirewall." + d.Name() }
 
 // SpecFor is self's firewall, from every Host: SSH (22 and the port self's SSH annotation says),
 // the mesh port from the other hosts' addresses (from anywhere when one is behind NAT), the API and
@@ -95,23 +92,25 @@ func hostAddrs(h *v1.Host) []netip.Addr {
 type Agent struct {
 	Client   *client.Client
 	HostName string
-	DataDir  string // where RulesFile is kept ("": nowhere)
+	DataDir  string // where KeptFile is kept ("": nowhere)
 	Log      func(string, ...any)
-	// Off: the firewall is turned off for this host: its table is removed and nothing is applied.
+	// Driver is the kind of firewall the host gets (hostfirewall/nftables).
+	Driver Driver
+	// Off: the firewall is turned off for this host: the driver removes it and nothing is loaded.
 	Off func(self *v1.Host) bool
-	// Apply loads an nft script; Remove deletes the table; Check says what conflicts. Defaults:
-	// the host's nft and systemctl.
-	Apply     func(ctx context.Context, rules string) error
-	Remove    func(ctx context.Context) error
-	Conflicts func(ctx context.Context) (string, error)
 }
 
 // Run runs until ctx ends.
 func (a *Agent) Run(ctx context.Context) error {
-	a.defaults()
+	if a.Driver == nil {
+		return errors.New("no driver")
+	}
+	if a.Log == nil {
+		a.Log = func(string, ...any) {}
+	}
 	if a.DataDir != "" { // what was last applied, before anything is heard
-		if b, err := os.ReadFile(filepath.Join(a.DataDir, RulesFile)); err == nil && len(b) > 0 {
-			if err := a.Apply(ctx, string(b)); err != nil {
+		if b, err := os.ReadFile(filepath.Join(a.DataDir, KeptFile(a.Driver))); err == nil && len(b) > 0 {
+			if err := a.Driver.Load(ctx, string(b)); err != nil {
 				a.Log("hostfirewall: the last rules again: %v", err)
 			}
 		}
@@ -163,26 +162,26 @@ func (a *Agent) Run(ctx context.Context) error {
 // keep applies (or removes) the firewall, and says how it went.
 func (a *Agent) keep(ctx context.Context, self *v1.Host, hosts []*v1.Host) (meta.ConditionStatus, string, string) {
 	if !On(self) || (a.Off != nil && a.Off(self)) {
-		if err := a.Remove(ctx); err != nil {
-			return meta.ConditionFalse, "Failed", "turned off for this host, and removing its table failed: " + err.Error()
+		if err := a.Driver.Remove(ctx); err != nil {
+			return meta.ConditionFalse, "Failed", "turned off for this host, and removing it failed: " + err.Error()
 		}
 		a.forget()
 		return meta.ConditionFalse, "Off", "turned off for this host"
 	}
-	if why, err := a.Conflicts(ctx); err != nil {
-		return meta.ConditionFalse, "Failed", "checking for UFW and firewalld: " + err.Error()
+	if why, err := a.Driver.Conflicts(ctx); err != nil {
+		return meta.ConditionFalse, "Failed", "checking for a firewall it would fight: " + err.Error()
 	} else if why != "" {
 		return meta.ConditionFalse, "Conflict", why
 	}
-	rules, err := Rules(SpecFor(self, hosts))
+	rules, err := a.Driver.Render(SpecFor(self, hosts))
 	if err == nil {
-		err = a.Apply(ctx, rules)
+		err = a.Driver.Load(ctx, rules)
 	}
 	if err != nil {
 		return meta.ConditionFalse, "Failed", err.Error()
 	}
 	if a.DataDir != "" {
-		p := filepath.Join(a.DataDir, RulesFile)
+		p := filepath.Join(a.DataDir, KeptFile(a.Driver))
 		if err := os.WriteFile(p+".tmp", []byte(rules), 0o600); err == nil {
 			_ = os.Rename(p+".tmp", p)
 		}
@@ -200,7 +199,7 @@ func apiNote(self *v1.Host) string {
 // forget removes the kept rules, so a start of a host turned off applies nothing.
 func (a *Agent) forget() {
 	if a.DataDir != "" {
-		_ = os.Remove(filepath.Join(a.DataDir, RulesFile))
+		_ = os.Remove(filepath.Join(a.DataDir, KeptFile(a.Driver)))
 	}
 }
 
@@ -221,53 +220,4 @@ func (a *Agent) report(ctx context.Context, status meta.ConditionStatus, reason,
 		}
 	}
 	return errors.New("host kept changing")
-}
-
-func (a *Agent) defaults() {
-	if a.Log == nil {
-		a.Log = func(string, ...any) {}
-	}
-	if a.Apply == nil {
-		a.Apply = applyNFT
-	}
-	if a.Remove == nil {
-		a.Remove = removeTable
-	}
-	if a.Conflicts == nil {
-		a.Conflicts = func(ctx context.Context) (string, error) { return Conflicts(ctx, hostRun) }
-	}
-}
-
-// applyNFT loads rules with nft -f - (one transaction).
-func applyNFT(ctx context.Context, rules string) error {
-	cmd := exec.CommandContext(ctx, "nft", "-f", "-")
-	cmd.Stdin = strings.NewReader(rules)
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := cmd.Run(); err != nil {
-		return errors.New("nft: " + err.Error() + ": " + strings.TrimSpace(out.String()))
-	}
-	return nil
-}
-
-// removeTable deletes the firewall's table, if it's there.
-func removeTable(ctx context.Context) error {
-	out, err := exec.CommandContext(ctx, "nft", "delete", "table", "inet", Table).CombinedOutput()
-	if err != nil && !strings.Contains(string(out), "No such file") {
-		return errors.New("nft: " + err.Error() + ": " + strings.TrimSpace(string(out)))
-	}
-	return nil
-}
-
-// hostRun runs a command on this host.
-func hostRun(ctx context.Context, name string, args ...string) (string, int, error) {
-	if _, err := exec.LookPath(name); err != nil {
-		return "", 127, nil // not installed: not active
-	}
-	out, err := exec.CommandContext(ctx, name, args...).Output()
-	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		return string(out), ee.ExitCode(), nil
-	}
-	return string(out), 0, err
 }

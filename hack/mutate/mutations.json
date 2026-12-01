@@ -5817,24 +5817,24 @@
  {
   "id": "G-1004",
   "guard": "the host firewall is never written without an SSH port",
-  "file": "builtin/hostfirewall/hostfirewall.go",
+  "file": "builtin/hostfirewall/nftables/nftables.go",
   "find": "\tif len(ssh) == 0 {\n\t\treturn \"\", fmt.Errorf(\"hostfirewall: no SSH port: a firewall without one would lock its operator out\")\n\t}",
   "replace": "\tif len(ssh) == 0 {\n\t\tssh = nil\n\t}",
   "mutation": "a firewall with no SSH port is written",
   "packages": [
-   "./builtin/hostfirewall"
+   "./builtin/hostfirewall/nftables"
   ],
   "protects": "an operator is never locked out of a host by its own firewall"
  },
  {
   "id": "G-1005",
   "guard": "the host firewall's input drops what it doesn't let in",
-  "file": "builtin/hostfirewall/hostfirewall.go",
+  "file": "builtin/hostfirewall/nftables/nftables.go",
   "find": "type filter hook input priority filter - 1; policy drop;",
   "replace": "type filter hook input priority filter - 1; policy accept;",
   "mutation": "input accepts everything",
   "packages": [
-   "./builtin/hostfirewall"
+   "./builtin/hostfirewall/nftables"
   ],
   "protects": "a host's own listeners are not reachable from outside unless allowed"
  },

@@ -1,40 +1,45 @@
 // Package hostfirewall is the hostfirewall provider: a host's own firewall, built into Kevaso and
-// on by default. It is an nftables table of its own (inet kevaso-hostfirewall, never UFW or
-// firewalld: a host where either is active is refused, see Conflicts) whose input chain drops what
-// it doesn't let in, for IPv4 and IPv6 alike:
+// on by default (ADR 0015). It runs in-process on every Linux host (the Agent), and says what the
+// host lets in as a Spec, which a Driver turns into the host's own firewall. nftables (package
+// hostfirewall/nftables) is the first driver; another kind of firewall plugs in as another Driver,
+// with no change here. What every driver must make of a Spec, for IPv4 and IPv6 alike:
 //
+//   - an input policy that drops what isn't let in;
 //   - replies (established, related) and the loopback;
 //   - SSH, from anywhere (a firewall that locks its operator out is worse than none);
 //   - the mesh's WireGuard port (UDP), from the cluster's own hosts only, kept current as hosts
 //     join and leave (with a host behind NAT in the cluster, whose address no Host says, from
 //     anywhere: WireGuard answers nothing to a packet that isn't from a peer it knows);
 //   - the API (6443) on a system node, and etcd's peer port (2380) from the other system nodes;
-//   - what reaches the host from inside: its silo bridge, the mesh's interfaces, the sandbox
-//     endpoint's interface, and the container engines' bridges (each filtered by its own rules:
-//     kni's table for Kevaso's);
-//   - the ICMP that keeps a network working (unreachable, too big, time exceeded, echo; IPv6's
-//     neighbour and router discovery) and a DHCP client's replies.
+//   - what reaches the host from inside (Spec.Inside): each filtered by its own rules;
+//   - the ICMP that keeps a network working and a DHCP client's replies;
+//   - forwarded: a new connection from outside that no DNAT made is dropped (a HostPort Service's
+//     port is DNAT'd to its silo by kni, on the worker the silo runs on; a LoadBalancer Service's
+//     only on its own address, never the host's).
 //
-// Its forward chain drops a new connection from outside that no DNAT made: a HostPort Service's
-// port is DNAT'd to its silo by kni (which checks its source ranges, on the worker the silo runs
-// on, following it when it moves), a LoadBalancer Service's only on its own address, never the
-// host's; a silo's port with no Service is reached by nothing outside. Everything else forwarded
-// (silos' egress, the mesh, the engines' containers) is kni's or the engine's to decide.
-//
-// The two tables see every packet: nftables runs each base chain of a hook, and a drop in either
-// is final. This table only ever narrows what kni's lets through.
+// A driver only ever narrows what kni's own rules let through.
 package hostfirewall
 
 import (
-	"fmt"
+	"context"
 	"net/netip"
-	"slices"
-	"sort"
-	"strings"
 )
 
-// Table is the firewall's nftables table (family inet).
-const Table = "kevaso-hostfirewall"
+// Driver is one kind of host firewall: what turns a Spec into the host's own rules.
+type Driver interface {
+	// Name is the driver's name ("nftables"): the file the agent keeps its last rules in is
+	// named after it.
+	Name() string
+	// Render is the driver's rules for s (refusing a spec with no SSH port). Pure.
+	Render(s Spec) (string, error)
+	// Load makes rendered rules (Render's, or the kept ones at a start) the host's, in one step.
+	Load(ctx context.Context, rules string) error
+	// Remove takes the firewall off the host (nothing there is not an error).
+	Remove(ctx context.Context) error
+	// Conflicts says why this host can't take the firewall ("" when it can): another firewall
+	// that is active and would fight it.
+	Conflicts(ctx context.Context) (string, error)
+}
 
 // Ports Kevaso's own listeners use between hosts.
 const (
@@ -47,7 +52,7 @@ const (
 // Spec is one host's firewall.
 type Spec struct {
 	// SSHPorts are the ports SSH listens on: 22, and the host's own if it says another. Always
-	// open, from anywhere. Rules refuses a spec with none.
+	// open, from anywhere. A driver refuses a spec with none.
 	SSHPorts []int
 	// MeshPorts are the WireGuard ports to open (the outer mesh's: this host's listen port).
 	MeshPorts []int
@@ -62,144 +67,9 @@ type Spec struct {
 	EtcdPeers  []netip.Addr
 	// Inside are the interfaces whose traffic to the host is someone else's to filter: the silo
 	// bridge, the mesh's, the sandbox endpoint's, the container engines' (a trailing * matches a
-	// prefix, as nftables does).
+	// prefix).
 	Inside []string
 }
 
 // DefaultInside are the interfaces of Kevaso's and the container engines' that are always inside.
 var DefaultInside = []string{"lo", "kvbr0", "kevaso0", "kevaso1", "kvo-sandbox", "docker0", "br-*", "podman*", "cni-*"}
-
-// Rules is the nftables script for s: the table made afresh, in one transaction (nft -f), so
-// there is no moment with half of it. Pure.
-func Rules(s Spec) (string, error) {
-	ssh := ports(s.SSHPorts)
-	if len(ssh) == 0 {
-		return "", fmt.Errorf("hostfirewall: no SSH port: a firewall without one would lock its operator out")
-	}
-	var b strings.Builder
-	w := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
-	w("table inet %s", Table)
-	w("delete table inet %s", Table)
-	w("table inet %s {", Table)
-	w("  chain input {")
-	w("    type filter hook input priority filter - 1; policy drop;")
-	w("    ct state established,related accept")
-	w("    ct state invalid drop")
-	w("    iifname %s accept", ifaceSet(inside(s.Inside)))
-	w("    tcp dport %s accept", portSet(ssh))
-	if mesh := ports(s.MeshPorts); len(mesh) > 0 {
-		v4, v6 := split(s.MeshPeers)
-		switch {
-		case s.AnyMeshPeer:
-			w("    udp dport %s accept", portSet(mesh))
-		default:
-			if len(v4) > 0 {
-				w("    ip saddr %s udp dport %s accept", addrSet(v4), portSet(mesh))
-			}
-			if len(v6) > 0 {
-				w("    ip6 saddr %s udp dport %s accept", addrSet(v6), portSet(mesh))
-			}
-		}
-	}
-	if s.SystemNode {
-		w("    tcp dport %d accept", APIPort)
-		v4, v6 := split(s.EtcdPeers)
-		if len(v4) > 0 {
-			w("    ip saddr %s tcp dport %d accept", addrSet(v4), EtcdPeerPort)
-		}
-		if len(v6) > 0 {
-			w("    ip6 saddr %s tcp dport %d accept", addrSet(v6), EtcdPeerPort)
-		}
-	}
-	w("    icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } accept")
-	w("    icmpv6 type { echo-request, destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert, mld-listener-query } accept")
-	w("    udp sport 67 udp dport 68 accept")                       // a DHCP client's replies (often broadcast: not a tracked reply)
-	w("    ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept") // DHCPv6, from a link-local server
-	w("  }")
-	w("  chain forward {")
-	w("    type filter hook forward priority filter - 1; policy accept;")
-	w("    ct state established,related accept")
-	w("    ct status dnat accept")
-	w("    iifname %s accept", ifaceSet(inside(s.Inside)))
-	w("    ct state new drop")
-	w("  }")
-	w("}")
-	return b.String(), nil
-}
-
-// inside is the interface list, the defaults when none is given.
-func inside(l []string) []string {
-	if len(l) == 0 {
-		return DefaultInside
-	}
-	return l
-}
-
-// ports are the valid ports of l, sorted, once each.
-func ports(l []int) []int {
-	var out []int
-	for _, p := range l {
-		if p > 0 && p < 65536 && !slices.Contains(out, p) {
-			out = append(out, p)
-		}
-	}
-	sort.Ints(out)
-	return out
-}
-
-// split puts the valid addresses of l into IPv4 and IPv6, sorted, once each (an IPv4-mapped
-// IPv6 address is IPv4).
-func split(l []netip.Addr) (v4, v6 []netip.Addr) {
-	for _, a := range l {
-		if !a.IsValid() || a.IsUnspecified() {
-			continue
-		}
-		a = a.Unmap().WithZone("")
-		if a.Is4() {
-			if !slices.Contains(v4, a) {
-				v4 = append(v4, a)
-			}
-		} else if !slices.Contains(v6, a) {
-			v6 = append(v6, a)
-		}
-	}
-	slices.SortFunc(v4, netip.Addr.Compare)
-	slices.SortFunc(v6, netip.Addr.Compare)
-	return v4, v6
-}
-
-func portSet(l []int) string {
-	s := make([]string, len(l))
-	for i, p := range l {
-		s[i] = fmt.Sprint(p)
-	}
-	return "{ " + strings.Join(s, ", ") + " }"
-}
-
-func addrSet(l []netip.Addr) string {
-	s := make([]string, len(l))
-	for i, a := range l {
-		s[i] = a.String()
-	}
-	return "{ " + strings.Join(s, ", ") + " }"
-}
-
-// ifaceSet is an nftables set of interface names, each quoted (a trailing * is a prefix match).
-func ifaceSet(l []string) string {
-	s := make([]string, 0, len(l))
-	for _, n := range l {
-		if okIface(n) {
-			s = append(s, fmt.Sprintf("%q", n))
-		}
-	}
-	return "{ " + strings.Join(s, ", ") + " }"
-}
-
-// okIface: a Linux interface name (at most 15 bytes, no space, quote or slash), a trailing * allowed.
-func okIface(n string) bool {
-	base := strings.TrimSuffix(n, "*")
-	if base == "" || len(base) > 15 {
-		return false
-	}
-	return !strings.ContainsAny(base, " \t\"'/\\*;{}")
-}

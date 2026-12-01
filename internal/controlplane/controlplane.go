@@ -24,6 +24,7 @@ import (
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/builtin/hostfirewall"
+	"kevaso.com/core/builtin/hostfirewall/nftables"
 	"kevaso.com/core/builtin/kci/acme"
 	kicdrivers "kevaso.com/core/builtin/kii"
 	"kevaso.com/core/builtin/kri/openshell"
@@ -352,7 +353,7 @@ func Start(ctx context.Context, cfg Config) (*Running, error) {
 		runControllers(ctx, admin, cfg, certDeps{store: st, kms: localKMS, ca: ca, internal: internalCA, dialDriver: srv.DialDriver})
 	})
 	if cfg.HostFirewall {
-		fw := &hostfirewall.Agent{Client: admin, HostName: cfg.HostName, DataDir: cfg.DataDir, Log: cfg.Log}
+		fw := &hostfirewall.Agent{Client: admin, HostName: cfg.HostName, DataDir: cfg.DataDir, Log: cfg.Log, Driver: nftables.Driver{}}
 		go func() {
 			if err := fw.Run(hbCtx); err != nil {
 				cfg.Log("hostfirewall: %v", err)

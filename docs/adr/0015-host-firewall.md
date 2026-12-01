@@ -8,7 +8,12 @@ Every Linux host Kevaso installs gets a firewall of its own, on by default: the 
 provider (`builtin/hostfirewall`). kevasod runs it on system nodes and workers alike, next to the
 mesh, and it needs nothing from the operator.
 
-- **nftables, always.** A table of its own, `inet kevaso-hostfirewall`, next to kni's `inet kevaso`.
+- **A driver interface, nftables first.** The agent (in-process, `builtin/hostfirewall`) works out
+  what a host lets in as a driver-neutral `Spec` and hands it to a `Driver` (`Name`, `Render`,
+  `Load`, `Remove`, `Conflicts`). `builtin/hostfirewall/nftables` is the first and only driver
+  today; another kind of firewall plugs in as another `Driver`, with no change to the agent, the
+  `Spec` or the Host condition.
+- **nftables, always (the nftables driver).** A table of its own, `inet kevaso-hostfirewall`, next to kni's `inet kevaso`.
   nftables runs every base chain of a hook and a drop in either is final, so this table only ever
   narrows what kni's lets through. No UFW layer. A host where UFW or firewalld is **active** is
   refused, at `kvoadm` install (its check) and by the agent (the Host's `HostFirewall` condition
@@ -35,8 +40,8 @@ mesh, and it needs nothing from the operator.
   and the opening follows the silo when it moves. A LoadBalancer Service is DNAT'd on its own
   address only, never the host's. A silo's port with no Service is reached by nothing outside.
 - **Kept current.** The agent applies it whenever a Host changes and every 30 seconds (repairing
-  drift), in one `nft -f` transaction, and keeps the rules it last applied in the data folder
-  (`hostfirewall.nft`, 0600). A start applies those before it hears from the control plane, so a
+  drift), in one step (one `nft -f` transaction for nftables), and keeps the rules it last applied in the data folder
+  (`hostfirewall.<driver>`, so `hostfirewall.nftables`, 0600). A start applies those before it hears from the control plane, so a
   host that reboots while cut off is not left open. `kvoadm reset` removes the table with Kevaso's
   others.
 - **Said on the Host.** The `HostFirewall` condition: `True Applied`, or `False` with `Conflict`,

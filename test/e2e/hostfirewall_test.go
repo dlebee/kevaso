@@ -19,6 +19,7 @@ import (
 
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/builtin/hostfirewall"
+	"kevaso.com/core/builtin/hostfirewall/nftables"
 	"kevaso.com/core/internal/cli/kvo"
 	"kevaso.com/core/internal/cli/kvoadm"
 	"kevaso.com/core/testbed"
@@ -169,7 +170,7 @@ func TestHostFirewall(t *testing.T) {
 		"--name", "w-2", "--internal-ip", w2IP, "--server", "https://"+cpIP+":6443", "--runtime", "docker")...))
 
 	table := func(name string) string {
-		out, _ := sh(name, "nft list table inet "+hostfirewall.Table+" 2>&1")
+		out, _ := sh(name, "nft list table inet "+nftables.Table+" 2>&1")
 		return out
 	}
 	eventually := func(what string, within time.Duration, f func() (bool, string)) {

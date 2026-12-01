@@ -1,4 +1,4 @@
-package hostfirewall
+package nftables
 
 import (
 	"context"

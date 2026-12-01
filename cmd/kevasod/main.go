@@ -67,6 +67,7 @@ import (
 
 	"kevaso.com/core/api/client"
 	"kevaso.com/core/builtin/hostfirewall"
+	"kevaso.com/core/builtin/hostfirewall/nftables"
 	"kevaso.com/core/builtin/kci/acme"
 	kccexec "kevaso.com/core/builtin/kci/exec"
 	"kevaso.com/core/builtin/kri/cloudhypervisor"
@@ -380,7 +381,7 @@ func runWorker(ctx context.Context, args []string) error {
 		}()
 	}
 	if runtime.GOOS == "linux" {
-		fw := &hostfirewall.Agent{Client: c, HostName: jc.HostName, DataDir: jc.DataDir, Log: logger.Printf}
+		fw := &hostfirewall.Agent{Client: c, HostName: jc.HostName, DataDir: jc.DataDir, Log: logger.Printf, Driver: nftables.Driver{}}
 		go func() {
 			if err := fw.Run(ctx); err != nil {
 				logger.Printf("hostfirewall: %v", err)
