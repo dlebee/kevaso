@@ -155,6 +155,12 @@ func (s *Server) leaseAsk(ctx context.Context, silo *v1.Silo, a leases.Ask, byTy
 	}
 	if out.Lease != nil {
 		if err := s.putLease(ctx, out.Lease, lrev, existing); err != nil {
+			// A poll that opens an approved lease races the answer's own write of it: if that
+			// landed first, the lease is open now, and that is the answer (its audit was the
+			// answer's).
+			if l, _, gerr := s.getLease(ctx, silo.Namespace, lname); a.Poll != "" && out.Open && gerr == nil && l.IsOpen(silo.UID, s.clock.Now()) {
+				return leases.Outcome{Open: true, Until: *l.Status.Until, Clamped: out.Clamped}
+			}
 			return leases.Outcome{Err: fmt.Errorf("lease: try again")}
 		}
 	}
@@ -332,16 +338,22 @@ func (s *Server) leaseAnswered(ctx context.Context, a *v1.Approval, who, whoType
 		return
 	}
 	name := leases.Name(a.Spec.Silo, a.Spec.Port)
-	existing, rev, err := s.getLease(ctx, a.Namespace, name)
-	if err != nil {
-		return
-	}
-	l := leases.Answered(existing, a, s.clock.Now())
-	if l == nil {
-		return
-	}
-	if err := s.putLease(ctx, l, rev, existing); err != nil {
-		return
+	var l *v1.Lease
+	for try := 0; ; try++ { // a silo's poll may open it first (leases.poll): then there's nothing left to do
+		existing, rev, err := s.getLease(ctx, a.Namespace, name)
+		if err != nil {
+			return
+		}
+		if l = leases.Answered(existing, a, s.clock.Now()); l == nil {
+			return
+		}
+		err = s.putLease(ctx, l, rev, existing)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, store.ErrConflict) || try >= 4 {
+			return
+		}
 	}
 	ev := map[string]string{v1.ApprovalApproved: "lease-opened", v1.ApprovalDenied: "lease-denied"}[a.Status.Phase]
 	if ev == "" {

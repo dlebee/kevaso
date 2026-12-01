@@ -298,8 +298,19 @@ func TestApprovalFlow(t *testing.T) {
 		opened.Status.ApprovedBy != "ada" || opened.Status.RequestedBy != "system:silo:dev:api" || opened.Status.Pending != nil {
 		t.Fatalf("approved: %+v", opened)
 	}
+	// A poll between the answer's two writes (the approval stored, the lease not yet): the lease
+	// is still waiting on this approval. The poll opens it from the approval, the same lease the
+	// answer writes (CI: "approved, but the lease has ended" for a lease that hadn't started).
+	mid := Decide(p, s, lease, yes, limits, alim, t0.Add(3*time.Minute))
+	if !mid.Open || mid.Err != nil || mid.Lease == nil || mid.Event != "lease-opened" || !mid.Lease.IsOpen("u1", t0.Add(3*time.Minute)) ||
+		!mid.Until.Equal(t0.Add(63*time.Minute)) || mid.Lease.Status.ApprovedBy != "ada" || mid.Lease.Status.Pending != nil {
+		t.Fatalf("poll between the answer's writes: %+v", mid)
+	}
+	if Answered(mid.Lease, yes, t0.Add(3*time.Minute)) != nil {
+		t.Error("the answer would open it again after the poll did")
+	}
 	// The silo's poll now goes through.
-	if o := Decide(p, s, opened, yes, limits, alim, t0.Add(4*time.Minute)); !o.Open || !o.Until.Equal(t0.Add(63*time.Minute)) {
+	if o := Decide(p, s, opened, yes, limits, alim, t0.Add(4*time.Minute)); !o.Open || !o.Until.Equal(t0.Add(63*time.Minute)) || o.Lease != nil {
 		t.Fatalf("poll approved: %+v", o)
 	}
 	// After its end the same approval doesn't reopen it.
