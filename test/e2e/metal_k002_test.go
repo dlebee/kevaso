@@ -29,7 +29,7 @@ func TestMetalBridgeBinding(t *testing.T) {
 	initWait := "  init: { steps: [{ name: wait, run: \"sleep 600\" }] }\n"
 	c.apply(vmEcho(ns, "a", 8080) + initWait + "---\n" + boxEcho(ns, "b", 8080) + initWait)
 
-	type bound struct{ ip, mac, tap string }
+	type bound struct{ ip, ip6, mac, tap string }
 	var a, b bound
 	c.eventually("both silos' state is on the host", 15*time.Minute, func() (bool, string) {
 		read := func(path string) (bound, bool) {
@@ -37,12 +37,13 @@ func TestMetalBridgeBinding(t *testing.T) {
 			var s struct {
 				ID  kri.ID `json:"id"`
 				IP  string `json:"ip"`
+				IP6 string `json:"ip6"` // on a host with a global IPv6 address: its own, bound too
 				MAC string `json:"mac"`
 			}
 			if err != nil || json.Unmarshal([]byte(out), &s) != nil || s.IP == "" {
 				return bound{}, false
 			}
-			return bound{ip: s.IP, mac: s.MAC, tap: cloudhypervisor.NamesFor(s.ID).Tap}, true
+			return bound{ip: s.IP, ip6: s.IP6, mac: s.MAC, tap: cloudhypervisor.NamesFor(s.ID).Tap}, true
 		}
 		sa, sb := c.silo(ns, "a"), c.silo(ns, "b")
 		var ok1, ok2 bool
@@ -102,22 +103,30 @@ func TestMetalBridgeBinding(t *testing.T) {
 		t.Errorf("K2-3: the host maps a's address to b's MAC: %s", neigh)
 	}
 
-	// K2-4: nothing over IPv6 from a bound port. Only a's and b's MACs count: on a host with an
-	// IPv6 address its other silos are dual-stack, and their neighbours (a silo of an earlier
-	// test's, still STALE) are theirs.
-	_, _ = c.sh(ns3 + "ping -6 -c 3 -w 3 -I eth0 ff02::1 2>&1")
-	n6 := c.mustSh("ip -6 neigh show dev kvbr0")
-	var ours []string
-	for _, l := range strings.Split(n6, "\n") {
-		if (a.mac != "" && strings.Contains(l, a.mac)) || (b.mac != "" && strings.Contains(l, b.mac)) {
-			ours = append(ours, strings.TrimSpace(l))
+	// K2-4: nothing over IPv6 from a bound port but its own address. Only a's and b's MACs count:
+	// on a host with an IPv6 address its other silos are dual-stack, and their neighbours (a silo
+	// of an earlier test's, still STALE) are theirs. A silo's own global IPv6 address is bound to
+	// its port too (kni.Binding.IP6), so a neighbour at exactly that address is its own traffic.
+	foreign6 := func(step string) {
+		t.Helper()
+		n6 := c.mustSh("ip -6 neigh show dev kvbr0")
+		var ours []string
+		for _, l := range strings.Split(n6, "\n") {
+			f := strings.Fields(l)
+			for _, x := range []bound{a, b} {
+				if x.mac != "" && strings.Contains(l, x.mac) && (len(f) == 0 || x.ip6 == "" || f[0] != x.ip6) {
+					ours = append(ours, strings.TrimSpace(l))
+				}
+			}
+		}
+		if len(ours) > 0 {
+			t.Errorf("K2-4 (%s): IPv6 neighbours on the bridge from a or b, not their own address: %s", step, strings.Join(ours, "; "))
+		} else {
+			t.Logf("K2-4 (%s): no IPv6 neighbour from a or b but their own (the bridge has: %q)", step, strings.TrimSpace(n6))
 		}
 	}
-	if len(ours) > 0 {
-		t.Errorf("K2-4: IPv6 neighbours on the bridge from a or b: %s", strings.Join(ours, "; "))
-	} else {
-		t.Logf("K2-4: no IPv6 neighbour from a or b (the bridge has: %q)", strings.TrimSpace(n6))
-	}
+	_, _ = c.sh(ns3 + "ping -6 -c 3 -w 3 -I eth0 ff02::1 2>&1")
+	foreign6("a link-local ping from b")
 
 	// K2-5: a process on the host doesn't reach a silo by its address (hostout drops a new
 	// connection onto the bridge unless it comes from the agent's cgroup), and the agent does: an
@@ -141,4 +150,5 @@ func TestMetalBridgeBinding(t *testing.T) {
 	}
 	t.Log("K2-6: policy drop throughout the restart")
 	c.eventually("the API is back", 3*time.Minute, func() (bool, string) { out, code := c.kvo("", "get", "hosts"); return code == 0, out })
+	foreign6("after the restart")
 }
