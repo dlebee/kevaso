@@ -55,7 +55,8 @@ func Track(ctx context.Context, d Driver, dataDir string, log func(string, ...an
 
 // SpecFor is self's firewall, from every Host: SSH (22 and the port self's SSH annotation says),
 // the mesh port from the other hosts' addresses (from anywhere when one is behind NAT), the API and
-// etcd's peer port on a system node (etcd's from the other system nodes). Pure.
+// etcd's peer port on a system node (etcd's from the other system nodes), DNS on the addresses
+// self's spec.network.dns turns on. Pure.
 func SpecFor(self *v1.Host, hosts []*v1.Host) Spec {
 	s := Spec{SSHPorts: []int{SSHPort}, MeshPorts: []int{meshPort(self)}}
 	if p := v1.SSHPort(self); p > 0 {
@@ -63,6 +64,11 @@ func SpecFor(self *v1.Host, hosts []*v1.Host) Spec {
 	}
 	cp := self.Spec.Components.ControlPlane
 	s.SystemNode = cp != nil
+	for _, n := range self.Spec.Network.DNS { // where the worker's DNS listens for outside askers (worker.DNSListeners)
+		if a, err := netip.ParseAddr(self.IPOn(n)); err == nil && a.IsGlobalUnicast() {
+			s.DNSAddrs = append(s.DNSAddrs, a)
+		}
+	}
 	for _, h := range hosts {
 		if h.Name == self.Name || h.DeletionTimestamp != nil {
 			continue

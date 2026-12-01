@@ -29,6 +29,9 @@ mesh, and it needs nothing from the operator.
     nothing to a packet that isn't from a peer it knows;
   - on a system node, the API (6443) from anywhere and etcd's peer port (2380) from the other system
     nodes;
+  - DNS (53, UDP and TCP) to the addresses `Host.spec.network.dns` turns a listener on at (its
+    internal or external IP), from anywhere: the operator's opt-in (ADR 0010 §5), and nothing for
+    a host that lists none;
   - what reaches the host from inside: its silo bridge, the mesh's interfaces, the sandbox
     endpoint's interface, the container engines' bridges (each has its own rules: kni's for
     Kevaso's);

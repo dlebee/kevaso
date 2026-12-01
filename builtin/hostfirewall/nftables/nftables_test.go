@@ -149,6 +149,7 @@ func TestRealNFTTakesTheFirewall(t *testing.T) {
 		"bare":    {SSHPorts: []int{22}},
 		"onepeer": {SSHPorts: []int{22}, MeshPorts: []int{51820}, SystemNode: true},
 		"open":    {SSHPorts: []int{22}, Open: true},
+		"dns":     {SSHPorts: []int{22}, DNSAddrs: addrs("203.0.113.12", "10.0.0.12", "2001:db8::12")},
 	} {
 		text, err := Rules(s)
 		if err != nil {
@@ -206,5 +207,22 @@ func TestOpenRules(t *testing.T) {
 	}
 	if _, err := Rules(hostfirewall.Spec{Open: true}); err == nil {
 		t.Error("an open spec with no SSH port was rendered")
+	}
+}
+
+// A host whose spec.network.dns turns on a DNS listener: 53, UDP and TCP, to those addresses only;
+// none asked for, no 53 at all.
+func TestDNSRules(t *testing.T) {
+	text, err := Rules(hostfirewall.Spec{SSHPorts: []int{22}, DNSAddrs: addrs("203.0.113.12", "2001:db8::12")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"ip daddr { 203.0.113.12 } meta l4proto { tcp, udp } th dport 53 accept", "ip6 daddr { 2001:db8::12 } meta l4proto { tcp, udp } th dport 53 accept"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in:\n%s", want, text)
+		}
+	}
+	if text, _ := Rules(hostfirewall.Spec{SSHPorts: []int{22}}); strings.Contains(text, "53") {
+		t.Errorf("53 opened with no DNS listener asked for:\n%s", text)
 	}
 }

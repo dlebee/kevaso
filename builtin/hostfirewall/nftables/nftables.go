@@ -132,6 +132,14 @@ func Rules(s hostfirewall.Spec) (string, error) {
 			w("    ip6 saddr %s tcp dport %d accept", addrSet(v6), hostfirewall.EtcdPeerPort)
 		}
 	}
+	if v4, v6 := split(s.DNSAddrs); len(v4) > 0 || len(v6) > 0 {
+		if len(v4) > 0 {
+			w("    ip daddr %s meta l4proto { tcp, udp } th dport 53 accept", addrSet(v4))
+		}
+		if len(v6) > 0 {
+			w("    ip6 daddr %s meta l4proto { tcp, udp } th dport 53 accept", addrSet(v6))
+		}
+	}
 	w("    icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } accept")
 	w("    icmpv6 type { echo-request, destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert, mld-listener-query } accept")
 	w("    udp sport 67 udp dport 68 accept")                       // a DHCP client's replies (often broadcast: not a tracked reply)

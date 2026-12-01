@@ -211,3 +211,25 @@ func TestRunFromHostsAndReport(t *testing.T) {
 		t.Error("an agent with no Client and no Hosts ran")
 	}
 }
+
+// spec.network.dns: the host's addresses on those networks get 53 (where the worker's DNS listens
+// for outside askers); a network it has no address on, nothing.
+func TestSpecForDNS(t *testing.T) {
+	h := host("w", "10.0.0.5", "203.0.113.5", false, false)
+	if s := SpecFor(h, nil); len(s.DNSAddrs) != 0 {
+		t.Errorf("DNS opened with no spec.network.dns: %v", s.DNSAddrs)
+	}
+	h.Spec.Network.DNS = []string{v1.NetworkExternal}
+	if s := SpecFor(h, nil); !slices.Equal(s.DNSAddrs, []netip.Addr{netip.MustParseAddr("203.0.113.5")}) {
+		t.Errorf("external: %v", s.DNSAddrs)
+	}
+	h.Spec.Network.DNS = []string{v1.NetworkInternal, v1.NetworkExternal}
+	if s := SpecFor(h, nil); len(s.DNSAddrs) != 2 {
+		t.Errorf("internal and external: %v", s.DNSAddrs)
+	}
+	h.Spec.ExternalIP = ""
+	h.Spec.Network.DNS = []string{v1.NetworkExternal}
+	if s := SpecFor(h, nil); len(s.DNSAddrs) != 0 {
+		t.Errorf("no external address, yet: %v", s.DNSAddrs)
+	}
+}

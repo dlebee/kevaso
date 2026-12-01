@@ -11,6 +11,8 @@
 //     join and leave (with a host behind NAT in the cluster, whose address no Host says, from
 //     anywhere: WireGuard answers nothing to a packet that isn't from a peer it knows);
 //   - the API (6443) on a system node, and etcd's peer port (2380) from the other system nodes;
+//   - DNS (53, UDP and TCP) on the addresses the host answers names on for its network or for
+//     anyone, when its spec.network.dns turns them on (ADR 0010 §5: the operator's opt-in);
 //   - what reaches the host from inside (Spec.Inside): each filtered by its own rules;
 //   - the ICMP that keeps a network working and a DHCP client's replies;
 //   - Open (Track, at start): everything let in, but connections tracked;
@@ -72,6 +74,10 @@ type Spec struct {
 	// EtcdPeers: the other system nodes).
 	SystemNode bool
 	EtcdPeers  []netip.Addr
+	// DNSAddrs are the host's addresses its spec.network.dns turns a DNS listener on at (internal,
+	// external): 53, UDP and TCP, open to them from anywhere. The operator's opt-in (ADR 0010 §5);
+	// an internal address is reached only from its own network anyway.
+	DNSAddrs []netip.Addr
 	// Inside are the interfaces whose traffic to the host is someone else's to filter: the silo
 	// bridge, the mesh's, the sandbox endpoint's, the container engines' (a trailing * matches a
 	// prefix).
