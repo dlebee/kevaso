@@ -17,8 +17,9 @@ import (
 // TestMetalBridgeBinding is the network lane's K-002 checks (network.md K2-1 to K2-6) on a real
 // kernel and nft: bridge prerouting is default-deny, and each port passes only its own silo's
 // address (and MAC where the runtime fixed one), bound from the runtime's state while the silo is
-// still in its init steps; a silo can't speak as another, nothing goes out over IPv6, the host
-// still reaches its silos, and a restart keeps the chain closed.
+// still in its init steps; a silo can't speak as another, nothing goes out over IPv6, a process on
+// the host doesn't reach a silo directly while the host's agent does (kni's hostout: a host is
+// never an allowFrom source, 8123b065), and a restart keeps the chain closed.
 //
 // Listens on nothing outside.
 func TestMetalBridgeBinding(t *testing.T) {
@@ -107,10 +108,15 @@ func TestMetalBridgeBinding(t *testing.T) {
 		t.Errorf("K2-4: IPv6 neighbours on the bridge: %s", n6)
 	}
 
-	// K2-5: the host still reaches its silos.
-	c.eventually("K2-5: the host pings the microVM", 3*time.Minute, func() (bool, string) {
-		out, err := c.sh("ping -c1 -W2 " + a.ip)
-		return err == nil, out
+	// K2-5: a process on the host doesn't reach a silo by its address (hostout drops a new
+	// connection onto the bridge unless it comes from the agent's cgroup), and the agent does: an
+	// exec into the microVM goes through it.
+	if out, err := c.sh("ping -c2 -W2 " + a.ip); err == nil {
+		t.Errorf("K2-5: a host process reached the microVM directly (hostout should drop it):\n%s", out)
+	}
+	c.eventually("K2-5: the host's agent reaches the microVM (an exec)", 3*time.Minute, func() (bool, string) {
+		out, code := c.in(ns, "a", "echo agent-reaches-it")
+		return code == 0 && strings.Contains(out, "agent-reaches-it"), out
 	})
 
 	// K2-6: a restart keeps the chain closed.
