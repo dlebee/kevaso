@@ -1,0 +1,346 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	v1 "kevaso.com/core/api/v1"
+	"kevaso.com/core/builtin/hostfirewall"
+	"kevaso.com/core/internal/cli/kvo"
+	"kevaso.com/core/internal/cli/kvoadm"
+	"kevaso.com/core/testbed"
+)
+
+// TestHostFirewall is the host firewall on real machines (builtin/hostfirewall): on by default, on
+// every host kvoadm installs, with nothing to do for it.
+//
+//   - each host's input drops what it doesn't let in: a listener of the host's own is refused from
+//     outside, and SSH is never locked out (a fresh connection from outside, on every host, at
+//     every step);
+//
+//   - the mesh's port is open to the cluster's hosts, kept current: a host that joins is in the
+//     others' rules, and gone from them once it leaves;
+//
+//   - the API (6443) is open on the system node only;
+//
+//   - a HostPort Service opens its port on the worker running the silo, to its sources only, and
+//     the opening follows the silo when it moves;
+//
+//   - a reboot comes back with the firewall on, and so does an upgrade.
+//
+//     cp-1    system node + worker (docker)
+//     w-2     worker (docker)
+//     client  "the internet": dials the hosts
+func TestHostFirewall(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
+	defer cancel()
+	d, arch := driver(t)
+	sshd, ok := d.(testbed.SSHAccess)
+	if !ok {
+		t.Skip("needs a driver with SSH access (Lima)")
+	}
+	if os.Getenv("LIMA_HOME") == "" {
+		real, _ := os.UserHomeDir()
+		t.Setenv("LIMA_HOME", filepath.Join(real, ".lima"))
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("KVO_CONFIG", filepath.Join(home, ".kevaso", "config.yaml"))
+	t.Setenv("KVO_TOKEN_STORE", "file")
+	t.Setenv("KVO_SERVER", "")
+
+	run := testbed.NewRunID()
+	specs := map[string]testbed.Spec{
+		"cp":     {Role: "cp", CPUs: 4, Memory: "4GiB", Disk: "30GiB", Shared: true},
+		"w2":     {Role: "w2", CPUs: 2, Memory: "3GiB", Disk: "30GiB", Shared: true},
+		"client": {Role: "client", CPUs: 1, Memory: "1GiB", Disk: "10GiB", Shared: true},
+	}
+	machines := map[string]testbed.Machine{}
+	var mu sync.Mutex
+	t.Cleanup(func() {
+		if os.Getenv("KEVASO_E2E_KEEP") != "" {
+			t.Logf("KEEPING the run's machines (limactl list | grep %s)", run)
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		for _, s := range specs {
+			m := testbed.Machine{Name: testbed.MachineName(run, s.Role), Run: run, Role: s.Role}
+			if err := d.Delete(ctx, m); err != nil {
+				t.Errorf("teardown %s: %v", m.Name, err)
+			}
+		}
+	})
+	var wg sync.WaitGroup
+	errs := make(chan error, len(specs))
+	for name, s := range specs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			m, err := d.Create(ctx, run, s)
+			if err != nil {
+				errs <- fmt.Errorf("create %s: %w", name, err)
+				return
+			}
+			mu.Lock()
+			machines[name] = m
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	sh := func(name, cmd string) (string, error) {
+		return d.Exec(ctx, machines[name], "sudo", "sh", "-c", cmd)
+	}
+	addrOf := func(name string) string {
+		out, err := sh(name, `ip -4 -o addr show eth0 | awk '{print $4}' | cut -d/ -f1`)
+		if err != nil || strings.TrimSpace(out) == "" {
+			t.Fatalf("%s's address: %q %v", name, out, err)
+		}
+		return strings.TrimSpace(out)
+	}
+	cpIP, w2IP, clientIP := addrOf("cp"), addrOf("w2"), addrOf("client")
+	t.Logf("cp-1 %s, w-2 %s, client %s", cpIP, w2IP, clientIP)
+	// reaches says whether a TCP connection from machine from to addr:port opens (a fresh one).
+	reaches := func(from, addr string, port int) bool {
+		out, _ := sh(from, fmt.Sprintf(`timeout 5 bash -c 'exec 3<>/dev/tcp/%s/%d' 2>/dev/null && echo open || echo closed`, addr, port))
+		return strings.TrimSpace(out) == "open"
+	}
+	sshOpen := func(step string) {
+		t.Helper()
+		for name, ip := range map[string]string{"cp-1": cpIP, "w-2": w2IP} {
+			if !reaches("client", ip, 22) {
+				t.Fatalf("%s: SSH to %s from outside is closed: locked out", step, name)
+			}
+		}
+		t.Logf("%s: SSH open on both hosts, from outside", step)
+	}
+
+	bin := filepath.Join(t.TempDir(), "kevasod")
+	build := exec.CommandContext(ctx, "go", "build", "-o", bin, "kevaso.com/core/cmd/kevasod")
+	build.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+arch, "CGO_ENABLED=0")
+	if b, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, b)
+	}
+	type cmd func(context.Context, []string, io.Reader, io.Writer, io.Writer) int
+	must := func(f cmd, stdin string, args ...string) string {
+		t.Helper()
+		var o, e bytes.Buffer
+		if code := f(ctx, args, strings.NewReader(stdin), &o, &e); code != 0 {
+			t.Fatalf("%v: exit %d\n%s%s", args, code, o.String(), e.String())
+		}
+		return o.String()
+	}
+	var keyFile string
+	sshArgs := func(name string) []string {
+		info, err := sshd.SSH(ctx, machines[name])
+		if err != nil {
+			t.Fatal(err)
+		}
+		keyFile = info.KeyFile
+		out, err := d.Exec(ctx, machines[name], "ssh-keygen", "-lf", "/etc/ssh/ssh_host_ed25519_key.pub")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []string{info.User + "@" + info.Host, "--ssh-port", strconv.Itoa(info.Port), "--ssh-key", info.KeyFile,
+			"--host-key", strings.Fields(out)[1], "--kevasod", bin}
+	}
+	t.Logf("%s", must(kvoadm.Run, "", systemInstall(append(sshArgs("cp"),
+		"--name", "cp-1", "--cluster", "e2e", "--api-server", "https://127.0.0.1:6443", "--internal-ip", cpIP,
+		"--worker", "--runtime", "docker")...)...))
+	useAdminKvo(t, "e2e")
+	t.Logf("%s", must(kvoadm.Run, "", append(append([]string{"worker", "install", "--host"}, sshArgs("w2")...),
+		"--name", "w-2", "--internal-ip", w2IP, "--server", "https://"+cpIP+":6443", "--runtime", "docker")...))
+
+	table := func(name string) string {
+		out, _ := sh(name, "nft list table inet "+hostfirewall.Table+" 2>&1")
+		return out
+	}
+	eventually := func(what string, within time.Duration, f func() (bool, string)) {
+		t.Helper()
+		deadline := time.Now().Add(within)
+		for {
+			ok, got := f()
+			if ok {
+				t.Logf("%s", what)
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: never (last: %s)", what, got)
+			}
+			time.Sleep(5 * time.Second)
+		}
+	}
+	applied := func(host string) func() (bool, string) {
+		return func() (bool, string) {
+			var o, e bytes.Buffer
+			kvo.Run(ctx, []string{"get", "hosts", "-o", "json"}, nil, &o, &e)
+			h := parseHosts(t, o.Bytes())[host]
+			if h == nil {
+				return false, "no host " + host
+			}
+			for _, c := range h.Status.Conditions {
+				if c.Type == hostfirewall.Condition {
+					return c.Status == "True" && c.Reason == "Applied", c.Reason + ": " + c.Message
+				}
+			}
+			return false, "no condition"
+		}
+	}
+
+	// 1. On, on both hosts, with nothing asked for it.
+	eventually("cp-1: HostFirewall Applied", 3*time.Minute, applied("cp-1"))
+	eventually("w-2: HostFirewall Applied", 3*time.Minute, applied("w-2"))
+	sshOpen("installed")
+	cpRules, w2Rules := table("cp"), table("w2")
+	for _, c := range []struct{ host, rules, want string }{
+		{"cp-1", cpRules, "policy drop"}, {"cp-1", cpRules, w2IP}, {"cp-1", cpRules, "tcp dport 6443 accept"},
+		{"w-2", w2Rules, "policy drop"}, {"w-2", w2Rules, cpIP},
+	} {
+		if !strings.Contains(c.rules, c.want) {
+			t.Errorf("%s's rules miss %q:\n%s", c.host, c.want, c.rules)
+		}
+	}
+	if strings.Contains(w2Rules, "6443") {
+		t.Errorf("w-2 (a worker) opens the API:\n%s", w2Rules)
+	}
+	// 2. A listener of the host's own: refused from outside, answered from the host itself; the API
+	// on the system node only.
+	if _, err := sh("cp", "systemd-run --unit=kvt-fw-listen python3 -m http.server 8099"); err != nil {
+		t.Fatal(err)
+	}
+	eventually("cp-1's own listener answers on the host", time.Minute, func() (bool, string) {
+		return reaches("cp", "127.0.0.1", 8099), "closed"
+	})
+	if reaches("client", cpIP, 8099) {
+		t.Error("a listener of cp-1's own answered from outside")
+	} else {
+		t.Log("a listener of cp-1's own: dropped from outside")
+	}
+	if !reaches("client", cpIP, 6443) {
+		t.Error("the API on cp-1 is closed from outside")
+	}
+
+	// 3. A HostPort Service, to the client's address only, follows its silo.
+	must(kvo.Run, "apiVersion: kevaso/v1\nkind: Namespace\nmetadata: { name: fw }\n", "apply", "-f", "-")
+	must(kvo.Run, `apiVersion: kevaso/v1
+kind: Silo
+metadata: { name: web, namespace: fw }
+spec:
+  runtime: docker
+  container: { image: docker.io/library/python:3.12-slim, command: [python3, -m, http.server, "8080"] }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
+  ports: [{ name: http, port: 8080 }]
+  services:
+    - type: HostPort
+      hostPort: { worker: internal }
+      ports: [{ port: http, sources: ["`+clientIP+`/32"] }]
+`, "apply", "-f", "-")
+	hostOf := func() string {
+		out, _ := kvoRun(ctx, "", "get", "silo", "web", "-n", "fw", "-o", "json")
+		var s v1.Silo
+		if err := json.Unmarshal([]byte(out), &s); err != nil {
+			return ""
+		}
+		return s.Status.Host
+	}
+	ipOf := map[string]string{"cp-1": cpIP, "w-2": w2IP}
+	machineOf := map[string]string{"cp-1": "cp", "w-2": "w2"}
+	other := map[string]string{"cp-1": "w-2", "w-2": "cp-1"}
+	var on string
+	eventually("web runs", 15*time.Minute, func() (bool, string) {
+		out, _ := kvoRun(ctx, "", "get", "silo", "web", "-n", "fw")
+		on = hostOf()
+		return strings.Contains(out, "Running") && on != "", out
+	})
+	hostPortOn := func(step, at string) {
+		t.Helper()
+		eventually(step+": the HostPort answers the client on "+at, 3*time.Minute, func() (bool, string) {
+			return reaches("client", ipOf[at], 8080), "closed"
+		})
+		if reaches(machineOf[other[at]], ipOf[at], 8080) {
+			t.Errorf("%s: the HostPort on %s answered %s, which its sources don't list", step, at, other[at])
+		}
+		if reaches("client", ipOf[other[at]], 8080) {
+			t.Errorf("%s: port 8080 open on %s, where the silo isn't", step, other[at])
+		}
+	}
+	hostPortOn("placed", on)
+	must(kvo.Run, "", "move", "silo", "web", "-n", "fw", "--to", other[on], "--recreate")
+	eventually("web moved to "+other[on], 10*time.Minute, func() (bool, string) {
+		out, _ := kvoRun(ctx, "", "get", "silo", "web", "-n", "fw")
+		return hostOf() == other[on] && strings.Contains(out, "Running"), out
+	})
+	hostPortOn("moved", other[on])
+	sshOpen("after the move")
+
+	// 4. A reboot: the firewall comes back on with the host.
+	_, _ = sh("cp", "systemd-run --on-active=2 systemctl reboot")
+	time.Sleep(20 * time.Second)
+	eventually("cp-1 is back after its reboot", 5*time.Minute, func() (bool, string) {
+		out, err := sh("cp", "cat /proc/uptime")
+		return err == nil && out != "", fmt.Sprint(err)
+	})
+	eventually("cp-1's firewall is on again after its reboot", 3*time.Minute, func() (bool, string) {
+		r := table("cp")
+		return strings.Contains(r, "policy drop"), firstLine(r)
+	})
+	sshOpen("after a reboot")
+	_, _ = sh("cp", "systemd-run --unit=kvt-fw-listen2 python3 -m http.server 8099")
+	if reaches("client", cpIP, 8099) {
+		t.Error("after the reboot, a listener of cp-1's own answered from outside")
+	}
+
+	// 5. An upgrade: the firewall stays on.
+	version := "v0.0." + strconv.FormatInt(time.Now().Unix()/60, 10) + "-e2e"
+	ubin := filepath.Join(t.TempDir(), "kevasod")
+	ub := exec.CommandContext(ctx, "go", "build", "-o", ubin, "-ldflags", "-X kevaso.com/core/internal/version.Version="+version, "kevaso.com/core/cmd/kevasod")
+	ub.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+arch, "CGO_ENABLED=0")
+	if b, err := ub.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, b)
+	}
+	t.Logf("%s", must(kvoadm.Run, "", "upgrade", "--kevasod", ubin, "--ssh-key", keyFile, "--version", version))
+	for _, n := range []string{"cp-1", "w-2"} {
+		eventually(n+" runs "+version, 5*time.Minute, func() (bool, string) {
+			var o, e bytes.Buffer
+			kvo.Run(ctx, []string{"get", "hosts", "-o", "json"}, nil, &o, &e)
+			h := parseHosts(t, o.Bytes())[n]
+			return h != nil && h.Status.Version == version, fmt.Sprint(h != nil)
+		})
+		eventually(n+": HostFirewall Applied after the upgrade", 2*time.Minute, applied(n))
+	}
+	if !strings.Contains(table("w2"), "policy drop") {
+		t.Error("w-2's firewall is off after the upgrade")
+	}
+	sshOpen("after an upgrade")
+
+	// 6. A host that leaves: gone from the others' rules.
+	must(kvoadm.Run, "", "reset", "w-2", "--yes", "--force")
+	must(kvoadm.Run, "", "host", "remove", "w-2")
+	eventually("w-2 is gone from cp-1's rules", 3*time.Minute, func() (bool, string) {
+		r := table("cp")
+		return !strings.Contains(r, w2IP) && strings.Contains(r, "policy drop"), r
+	})
+	if r := table("w2"); strings.Contains(r, "policy drop") {
+		t.Errorf("w-2 still has the firewall after kvoadm reset:\n%s", r)
+	}
+	if !reaches("client", cpIP, 22) {
+		t.Fatal("SSH to cp-1 closed after a host left")
+	}
+}
