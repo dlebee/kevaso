@@ -1,0 +1,49 @@
+# ADR 0014: The host firewall (the hostfirewall provider)
+
+**Status:** accepted, built; proven on Lima (TestHostFirewall) · **Date:** 2026-12-01
+
+## Decision
+
+Every Linux host Kevaso installs gets a firewall of its own, on by default: the hostfirewall
+provider (`builtin/hostfirewall`). kevasod runs it on system nodes and workers alike, next to the
+mesh, and it needs nothing from the operator.
+
+- **nftables, always.** A table of its own, `inet kevaso-hostfirewall`, next to kni's `inet kevaso`.
+  nftables runs every base chain of a hook and a drop in either is final, so this table only ever
+  narrows what kni's lets through. No UFW layer. A host where UFW or firewalld is **active** is
+  refused, at `kvoadm` install (its check) and by the agent (the Host's `HostFirewall` condition
+  says `Conflict` and nothing is applied): either would rewrite the host's rules under Kevaso's.
+  Installed and inactive is fine (Ubuntu's ufw unit runs with UFW disabled: only `Status: active`
+  counts).
+- **Input: policy drop.** What gets in:
+  - replies (established, related) and the loopback;
+  - SSH (22, and the port the Host's SSH annotation says), from anywhere: never locked out;
+  - the mesh's WireGuard port (UDP 51820, or the Host's own), from the cluster's hosts' addresses
+    only, kept current as hosts join and leave. With a host behind NAT in the cluster, from
+    anywhere: such a host's packets come from an address no Host says, and WireGuard answers
+    nothing to a packet that isn't from a peer it knows;
+  - on a system node, the API (6443) from anywhere and etcd's peer port (2380) from the other system
+    nodes;
+  - what reaches the host from inside: its silo bridge, the mesh's interfaces, the sandbox
+    endpoint's interface, the container engines' bridges (each has its own rules: kni's for
+    Kevaso's);
+  - the ICMP a network needs (unreachable, too big, time exceeded, echo; IPv6 neighbour and router
+    discovery) and a DHCP client's replies.
+  IPv6 gets the same rules.
+- **Forward.** A new connection from outside that no DNAT made is dropped. A HostPort Service's
+  port is DNAT'd to its silo by kni, on the worker the silo runs on, to the port's `sources` only,
+  and the opening follows the silo when it moves. A LoadBalancer Service is DNAT'd on its own
+  address only, never the host's. A silo's port with no Service is reached by nothing outside.
+- **Kept current.** The agent applies it whenever a Host changes and every 30 seconds (repairing
+  drift), in one `nft -f` transaction, and keeps the rules it last applied in the data folder
+  (`hostfirewall.nft`, 0600). A start applies those before it hears from the control plane, so a
+  host that reboots while cut off is not left open. `kvoadm reset` removes the table with Kevaso's
+  others.
+- **Said on the Host.** The `HostFirewall` condition: `True Applied`, or `False` with `Conflict`,
+  `Failed` (nft refused it) or `Off`.
+
+## Not in it
+
+- No rules a user writes: what a silo may reach is an EgressPolicy's, what may reach a silo its
+  Services' `sources` and `allowFrom`.
+- macOS hosts: a Mac worker's own firewall is the Mac's (pf), not this.
