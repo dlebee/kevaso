@@ -514,13 +514,14 @@ func (p *pair) kvoadm(args ...string) {
 	}
 }
 
-// TestMetal2KeptWhenMissing is K-004 on real hosts: a silo deleted while its worker's kevasod is
-// down (so the worker never sees the delete, as after a restore from an older backup) is kept on
-// the worker, still running, with its disk and volume; only a delete the worker sees removes
-// data. The kept copy is left for the final reset.
+// TestMetal2RemovedWhenMissing is K-004 on real hosts, as the admin cleanup wave settled it: a
+// silo deleted while its worker's kevasod is down (so the worker never sees the delete, as after a
+// restore from an older backup) is removed by the worker when it comes back, as a kubelet does: its
+// unit stops and its root disk goes ("the control plane doesn't have it"). Its local Volume is the
+// claim's, not the copy's, and stays with its data.
 //
 // Listens on nothing outside.
-func TestMetal2KeptWhenMissing(t *testing.T) {
+func TestMetal2RemovedWhenMissing(t *testing.T) {
 	p := metal2(t)
 	c := p.c1
 	ns := "kept2"
@@ -548,12 +549,20 @@ func TestMetal2KeptWhenMissing(t *testing.T) {
 	c.eventually(metalHost2+" is Ready again", 5*time.Minute, func() (bool, string) {
 		return c.hostReady(metalHost2)
 	})
-	c.holds("the silo the worker never saw deleted keeps its disk and volume, and runs", 60*time.Second, func() (bool, string) {
+	c.eventually("the silo the worker never saw deleted is removed: its unit stops and its root disk goes", 5*time.Minute, func() (bool, string) {
 		active, _ := p.c2.sh("systemctl is-active " + n.Unit)
 		got := lvs()
-		return got == before && strings.TrimSpace(active) == "active", got + " " + active
+		return got == volLV && strings.TrimSpace(active) != "active", got + " " + active
 	})
-	c.expect("kevasod says it keeps it", p.c2.mustSh("journalctl -u kevasod --no-pager --since '-10min' | grep -c 'keeping "+ns+"/db' || true"), "1")
+	c.holds("its local volume stays (the claim's)", 30*time.Second, func() (bool, string) {
+		got := lvs()
+		return got == volLV, got
+	})
+	if why := p.c2.mustSh("journalctl -u kevasod --no-pager --since '-10min' | grep 'removing " + ns + "/db from cloud-hypervisor' | tail -1 || true"); !strings.Contains(why, "the control plane doesn't have it") {
+		t.Errorf("kevasod doesn't say it removed it because the control plane doesn't have it: %q", why)
+	} else {
+		t.Logf("machine 2: %s", strings.TrimSpace(why))
+	}
 }
 
 // TestMetal2NeverTwice is K-015 on the machines: an opted-in silo (onControlPlaneLoss: Stop,

@@ -95,10 +95,10 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestMetal2Fence | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2HostLoss | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2Ingress | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
-| TestMetal2KeptWhenMissing | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2Mesh | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2Moves | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2NeverTwice | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
+| TestMetal2RemovedWhenMissing | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2Worker | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2HeldServesLastState | test/e2e/metal2_yheld_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2ResetBackupRestoreWipesOnce | test/e2e/metal2_yrestore2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
