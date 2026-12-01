@@ -824,8 +824,13 @@ func metalSilos(out string) []*v1.Silo {
 }
 
 // TestMetalReset only resets the machine and runs the checklist (after a run kept with
-// KEVASO_E2E_KEEP, or to check the machine). It makes no cluster.
+// KEVASO_E2E_KEEP, or to check the machine). It makes no cluster. In a run whose tests made the
+// suite's cluster, it skips: it sorts before the metal_zlast_* tests and would take the cluster
+// from under them, and the run's own last step resets the machine anyway.
 func TestMetalReset(t *testing.T) {
+	if metalState.touched {
+		t.Skip("this run's tests use the suite's cluster: the run's last step resets the machine")
+	}
 	d := metalDriver(t)
 	defer func() { _ = d.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
