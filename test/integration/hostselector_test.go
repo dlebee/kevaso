@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"kevaso.com/core/api/client"
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/cli/kvo"
@@ -97,13 +98,21 @@ func TestHostSelector(t *testing.T) {
 		c := meta.FindCondition(r.silo("zoned").Status.Conditions, "Scheduled")
 		return c != nil && c.Message == zoneWaiting, fmt.Sprintf("%+v", c)
 	})
-	var lb v1.Host
-	if err := r.admin.Get(r.ctx, "Host", "", "lb-1", &lb); err != nil {
-		t.Fatal(err)
-	}
-	lb.Spec.Zone = "b"
-	if err := r.admin.Update(r.ctx, &lb); err != nil {
-		t.Fatal(err)
+	// A read, the change, a write: again on a conflict, as a client does (the rig's heartbeats
+	// write every Host's status every 200ms, so the version read can be gone by the write).
+	for try := 0; ; try++ {
+		var lb v1.Host
+		if err := r.admin.Get(r.ctx, "Host", "", "lb-1", &lb); err != nil {
+			t.Fatal(err)
+		}
+		lb.Spec.Zone = "b"
+		err := r.admin.Update(r.ctx, &lb)
+		if err == nil {
+			break
+		}
+		if !client.IsConflict(err) || try >= 9 {
+			t.Fatal(err)
+		}
 	}
 	if s := r.running("zoned", "10.90.0.7"); s.Status.Host != "lb-1" {
 		t.Fatalf("zoned placed on %s, want lb-1, the only worker in zone b", s.Status.Host)
