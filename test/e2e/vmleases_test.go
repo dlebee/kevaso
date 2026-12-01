@@ -250,9 +250,12 @@ spec:
 	})
 	staysClosed("api", "after its end", 6*time.Second)
 	webUp("after the lease ended")
-	if l := r.leaseOf("lz", "api", "debug"); l.Status.Phase != v1.LeaseClosed {
-		t.Errorf("after its end: %+v", l.Status)
-	}
+	// The lease controller closes it at its end; the port may already be shut by the worker's own
+	// timer, so the status is waited for (a single read raced it on a loaded machine).
+	r.eventually("after its end, api's lease Closed", 30*time.Second, func() (bool, string) {
+		l := r.leaseOf("lz", "api", "debug")
+		return l.Status.Phase == v1.LeaseClosed, fmt.Sprintf("%+v", l.Status)
+	})
 
 	// The guest closes its own lease early.
 	if out, code := r.in("lz", "api", portScript("debug", "open", "?for=2m")); code != 0 {
