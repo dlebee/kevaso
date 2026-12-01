@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"kevaso.com/core/api/meta"
+	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/builtin/kri/cloudhypervisor"
 	"kevaso.com/core/internal/agent"
 	"kevaso.com/core/internal/cli/kvoadm"
@@ -158,9 +159,16 @@ KH="$kh" CG="$cg" IP=%s sh -c 'echo $$ > "/sys/fs/cgroup$CG/cgroup.procs" && exe
 	heldTo := now()
 
 	trust()
+	// Trusting machine 1 restarts its kevasod, and machine 1 is the control plane: the API is
+	// away for a moment, which is "not yet" here, not a failure.
 	c.eventually("trust-control-plane ends the hold", 5*time.Minute, func() (bool, string) {
 		for _, h := range []string{metalHost2, metalHost} {
-			if b := meta.FindCondition(c.hostNamed(h).Status.Conditions, agent.ConditionControlPlaneBehind); b != nil && b.Status == meta.ConditionTrue {
+			out, code := c.kvo("", "get", "host", h, "-o", "json")
+			var host v1.Host
+			if code != 0 || json.Unmarshal([]byte(out), &host) != nil {
+				return false, h + ": " + strings.TrimSpace(out)
+			}
+			if b := meta.FindCondition(host.Status.Conditions, agent.ConditionControlPlaneBehind); b != nil && b.Status == meta.ConditionTrue {
 				return false, h + ": " + fmt.Sprint(b)
 			}
 		}
