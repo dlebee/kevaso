@@ -68,6 +68,7 @@ type metalSuite struct {
 	macIP  string // this Mac's address as the machine sees it (its SSH client address)
 	suffix string // the cluster's DNS suffix
 	home   string
+	kvm    bool // /dev/kvm is there (a pair's machine 1 may be a system node without it)
 }
 
 var metalState struct {
