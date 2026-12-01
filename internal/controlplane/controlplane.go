@@ -23,6 +23,7 @@ import (
 	"kevaso.com/core/api/informer"
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
+	"kevaso.com/core/builtin/hostfirewall"
 	"kevaso.com/core/builtin/kci/acme"
 	kicdrivers "kevaso.com/core/builtin/kii"
 	"kevaso.com/core/builtin/kri/openshell"
@@ -79,7 +80,9 @@ type Config struct {
 	Heartbeat   time.Duration
 	HostLease   time.Duration // a host without a heartbeat this long is lost (default 40s)
 	Mesh        bool          // put this host on the WireGuard mesh (Linux; off in tests)
-	Clock       clock.Clock
+	// HostFirewall keeps this host's own firewall (builtin/hostfirewall; Linux; off in tests).
+	HostFirewall bool
+	Clock        clock.Clock
 	// Worker, when set, also runs the worker component on this host (one-host clusters).
 	Worker *worker.Config
 	// CertControllers are cert-controllers registered on this host beyond the built-in ones
@@ -348,6 +351,14 @@ func Start(ctx context.Context, cfg Config) (*Running, error) {
 		}
 		runControllers(ctx, admin, cfg, certDeps{store: st, kms: localKMS, ca: ca, internal: internalCA, dialDriver: srv.DialDriver})
 	})
+	if cfg.HostFirewall {
+		fw := &hostfirewall.Agent{Client: admin, HostName: cfg.HostName, DataDir: cfg.DataDir, Log: cfg.Log}
+		go func() {
+			if err := fw.Run(hbCtx); err != nil {
+				cfg.Log("hostfirewall: %v", err)
+			}
+		}()
+	}
 	if cfg.Mesh {
 		m := &mesh.Agent{Client: admin, HostName: cfg.HostName, Dir: filepath.Join(cfg.DataDir, "mesh"), Log: cfg.Log}
 		go func() {

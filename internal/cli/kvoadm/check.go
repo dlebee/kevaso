@@ -31,6 +31,8 @@ echo "disk_free_gib=$(df -P -BG /var/lib 2>/dev/null | awk 'NR==2 {gsub("G","",$
 echo "password_login=$(sshd -T 2>/dev/null | awk '/^passwordauthentication/ {print $2}')"
 systemctl is-active --quiet kevasod 2>/dev/null && echo kevasod=running || echo kevasod=absent
 (ss -ltnH 2>/dev/null | awk '{print $4}' | grep -q ':6443$') && echo port_6443=taken || echo port_6443=free
+(systemctl is-active --quiet ufw 2>/dev/null && ufw status 2>/dev/null | grep -q 'Status: active') && echo ufw=active || echo ufw=inactive
+systemctl is-active --quiet firewalld 2>/dev/null && echo firewalld=active || echo firewalld=inactive
 echo "docker_version=$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
 (vgs --noheadings -o vg_name 2>/dev/null | grep -qw kevaso) && echo vg=yes || echo vg=no
 [ -f /var/lib/kevaso-storage.img ] && echo "loop_file=$(( ($(stat -c %s /var/lib/kevaso-storage.img) + 1073741823) / 1073741824 ))G"
@@ -135,6 +137,11 @@ func AssessWith(facts map[string]string, sup Supported) []CheckResult {
 	}
 	if facts["port_6443"] == "taken" && facts["kevasod"] != "running" {
 		add("fail", "port 6443", "taken", "the API listens on 6443: something else already does")
+	}
+	for _, fw := range []string{"ufw", "firewalld"} {
+		if facts[fw] == "active" {
+			add("fail", fw, "active", "Kevaso's host firewall (nftables) would fight its rules: turn "+fw+" off (ufw disable; systemctl disable --now firewalld) first")
+		}
 	}
 	return out
 }
