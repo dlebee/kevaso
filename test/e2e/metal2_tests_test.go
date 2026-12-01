@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"kevaso.com/core/builtin/kri/cloudhypervisor"
+	"kevaso.com/core/internal/agent"
 	"kevaso.com/core/internal/cli/kvoadm"
 	"kevaso.com/core/internal/fence"
 	"kevaso.com/core/internal/worker"
@@ -517,9 +518,9 @@ func (p *pair) kvoadm(args ...string) {
 // TestMetal2RemovedWhenMissing is K-004 on real hosts, as the admin cleanup wave settled it: a
 // silo deleted while its worker's kevasod is down (so the worker never sees the delete, as after a
 // restore from an older backup) is removed by the worker when it comes back, as a kubelet does: its
-// unit stops and its root disk goes ("the control plane doesn't have it", or "its delete was seen
-// here" when the delete reaches it as it reconnects). Its local Volume is the claim's, not the
-// copy's, and stays with its data.
+// unit stops and its root disk goes ("the control plane doesn't have it": the test removes the
+// worker's saved delete-watch revision while it is down, so the delete can't be replayed to it).
+// Its local Volume is the claim's, not the copy's, and stays with its data.
 //
 // Listens on nothing outside.
 func TestMetal2RemovedWhenMissing(t *testing.T) {
@@ -545,6 +546,12 @@ func TestMetal2RemovedWhenMissing(t *testing.T) {
 	}
 	p.c2.mustSh("systemctl stop kevasod")
 	t.Cleanup(func() { _, _ = p.c2.sh("systemctl start kevasod") })
+	// The worker must never see the delete. A stopped kevasod resumes its delete watch from the
+	// revision it saved (delete-watch.json), so a delete while it was down is replayed and seen.
+	// Without that file it starts at the list, as a host that never watched (or one whose log was
+	// compacted, or a restore's other history): the delete isn't in what it can see, and the silo
+	// is simply missing from the store.
+	p.c2.mustSh("rm -f /var/lib/kevaso/" + agent.DeleteWatchFile)
 	c.must("", "delete", "silo", "db", "-n", ns)
 	p.c2.mustSh("systemctl start kevasod")
 	c.eventually(metalHost2+" is Ready again", 5*time.Minute, func() (bool, string) {
@@ -559,11 +566,9 @@ func TestMetal2RemovedWhenMissing(t *testing.T) {
 		got := lvs()
 		return got == volLV, got
 	})
-	// Either reason is the design's: the delete replayed to the worker as it reconnects ("its
-	// delete was seen here"), or the silo simply not in the store ("the control plane doesn't
-	// have it"); which one depends on how far the worker's watch had got.
-	if why := p.c2.mustSh("journalctl -u kevasod --no-pager --since '-10min' | grep 'removing " + ns + "/db from cloud-hypervisor' | tail -1 || true"); !strings.Contains(why, "the control plane doesn't have it") && !strings.Contains(why, "its delete was seen here") {
-		t.Errorf("kevasod doesn't say it removed it because it was deleted: %q", why)
+	// The missing path, not a seen delete: the reason must be the store not having it.
+	if why := p.c2.mustSh("journalctl -u kevasod --no-pager --since '-10min' | grep 'removing " + ns + "/db from cloud-hypervisor' | tail -1 || true"); !strings.Contains(why, "the control plane doesn't have it") {
+		t.Errorf("kevasod doesn't say it removed it because the control plane doesn't have it (the missing path): %q", why)
 	} else {
 		t.Logf("machine 2: %s", strings.TrimSpace(why))
 	}
