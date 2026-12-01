@@ -130,11 +130,17 @@ func TestMetal2HeldServesLastState(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &guest); err != nil || guest.IP == "" || guest.HostKey == "" {
 		t.Fatalf("the silo on machine 2: %v\n%s", err, raw)
 	}
+	// kni's hostout lets only kevasod's cgroup open a new connection onto kvbr0 (a host process
+	// doesn't reach a silo), so the ssh runs there, with the agent's own key: the agent's path,
+	// taken by hand while the agent is held. One shot, under timeout: nothing stays in that
+	// cgroup. Its path is read from systemd, in case the slice differs.
 	p.c2.mustSh(fmt.Sprintf(`kh=$(mktemp)
 trap 'rm -f "$kh"' EXIT
 printf '%%s %%s\n' %s %s > "$kh"
-ssh -i /var/lib/kevaso/ssh/silo-exec_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$kh" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 root@%s systemctl stop kvtlog
-`, sshboot.Quote(guest.IP), sshboot.Quote(guest.HostKey), guest.IP))
+cg=$(systemctl show -p ControlGroup --value kevasod)
+[ -n "$cg" ] || { echo "kevasod has no cgroup" >&2; exit 1; }
+KH="$kh" CG="$cg" IP=%s sh -c 'echo $$ > "/sys/fs/cgroup$CG/cgroup.procs" && exec timeout 20 ssh -i /var/lib/kevaso/ssh/silo-exec_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$KH" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 "root@$IP" systemctl stop kvtlog'
+`, sshboot.Quote(guest.IP), sshboot.Quote(guest.HostKey), sshboot.Quote(guest.IP)))
 	heldTo := now()
 
 	trust()
