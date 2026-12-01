@@ -212,6 +212,9 @@ type NetworkOptions struct {
 	Gate     bool
 	CAs      *gate.SiloCAs
 	Upstream *x509.CertPool
+	// Proxy, if set, is given the egress proxy once the gate runs, for the sandbox endpoint
+	// (OpenShell silos, known by their token).
+	Proxy *ProxyHandle
 	// Held, if set, says when to change nothing on the host (§0.7: the control plane is older
 	// than what this worker saw, or another cluster's): the rules, the pool and announced
 	// addresses stay as they are, and the DNS listeners answer from what they have.
@@ -298,6 +301,9 @@ func RunNetworkWith(ctx context.Context, c *client.Client, hostName string, log 
 		secretsInf.AddHandler(func(informer.Key) { eg.invalidate() })
 		go secretsInf.Run(ctx)
 		go runGate(ctx, eg)
+		if o.Proxy != nil {
+			o.Proxy.set(eg.proxyAs)
+		}
 		gatePort = GatePort
 	}
 	endpointAddr := netip.MustParseAddr(v1.EndpointAddress) // the silos' local endpoint, on the bridge (ADR 0009)

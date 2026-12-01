@@ -2072,8 +2072,8 @@
   "id": "G-423",
   "guard": "a failed policy set does not record the hash",
   "file": "builtin/kri/openshell/runtime.go",
-  "find": "if _, err := r.cli(ctx, s.Gateway, nil, nil, \"policy\", \"set\", SandboxName(id), \"--policy\", policyPath(id), \"--yes\", \"--wait\"); err != nil {\n\t\t\treturn err // a failed push leaves the saved hash unchanged\n\t\t}",
-  "replace": "if _, err := r.cli(ctx, s.Gateway, nil, nil, \"policy\", \"set\", SandboxName(id), \"--policy\", policyPath(id), \"--yes\", \"--wait\"); err != nil {\n\t\t\t_ = err // a failed push leaves the saved hash unchanged\n\t\t}",
+  "find": "if _, err := r.cli(ctx, g, nil, nil, \"policy\", \"set\", SandboxName(id), \"--policy\", policyPath(id), \"--yes\", \"--wait\"); err != nil {\n\t\t\treturn err // a failed push leaves the saved hash unchanged\n\t\t}",
+  "replace": "if _, err := r.cli(ctx, g, nil, nil, \"policy\", \"set\", SandboxName(id), \"--policy\", policyPath(id), \"--yes\", \"--wait\"); err != nil {\n\t\t\t_ = err // a failed push leaves the saved hash unchanged\n\t\t}",
   "mutation": "a failed push is recorded as applied",
   "packages": [
    "./builtin/kri/openshell"

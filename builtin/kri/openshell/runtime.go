@@ -73,15 +73,16 @@ type state struct {
 	Created bool    `json:"created"` // the sandbox exists in OpenShell
 	Running bool    `json:"running"` // Kevaso started it and hasn't stopped it: its gateway stays up
 	// Deleted: Delete ran while its gateway was down. The silo is gone for Kevaso; the gateway's
-	// part (the sandbox) is done at the next claimed Start on that gateway.
+	// part (the sandbox, the providers) is done at the next claimed Start on that gateway.
 	Deleted bool `json:"deleted,omitempty"`
 	// ResetPending: Reset ran while its gateway was down; its next (claimed) Start removes the old
 	// sandbox before it makes a fresh one.
 	ResetPending bool `json:"resetPending,omitempty"`
 	// Boot is the host's boot when Kevaso last started it: Running from an earlier boot isn't a
 	// start of this one (no claim of it applied since the reboot).
-	Boot       string `json:"boot,omitempty"`
-	PolicyHash string `json:"policyHash"` // last applied
+	Boot       string           `json:"boot,omitempty"`
+	PolicyHash string           `json:"policyHash"` // last applied
+	Providers  map[string]int64 `json:"providers"`  // provider name → credential version applied
 }
 
 func (r *Runtime) wait() time.Duration {
@@ -125,6 +126,9 @@ func (r *Runtime) loadAny(id kri.ID) (state, bool) {
 	var s state
 	if json.Unmarshal(b, &s) != nil || s.ID != id {
 		return state{}, false
+	}
+	if s.Providers == nil {
+		s.Providers = map[string]int64{}
 	}
 	return s, true
 }
@@ -206,7 +210,7 @@ func (r *Runtime) Info() kri.Info {
 	}
 	persistence := PersistenceWorkspace // a stopped sandbox stays stopped with its files (seen on both drivers)
 	return kri.Info{Name: r.Name, Version: Version, Capabilities: kri.Capabilities{
-		Isolation: iso, Network: "proxy", UDP: false, InboundServices: false, Persistence: persistence, Exec: true,
+		Isolation: iso, Network: "proxy", UDP: false, InboundServices: false, Persistence: persistence, Injection: true, Exec: true,
 	}}
 }
 
@@ -606,14 +610,15 @@ func (r *Runtime) Create(ctx context.Context, spec kri.Spec) error {
 	if err := r.run(ctx, "install", "-d", "-m", "0700", StateDir+"/silos", StateDir+"/policies"); err != nil {
 		return err
 	}
-	s := state{ID: spec.ID, Gateway: g, Image: spec.Image, CPU: kri.VCPUs(spec.CPUMilli), Memory: spec.Memory}
+	s := state{ID: spec.ID, Gateway: g, Image: spec.Image, CPU: kri.VCPUs(spec.CPUMilli), Memory: spec.Memory, Providers: map[string]int64{}}
 	if old, ok := r.loadAny(spec.ID); ok && old.Deleted && old.Gateway.Key == g.Key {
 		// Made again over a delete whose gateway part isn't done (K-116): the old sandbox, if its
-		// gateway still has it, is removed at the first start (never started with its data).
-		s.ResetPending = old.Created || old.ResetPending
+		// gateway still has it, is removed at the first start (never started with its data),
+		// and its providers stay known, to be revoked by the next policy.
+		s.ResetPending, s.Providers = old.Created || old.ResetPending, old.Providers
 	}
-	// Deny-all until the agent stages the silo's egress (StagePolicy), which it does before Start
-	// creates the sandbox. A silo with no egress stays this file: nothing outside.
+	// Deny-all until the agent stages the silo's grants (StagePolicy), which it does before Start
+	// creates the sandbox. A silo with no grants stays this file: nothing outside.
 	if err := r.Host.WriteFile(policyPath(spec.ID), []byte(basePolicy), 0o600); err != nil {
 		return err
 	}
@@ -631,6 +636,11 @@ func (r *Runtime) StagePolicy(ctx context.Context, id kri.ID, p kri.Policy) erro
 	defer r.mu.Unlock()
 	if _, ok := r.load(id); !ok {
 		return fmt.Errorf("%s: %w", id, kri.ErrNotFound)
+	}
+	for _, c := range p.Credentials {
+		if err := CheckCredential(c); err != nil {
+			return fmt.Errorf("%s: %w", id, err)
+		}
 	}
 	return r.Host.WriteFile(policyPath(id), []byte(PolicyYAML(p)), 0o600)
 }
@@ -690,8 +700,8 @@ func sandboxNames(out []byte) (map[string]bool, error) {
 	return names, nil
 }
 
-// Start implements kri.Runtime: the first time it creates the sandbox (with its policy),
-// afterwards it starts the stopped one.
+// Start implements kri.Runtime: the first time it creates the sandbox (with its policy and
+// providers), afterwards it starts the stopped one.
 func (r *Runtime) Start(ctx context.Context, id kri.ID) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -751,6 +761,14 @@ func (r *Runtime) Start(ctx context.Context, id kri.ID) error {
 	}
 	if from != "" {
 		args = append(args, "--from", from)
+	}
+	names := make([]string, 0, len(s.Providers))
+	for p := range s.Providers {
+		names = append(names, p)
+	}
+	sort.Strings(names)
+	for _, p := range names {
+		args = append(args, "--provider", p)
 	}
 	if _, err := r.cli(ctx, s.Gateway, nil, nil, args...); err != nil {
 		return err
@@ -944,7 +962,7 @@ func (r *Runtime) stopContainers(ctx context.Context, s state) error {
 	return r.run(ctx, "docker", append([]string{"stop"}, names...)...)
 }
 
-// Delete implements kri.Runtime: the sandbox, its state; with the
+// Delete implements kri.Runtime: the sandbox, its providers and profiles, its state; with the
 // last sandbox of its gateway, the gateway too (unit, user, home with its registration and
 // credential store, port). It never starts the gateway (only a silo's claimed Start does):
 //   - Gateway answering: removed through it, each step confirmed (K-080).
@@ -952,7 +970,8 @@ func (r *Runtime) stopContainers(ctx context.Context, s state) error {
 //   - Gateway down, and this the last silo on it: the gateway goes whole, with no word of it
 //     needed (its home holds the VM disks, its records and its credential store); the Docker
 //     driver's containers go by name.
-//   - Gateway down, neighbours left: its containers go by name, and its sandbox is removed at the next claimed Start on that gateway (stopped first, as every sandbox a
+//   - Gateway down, neighbours left: its containers go by name, and its sandbox and providers
+//     are removed at the next claimed Start on that gateway (stopped first, as every sandbox a
 //     gateway brings back). The delete is done for Kevaso and the silo no longer listed (K-116:
 //     it used to wait for a neighbour's start, which a stopped neighbour never makes): nothing
 //     of it can run meanwhile, since only a claimed Start brings the gateway up, and that stops it.
@@ -994,7 +1013,7 @@ func (r *Runtime) Delete(ctx context.Context, id kri.ID) error {
 		if runs, err := r.runs(ctx, s); err != nil || runs {
 			return fmt.Errorf("%s: delete: still runs with its gateway down (%v)", id, err)
 		}
-		// Its sandbox (the VM driver's disk, the gateway's record) stays in the
+		// Its sandbox (the VM driver's disk, the gateway's record, its providers) stays in the
 		// gateway's home until a neighbour's claimed Start brings the gateway up, which stops it
 		// before anything else and then removes it (finishDeletes). For Kevaso the delete is done
 		// (K-116): nothing of it can run, and the gateway, with its neighbours, is never started
@@ -1015,6 +1034,9 @@ func (r *Runtime) Delete(ctx context.Context, id kri.ID) error {
 	for _, o := range r.all() { // this silo, and deletes left for a start that won't come now
 		if o.Gateway.Key == g.Key {
 			_ = r.Host.RemoveAll(policyPath(o.ID))
+			for p := range o.Providers {
+				_ = r.Host.RemoveAll(StateDir + "/policies/" + p + ".profile.yaml")
+			}
 			if err := r.Host.RemoveAll(statePath(o.ID)); err != nil {
 				return err
 			}
@@ -1039,8 +1061,8 @@ func (r *Runtime) reachable(ctx context.Context, g Gateway) (bool, error) {
 	return false, nil
 }
 
-// deleteInGateway removes s's sandbox through its answering gateway, confirmed before it is
-// forgotten.
+// deleteInGateway removes s's sandbox and providers through its answering gateway, each step
+// confirmed before it is forgotten.
 func (r *Runtime) deleteInGateway(ctx context.Context, s *state) error {
 	if s.Created {
 		_, exists, err := r.get(ctx, *s)
@@ -1053,7 +1075,47 @@ func (r *Runtime) deleteInGateway(ctx context.Context, s *state) error {
 			}
 		}
 		s.Created = false
-		return r.save(*s)
+		if err := r.save(*s); err != nil {
+			return err
+		}
+	}
+	names := make([]string, 0, len(s.Providers))
+	for p := range s.Providers {
+		names = append(names, p)
+	}
+	sort.Strings(names)
+	return r.revoke(ctx, s, names)
+}
+
+// revoke takes providers names of s out of its gateway: detached from the sandbox, deleted with
+// their profiles, each forgotten only once its gateway confirmed it (K-080: a revoke that can't
+// be told is not done, and is tried again). A provider deleted whose profile isn't yet is kept
+// as version -1.
+func (r *Runtime) revoke(ctx context.Context, s *state, names []string) error {
+	g := s.Gateway
+	for _, name := range names {
+		if s.Providers[name] >= 0 {
+			if s.Created {
+				if _, err := r.cli(ctx, g, nil, nil, "sandbox", "provider", "detach", SandboxName(s.ID), name); err != nil {
+					return fmt.Errorf("%s: revoke %s: %w", s.ID, name, err)
+				}
+			}
+			if _, err := r.cli(ctx, g, nil, nil, "provider", "delete", name); err != nil {
+				return fmt.Errorf("%s: revoke %s: %w", s.ID, name, err)
+			}
+			s.Providers[name] = -1
+			if err := r.save(*s); err != nil {
+				return err
+			}
+		}
+		if _, err := r.cli(ctx, g, nil, nil, "profile", "delete", name); err != nil {
+			return fmt.Errorf("%s: revoke %s: %w", s.ID, name, err)
+		}
+		_ = r.Host.RemoveAll(StateDir + "/policies/" + name + ".profile.yaml")
+		delete(s.Providers, name)
+		if err := r.save(*s); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -1260,9 +1322,11 @@ func orDiscard(w io.Writer) io.Writer {
 	return w
 }
 
-// ── policy ───────────────────────────────────────────────────────────────────
+// ── policy and credentials ───────────────────────────────────────────────────
 
-// SetPolicy implements kri.Policied: the silo's egress as OpenShell's policy, replaced whole.
+// SetPolicy implements kri.Policied: the silo's grants as OpenShell's policy (replaced whole), and
+// one provider per injected credential, created, rotated, attached and removed as needed. Values go
+// to the CLI through its environment, never its arguments.
 func (r *Runtime) SetPolicy(ctx context.Context, id kri.ID, p kri.Policy) (err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1275,20 +1339,72 @@ func (r *Runtime) SetPolicy(ctx context.Context, id kri.ID, p kri.Policy) (err e
 	if h == s.PolicyHash && r.pushedAlready(s, h) { // a saved hash is not a push this process has made
 		return nil
 	}
+	g := s.Gateway
+	want := map[string]kri.Credential{}
+	for _, c := range p.Credentials {
+		if err := CheckCredential(c); err != nil { // before anything is written or run (K-066)
+			return fmt.Errorf("%s: %w", id, err)
+		}
+		want[ProfileID(id, c)] = c
+	}
 	// The file is the pending policy, written before the gateway is asked: a push needs the gateway,
 	// and with it down the saved hash stays as it was. The next start of the sandbox applies this file.
 	if err := r.Host.WriteFile(policyPath(id), []byte(PolicyYAML(p)), 0o600); err != nil {
 		return err
 	}
-	if s.Created {
-		// A policy change never brings the gateway back (only a claimed Start does, review-batch4
-		// claim 4: the Running flag outlives a kevasod restart, and isn't a claim).
-		if reach, err := r.reachable(ctx, s.Gateway); err != nil {
-			return err
-		} else if !reach {
-			return fmt.Errorf("%s: policy: its gateway %s is down (the silo isn't running): applied at its next start", id, s.Gateway.Name())
+	// The providers live in the gateway's store: it must answer. A policy change never brings it
+	// back (only a claimed Start does, review-batch4 claim 4: the Running flag outlives a kevasod
+	// restart, and isn't a claim).
+	if reach, err := r.reachable(ctx, g); err != nil {
+		return err
+	} else if !reach {
+		return fmt.Errorf("%s: policy: its gateway %s is down (the silo isn't running): applied at its next start", id, g.Name())
+	}
+	for name, c := range want {
+		ver, have := s.Providers[name]
+		have = have && ver >= 0 // -1: deleted, its profile not yet
+		if have && ver == c.Version {
+			continue
 		}
-		if _, err := r.cli(ctx, s.Gateway, nil, nil, "policy", "set", SandboxName(id), "--policy", policyPath(id), "--yes", "--wait"); err != nil {
+		env := []string{c.Env + "=" + string(c.Value)}
+		if !have {
+			prof := StateDir + "/policies/" + name + ".profile.yaml"
+			if err := r.Host.WriteFile(prof, []byte(ProfileYAML(id, c)), 0o600); err != nil {
+				return err
+			}
+			if _, err := r.cli(ctx, g, nil, nil, "profile", "import", "-f", prof); err != nil && !strings.Contains(err.Error(), "exists") {
+				return err
+			}
+			if _, err := r.cli(ctx, g, nil, env, "provider", "create", "--name", name, "--type", name, "--credential", c.Env); err != nil {
+				if !strings.Contains(err.Error(), "exists") {
+					return err
+				}
+				if _, err := r.cli(ctx, g, nil, env, "provider", "update", name, "--credential", c.Env, "--wait"); err != nil {
+					return err
+				}
+			}
+			if s.Created {
+				if _, err := r.cli(ctx, g, nil, nil, "sandbox", "provider", "attach", SandboxName(id), name); err != nil && !strings.Contains(err.Error(), "already") {
+					return err
+				}
+			}
+		} else if _, err := r.cli(ctx, g, nil, env, "provider", "update", name, "--credential", c.Env, "--wait"); err != nil {
+			return err // a rotation: the next request carries the new value (E037)
+		}
+		s.Providers[name] = c.Version
+	}
+	var gone []string
+	for name := range s.Providers {
+		if _, ok := want[name]; !ok {
+			gone = append(gone, name)
+		}
+	}
+	sort.Strings(gone)
+	if err := r.revoke(ctx, &s, gone); err != nil {
+		return err
+	}
+	if s.Created {
+		if _, err := r.cli(ctx, g, nil, nil, "policy", "set", SandboxName(id), "--policy", policyPath(id), "--yes", "--wait"); err != nil {
 			return err // a failed push leaves the saved hash unchanged
 		}
 	}

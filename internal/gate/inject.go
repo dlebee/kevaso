@@ -211,6 +211,14 @@ func (g *Gate) serveProxy(w http.ResponseWriter, r *http.Request) {
 		}
 		host = hostOf(r.URL.Host)
 	}
+	g.ProxyFor(w, r, p, host)
+}
+
+// ProxyFor serves one request of the silo whose policy is p as the egress proxy for host: only a
+// host its proxy entries name; the secret added, https://HOST called. The sandbox endpoint calls it
+// for an OpenShell silo, which it knows by its token, not its address. r.URL is the request's
+// path (and query) on host.
+func (g *Gate) ProxyFor(w http.ResponseWriter, r *http.Request, p Policy, host string) {
 	if !p.Proxy[host] {
 		g.log("gate: BLOCKED proxy %s → %q: no proxy entry of the silo names it", p.Key, host)
 		http.Error(w, fmt.Sprintf("egress proxy: %q is not a host this silo's secrets are proxied for", host), http.StatusForbidden)

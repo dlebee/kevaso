@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -202,12 +203,28 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 	if len(internal) == 0 && wantsInternalCA(rts) {
 		internal = fetchInternalCA(ctx, c)
 	}
+	// OpenShell silos' endpoint and proxy (agent sandboxendpoint.go): on a Linux worker with a data
+	// folder and an OpenShell runtime. Its CA joins what OpenShell's gateway trusts upstream.
+	var sandbox *sandboxEndpoint
+	if runtime.GOOS == "linux" && cfg.DataDir != "" && hasOpenShell(rts) {
+		var err error
+		if sandbox, err = loadSandboxEndpoint(filepath.Join(cfg.DataDir, "sandbox-endpoint"), time.Now()); err != nil {
+			cfg.Log("sandbox endpoint: %v (OpenShell silos get no endpoint)", err)
+		} else if err := ensureSandboxIface(); err != nil {
+			cfg.Log("sandbox endpoint: %v (OpenShell silos get no endpoint)", err)
+			sandbox = nil
+		}
+	}
+	upstreamCAs := internal
+	if sandbox != nil {
+		upstreamCAs = append(append(slices.Clone(internal), '\n'), sandbox.caPEM...)
+	}
 	for _, rt := range rts {
 		o, ok := rt.(*openshell.Runtime)
 		if !ok || cfg.DataDir == "" {
 			continue
 		}
-		path, err := upstreamCAFile(upstreamCADir, o.ExtraCA, internal)
+		path, err := upstreamCAFile(upstreamCADir, o.ExtraCA, upstreamCAs)
 		if err != nil {
 			cfg.Log("internal CA: %v", err)
 			continue
@@ -326,6 +343,7 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 	// each silo's intercept CAs kept there (made and removed with the silo; the agent delivers
 	// them into its trust store).
 	withGate := runtime.GOOS == "linux" && cfg.DataDir != ""
+	proxy := &ProxyHandle{} // the egress proxy, for the sandbox endpoint, once the network runs it
 	var cas *gate.SiloCAs
 	var upstream *x509.CertPool
 	if withGate {
@@ -372,7 +390,7 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 					cfg.Log("runtime %s ready", name)
 					if usesBridge(rt) { // the bridge is there now: keep its firewall current (once)
 						networkOnce.Do(func() {
-							go RunNetworkWith(ctx, c, cfg.HostName, cfg.Log, NetworkOptions{Gate: withGate, CAs: cas, Upstream: upstream, Held: held, StateFile: stateFile, Bindings: bindings, Announce: (&announcer{nodes: nodes, log: cfg.Log}).sync})
+							go RunNetworkWith(ctx, c, cfg.HostName, cfg.Log, NetworkOptions{Gate: withGate, CAs: cas, Upstream: upstream, Proxy: proxy, Held: held, StateFile: stateFile, Bindings: bindings, Announce: (&announcer{nodes: nodes, log: cfg.Log}).sync})
 						})
 					}
 				}
@@ -435,6 +453,9 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 	if cas != nil {
 		a.InterceptCA, a.ForgetCA = cas.Bundle, cas.Forget
 	}
+	if sandbox != nil {
+		a.SandboxEndpointTLS, a.IdentityKey, a.ProxyAs = sandbox.tls, sandbox.key, proxy.Serve
+	}
 	for _, rt := range rts {
 		if usesBridge(rt) && runtime.GOOS == "linux" { // the local endpoint, on the silo bridge (ADR 0009)
 			a.EndpointListen = net.JoinHostPort(v1.EndpointAddress, strconv.Itoa(v1.EndpointPort))
@@ -460,6 +481,16 @@ func caBundle(internal []byte) []byte {
 		b = append(append(b, '\n'), internal...)
 	}
 	return b
+}
+
+// hasOpenShell reports whether one of the runtimes is an OpenShell one.
+func hasOpenShell(rts map[string]Installer) bool {
+	for _, rt := range rts {
+		if _, ok := rt.(*openshell.Runtime); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // fetchInternalCA reads the public internal CA certificate. A worker that already has it in its

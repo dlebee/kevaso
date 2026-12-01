@@ -21,6 +21,17 @@ const (
 	// the secret and calls https://HOST itself.
 	ProxyAddress = EndpointAddress
 	ProxyPort    = 3128
+	// SandboxEndpointAddress and SandboxEndpointPort are where an OpenShell sandbox reaches its
+	// host's endpoint and proxy instead (it has no network card, and OpenShell never lets it reach
+	// link-local): HTTPS at https://10.66.0.1:15443, an address on a dummy interface of the host's
+	// own, reached through OpenShell's proxy. Who is asking is the TokenHeader OpenShell adds: the
+	// silo's own identity token, which the sandbox never holds (its TokenEnv is a placeholder
+	// OpenShell swaps for it). Routes are the local endpoint's, and /proxy/HOST/… is the egress
+	// proxy (deliver: proxy) as a base URL.
+	SandboxEndpointAddress = "10.66.0.1"
+	SandboxEndpointPort    = 15443
+	TokenHeader            = "Kevaso-Token"
+	TokenEnv               = "KEVASO_TOKEN"
 )
 
 // NeedsEndpoint reports whether a silo has anything to ask its endpoint for: a broker secret, a

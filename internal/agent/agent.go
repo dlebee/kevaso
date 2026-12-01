@@ -9,10 +9,12 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/netip"
 	"sort"
 	"strconv"
@@ -52,7 +54,13 @@ type Agent struct {
 	// when the silo leaves this host. Nil: no intercept CAs (no egress gate on this host).
 	InterceptCA func(uid string, hosts []string) ([]byte, error)
 	ForgetCA    func(uid string)
-	Client      *client.Client
+	// SandboxEndpointTLS, if set, serves OpenShell silos' endpoint and proxy at
+	// v1.SandboxEndpointAddress with this certificate (sandboxendpoint.go); IdentityKey makes their
+	// tokens; ProxyAs serves one proxied request for a silo (the egress proxy, deliver: proxy).
+	SandboxEndpointTLS *tls.Config
+	IdentityKey        []byte
+	ProxyAs            func(w http.ResponseWriter, r *http.Request, namespace, name, host string)
+	Client             *client.Client
 	// SiloAPI carries the silos' own requests to the cluster API (Endpoint.API). Nil:
 	// Client.Anonymous(), which is right only where Client's identity is its TLS certificate.
 	SiloAPI  *client.Client
@@ -150,7 +158,9 @@ type Agent struct {
 	silos       *informer.Informer
 	secrets     *informer.Informer
 	egress      *informer.Informer // EgressPolicy
-	policies    *informer.Informer
+	// sandboxEndpoint is OpenShell silos' endpoint (nil: none on this host).
+	sandboxEndpoint *Endpoint
+	policies        *informer.Informer
 	// volumes are the Volumes (a silo's local claim volume is its Volume's data on this host);
 	// volumesKick has runLocalVolumes look sooner. volumeDeleteLogged: a refused data delete, logged once.
 	volumes            *informer.Informer
@@ -387,6 +397,17 @@ func (a *Agent) Run(ctx context.Context) {
 		API: a.siloAPI(), APIFor: a.runsAsAccount, Panes: a.panes}
 	if a.EndpointListen != "" {
 		go a.endpoint.ServeEndpoint(ctx, a.EndpointListen)
+	}
+	if a.SandboxEndpointTLS != nil {
+		a.sandboxEndpoint = &Endpoint{Client: a.Client, HostName: a.HostName, Log: a.Log, Held: a.ControlPlaneHeld,
+			API: a.siloAPI(), APIFor: a.runsAsAccount, Hosts: SandboxHosts()}
+		a.sandboxEndpoint.Identify = a.sandboxEndpoint.ByToken
+		if a.ProxyAs != nil {
+			a.sandboxEndpoint.Proxy = func(w http.ResponseWriter, r *http.Request, id kri.ID, host string) {
+				a.ProxyAs(w, r, id.Namespace, id.Name, host)
+			}
+		}
+		go a.sandboxEndpoint.ServeTLS(ctx, net.JoinHostPort(v1.SandboxEndpointAddress, strconv.Itoa(v1.SandboxEndpointPort)), a.SandboxEndpointTLS)
 	}
 	e := engine.New(a.Clock)
 	a.engine = e
@@ -1857,6 +1878,9 @@ func (a *Agent) forgetCopy(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1
 	a.keptNoted.Delete(id.UID)
 	if a.endpoint != nil {
 		a.endpoint.Unregister(id.UID)
+		if a.sandboxEndpoint != nil {
+			a.sandboxEndpoint.UnregisterToken(id.UID)
+		}
 	}
 	a.panes.Forget(id.UID)
 	a.delivered.Delete(id.UID)
@@ -2037,7 +2061,12 @@ func (a *Agent) fanOut(kind, namespace, name string) {
 
 // siloPolicy is the silo's EgressPolicies and OpenShellPolicies as a runtime policy.
 func (a *Agent) siloPolicy(s *v1.Silo) (kri.Policy, []string) {
-	return policy.For(s, a.egressList(), a.policyList())
+	p, problems := policy.For(s, a.egressList(), a.policyList())
+	if c := a.identityCredential(s); c != nil { // its host's sandbox endpoint, with its identity
+		p.Credentials = append(p.Credentials, *c)
+		p.Egress = append(p.Egress, kri.Endpoint{Host: c.Host, Port: c.Port})
+	}
+	return p, problems
 }
 
 // stagePolicy writes a stager's policy file from the silo's policies. Other runtimes have nothing
@@ -2094,17 +2123,28 @@ func (a *Agent) keepEndpoint(ctx context.Context, rt kri.Runtime, s *v1.Silo, ad
 	needs := v1.NeedsEndpoint(s)
 	addr, err := netip.ParseAddr(address)
 	_, policied := rt.(kri.Policied)
+	if policied {
+		needs = needsSandboxEndpoint(s)
+	}
 	status, reason, msg := meta.ConditionTrue, "Serving", "http://"+v1.EndpointAddress+" (header "+v1.EndpointHeader+": 1)"
 	switch {
 	case !needs:
 		a.endpoint.Unregister(s.UID)
+		if a.sandboxEndpoint != nil {
+			a.sandboxEndpoint.UnregisterToken(s.UID)
+		}
 		if findCond(s.Status.Conditions, "LocalEndpoint") == nil {
 			return nil
 		}
 		return a.setStatus(ctx, s, func(st *v1.SiloStatus) { removeCondition(st, "LocalEndpoint") })
+	case policied && a.sandboxEndpoint == nil:
+		a.endpoint.Unregister(s.UID)
+		status, reason, msg = meta.ConditionFalse, "NotSupported", "this host serves no sandbox endpoint for "+s.Spec.Runtime+" (a Linux worker with a data folder does): broker secrets, signing, port leases and the proxy aren't reachable from this silo"
 	case policied:
 		a.endpoint.Unregister(s.UID)
-		status, reason, msg = meta.ConditionFalse, "NotSupported", "runtime "+s.Spec.Runtime+" has no local endpoint yet: broker secrets, signing and port leases aren't reachable from this silo"
+		a.sandboxEndpoint.RegisterToken(a.SiloToken(s.UID), idOf(s))
+		status, reason, msg = meta.ConditionTrue, "Serving", "https://"+v1.SandboxEndpointAddress+":"+strconv.Itoa(v1.SandboxEndpointPort)+
+			" (headers "+v1.EndpointHeader+": 1 and "+v1.TokenHeader+": $"+v1.TokenEnv+"; the proxy at /proxy/HOST/…)"
 	case err != nil:
 		a.endpoint.Unregister(s.UID)
 		status, reason, msg = meta.ConditionFalse, "NoAddress", "the runtime gave the silo no address"

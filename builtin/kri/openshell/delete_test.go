@@ -9,18 +9,17 @@ import (
 	"kevaso.com/core/sdk/kri"
 )
 
-// pol is a policy with one endpoint: something for a gateway to hold of a silo.
-var pol = kri.Policy{Egress: []kri.Endpoint{{Host: "api.example.com", Port: 443}}}
+var cred = kri.Credential{Name: "api-key", Env: "API_KEY", Host: "api.example.com", Header: "Authorization", Bearer: true, Value: []byte("v1"), Version: 1}
 
 // Item 4, K-080: Delete skipped the sandbox and reported success when the gateway didn't answer,
-// and dropped Kevaso's state: the sandbox stayed
+// and dropped Kevaso's state: the sandbox (and the credentials in the gateway's store) stayed
 // with nothing left that knew of them. It returns the error and removes nothing it can't confirm.
 func TestDeleteFailsWhenTheGatewayDoesNotAnswer(t *testing.T) {
 	ctx := context.Background()
 	f := newFake()
 	r := newRuntime(f, "")
 	started(t, r, silo)
-	if err := r.SetPolicy(ctx, silo, pol); err != nil {
+	if err := r.SetPolicy(ctx, silo, kri.Policy{Credentials: []kri.Credential{cred}}); err != nil {
 		t.Fatal(err)
 	}
 	g := gatewayFor(DriverVM, silo)
@@ -28,23 +27,23 @@ func TestDeleteFailsWhenTheGatewayDoesNotAnswer(t *testing.T) {
 	if err := r.Delete(ctx, silo); err == nil {
 		t.Fatal("Delete with a silent gateway reported success")
 	}
-	if _, ok := r.load(silo); !ok || f.sandboxes[SandboxName(silo)] == nil {
-		t.Fatalf("after a failed Delete: state kept %v, sandbox %v", ok, f.sandboxes[SandboxName(silo)] != nil)
+	if _, ok := r.load(silo); !ok || f.sandboxes[SandboxName(silo)] == nil || len(f.providers) != 1 {
+		t.Fatalf("after a failed Delete: state kept %v, sandbox %v, providers %v", ok, f.sandboxes[SandboxName(silo)] != nil, f.providers)
 	}
 	f.hung[g.Name()] = false
-	f.failOn = "sandbox delete"
+	f.failOn = "provider delete"
 	if err := r.Delete(ctx, silo); err == nil {
-		t.Fatal("Delete whose sandbox delete failed reported success")
+		t.Fatal("Delete whose provider delete failed reported success")
 	}
-	if _, ok := r.load(silo); !ok {
-		t.Fatalf("after a failed sandbox delete: state kept %v", ok)
+	if _, ok := r.load(silo); !ok || len(f.providers) != 1 {
+		t.Fatalf("after a failed provider delete: state kept %v, providers %v", ok, f.providers)
 	}
 	f.failOn = ""
 	if err := r.Delete(ctx, silo); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := r.load(silo); ok || len(f.sandboxes) != 0 {
-		t.Fatalf("after Delete: state %v, sandboxes %v", ok, f.sandboxes)
+	if _, ok := r.load(silo); ok || len(f.sandboxes) != 0 || len(f.providers) != 0 {
+		t.Fatalf("after Delete: state %v, sandboxes %v, providers %v", ok, f.sandboxes, f.providers)
 	}
 }
 
@@ -118,6 +117,40 @@ func TestDeleteDoesNotRemoveAGatewayWhoseNeighbourStateCannotBeRead(t *testing.T
 	}
 	if f.ran("userdel") != 0 || !f.users[g.User()] || len(f.files[env]) == 0 {
 		t.Fatalf("the gateway went: userdel %d, user %v, home %v", f.ran("userdel"), f.users[g.User()], len(f.files[env]) != 0)
+	}
+}
+
+// Item 4, K-080: revoking a credential failed open: detach and delete errors were dropped and
+// the provider forgotten, so a value Kevaso had revoked stayed in the gateway's store and
+// attached. A revoke the gateway can't be told of is an error, and is retried.
+func TestARevokeThatCannotBeToldIsNotDone(t *testing.T) {
+	ctx := context.Background()
+	f := newFake()
+	r := newRuntime(f, "")
+	started(t, r, silo)
+	if err := r.SetPolicy(ctx, silo, kri.Policy{Credentials: []kri.Credential{cred}}); err != nil {
+		t.Fatal(err)
+	}
+	name := ProfileID(silo, cred)
+	f.failOn = "provider delete"
+	if err := r.SetPolicy(ctx, silo, kri.Policy{}); err == nil {
+		t.Fatal("a revoke whose provider delete failed reported success")
+	}
+	if s, _ := r.load(silo); s.Providers[name] == 0 || !f.providers[name] {
+		t.Fatalf("after a failed revoke: Kevaso still knows it %v, the store has it %v", s.Providers[name] != 0, f.providers[name])
+	}
+	f.failOn = ""
+	g := gatewayFor(DriverVM, silo)
+	f.hung[g.Name()] = true
+	if err := r.SetPolicy(ctx, silo, kri.Policy{}); err == nil {
+		t.Fatal("a revoke with a silent gateway reported success")
+	}
+	f.hung[g.Name()] = false
+	if err := r.SetPolicy(ctx, silo, kri.Policy{}); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := r.load(silo); len(s.Providers) != 0 || f.providers[name] {
+		t.Fatalf("after the retry: providers %v, store %v", s.Providers, f.providers)
 	}
 }
 

@@ -1,7 +1,8 @@
 // Package openshell is the `openshell` and `openshell-container` runtimes (design §6): each silo is
 // an NVIDIA OpenShell sandbox, on its VM driver (a microVM with no network card: egress only through
 // OpenShell's policy, research E004, E007) or its Docker driver (no KVM needed, E035). Kevaso owns
-// placement, namespaces and the API; OpenShell owns the sandbox and its policy engine. The EgressPolicies that select a silo become an OpenShell policy (E037).
+// placement, namespaces and the API; OpenShell owns the sandbox, its policy engine and credential
+// injection (E026). A silo's grants become an OpenShell policy and providers (E037).
 //
 // OpenShell's gateway runs under a dedicated user in a locked-down unit (E028), one per host,
 // namespace or silo (gatewayScope): sandboxes of one gateway share its user, so the scope is how far
@@ -218,10 +219,15 @@ func enforceLimited(b *strings.Builder) {
 }
 
 // PolicyYAML is a silo's OpenShell policy: no network_policies means nothing outside; each endpoint
-// is a rule for any program (`/**`: a rule without binaries allows nothing, E037).
+// is a rule for any program (`/**`: a rule without binaries allows nothing, E037). Hosts that get a
+// credential are inspected (rest), so the proxy can swap the placeholder.
 func PolicyYAML(p kri.Policy) string {
 	if len(p.Egress) == 0 && len(p.Rules) == 0 {
 		return basePolicy
+	}
+	rest := map[kri.Endpoint]bool{}
+	for _, c := range p.Credentials {
+		rest[kri.Endpoint{Host: strings.ToLower(c.Host), Port: CredentialPort(c)}] = true
 	}
 	eps := append([]kri.Endpoint(nil), p.Egress...)
 	sort.Slice(eps, func(i, j int) bool {
@@ -232,6 +238,10 @@ func PolicyYAML(p kri.Policy) string {
 	for i, e := range eps {
 		name := fmt.Sprintf("kv_%d", i)
 		fmt.Fprintf(&b, "  %s:\n    name: %s\n    endpoints:\n      - host: %q\n        port: %d\n", name, name, e.Host, e.Port)
+		if rest[kri.Endpoint{Host: strings.ToLower(e.Host), Port: e.Port}] {
+			b.WriteString("        protocol: rest\n        access: read-write\n")
+			enforceLimited(&b)
+		}
 		b.WriteString("    binaries:\n      - path: \"/**\"\n")
 	}
 	for _, rule := range p.Rules {
@@ -263,8 +273,55 @@ func PolicyYAML(p kri.Policy) string {
 	return b.String()
 }
 
-// PolicyHash identifies a policy for "nothing changed".
-func PolicyHash(p kri.Policy) string { return hash(PolicyYAML(p)) }
+// CredentialPort is the port a credential is injected for (443 when it names none).
+func CredentialPort(c kri.Credential) int {
+	if c.Port > 0 {
+		return c.Port
+	}
+	return 443
+}
+
+// ProfileID is the provider profile (and provider) for one injected credential of a silo.
+func ProfileID(id kri.ID, c kri.Credential) string {
+	return "kv" + Short(id) + hash(c.Name, c.Host, strconv.Itoa(CredentialPort(c)), c.Header, c.Env)
+}
+
+// ProfileYAML is the provider profile for a credential: what OpenShell swaps the placeholder in $Env
+// for, in which header, for which host (E026, E037).
+func ProfileYAML(id kri.ID, c kri.Credential) string {
+	style := "header\n    header_name: " + strings.ToLower(c.Header)
+	if c.Bearer {
+		style = "bearer\n    header_name: authorization"
+	}
+	return `id: ` + ProfileID(id, c) + `
+display_name: Kevaso ` + c.Name + `
+description: Kevaso secret ` + c.Name + ` for ` + id.Namespace + `/` + id.Name + `
+category: other
+credentials:
+  - name: value
+    description: Kevaso secret ` + c.Name + `
+    env_vars: [` + c.Env + `]
+    required: true
+    auth_style: ` + style + `
+endpoints:
+  - host: ` + c.Host + `
+    port: ` + strconv.Itoa(CredentialPort(c)) + `
+    path: /**
+    protocol: rest
+    access: read-write
+    enforcement: enforce
+binaries: ["/**"]
+`
+}
+
+// PolicyHash identifies a policy for "nothing changed" (credential versions, never values).
+func PolicyHash(p kri.Policy) string {
+	parts := []string{PolicyYAML(p)}
+	for _, c := range p.Credentials {
+		parts = append(parts, fmt.Sprintf("%s|%s|%d|%s|%s|%v|%d", c.Name, c.Host, CredentialPort(c), c.Header, c.Env, c.Bearer, c.Version))
+	}
+	return hash(parts...)
+}
 
 // Phase maps a sandbox phase to a KRI state.
 func Phase(phase string) kri.State {

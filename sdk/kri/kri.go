@@ -29,6 +29,7 @@ type Capabilities struct {
 	UDP             bool
 	InboundServices bool
 	Persistence     string // disk | volume
+	Injection       bool   // injects credentials outside the silo itself (OpenShell: its providers)
 	Exec            bool
 	// EnvOutsideEngine: env secrets reach the silo's process without the engine keeping their
 	// values in its records (a container runtime with Kevaso's OCI runtime in front of the real
@@ -317,11 +318,12 @@ type PolicyStager interface {
 	StagePolicy(ctx context.Context, id ID, p Policy) error
 }
 
-// Policy is what a silo may reach outside the cluster. Rules are the silo's OpenShellPolicies,
-// rendered after the egress endpoints.
+// Policy is what a silo may reach outside the cluster, and the credentials injected on the way.
+// Rules are the silo's OpenShellPolicies, rendered after the egress endpoints.
 type Policy struct {
-	Egress []Endpoint
-	Rules  []NetworkRule
+	Egress      []Endpoint
+	Credentials []Credential
+	Rules       []NetworkRule
 }
 
 // NetworkRule is one OpenShell network policy, already named so it cannot collide with the kv_N
@@ -347,6 +349,20 @@ type RuleEndpoint struct {
 type Endpoint struct {
 	Host string
 	Port int
+}
+
+// Credential is a secret the runtime injects for requests to Host:Port (Port 0: 443). The silo
+// sees only a placeholder in Env, which its programs send in Header; the runtime swaps the real
+// value in. Kevaso's own use: the silo's identity token for its host's endpoint (OpenShell).
+type Credential struct {
+	Name    string // the secret's name
+	Env     string
+	Host    string
+	Port    int
+	Header  string // e.g. Authorization
+	Bearer  bool   // the header value is "Bearer <value>"
+	Value   []byte
+	Version int64
 }
 
 // Usager is a runtime that can say what a silo uses now (`kvo top`). Every built-in runtime has it,

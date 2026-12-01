@@ -21,7 +21,7 @@ func TestOnlyAClaimedStartStartsAGateway(t *testing.T) {
 	f := newFake()
 	r := newRuntime(f, "")
 	started(t, r, siloA, siloB, siloC, siloD)
-	if err := r.SetPolicy(ctx, siloC, pol); err != nil {
+	if err := r.SetPolicy(ctx, siloC, kri.Policy{Credentials: []kri.Credential{cred}}); err != nil {
 		t.Fatal(err)
 	}
 	f.Reboot() // every sandbox was running: the gateway would bring each back

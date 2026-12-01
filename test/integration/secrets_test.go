@@ -319,13 +319,22 @@ func TestOpenShellAdmission(t *testing.T) {
 			s.Spec.ServiceAccount = "app"
 			s.Spec.Secrets = []v1.SiloSecret{{Name: "db-password", Key: "token", Deliver: v1.DeliverFile, Path: "/run/secrets/db"}}
 		}, "must be a clean path under /dev/shm/"},
-		{"broker", func(s *v1.Silo) {
-			s.Spec.Secrets = []v1.SiloSecret{{Name: "db-password", Key: "token"}}
-		}, "can't deliver broker yet"},
+		{"intercept", func(s *v1.Silo) {
+			s.Spec.Secrets = []v1.SiloSecret{{Name: "db-password", Key: "token", Deliver: v1.DeliverIntercept, To: &v1.InjectTarget{Host: "api.example.com"}}}
+		}, "can't deliver intercept yet"},
+		{"env", func(s *v1.Silo) {
+			s.Spec.Env = []v1.EnvVar{{Name: "DB", ValueFrom: v1.EnvVarSource{SecretKeyRef: &v1.SecretKeySelector{Name: "db-password", Key: "token"}}}}
+		}, "can't deliver env or envFrom secrets yet"},
 	} {
 		if err := mk(tc.name, tc.f); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: want 422 %q, got %v", tc.name, tc.want, err)
 		}
+	}
+	// broker, sign and proxy reach Kevaso through the sandbox endpoint, so OpenShell takes them.
+	if err := mk("broker", func(s *v1.Silo) {
+		s.Spec.Secrets = []v1.SiloSecret{{Name: "db-password", Key: "token"}}
+	}); err != nil {
+		t.Fatalf("a broker secret on OpenShell: %v", err)
 	}
 	if err := mk("agent", func(s *v1.Silo) { s.Labels = map[string]string{"app": "agent"} }); err != nil {
 		t.Fatalf("an OpenShell silo a name-only egress policy selects: %v", err)

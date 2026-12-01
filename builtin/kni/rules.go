@@ -314,6 +314,9 @@ const silosAll = "10.64.0.0/16"
 // another host reaches this one.
 var MeshDevices = []string{"kevaso0", "kevaso1"}
 
+// SandboxIface is the dummy interface the sandbox endpoint's address is on (the worker makes it).
+const SandboxIface = "kvo-sandbox"
+
 // servicesAll is where Services' virtual IPs are (v1.ServiceCIDR).
 const servicesAll = "10.65.0.0/16"
 
@@ -1050,6 +1053,9 @@ func Generate(h Host) (string, []Problem) {
 	if h.Endpoint.IsValid() {                                                              // the local endpoint is the bridge's only: never from the mesh or the uplink
 		w("    iifname != %q ip daddr %s drop", h.Bridge, h.Endpoint)
 	}
+	// The sandbox endpoint (OpenShell silos, through OpenShell's proxy): this host's own processes
+	// only, never a silo, the mesh or the uplink.
+	w("    ip daddr %s iifname != { \"lo\", %q } drop", v1.SandboxEndpointAddress, SandboxIface)
 	w("    iifname %q ct state established,related accept", h.Bridge)
 	w("    iifname %q ip daddr %s udp dport 53 accept", h.Bridge, h.Gateway)
 	w("    iifname %q ip daddr %s tcp dport 53 accept", h.Bridge, h.Gateway)

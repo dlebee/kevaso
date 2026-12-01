@@ -79,8 +79,13 @@ type Endpoint struct {
 	// Panes takes pushed panes; nil: no pane routes.
 	Panes *PaneInbox
 
+	// Proxy, if set, serves a request for /proxy/HOST/… as the egress proxy for the silo (the
+	// sandbox endpoint: deliver: proxy as a base URL).
+	Proxy func(w http.ResponseWriter, r *http.Request, id kri.ID, host string)
+
 	mu       sync.Mutex
 	byAddr   map[netip.Addr]kri.ID
+	byToken  map[[32]byte]kri.ID
 	inFlight map[string]int // by silo uid
 }
 
@@ -178,6 +183,13 @@ func (e *Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hosts := e.Hosts
 	if hosts == nil {
 		hosts = []string{v1.EndpointAddress, v1.EndpointAddress + ":" + strconv.Itoa(v1.EndpointPort)}
+	}
+	if rest, isProxy := strings.CutPrefix(r.URL.Path, "/proxy/"); isProxy && e.Proxy != nil && slices.Contains(hosts, r.Host) {
+		host, path, _ := strings.Cut(rest, "/")
+		r.URL.Path = "/" + path
+		r.Header.Del(v1.TokenHeader) // the silo's identity never goes on
+		e.Proxy(w, r, id, strings.ToLower(host))
+		return
 	}
 	switch {
 	case r.Method == http.MethodOptions:

@@ -179,7 +179,7 @@ func TestExecNeverBringsBackAGateway(t *testing.T) {
 	if _, err := r.Exec(ctx, silo, kri.ExecRequest{Command: []string{"true"}}); err == nil {
 		t.Fatal("exec with its gateway down succeeded")
 	}
-	if err := r.SetPolicy(ctx, silo, pol); err == nil {
+	if err := r.SetPolicy(ctx, silo, kri.Policy{Credentials: []kri.Credential{cred}}); err == nil {
 		t.Fatal("a policy change with its gateway down succeeded")
 	}
 	if f.ran("systemctl start "+g.Unit()) != starts || f.units[g.Unit()] == "active" {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"net"
+	"net/http"
 	"net/netip"
 	"strconv"
 	"sync"
@@ -169,4 +170,39 @@ func (e *egress) run(ctx context.Context) {
 	if l := e.listen(ctx, "egress gate", net.JoinHostPort(cloudhypervisor.Gateway.String(), strconv.Itoa(GatePort))); l != nil {
 		_ = g.Serve(ctx, l)
 	}
+}
+
+// proxyAs serves one proxied request for silo namespace/name on this host (the sandbox endpoint's
+// /proxy/HOST/…).
+func (e *egress) proxyAs(w http.ResponseWriter, r *http.Request, namespace, name, host string) {
+	s := e.localSilo(namespace + "/" + name)
+	if s == nil {
+		http.Error(w, "egress proxy: no such silo on this host", http.StatusNotFound)
+		return
+	}
+	e.gate().ProxyFor(w, r, gate.PolicyFor(s, e.policies()), host)
+}
+
+// ProxyHandle hands the egress proxy to the agent's sandbox endpoint once the network runs it.
+type ProxyHandle struct {
+	mu sync.Mutex
+	fn func(w http.ResponseWriter, r *http.Request, namespace, name, host string)
+}
+
+func (h *ProxyHandle) set(fn func(w http.ResponseWriter, r *http.Request, namespace, name, host string)) {
+	h.mu.Lock()
+	h.fn = fn
+	h.mu.Unlock()
+}
+
+// Serve serves one proxied request for a silo, or 503 while the proxy isn't running yet.
+func (h *ProxyHandle) Serve(w http.ResponseWriter, r *http.Request, namespace, name, host string) {
+	h.mu.Lock()
+	fn := h.fn
+	h.mu.Unlock()
+	if fn == nil {
+		http.Error(w, "egress proxy: not running on this host yet", http.StatusServiceUnavailable)
+		return
+	}
+	fn(w, r, namespace, name, host)
 }
