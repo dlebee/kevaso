@@ -387,6 +387,7 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 		if o.Spec.Unschedulable {
 			kv(0, "Schedulable", "no (cordoned)")
 		}
+		kv(0, "Firewall", hostFirewall(o))
 		var comps []string
 		if o.Spec.Components.ControlPlane != nil {
 			comps = append(comps, "control-plane")
@@ -842,4 +843,20 @@ func restartLine(s *v1.Silo) string {
 		return "asked " + s.Spec.Restart + ": waiting for its host to restart it"
 	}
 	return "done (asked " + s.Spec.Restart + ")"
+}
+
+// hostFirewall is a host's own firewall (ADR 0015): off as its spec says, or on and how its agent
+// says it went.
+func hostFirewall(h *v1.Host) string {
+	if !h.FirewallIsOn() {
+		return "off (spec.firewall: off): Kevaso keeps no rules of its own on this host"
+	}
+	c := meta.FindCondition(h.Status.Conditions, v1.ConditionHostFirewall)
+	switch {
+	case c == nil:
+		return "on (not reported yet)"
+	case c.Status == meta.ConditionTrue:
+		return "on: " + c.Message
+	}
+	return fmt.Sprintf("on, not applied: %s: %s", c.Reason, c.Message)
 }

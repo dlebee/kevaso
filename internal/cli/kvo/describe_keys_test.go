@@ -112,3 +112,19 @@ func TestDescribeOpenShellSiloSecrets(t *testing.T) {
 		}
 	}
 }
+
+// A host's firewall: off as its spec says; on, with what its agent said.
+func TestDescribeHostFirewall(t *testing.T) {
+	h := &v1.Host{}
+	if got := hostFirewall(h); got != "on (not reported yet)" {
+		t.Fatal(got)
+	}
+	meta.SetCondition(&h.Status.Conditions, meta.Condition{Type: v1.ConditionHostFirewall, Status: meta.ConditionFalse, Reason: "Conflict", Message: "ufw is active"}, time.Now())
+	if got := hostFirewall(h); got != "on, not applied: Conflict: ufw is active" {
+		t.Fatal(got)
+	}
+	h.Spec.Firewall = v1.FirewallOff
+	if got := hostFirewall(h); !strings.HasPrefix(got, "off (spec.firewall: off)") {
+		t.Fatal(got)
+	}
+}

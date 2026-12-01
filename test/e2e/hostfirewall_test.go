@@ -40,7 +40,10 @@ import (
 //   - a HostPort Service opens its port on the worker running the silo, to its sources only, and
 //     the opening follows the silo when it moves;
 //
-//   - a reboot comes back with the firewall on, and so does an upgrade.
+//   - a reboot comes back with the firewall on, and so does an upgrade;
+//
+//   - a host turned off (--firewall=off) keeps no table, even through a restart, and kvo describe
+//     host says so; turned on again, it is back.
 //
 //     cp-1    system node + worker (docker)
 //     w-2     worker (docker)
@@ -331,6 +334,64 @@ spec:
 		t.Error("w-2's firewall is off after the upgrade")
 	}
 	sshOpen("after an upgrade")
+
+	// 5b. Off for one host (kvoadm worker install … --firewall=off: the Host's spec.firewall: off):
+	// it keeps no table, through a restart of its kevasod too, kvo describe host says so, and the
+	// other host keeps its own; --firewall=on brings it back.
+	w2Install := func(fw string) {
+		args := sshArgs("w2")
+		args[len(args)-1] = ubin // its --kevasod: the upgraded one
+		t.Logf("%s", must(kvoadm.Run, "", append(append([]string{"worker", "install", "--host"}, args...),
+			"--name", "w-2", "--internal-ip", w2IP, "--server", "https://"+cpIP+":6443", "--runtime", "docker", "--firewall="+fw)...))
+	}
+	reason := func(host, want string) func() (bool, string) {
+		return func() (bool, string) {
+			var o, e bytes.Buffer
+			kvo.Run(ctx, []string{"get", "hosts", "-o", "json"}, nil, &o, &e)
+			h := parseHosts(t, o.Bytes())[host]
+			if h == nil {
+				return false, "no host " + host
+			}
+			for _, c := range h.Status.Conditions {
+				if c.Type == hostfirewall.Condition {
+					return c.Reason == want, c.Reason + ": " + c.Message
+				}
+			}
+			return false, "no condition"
+		}
+	}
+	noTable := func(step string) {
+		t.Helper()
+		if r := table("w2"); !strings.Contains(r, "No such file") {
+			t.Fatalf("%s: w-2 keeps a table %s:\n%s", step, nftables.Table, r)
+		}
+	}
+	w2Install("off")
+	eventually("w-2: HostFirewall Off", 3*time.Minute, reason("w-2", "Off"))
+	noTable("turned off")
+	var desc, descErr bytes.Buffer
+	kvo.Run(ctx, []string{"describe", "host", "w-2"}, nil, &desc, &descErr)
+	if !strings.Contains(desc.String(), "off (spec.firewall: off)") {
+		t.Errorf("kvo describe host w-2 doesn't say the firewall is off:\n%s%s", desc.String(), descErr.String())
+	}
+	if _, err := sh("w2", "systemctl restart kevasod"); err != nil {
+		t.Fatal(err)
+	}
+	eventually("w-2: kevasod running again", 3*time.Minute, func() (bool, string) {
+		out, err := sh("w2", "systemctl is-active kevasod")
+		return strings.TrimSpace(out) == "active", fmt.Sprint(err)
+	})
+	time.Sleep(20 * time.Second) // a start loads its kept rules first: there must be none
+	noTable("after a restart")
+	if !strings.Contains(table("cp"), "policy drop") {
+		t.Error("cp-1's firewall went off with w-2's")
+	}
+	sshOpen("w-2 off")
+	w2Install("on")
+	eventually("w-2: HostFirewall Applied again", 3*time.Minute, applied("w-2"))
+	if !strings.Contains(table("w2"), "policy drop") {
+		t.Error("w-2's firewall isn't back on")
+	}
 
 	// 6. A host that leaves: gone from the others' rules. (Off first, then removed from the cluster.)
 	if _, err := sh("w2", "systemctl stop kevasod kevaso-fence"); err != nil {

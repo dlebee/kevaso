@@ -45,7 +45,14 @@ mesh, and it needs nothing from the operator.
   host that reboots while cut off is not left open. `kvoadm reset` removes the table with Kevaso's
   others.
 - **Said on the Host.** The `HostFirewall` condition: `True Applied`, or `False` with `Conflict`,
-  `Failed` (nft refused it) or `Off`.
+  `Failed` (nft refused it) or `Off`. `kvo describe host` shows it on a `Firewall:` line.
+- **Off for one host.** The Host's `spec.firewall: off` (on when absent; `on` says so) turns it
+  off: the agent removes its rules and the kept file, so a restart loads nothing, and the condition
+  says `Off`. kvoadm sets it with `--firewall=off` (`--firewall=on` back) on `system install`,
+  `system add` and `worker install`; rerunning `worker install` with the flag changes an existing
+  host. With it off, UFW or firewalld active is no longer refused at install: kvoadm's check warns
+  that it is then the host's firewall and must let in SSH, the mesh port and, on a system node,
+  6443. `hostfirewall.On(host)` is the one place the switch is read.
 
 ## Not in it
 

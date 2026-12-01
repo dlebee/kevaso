@@ -220,7 +220,7 @@ const usage = `usage:
   kvoadm init --from [USER@]ADDRESS [--from …]… [--ssh-key PATH] [--name USER] [--yes]
                                                                    rebuild a lost folder from the machines: a new admin certificate (the old one
                                                                    revoked) and a new signing key. Control plane down: name every machine
-  kvoadm system install --host HOST [--host HOST]… --kevasod PATH [--api-server URL] [--cluster-dns NAME] [--dry-run]
+  kvoadm system install --host HOST [--host HOST]… --kevasod PATH [--api-server URL] [--cluster-dns NAME] [--firewall=off] [--dry-run]
                                                                    the cluster's control plane: 1 host, or 3 or more (2 are refused)
   kvoadm system install --host HOST --kevasod PATH [--store sqlite|etcd] [--worker [--runtime NAME]… [--loop-storage SIZE | --storage-device /dev/DISK]] [--restore BACKUP (--no-hosts-added | --host-added NAME)] [--replace-unit]
                                                                    what one host alone also takes; what --worker's flags leave out is detected, as for worker install
@@ -238,7 +238,7 @@ const usage = `usage:
   kvoadm host reconnect HOST|[USER@]ADDRESS [--server URL]
   kvoadm host trust-control-plane HOST|[USER@]ADDRESS [--data DIR] [--yes]
   kvoadm worker install --host [NAME=][USER@]ADDRESS[:PORT] --kevasod PATH [--runtime NAME]… [--storage-device /dev/DISK | --loop-storage SIZE]
-                        [--region R] [--zone Z] [--label KEY=VALUE]… [--behind-nat] [--server URL] [--internal-ip IP] [--external-ip IP] [--host-key SHA256:…] [--dry-run]
+                        [--region R] [--zone Z] [--label KEY=VALUE]… [--behind-nat] [--firewall=off] [--server URL] [--internal-ip IP] [--external-ip IP] [--host-key SHA256:…] [--dry-run]
                                                                    a machine that runs silos. It looks at the machine first and proposes the runtimes it can
                                                                    run and where silo disks go; in a terminal it asks for what the flags leave out, without
                                                                    one it never asks and takes what it proposes; it prints the full command that asks nothing
@@ -332,22 +332,25 @@ type InitOptions struct {
 	HostsAdded           []string // restore: a host that joined since the backup (repeatable)
 	Store                string   // system install: sqlite (default) or etcd (the embedded member with a peer listener, ready for more system nodes)
 	ReplaceUnit          bool     // write kevasod.service from this run's flags only
-	keys                 string   // the cluster folder holding kvoadm's signing and SSH keys (admconfig)
-	direct               bool     // dial this address as given (dialHostAt already picked it)
-	nameGiven            bool
-	internalGiven        bool // --internal-ip was on the command line
-	externalGiven        bool // --external-ip was on the command line
-	etcdPeerGiven        bool
-	joinGiven            bool
-	EtcdPeerListen       string // kept from an installed unit unless this run sets it
-	Join                 string // a joined system node's --join, kept the same way
-	JoinTokenFile        string
-	CAFile               string
-	storeGiven           bool // --store was on the command line (sqlite and omitting it are otherwise the same)
-	clusterGiven         bool
-	userGiven            bool // --user was on the command line
-	looked               bool // the machine was already looked at (worker install)
-	hardeningAsked       bool // a hardening flag was given: don't ask
+	// Firewall is --firewall=on|off: the Host's spec.firewall (Kevaso's host firewall, ADR 0015).
+	// "": not said (a new host's is on; an existing host's stays as the cluster has it).
+	Firewall       string
+	keys           string // the cluster folder holding kvoadm's signing and SSH keys (admconfig)
+	direct         bool   // dial this address as given (dialHostAt already picked it)
+	nameGiven      bool
+	internalGiven  bool // --internal-ip was on the command line
+	externalGiven  bool // --external-ip was on the command line
+	etcdPeerGiven  bool
+	joinGiven      bool
+	EtcdPeerListen string // kept from an installed unit unless this run sets it
+	Join           string // a joined system node's --join, kept the same way
+	JoinTokenFile  string
+	CAFile         string
+	storeGiven     bool // --store was on the command line (sqlite and omitting it are otherwise the same)
+	clusterGiven   bool
+	userGiven      bool // --user was on the command line
+	looked         bool // the machine was already looked at (worker install)
+	hardeningAsked bool // a hardening flag was given: don't ask
 }
 
 // parseInitNoCredential reads the flags of a command that sets a machine up. The login isn't
@@ -358,6 +361,7 @@ func parseInitNoCredential(args []string) (InitOptions, error) {
 	var replace, storeGiven bool
 	var noHosts bool
 	var added []string
+	firewall := ""
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--replace-unit":
@@ -377,14 +381,28 @@ func parseInitNoCredential(args []string) (InitOptions, error) {
 			}
 			i++
 			added = append(added, args[i])
+		case "--firewall":
+			if i+1 >= len(args) {
+				return InitOptions{}, errors.New("--firewall needs a value: --firewall=off or --firewall=on")
+			}
+			i++
+			firewall = args[i]
 		default:
+			if v, ok := strings.CutPrefix(args[i], "--firewall="); ok {
+				firewall = v
+				continue
+			}
 			rest = append(rest, args[i])
 		}
+	}
+	if firewall != "" && firewall != v1.FirewallOn && firewall != v1.FirewallOff {
+		return InitOptions{}, fmt.Errorf("--firewall=%s: want --firewall=off (Kevaso's host firewall off for this host) or --firewall=on", firewall)
 	}
 	o, err := parseTarget(rest)
 	if err != nil {
 		return o, err
 	}
+	o.Firewall = firewall
 	o.ReplaceUnit, o.storeGiven = replace, storeGiven
 	o.NoHostsAdded, o.HostsAdded = noHosts, added
 	if o.Restore != "" && !o.NoHostsAdded && len(o.HostsAdded) == 0 { // a restore names the hosts the backup cannot know
@@ -894,6 +912,9 @@ func installFirst(ctx context.Context, kc *admconfig.Config, o InitOptions, stdi
 	if err := waitHostReady(ctx, c, o.Name, 2*time.Minute); err != nil {
 		return err
 	}
+	if err := setFirewall(ctx, c, o.Name, o.Firewall, say); err != nil {
+		return err
+	}
 	say("host %s is Ready. Try: kvoadm host list", o.Name)
 
 	// 6b. Your kvo: a plain user (editor in every namespace, nothing cluster-wide), never the admin
@@ -978,7 +999,7 @@ func bootstrap(ctx context.Context, o InitOptions, home string, stdin io.Reader,
 	// Look before changing anything (--dry-run stops here), unless the caller already did.
 	if o.looked {
 		// worker install looked before declaring the Host
-	} else if _, fit, err := inspectMachine(ctx, conn, o.Kevasod, out); err != nil {
+	} else if _, fit, err := inspectMachine(ctx, conn, o, out); err != nil {
 		_ = conn.Close()
 		return nil, err
 	} else if !fit {

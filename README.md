@@ -57,7 +57,9 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   it's SSH (never locked out), the mesh's port from the cluster's hosts, the API and etcd's peers on
   system nodes, replies or Kevaso's own inside interfaces; a HostPort Service opens only its own
   port, to its `sources`, on the worker running the silo. A host with UFW or firewalld active is
-  refused (turn it off first). The Host's `HostFirewall` condition says how it went;
+  refused (turn it off first, or keep it and pass `--firewall=off`). Off for one host with
+  `kvoadm … --firewall=off` (the Host's `spec.firewall: off`). The Host's `HostFirewall` condition
+  and `kvo describe host` say how it went;
 - addresses, ports and names (ADR 0010): a host has an internal and/or an external IP; a silo
   declares its ports (`spec.ports`) and its service (`spec.service`) opens them, port by port: to
   other silos on its silo IP (`allowFrom`), on its host's internal or external IP (`hostPort`,

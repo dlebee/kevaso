@@ -480,6 +480,8 @@ Host spec.internalIP!
   Host h: a host needs spec.internalIP (its address on its own network), spec.externalIP (its address reachable from outside it), or both
 Host spec.components={}
   Host h: a host needs at least one component: controlPlane or worker
+Host spec.firewall="disabled"
+  Host h: spec.firewall: "disabled": want on or off (absent: on)
 Host spec.components.worker={"taints":[{"key":"k","effect":"NoExecute"}]}
   Host h: every taint needs a key and an effect of NoSchedule or PreferNoSchedule (there's no NoExecute: silos are stateful)
 Host spec.components.worker={"runtimes":[{"name":"kvm"}]}

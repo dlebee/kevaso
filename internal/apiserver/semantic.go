@@ -142,6 +142,9 @@ func semantic(obj meta.Object) []string {
 				errs = append(errs, fmt.Sprintf("spec.externalIPv6: %q isn't a global IPv6 address (link-local, unique local, loopback, multicast and :: aren't; a host without one is IPv4 only, so leave it out)", v))
 			}
 		}
+		if f := o.Spec.Firewall; f != "" && f != v1.FirewallOn && f != v1.FirewallOff {
+			errs = append(errs, fmt.Sprintf("spec.firewall: %q: want on or off (absent: on)", f))
+		}
 		if o.Spec.InternalIP != "" && o.Spec.InternalIP == o.Spec.ExternalIP {
 			errs = append(errs, "spec.internalIP and spec.externalIP are the same address: a machine with one address has one of the two (external if it's reachable from outside its network)")
 		}

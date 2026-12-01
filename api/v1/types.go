@@ -70,7 +70,21 @@ type HostSpec struct {
 	// main ones): an IP of type Host reserves one by name. Names are unique in the cluster; who
 	// may reserve them is a permission (roles). kvoadm host addresses HOST add NAME ADDRESS.
 	Addresses []HostAddress `json:"addresses,omitempty"`
+	// Firewall: "off" turns Kevaso's host firewall off for this host (ADR 0015): its rules are
+	// removed and nothing is applied. On when absent ("on" says so). kvoadm's --firewall=off sets it.
+	Firewall string `json:"firewall,omitempty"`
 }
+
+// The values of HostSpec.Firewall, and the Host condition the firewall keeps (True Applied; False
+// Conflict, Failed or Off).
+const (
+	FirewallOn            = "on"
+	FirewallOff           = "off"
+	ConditionHostFirewall = "HostFirewall"
+)
+
+// FirewallIsOn: the host firewall is on for h (anything but "off").
+func (h *Host) FirewallIsOn() bool { return h.Spec.Firewall != FirewallOff }
 
 // HostAddress is one of a host's named extra addresses.
 type HostAddress struct {

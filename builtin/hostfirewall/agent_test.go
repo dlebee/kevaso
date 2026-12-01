@@ -75,12 +75,11 @@ func TestAgentKeep(t *testing.T) {
 	var applied []string
 	removed := 0
 	conflict := ""
-	off := false
 	d := &fakeDriver{
 		load:      func(r string) error { applied = append(applied, r); return nil },
 		remove:    func() { removed++ },
 		conflicts: func() string { return conflict }}
-	a := &Agent{HostName: "w1", DataDir: dir, Driver: d, Off: func(*v1.Host) bool { return off }}
+	a := &Agent{HostName: "w1", DataDir: dir, Driver: d}
 	w1 := host("w1", "10.0.0.11", "", false, false)
 	hosts := []*v1.Host{w1, host("cp1", "10.0.0.1", "", true, false)}
 
@@ -95,14 +94,14 @@ func TestAgentKeep(t *testing.T) {
 	if st, reason, msg := a.keep(ctx, w1, hosts); st != meta.ConditionFalse || reason != "Conflict" || msg != conflict || len(applied) != 1 {
 		t.Fatalf("conflict: %v %s %q", st, reason, msg)
 	}
-	conflict, off = "", true
+	conflict, w1.Spec.Firewall = "", v1.FirewallOff
 	if st, reason, _ := a.keep(ctx, w1, hosts); st != meta.ConditionFalse || reason != "Off" || removed != 1 {
 		t.Fatalf("off: %v %s %d", st, reason, removed)
 	}
 	if _, err := os.Stat(filepath.Join(dir, KeptFile(d))); !os.IsNotExist(err) {
 		t.Fatal("rules kept for a host turned off")
 	}
-	off = false
+	w1.Spec.Firewall = v1.FirewallOn
 	d.load = func(string) error { return errors.New("nft: syntax error") }
 	if st, reason, msg := a.keep(ctx, w1, hosts); st != meta.ConditionFalse || reason != "Failed" || !strings.Contains(msg, "syntax") {
 		t.Fatalf("failed: %v %s %q", st, reason, msg)
@@ -124,4 +123,15 @@ func (d *fakeDriver) Load(_ context.Context, r string) error { return d.load(r) 
 func (d *fakeDriver) Remove(context.Context) error           { d.remove(); return nil }
 func (d *fakeDriver) Conflicts(context.Context) (string, error) {
 	return d.conflicts(), nil
+}
+
+// The one switch: on unless the Host says firewall: off.
+func TestOn(t *testing.T) {
+	for v, want := range map[string]bool{"": true, v1.FirewallOn: true, v1.FirewallOff: false} {
+		h := host("h", "10.0.0.1", "", false, false)
+		h.Spec.Firewall = v
+		if On(h) != want {
+			t.Errorf("%q: %v", v, On(h))
+		}
+	}
 }

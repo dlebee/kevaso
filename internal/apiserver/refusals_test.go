@@ -310,6 +310,7 @@ var refusals = []refusal{
 	// Host
 	{"Host", []string{`spec.internalIP!`}, "a host needs spec.internalIP"},
 	{"Host", []string{`spec.components={}`}, "a host needs at least one component"},
+	{"Host", []string{`spec.firewall="disabled"`}, "spec.firewall: \"disabled\": want on or off"},
 	{"Host", []string{`spec.components.worker={"taints":[{"key":"k","effect":"NoExecute"}]}`}, "every taint needs a key and an effect"},
 	{"Host", []string{`spec.components.worker={"runtimes":[{"name":"kvm"}]}`}, "unknown runtime in spec.components.worker.runtimes"},
 	{"Host", []string{`spec.internalIP="fd00::1"`}, `spec.internalIP: "fd00::1" is IPv6: the internal IP is IPv4`},

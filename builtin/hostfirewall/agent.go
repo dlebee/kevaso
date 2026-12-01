@@ -15,14 +15,13 @@ import (
 	v1 "kevaso.com/core/api/v1"
 )
 
-// Condition is the Host condition the agent keeps: True Applied, False Conflict (UFW or firewalld
-// active), False Failed (nft refused it), False Off (turned off for this host).
-const Condition = "HostFirewall"
+// Condition is the Host condition the agent keeps: True Applied, False Conflict (another firewall
+// active), False Failed (the driver refused it), False Off (turned off for this host).
+const Condition = v1.ConditionHostFirewall
 
-// On says whether the firewall is on for a host: always, for now. It is the one switch: the
-// per-host setting that turns it off (its name and place are still to be decided) is read here,
-// and nothing else needs to change.
-func On(_ *v1.Host) bool { return true }
+// On says whether the firewall is on for a host: the one switch. The Host's spec.firewall: off
+// turns it off (kvoadm's --firewall=off sets it); absent, it is on.
+func On(h *v1.Host) bool { return h.FirewallIsOn() }
 
 // KeptFile is where the agent keeps the rules d last loaded, in its data folder
 // ("hostfirewall.nftables"): a start loads them before it hears from the control plane, so a host
@@ -96,8 +95,6 @@ type Agent struct {
 	Log      func(string, ...any)
 	// Driver is the kind of firewall the host gets (hostfirewall/nftables).
 	Driver Driver
-	// Off: the firewall is turned off for this host: the driver removes it and nothing is loaded.
-	Off func(self *v1.Host) bool
 }
 
 // Run runs until ctx ends.
@@ -161,7 +158,7 @@ func (a *Agent) Run(ctx context.Context) error {
 
 // keep applies (or removes) the firewall, and says how it went.
 func (a *Agent) keep(ctx context.Context, self *v1.Host, hosts []*v1.Host) (meta.ConditionStatus, string, string) {
-	if !On(self) || (a.Off != nil && a.Off(self)) {
+	if !On(self) {
 		if err := a.Driver.Remove(ctx); err != nil {
 			return meta.ConditionFalse, "Failed", "turned off for this host, and removing it failed: " + err.Error()
 		}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/platform"
 	"kevaso.com/core/internal/sshboot"
 )
@@ -139,22 +140,34 @@ func AssessWith(facts map[string]string, sup Supported) []CheckResult {
 		add("fail", "port 6443", "taken", "the API listens on 6443: something else already does")
 	}
 	for _, fw := range []string{"ufw", "firewalld"} {
-		if facts[fw] == "active" {
-			add("fail", fw, "active", "Kevaso's host firewall (nftables) would fight its rules: turn "+fw+" off (ufw disable; systemctl disable --now firewalld) first")
+		switch {
+		case facts[fw] != "active":
+		case facts[factFirewallOff] == "yes":
+			add("warn", fw, "active", "Kevaso's host firewall is off for this host (--firewall=off): "+fw+" is its firewall, so it must let in SSH, UDP 51820 from the cluster's hosts and, on a system node, 6443")
+		default:
+			add("fail", fw, "active", "Kevaso's host firewall (nftables) would fight its rules: turn "+fw+" off (ufw disable; systemctl disable --now firewalld) first, or keep it and pass --firewall=off")
 		}
 	}
 	return out
 }
+
+// factFirewallOff is the fact inspectMachine adds for --firewall=off: UFW or firewalld active is
+// then the host's own firewall, not a conflict.
+const factFirewallOff = "kevaso_firewall_off"
 
 // ErrDryRun stops a command after it looked at the machine (--dry-run): nothing was changed.
 var ErrDryRun = errors.New("dry run: nothing was changed")
 
 // inspectMachine reads the machine (changing nothing), prints what it found, and reports whether
 // it's fit (no ✗). Every command that sets a machine up does this first.
-func inspectMachine(ctx context.Context, conn *sshboot.Conn, kevasod string, out io.Writer) (map[string]string, bool, error) {
+func inspectMachine(ctx context.Context, conn *sshboot.Conn, o InitOptions, out io.Writer) (map[string]string, bool, error) {
+	kevasod := o.Kevasod
 	facts, err := readFacts(ctx, conn)
 	if err != nil {
 		return facts, false, err
+	}
+	if o.Firewall == v1.FirewallOff {
+		facts[factFirewallOff] = "yes" // not the machine's: what this run asks of it
 	}
 	_, _ = fmt.Fprintln(out, "\nWhat's on this machine:")
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
@@ -205,7 +218,7 @@ func lookFirst(ctx context.Context, o InitOptions, stdin io.Reader, out io.Write
 		return nil, err
 	}
 	defer func() { _ = conn.Close() }()
-	facts, fit, err := inspectMachine(ctx, conn, o.Kevasod, out)
+	facts, fit, err := inspectMachine(ctx, conn, o, out)
 	switch {
 	case err != nil:
 		return nil, err
