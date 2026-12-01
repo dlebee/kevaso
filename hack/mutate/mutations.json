@@ -5813,5 +5813,65 @@
    "./builtin/kni"
   ],
   "protects": "no silo reaches a cloud's metadata or other link-local addresses"
+ },
+ {
+  "id": "G-1004",
+  "guard": "the host firewall is never written without an SSH port",
+  "file": "builtin/hostfirewall/hostfirewall.go",
+  "find": "\tif len(ssh) == 0 {\n\t\treturn \"\", fmt.Errorf(\"hostfirewall: no SSH port: a firewall without one would lock its operator out\")\n\t}",
+  "replace": "\tif len(ssh) == 0 {\n\t\tssh = nil\n\t}",
+  "mutation": "a firewall with no SSH port is written",
+  "packages": [
+   "./builtin/hostfirewall"
+  ],
+  "protects": "an operator is never locked out of a host by its own firewall"
+ },
+ {
+  "id": "G-1005",
+  "guard": "the host firewall's input drops what it doesn't let in",
+  "file": "builtin/hostfirewall/hostfirewall.go",
+  "find": "type filter hook input priority filter - 1; policy drop;",
+  "replace": "type filter hook input priority filter - 1; policy accept;",
+  "mutation": "input accepts everything",
+  "packages": [
+   "./builtin/hostfirewall"
+  ],
+  "protects": "a host's own listeners are not reachable from outside unless allowed"
+ },
+ {
+  "id": "G-1007",
+  "guard": "env values go to openshell in its environment, never on its command line",
+  "file": "builtin/kri/openshell/env.go",
+  "find": "\t\targs = append(args, \"--env-from\", e.Name+\"=\"+from)",
+  "replace": "\t\targs = append(args, \"--env\", e.Name+\"=\"+string(e.Value))",
+  "mutation": "env values on the command line",
+  "packages": [
+   "./builtin/kri/openshell"
+  ],
+  "protects": "a secret's value never appears in a process listing on the host"
+ },
+ {
+  "id": "G-1008",
+  "guard": "a rotated env secret on a made sandbox is reported pending",
+  "file": "builtin/kri/openshell/env.go",
+  "find": "\t\treturn envPending(s.Env, envMade(env)), nil",
+  "replace": "\t\treturn \"\", nil",
+  "mutation": "a rotation that waits for a reset is reported as delivered",
+  "packages": [
+   "./builtin/kri/openshell"
+  ],
+  "protects": "kvo describe tells the truth about which env value a sandbox has"
+ },
+ {
+  "id": "G-1009",
+  "guard": "secrets on a macOS silo go on a RAM disk only",
+  "file": "internal/agent/deliveries.go",
+  "find": "\tif root == v1.TartRoot && len(ds) > 0 { // a macOS guest: its RAM disk first (gone with each boot)",
+  "replace": "\tif false && root == v1.TartRoot && len(ds) > 0 { // a macOS guest: its RAM disk first (gone with each boot)",
+  "mutation": "no RAM disk made: secrets written wherever /Volumes/kevaso is",
+  "packages": [
+   "./internal/agent"
+  ],
+  "protects": "a macOS silo's secrets never reach its disk"
  }
 ]
