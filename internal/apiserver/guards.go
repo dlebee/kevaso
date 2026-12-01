@@ -31,6 +31,9 @@ func (s *Server) guard(ctx context.Context, t target, old, obj meta.Object) erro
 			return errf(http.StatusUnprocessableEntity, "Invalid", "%s %s: %s", t.kind.Kind, obj.GetObjectMeta().Name, joinMessages(errs))
 		}
 	}
+	if err := checkRestartMidMove(old, obj); err != nil {
+		return err
+	}
 	if d, ok := obj.(*v1.KindDefinition); ok {
 		prev, _ := old.(*v1.KindDefinition)
 		if err := s.checkDefinition(ctx, d, prev); err != nil {
@@ -142,4 +145,24 @@ func namedIPs(obj meta.Object) string {
 		}
 	}
 	return ""
+}
+
+// checkRestartMidMove refuses a new spec.restart while the silo moves (kvo move, a drain's
+// handoff): its copy is between hosts, and the host it lands on starts it afresh anyway. A stamp
+// set before the move is applied where it lands (a fresh copy counts as a restart).
+func checkRestartMidMove(old, obj meta.Object) error {
+	o, ok := old.(*v1.Silo)
+	if !ok || isNil(old) {
+		return nil
+	}
+	n := obj.(*v1.Silo)
+	if n.Spec.Restart == o.Spec.Restart || o.Status.MovingFrom == "" {
+		return nil
+	}
+	onto := o.Status.Host
+	if onto == "" {
+		onto = "a host not chosen yet"
+	}
+	return errf(http.StatusConflict, "Moving", "silo %s/%s is moving (from %s, onto %s): a restart waits until it has landed; ask again then (it starts afresh where it lands anyway)",
+		n.Namespace, n.Name, o.Status.MovingFrom, onto)
 }

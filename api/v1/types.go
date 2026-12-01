@@ -349,6 +349,11 @@ type SiloSpec struct {
 	// (or container) from the image, the same name, address and volumes. Any new value will do;
 	// kvo sets the time.
 	Reset string `json:"reset,omitempty"`
+	// Restart, when it changes, restarts the silo where it is (`kvo restart silo`): the same disk
+	// or container and its volumes, stopped and started through its host's start path (its
+	// guest's volumes mounted again, a grown local claim finished). Any new value will do; kvo
+	// sets the time. A fresh copy (its first start, a reset, landing after a move) counts as one.
+	Restart string `json:"restart,omitempty"`
 }
 
 // Update strategies (design §0.4).
@@ -467,6 +472,9 @@ func (s *Silo) Policy() string {
 	}
 	return s.Spec.Availability.OnHostLoss
 }
+
+// RestartDue reports whether spec.restart asks for a restart not yet applied (status.restarted).
+func (s *Silo) RestartDue() bool { return s.Spec.Restart != "" && s.Spec.Restart != s.Status.Restarted }
 
 // Disk is the silo's own disk.
 type Disk struct {
@@ -618,6 +626,8 @@ type SiloStatus struct {
 	Probes    []ProbeStatus     `json:"probes,omitempty"`
 	StartedAt *time.Time        `json:"startedAt,omitempty"`
 	Restarts  *LivenessRestarts `json:"restarts,omitempty"`
+	// Restarted is the spec.restart last applied here: a restart is due while they differ.
+	Restarted string `json:"restarted,omitempty"`
 	// Routing is whether its own service gets traffic now (routeWhen), and why not.
 	Routing *Routing `json:"routing,omitempty"`
 	// GuestHostKey is the guest SSH host key (an authorized_keys line) pinned by the host

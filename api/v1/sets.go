@@ -181,6 +181,10 @@ type SiloSetSpec struct {
 	// Reset, when it changes, resets every instance onto the current image, rolling
 	// (`kvo reset siloset --rolling`), whatever the upgrade policy.
 	Reset string `json:"reset,omitempty"`
+	// Restart, when it changes, restarts every instance where it is, one at a time under the
+	// set's limits (`kvo restart siloset --rolling`): each instance's spec.restart is set to it in
+	// turn. It is not part of the revision: nothing is made afresh.
+	Restart string `json:"restart,omitempty"`
 	// IPs names the IPSet whose members the instances take by ordinal (instance N, member N),
 	// where the template says own (hostPort: { own: true }, egress.source: { own: true }). Only
 	// when the template uses own.
@@ -503,8 +507,15 @@ func (s *SiloSet) Instance(i int, standby bool) *Silo {
 		TypeMeta: meta.TypeMeta{APIVersion: APIVersion, Kind: "Silo"},
 		ObjectMeta: meta.ObjectMeta{Name: InstanceName(s.Name, i), Namespace: s.Namespace, Labels: labels,
 			OwnerReferences: []meta.OwnerReference{{APIVersion: APIVersion, Kind: "SiloSet", Name: s.Name, UID: s.UID, Controller: true}}},
-		Spec: s.instanceVolumes(instanceSpec(s.InstanceSpec(), InstanceName(s.Name, i)), InstanceName(s.Name, i)),
+		Spec: s.withRestart(s.instanceVolumes(instanceSpec(s.InstanceSpec(), InstanceName(s.Name, i)), InstanceName(s.Name, i))),
 	}
+}
+
+// withRestart gives an instance the set's restart stamp, outside the revision: one made now
+// starts afresh, so it has nothing to restart.
+func (s *SiloSet) withRestart(spec SiloSpec) SiloSpec {
+	spec.Restart = s.Spec.Restart
+	return spec
 }
 
 // instanceVolumes points instance silo's volumes made from a claim template at its own claim

@@ -763,6 +763,7 @@ func (a *Agent) runHere(ctx context.Context, k engine.Key, s *v1.Silo) (engine.R
 		return engine.Result{RequeueAfter: time.Millisecond}, a.setStatus(ctx, s, func(st *v1.SiloStatus) {
 			st.Image = running(st.Image, s, image)
 			st.Image.Digest = digest
+			st.Restarted = s.Spec.Restart // a fresh copy (a first start, landing after a move) is a restart
 		})
 	case kri.Created, kri.Stopped:
 		if wait, err := a.mayStartHere(ctx, s); wait || err != nil {
@@ -970,6 +971,28 @@ func (a *Agent) runHere(ctx context.Context, k engine.Key, s *v1.Silo) (engine.R
 	})
 }
 
+// restartAsked is kvo restart: the stamp is recorded as applied, then the silo is stopped, the
+// same copy (its disk or container, its volumes). The reconcile that follows starts it as any
+// stopped silo is started: a fresh claim, its secrets written again, its guest's volumes mounted
+// again (a grown local claim's filesystem grows then, and the host lists its new size).
+func (a *Agent) restartAsked(ctx context.Context, rt kri.Runtime, s *v1.Silo) error {
+	a.log("silo %s/%s: restarting it (kvo restart)", s.Namespace, s.Name)
+	if err := a.setStatus(ctx, s, func(st *v1.SiloStatus) {
+		st.Restarted, st.Phase, st.StartedAt, st.Probes = s.Spec.Restart, PhaseStarting, nil, nil
+		setCond(st, "Ready", meta.ConditionFalse, "Restarting", "restarted as asked (kvo restart): stopped, starting it again on "+a.HostName, s.Generation, a.now())
+	}); err != nil {
+		return err
+	}
+	a.probed.Delete(s.UID)
+	a.stoppedByUs(s.UID)
+	if err := rt.Stop(ctx, idOf(s)); err != nil && !errors.Is(err, kri.ErrNotFound) {
+		return fmt.Errorf("stop for a restart: %w", err)
+	}
+	a.guestMounted.Delete(s.UID) // its guest mounts its volumes again at this boot
+	a.delivered.Delete(s.UID)    // and gets its secrets again: a VM's /run is fresh
+	return nil
+}
+
 // reconcileRunning looks after a silo its runtime says runs. Everything it runs inside the silo
 // (through Exec: its guest's mounts, its deliveries, init steps, probes, daemons, upkeep) runs
 // under inside, which ends once the silo no longer runs, or is deleted or placed elsewhere
@@ -983,6 +1006,9 @@ func (a *Agent) reconcileRunning(ctx, inside context.Context, rt kri.Runtime, s 
 	// Until it is reported Running here, its start claim is kept fresh (a VM's and an OpenShell
 	// sandbox's init steps run now, through Exec). A start this run of the agent didn't make (kevasod
 	// restarted while it booted) is claimed again first.
+	if s.RestartDue() { // kvo restart: stopped here, started again through the start path
+		return engine.Result{RequeueAfter: time.Millisecond}, a.restartAsked(ctx, rt, s)
+	}
 	sctx, claimKept := inside, func() error { return nil }
 	if s.Status.Phase != PhaseRunning && !a.reportedRunning(s) { // (a cache behind our own Running write: not a new start)
 		kp := a.claimKept(s)
@@ -1242,6 +1268,7 @@ func (a *Agent) update(ctx context.Context, rt kri.Runtime, s *v1.Silo, image st
 	return true, a.setStatus(ctx, s, func(st *v1.SiloStatus) {
 		st.Image, st.Init, st.SiloIP, st.SiloIPv6 = running(st.Image, s, image), nil, "", ""
 		st.Image.Digest = digest
+		st.Restarted = s.Spec.Restart // a reset starts it afresh: a restart asked meanwhile is done too
 		setCond(st, "Updated", meta.ConditionTrue, "Reset", "reset onto "+image+" (stop-first, volumes kept)", s.Generation, a.now())
 	})
 }

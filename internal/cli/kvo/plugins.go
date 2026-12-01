@@ -35,7 +35,7 @@ var builtinCommands = map[string]bool{
 	"login": true, "logout": true, "ctx": true, "ns": true, "auth": true, "apply": true, "get": true,
 	"describe": true, "create": true, "secret": true, "move": true, "pane": true, "approve": true,
 	"deny": true, "open": true, "close": true, "delete": true, "watch": true, "scale": true,
-	"reset": true, "protect": true, "exec": true, "ssh": true, "cp": true, "ui": true, "plugin": true, "top": true,
+	"reset": true, "restart": true, "protect": true, "exec": true, "ssh": true, "cp": true, "ui": true, "plugin": true, "top": true,
 	"label": true, "host": true, "users": true, "ingress": true,
 	// kept: kvo will want these, and a plugin by that name would confuse people (restore and
 	// invite are kvoadm restore and kvo users invite)

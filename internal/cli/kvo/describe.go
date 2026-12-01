@@ -171,6 +171,9 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 		}
 		kv(0, "Phase", dash(o.Status.Phase))
 		kv(0, "Host", dash(o.Status.Host))
+		if line := restartLine(o); line != "" {
+			kv(0, "Restart", line)
+		}
 		if o.Status.MovingFrom != "" {
 			kv(0, "Moving from", o.Status.MovingFrom+" (it stops the silo and lets go first)")
 		}
@@ -773,4 +776,15 @@ func resourcesLine(rt string, r v1.Resources) string {
 		line += fmt.Sprintf(" (%s gives whole CPUs: its CPU limit rounds up to %d)", rt, kri.VCPUs(lim))
 	}
 	return line
+}
+
+// restartLine is describe's Restart: the last kvo restart, done or waiting ("" for none asked).
+func restartLine(s *v1.Silo) string {
+	if s.Spec.Restart == "" {
+		return ""
+	}
+	if s.RestartDue() {
+		return "asked " + s.Spec.Restart + ": waiting for its host to restart it"
+	}
+	return "done (asked " + s.Spec.Restart + ")"
 }

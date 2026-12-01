@@ -263,7 +263,7 @@ func parse(args []string, env func(string) string) (opts, error) {
 // Run runs one kvo command and returns its exit code.
 // Commands are kvo's commands, as its usage lists them: each is one Run knows (kvo_test.go).
 var Commands = []string{"apply", "get", "describe", "label", "top", "delete", "watch", "exec", "ssh", "cp", "ui", "scale", "reset",
-	"protect", "move", "pane", "create", "secret", "ip", "approve", "deny", "open", "close", "ingress", "host", "users", "login",
+	"restart", "protect", "move", "pane", "create", "secret", "ip", "approve", "deny", "open", "close", "ingress", "host", "users", "login",
 	"logout", "ctx", "ns", "auth", "plugin"}
 
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -353,6 +353,8 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		err = scale(ctx, c, o, stdout)
 	case "reset":
 		err = reset(ctx, c, o, stdout)
+	case "restart":
+		err = restart(ctx, c, o, stdout)
 	case "protect":
 		err = protect(ctx, c, o, stdout)
 	case "exec", "ssh":

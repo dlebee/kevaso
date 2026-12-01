@@ -267,6 +267,41 @@ func Decide(set *v1.SiloSet, instances []*v1.Silo) Plan {
 		}
 	}
 
+	// kvo restart siloset --rolling: each instance restarted where it is (its spec.restart set to
+	// the set's), one at a time under the same limit as a rollout: not while one rolls out (that
+	// makes instances afresh anyway). One asked and not yet done counts as not Ready.
+	restarting := 0
+	if set.Spec.Restart != "" && !rolling {
+		ready := 0
+		for _, s := range active {
+			if Ready(s) && !s.RestartDue() && !isNew(p, s) {
+				ready++
+			}
+		}
+		for _, s := range append(append([]*v1.Silo{}, active...), spare...) {
+			if s.Spec.Restart == set.Spec.Restart {
+				if s.RestartDue() {
+					restarting++
+				}
+				continue
+			}
+			restarting++
+			if isNew(p, s) || updated[s.Name] {
+				continue
+			}
+			if !standby(s) && Ready(s) {
+				if ready-1 < minReady {
+					continue
+				}
+				ready--
+			}
+			n := *s
+			n.Spec.Restart = set.Spec.Restart
+			p.Update = append(p.Update, &n)
+			updated[s.Name] = true
+		}
+	}
+
 	// Status, as of now (what's being created isn't there yet).
 	st := &p.Status
 	for _, s := range instances {
@@ -298,6 +333,9 @@ func Decide(set *v1.SiloSet, instances []*v1.Silo) Plan {
 		cond.Reason = "UpdateAvailable"
 		cond.Message = fmt.Sprintf("%d/%d ready; %d on an older revision (upgradePolicy Manual: kvo reset silo NAME, or kvo reset siloset %s --rolling)",
 			st.Ready, set.Spec.Instances, st.Instances-st.Standby-st.Updated, set.Name)
+	case restarting > 0 && !rolling:
+		cond.Status, cond.Reason = meta.ConditionFalse, "Restarting"
+		cond.Message = fmt.Sprintf("%d/%d ready, %d to restart (kvo restart siloset --rolling)", st.Ready, set.Spec.Instances, restarting)
 	case rolling || st.Updated < st.Instances-st.Standby:
 		cond.Status, cond.Reason = meta.ConditionFalse, "RollingOut"
 		cond.Message = fmt.Sprintf("%d/%d ready, %d on revision %s", st.Ready, set.Spec.Instances, st.Updated, rev)

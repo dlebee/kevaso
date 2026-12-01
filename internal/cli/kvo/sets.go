@@ -141,6 +141,60 @@ func reset(ctx context.Context, c *client.Client, o opts, stdout io.Writer) erro
 	return nil
 }
 
+// restart: kvo restart silo NAME stops a silo and starts it again where it is, the same disk or
+// container and its volumes (unlike reset, nothing is made afresh): its host's start path runs
+// again (a microVM's guest mounts its volumes again; a grown local claim finishes). kvo restart
+// siloset NAME --rolling restarts every instance, one at a time under the set's limits. It needs
+// the right to update the silo (or the set). A silo moving is refused until it has landed.
+func restart(ctx context.Context, c *client.Client, o opts, stdout io.Writer) error {
+	if len(o.args) != 2 {
+		return errors.New("restart needs silo NAME, or siloset NAME --rolling")
+	}
+	k, err := kindOf(o.args[0])
+	if err != nil {
+		return err
+	}
+	ns, name := defaultNS(o), o.args[1]
+	stamp := time.Now().UTC().Format(time.RFC3339Nano)
+	switch k.Kind {
+	case "Silo":
+		var s v1.Silo
+		if err := retryUpdate(func() error {
+			if err := c.Get(ctx, "Silo", ns, name, &s); err != nil {
+				return err
+			}
+			s.Spec.Restart = stamp
+			return c.Update(ctx, &s)
+		}); err != nil {
+			return err
+		}
+		where := "where it is"
+		if s.Status.Host != "" {
+			where = "on " + s.Status.Host
+		}
+		_, _ = fmt.Fprintf(stdout, "silo/%s: restarting %s (stopped and started again: its disk and volumes kept)\n", s.Name, where)
+	case "SiloSet":
+		if !o.sets.rolling {
+			return errors.New("restart siloset restarts every instance: say --rolling (or restart one: kvo restart silo NAME)")
+		}
+		var set v1.SiloSet
+		if err := retryUpdate(func() error {
+			if err := c.Get(ctx, "SiloSet", ns, name, &set); err != nil {
+				return err
+			}
+			set.Spec.Restart = stamp
+			return c.Update(ctx, &set)
+		}); err != nil {
+			return err
+		}
+		unavail, _ := set.Limits()
+		_, _ = fmt.Fprintf(stdout, "siloset/%s: restarting every instance where it is, %d at a time (kvo get siloset %s -w … or describe it)\n", set.Name, unavail, set.Name)
+	default:
+		return errors.New("restart works on silos and silosets")
+	}
+	return nil
+}
+
 // protect: kvo protect silo NAME [--off]. A protected instance is never removed by scale-in.
 func protect(ctx context.Context, c *client.Client, o opts, stdout io.Writer) error {
 	if len(o.args) != 2 {
