@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"kevaso.com/core/api/client"
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/agent"
@@ -168,10 +169,16 @@ func TestContainerFileAndEnvSecrets(t *testing.T) {
 
 	// Placed on another host: its secrets there, nothing of them left on the first.
 	var cur v1.Silo
-	_ = c.admin.Get(c.ctx, "Silo", "web3", "api", &cur)
-	cur.Status.Host = "hv2"
-	if err := c.admin.UpdateStatus(c.ctx, &cur); err != nil {
-		t.Fatal(err)
+	for attempt := 0; ; attempt++ { // the agents write its status too: read again on a conflict
+		_ = c.admin.Get(c.ctx, "Silo", "web3", "api", &cur)
+		cur.Status.Host = "hv2"
+		err := c.admin.UpdateStatus(c.ctx, &cur)
+		if err == nil {
+			break
+		}
+		if !client.IsConflict(err) || attempt == 20 {
+			t.Fatal(err)
+		}
 	}
 	b2 := boxes["hv2"]
 	waitFor("the secrets on hv2", func() bool {
@@ -187,11 +194,18 @@ func TestContainerFileAndEnvSecrets(t *testing.T) {
 	}
 
 	// The silo takes them another way (the local endpoint): off the host.
-	_ = c.admin.Get(c.ctx, "Silo", "web3", "api", &cur)
-	cur.Spec.Env = nil
-	cur.Spec.Secrets = []v1.SiloSecret{{Name: "tls-key", Key: "token", Deliver: v1.DeliverBroker}}
-	if err := c.admin.Update(c.ctx, &cur); err != nil {
-		t.Fatal(err)
+	// The agents write its status meanwhile: a conflict is read again and tried again.
+	for attempt := 0; ; attempt++ {
+		_ = c.admin.Get(c.ctx, "Silo", "web3", "api", &cur)
+		cur.Spec.Env = nil
+		cur.Spec.Secrets = []v1.SiloSecret{{Name: "tls-key", Key: "token", Deliver: v1.DeliverBroker}}
+		err := c.admin.Update(c.ctx, &cur)
+		if err == nil {
+			break
+		}
+		if !client.IsConflict(err) || attempt == 20 {
+			t.Fatal(err)
+		}
 	}
 	// Its service account's 4 identity files stay.
 	waitFor("the values gone from hv2", func() bool {

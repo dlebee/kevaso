@@ -1,4 +1,4 @@
-# ADR 0014: The host firewall (the hostfirewall provider)
+# ADR 0015: The host firewall (the hostfirewall provider)
 
 **Status:** accepted, built; proven on Lima (TestHostFirewall) · **Date:** 2026-12-01
 

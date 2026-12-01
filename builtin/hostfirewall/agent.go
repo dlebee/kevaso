@@ -22,6 +22,11 @@ import (
 // active), False Failed (nft refused it), False Off (turned off for this host).
 const Condition = "HostFirewall"
 
+// On says whether the firewall is on for a host: always, for now. It is the one switch: the
+// per-host setting that turns it off (its name and place are still to be decided) is read here,
+// and nothing else needs to change.
+func On(_ *v1.Host) bool { return true }
+
 // RulesFile is where the agent keeps the rules it last applied, in its data folder: a start
 // applies them before it hears from the control plane, so a host that reboots while cut off is
 // not left open.
@@ -43,8 +48,8 @@ func SpecFor(self *v1.Host, hosts []*v1.Host) Spec {
 		}
 		addrs := hostAddrs(h)
 		s.MeshPeers = append(s.MeshPeers, addrs...)
-		if h.Spec.Network.BehindNAT {
-			s.AnyMeshPeer = true
+		if h.Spec.Network.BehindNAT { // its address is no Host's: see natPeers to narrow this
+			s.AnyMeshPeer = natPeers(h, s.AnyMeshPeer)
 		}
 		if s.SystemNode && h.Spec.Components.ControlPlane != nil {
 			s.EtcdPeers = append(s.EtcdPeers, addrs...)
@@ -57,6 +62,11 @@ func SpecFor(self *v1.Host, hosts []*v1.Host) Spec {
 	}
 	return s
 }
+
+// natPeers is what a host behind NAT does to the mesh port's sources: open it to all (the NAT's
+// public address is on no Host). The one place to change that, e.g. to the address the control
+// plane saw it come from once that is recorded.
+func natPeers(_ *v1.Host, _ bool) bool { return true }
 
 // etcdPeerURL is internal/etcd's AnnotationPeerURL (a member's peer URL other than its reach
 // address's).
@@ -152,7 +162,7 @@ func (a *Agent) Run(ctx context.Context) error {
 
 // keep applies (or removes) the firewall, and says how it went.
 func (a *Agent) keep(ctx context.Context, self *v1.Host, hosts []*v1.Host) (meta.ConditionStatus, string, string) {
-	if a.Off != nil && a.Off(self) {
+	if !On(self) || (a.Off != nil && a.Off(self)) {
 		if err := a.Remove(ctx); err != nil {
 			return meta.ConditionFalse, "Failed", "turned off for this host, and removing its table failed: " + err.Error()
 		}
