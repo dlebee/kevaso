@@ -13,6 +13,12 @@ package e2e
 // extra address to the machine that has it, so the other machine is the outside client. Kevaso
 // itself puts an address on the host (a /32 labelled :kv) once a silo holds its IP.
 //
+// The lab link stands in for a provider's private network, which Kevaso's host firewall would
+// drop (its VXLAN underlay, UDP 4799, and what arrives on kvtlab0, an interface the firewall
+// can't know): the test turns the firewall off on both hosts (spec.firewall: off) before it
+// builds the link, and on again when it ends. The firewall's own coverage is TestHostFirewall
+// (Lima) and every other metal test, which run with it on.
+//
 // Listens on: 18301, 18302 on machine 2's external IP (worker: external); 18300, 18303 only on
 // the private addresses; UDP 4799 between the two machines (the lab link).
 
@@ -31,6 +37,8 @@ import (
 	"time"
 
 	v1 "kevaso.com/core/api/v1"
+	"kevaso.com/core/builtin/hostfirewall"
+	"kevaso.com/core/builtin/hostfirewall/nftables"
 	"kevaso.com/core/internal/cli/kvoadm"
 )
 
@@ -43,9 +51,55 @@ const (
 	netEdge1 = "10.77.0.3" // host address lab-c on machine 2: IPSet edge, member 1
 )
 
+// hostFirewall sets both Hosts' spec.firewall to v (on, off) through the admin kvo, retrying
+// on a conflict (kevasod writes the Host's status as it goes), and waits until each host's
+// firewall follows: its HostFirewall condition Applied (on), or Off with no table left (off).
+func (p *pair) hostFirewall(v string) {
+	p.t.Helper()
+	c := p.c1
+	for _, name := range []string{metalHost, metalHost2} {
+		for try := 0; ; try++ {
+			h := c.hostNamed(name)
+			if h.Spec.Firewall == v || v == v1.FirewallOn && h.Spec.Firewall == "" {
+				break
+			}
+			h.Spec.Firewall = v
+			b, _ := json.Marshal(h)
+			out, code := c.kvo(string(b), "apply", "-f", "-")
+			if code == 0 {
+				break
+			}
+			if try >= 5 {
+				p.t.Fatalf("host %s: firewall %s: %s", name, v, out)
+			}
+		}
+	}
+	want := map[string]string{v1.FirewallOn: "Applied", v1.FirewallOff: "Off"}[v]
+	for name, m := range map[string]*mt{metalHost: p.c1, metalHost2: p.c2} {
+		c.eventually(name+": HostFirewall "+want, 3*time.Minute, func() (bool, string) {
+			for _, cd := range c.hostNamed(name).Status.Conditions {
+				if cd.Type == hostfirewall.Condition {
+					if cd.Reason != want {
+						return false, cd.Reason + ": " + cd.Message
+					}
+					if v == v1.FirewallOff {
+						if out, err := m.sh("nft list table inet " + nftables.Table + " 2>&1"); err == nil {
+							return false, "the table is still there: " + out
+						}
+					}
+					return true, ""
+				}
+			}
+			return false, "no HostFirewall condition"
+		})
+	}
+}
+
 // labLink links the machines with a VXLAN and routes each private address to its machine. It
-// goes with the test.
+// goes with the test. The host firewall is off on both while it does (see the file's comment).
 func (p *pair) labLink() {
+	p.hostFirewall(v1.FirewallOff)
+	p.t.Cleanup(func() { p.hostFirewall(v1.FirewallOn) })
 	p.t.Helper()
 	m1, m2 := p.m1.cfg.ExternalIP, p.m2.cfg.ExternalIP
 	link := func(c *mt, local, remote, mine string, routes ...string) {
