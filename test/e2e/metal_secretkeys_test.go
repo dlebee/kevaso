@@ -139,7 +139,7 @@ spec:
 
 			// Files and variables the host wrote.
 			c.expect(`every key as a folder: username`, in("cat /run/secrets/db/username"), user)
-			c.expect(`every key as a folder: password`, in("cat /run/secrets/db/password; echo; stat -c '%a %U' /run/secrets/db/password"), pw+"\n400 root")
+			c.expect(`every key as a folder: password`, in("cat /run/secrets/db/password; echo; stat -c '%a %U' /run/secrets/db/password"), pw+"\n444 root") // 0444, as Kubernetes does: an image running as another user reads it
 			c.expect("one key at its own path", in("cat /run/pg/password"), pw)
 			c.expect("one key at its default path, /run/secrets/NAME/KEY", in("cat /run/secrets/api/id"), id)
 			c.expect(`envFrom: DB_USERNAME`, envOf(silo, "DB_USERNAME"), user)
