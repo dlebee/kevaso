@@ -195,7 +195,7 @@ func TestMetal2MoveUnlikeStorage(t *testing.T) {
 	c := p.c1
 	ns := "unlike2"
 	c.namespace(ns)
-	c.apply(boxEcho(ns, "web", 8080) + "  availability: { onHostLoss: Recreate }\n---\n" + vmEcho(ns, "vm", 8080) + on(metalHost))
+	c.apply(boxEcho(ns, "web", 8080) + "  availability: { onHostLoss: Recreate }\n---\n" + vmEcho(ns, "vm", 8080) + on(metalHost2)) // on machine 2: machine 1 may be small (a 2-vCPU system node), and web moves there
 	c.waitRunning(ns, 20*time.Minute, "web", "vm")
 	if out, code := c.in(ns, "web", "head -c 16M /dev/urandom > /root/blob && sync"); code != 0 {
 		t.Fatalf("write: %d %s", code, out)
@@ -214,8 +214,10 @@ func TestMetal2MoveUnlikeStorage(t *testing.T) {
 			t.Errorf("it can't write on %s's storage", to)
 		}
 	}
-	if out, code := c.kvo("", "move", "silo", "vm", "-n", ns, "--to", metalHost2); code == 0 {
+	if out, code := c.kvo("", "move", "silo", "vm", "-n", ns, "--to", metalHost); code == 0 {
 		t.Errorf("a microVM moved: %s", out)
+	} else if strings.Contains(out, "not enough") { // refused for room, not for its disk: proves nothing
+		t.Errorf("the microVM's move was refused for room on %s, not for its disk: %s", metalHost, strings.TrimSpace(out))
 	} else {
 		t.Logf("a microVM between unlike storage: %s", strings.TrimSpace(out))
 	}
