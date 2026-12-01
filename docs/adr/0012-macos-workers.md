@@ -50,7 +50,8 @@ spec:
 
 - Declare `ports` or a `service`: it has no cluster address (the Mac's mesh address is the Mac's, and
   no rule maps a silo to it).
-- Use `grants` (egress rules, secret delivery): the egress gate is a Linux host feature.
+- Take secrets, or be selected by an EgressPolicy: secret delivery and the egress gate are Linux
+  host features. Both are refused for now.
 - Have volumes.
 
 On the Mac host: `kvoadm host add` installs two launchd daemons, kevasod (`com.kevaso.kevasod`) and

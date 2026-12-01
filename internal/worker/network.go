@@ -374,7 +374,7 @@ func RunNetworkWith(ctx context.Context, c *client.Client, hostName string, log 
 					for _, s := range current() {
 						if s.Status.SiloIP == a.String() && s.DeletionTimestamp == nil {
 							eg := v1.EgressOf(s, currentPolicies())
-							return !eg.Restricted || len(eg.Rules) > 0
+							return !eg.Restricted || len(eg.Rules) > 0 || len(s.Spec.InterceptHosts()) > 0 // its intercepted hosts it resolves itself
 						}
 					}
 					return false

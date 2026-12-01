@@ -64,7 +64,7 @@ func (c *mt) runtimeReady(rt string, within time.Duration) {
 func TestMetalPodman(t *testing.T) {
 	c := metal(t)
 	ns := "pod"
-	c.namespace(ns, "rolebinding/podapp-secrets", "role/podapp-secrets", "serviceaccount/podapp", "secret/pod-pw")
+	c.namespace(ns, "secret/pod-pw")
 	c.apply(boxEcho(ns, "keep", 8080))
 	c.waitRunning(ns, 10*time.Minute, "keep")
 	keepUID := c.silo(ns, "keep").UID
@@ -82,8 +82,7 @@ func TestMetalPodman(t *testing.T) {
 
 	pw := randomValue(t, "pod-")
 	c.must(pw, "create", "secret", "pod-pw", "-n", ns, "--from-file", "password=-")
-	c.apply(secretUser(ns, "podapp", "pod-pw") + strings.Replace(boxEcho(ns, "web", 18130), "runtime: docker", "runtime: podman", 1) + `  serviceAccount: podapp
-  secrets: [{ name: pod-pw, key: password }]
+	c.apply(strings.Replace(boxEcho(ns, "web", 18130), "runtime: docker", "runtime: podman", 1) + `  secrets: [{ name: pod-pw, key: password }]
   ports: [{ name: web, port: 18130 }]
   services:
     - type: HostPort

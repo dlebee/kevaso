@@ -257,6 +257,7 @@ go test -tags metal -run '^TestMetal2' -v -count=1 -timeout 4h ./test/e2e/ 2>&1 
 | TestMetal2Fence | machine 2 cut off from the system node (nftables table `kvt-cut` on machine 2, traffic to and from machine 1 only, never port 22): the fence stops only the `Recreate` silo; the control plane starts it on machine 1; `--confirm-fenced`; one copy of everything once the cut is lifted | nothing |
 | TestMetal2HostLoss | machine 2 rebooted while it holds silos: the `Recreate` one moves, the `Wait` ones come back with their data | nothing |
 | TestMetal2Ingress | nginx on machine 1 serving a silo that runs on machine 2 | 80, 443 on machine 1 |
+| TestMetal2InterceptCutOff | a microVM on machine 2 with an intercepted key; machine 2 cut off from machine 1's API for 2m30s: the key is still added all through, and the journal says "adding what it gave" once | nothing |
 | TestMetal2NetV2 | networking v2: `kvoadm host addresses` add/list/remove (refused while an IP reserves one); an `IP` of type Host; `hostPort: { ip }` answers on that address only, pins the silo (`Can move: no: pinned to …`, a move refused); `egress.source: { ip }` leaves from it; Internal (allowFrom) and HostPort services on one silo; `worker: external` on machine 2; readiness and DNS per service; a Static `IPSet` of host addresses for a SiloSet with `own: true`; `kvo delete namespace` asking at a terminal, its steps in order, nothing left | 18301, 18302 on machine 2; 18300, 18303 only on the private addresses; UDP 4799 between the machines |
 
 ## The reset
@@ -350,7 +351,7 @@ machine, 6443 (the API, mutual TLS) is open from the first test to the final res
 | TestMetalNames | 18100 (api); 53/udp+tcp while the DNS switch is on (a few minutes) | echo; Kevaso's DNS, external names only, never forwarding |
 | TestMetalImages | nothing | |
 | TestMetalRegistry | nothing (the test's registry:2 is on 127.0.0.1:5000) | |
-| TestMetalSecrets | nothing (the stand-in API is on 127.0.0.77:443, loopback) | |
+| TestMetalSecrets | nothing (the stand-in API is on 192.168.250.2:443, a dummy link of the machine; intercept and proxy reach it through an EgressPolicy naming that address) | |
 | TestMetalSecretKeys | nothing (the same stand-in API) | |
 | TestMetalIngress | 80, 443 | stock nginx 1.27: the test's site (`tls: none`), a 308 to HTTPS for the Ingress without `tls:` (HTTPS is the default), 404 for unknown hosts |
 | TestMetalProbes | 18110 (only while ready), 18111 | echo |
@@ -437,8 +438,9 @@ Next, in this order:
 2. The failure cases above.
 3. The soak (TestMetal2Soak).
 4. OpenShell on both machines: install on 26.04, both drivers, exec and terminal, ports, names,
-   egress (nothing without an EgressPolicy, one name with one), secrets and `container.pull`
-   refused with their reasons, reset coverage of its gateway, units, images and state.
+   egress (nothing without an EgressPolicy, one name with one), file and once secrets in
+   `/dev/shm`, the other secret modes and `container.pull` refused with their reasons, reset
+   coverage of its gateway, units, images and state.
 5. The owner's decisions (asked by the orchestrator): a held ingress class also holds back new
    routes; moving a local volume's data isn't built; thin pools overcommit, so the disk test's
    "too large" check passes on a refusal message that should be confirmed. Also

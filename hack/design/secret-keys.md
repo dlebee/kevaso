@@ -111,6 +111,7 @@ secrets:
   - { name: db, deliver: file }                 # every key, a file each, in /run/secrets/db/
   - { name: api-token, key: token }             # broker (the default)
   - { name: validator-key, deliver: sign }
+  - { name: api-token, key: token, deliver: proxy, to: { host: api.example.com } }
 ```
 
 - **broker** (the local endpoint). `GET /v1/secrets/NAME/KEY` answers that key's bytes. `GET /v1/secrets/NAME/*`
@@ -119,7 +120,8 @@ secrets:
   with one key gives only that key: another key answers 404 like a secret that doesn't exist.
 - **file**. With a key: one file, at `path` (default `/run/secrets/NAME/KEY`). Without: a folder at `path`
   (default `/run/secrets/NAME`), one file per key, named by the key, added and removed as keys are. On a
-  container the folder is mounted read-only: a key added later appears in it without a restart.
+  container the folder is mounted read-only: a key added later appears in it without a restart. On
+  OpenShell the root is `/dev/shm`, not `/run` (default `/dev/shm/secrets/NAME/KEY`).
 - **once**. As file, at the same paths, but each file gives its value to its first reader only, once per
   start of the silo.
 - **env**. `env`: one variable, its `name`, from one key. `envFrom`: one variable per key, `PREFIX` + the
@@ -128,11 +130,14 @@ secrets:
   every delivery).
 - **sign** (`deliver: sign`) names a signing key's secret (ed25519 or ecdsa-p256): no key (its one key,
   `private-key`, is never delivered).
+- **proxy** and **intercept** need a key: one header carries one key. `to` names the host, the header
+  (default `Authorization`) and the format (default `Bearer {{value}}`).
 - **pulls** (`container.pull.secrets`, then the service account's `imagePullSecrets`) name a registry secret, as before: the
   password is its key `password`.
 - **approvals** are per secret, as before; the request names the key asked for.
 
-Access stays per secret: `use` on the secret allows naming any of its keys; `read-value` reads them all.
+Access stays per secret: `read-value` reads every key, `write` changes them. A silo may name any secret of
+its namespace and any of its keys, and so may a registry pull: there is no `use` on secrets.
 
 ## ClusterSecrets for plugins (removed)
 

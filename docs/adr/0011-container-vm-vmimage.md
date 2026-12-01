@@ -39,5 +39,5 @@ spec:
   `template.vm.disk`), one place, no override rule to explain. A rollout is a change there: the
   set's revision hashes the instance spec, so changing an inline disk rolls the set like changing
   a VMImage version does.
-- `container.pull` keeps every rule `imagePull` had (use on the secret, docker and podman only,
-  the image's own registry).
+- `container.pull` keeps every rule `imagePull` had (docker and podman only, the image's own
+  registry). It also needed `use` on the secret; `use` on secrets is gone since.

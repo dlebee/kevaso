@@ -136,7 +136,7 @@ the silo's identity from the arrival point; the control plane decides, audits, a
 |---|---|
 | `cloud-hypervisor` | `169.254.42.1` over the silo's tap on the bridge |
 | `docker`, `podman` | `169.254.42.1` over the silo's veth on the bridge (named like a tap: the same rules) |
-| `openshell` (VM driver), `openshell-container` (docker driver) | **not served.** Their sandboxes have no ordinary network: everything leaves through OpenShell's proxy under the sandbox's policy. They take no secrets (refused at apply), so nothing needs one. The agent marks such a silo `LocalEndpoint=False NotSupported` |
+| `openshell` (VM driver), `openshell-container` (docker driver) | **not served.** Their sandboxes have no ordinary network: everything leaves through OpenShell's proxy under the sandbox's policy. They take only `file` and `once` secrets, which need no endpoint (`broker` and `sign` are refused at apply). The agent marks such a silo `LocalEndpoint=False NotSupported` |
 
 ### 2. `file` and `env` secrets: written by the host
 
@@ -231,7 +231,7 @@ check a silo can't reach it).
   signatures, leases and panes (ADR 0014).
 - A secret on demand is one HTTP call away for anything in the silo that has the header, which is
   the same trust as the old helper's socket (anything in the silo could call it).
-- OpenShell silos take no secrets and have no endpoint.
+- OpenShell silos take only `file` and `once` secrets (addendum below) and have no endpoint.
 - No live "rotated" notice inside the silo any more: a program that keeps a `file` secret open
   re-reads it on its own schedule (or watches the file).
 
@@ -329,8 +329,17 @@ the engine's users; a stopped container silo has no value in the host's tmpfs (w
 `--env-file` its variables stay in the engine's config). If the engine remaps users (docker `userns-remap`), root in the container isn't
 the host's root, and a 0400 root file is unreadable inside: not supported yet.
 
-**OpenShell** refuses every secret, saying why: its exec runs as the sandbox's own user, not
-root, no folder of the host's is mounted in, its environment is OpenShell's, and it has no endpoint.
+**OpenShell** at first refused every secret: its exec runs as the sandbox's own user, not root, no
+folder of the host's is mounted in, its environment is OpenShell's, and it has no endpoint.
+
+## Addendum: `file` and `once` on OpenShell
+
+OpenShell now takes `file` and `once`. The agent writes them through exec, as the sandbox's own
+user, into `/dev/shm` (a tmpfs that user can write; `/run` it can't). The default paths are
+`/dev/shm/secrets/NAME/KEY`, and a `path` must be under `/dev/shm/`. Kevaso's base policy adds
+`/dev/shm` to the sandbox's `read_write`. A `once` file is a FIFO served once, as on microVMs.
+`env`, `envFrom`, `broker`, `sign`, `proxy` and `intercept` are refused at apply for now, saying
+why.
 
 ## History
 

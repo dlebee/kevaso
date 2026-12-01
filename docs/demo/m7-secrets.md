@@ -2,9 +2,9 @@
 
 One host (control plane + worker). You put a password, an API token and a signing key in
 `Secret`s, and a silo uses each its own way: an environment variable, a file the host writes, a file
-that can be read once, its local endpoint, and signatures from a key that stays outside. An
-`EgressPolicy` limits where the silo goes. Then a rotation. About 15 minutes, most of it the first
-boot.
+that can be read once, its local endpoint, signatures from a key that stays outside, and a header
+added to its requests by its host (`proxy` and `intercept`). An `EgressPolicy` limits where the silo
+goes. Then a rotation. About 15 minutes, most of it the first boot.
 
 ## 0. Build
 
@@ -42,19 +42,21 @@ read it.
 bin/kvo get secret api-key -n dev --reveal --key token
 ```
 
-Refused: write-only. A silo can still use it.
+Refused: write-only. A silo can still use it. `--allow` limits the ways a silo may use a secret
+(`--allow once,broker,proxy,intercept`; `proxy` and `intercept` are listed apart). Without it, every
+way is allowed.
 
-## 3. A service account, its secrets, a policy and a silo
+## 3. A policy and a silo
 
-A silo that uses secrets runs as a `ServiceAccount`. Both you and that account need `use` on each
-secret: it's checked when you apply the silo and at every delivery.
+A silo may name any secret of its namespace: it needs no service account and no `use`. RBAC on
+secrets is for the people who maintain them.
 
 ```bash
-printf 'apiVersion: kevaso/v1\nkind: ServiceAccount\nmetadata: { name: agent, namespace: dev }\n---\napiVersion: kevaso/v1\nkind: Role\nmetadata: { name: agent-secrets, namespace: dev }\nrules:\n  - { verbs: [use], resources: [secrets], resourceNames: [api-key, db-password, validator-key] }\n---\napiVersion: kevaso/v1\nkind: RoleBinding\nmetadata: { name: agent-secrets, namespace: dev }\nroleRef: { kind: Role, name: agent-secrets }\nsubjects: [{ kind: ServiceAccount, name: agent }]\n---\napiVersion: kevaso/v1\nkind: EgressPolicy\nmetadata: { name: agent, namespace: dev }\nspec:\n  siloSelector: { app: agent }\n  egress:\n    - { to: httpbin.org }\n---\napiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: agent, namespace: dev, labels: { app: agent } }\nspec:\n  runtime: cloud-hypervisor\n  serviceAccount: agent\n  vm: { image: ubuntu-24.04 }\n  resources: { requests: { cpu: 1, memory: 1Gi } }\n  disk: { size: 10Gi }\n  env:\n    - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: db-password, key: password } } }\n  secrets:\n    - { name: db-password, key: password, deliver: file, path: /run/secrets/db }\n    - { name: api-key, key: token, deliver: once }\n    - { name: api-key, key: token }\n    - { name: validator-key, deliver: sign }\n' | bin/kvo apply -f -
+printf 'apiVersion: kevaso/v1\nkind: EgressPolicy\nmetadata: { name: agent, namespace: dev }\nspec:\n  siloSelector: { app: agent }\n  egress:\n    - { to: httpbin.org }\n---\napiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: agent, namespace: dev, labels: { app: agent } }\nspec:\n  runtime: cloud-hypervisor\n  vm: { image: ubuntu-24.04 }\n  resources: { requests: { cpu: 1, memory: 1Gi } }\n  disk: { size: 10Gi }\n  env:\n    - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: db-password, key: password } } }\n  secrets:\n    - { name: db-password, key: password, deliver: file, path: /run/secrets/db }\n    - { name: api-key, key: token, deliver: once }\n    - { name: api-key, key: token, deliver: proxy, to: { host: httpbin.org } }\n    - { name: api-key, key: token, deliver: intercept, to: { host: postman-echo.com } }\n    - { name: api-key, key: token }\n    - { name: validator-key, deliver: sign }\n' | bin/kvo apply -f -
 ```
 
-The last two entries use the default, `broker`: the silo asks its local endpoint when it needs the
-value.
+An entry with no `deliver` is `broker`, the default: the silo asks its local endpoint when it needs
+the value. `proxy` and `intercept` name one key and one host each (section 6).
 
 ```bash
 bin/kvo describe silo agent -n dev
@@ -99,7 +101,44 @@ bin/kvo exec silo agent -n dev -- sh -c "printf 'transfer 10 to alice' | curl -s
 
 A signature; the key stayed on the control plane.
 
-## 6. Where it goes
+## 6. A header the host adds: proxy and intercept
+
+The key goes to one host as a header (`Authorization: Bearer VALUE` by default). It never enters
+the silo.
+
+`proxy`: the silo sends plain HTTP to its host's egress proxy, `http://169.254.42.1:3128`. The proxy
+adds the header and calls `https://httpbin.org` itself. Kevaso sets no variable: you point the app
+at the proxy, as a forward proxy or as a base URL.
+
+```bash
+bin/kvo exec silo agent -n dev -- sh -c 'HTTP_PROXY=http://169.254.42.1:3128 curl -sS http://httpbin.org/headers; curl -sS -H "Host: httpbin.org" http://169.254.42.1:3128/headers'
+```
+
+`"Authorization": "Bearer demo-key-123"`, twice. httpbin.org shows the header it got; a real API
+wouldn't. A host with no `proxy` entry gets a 403, and an `https://` URL a 400: the proxy calls
+https itself.
+
+`intercept`: the silo's own HTTPS to postman-echo.com goes through the egress gate. The gate ends
+TLS with a CA of this silo's own, which the host put in the silo's trust store.
+
+```bash
+bin/kvo exec silo agent -n dev -- sh -c 'curl -sS https://postman-echo.com/headers; echo; openssl x509 -in /etc/kevaso/intercept-ca.crt -noout -subject -enddate -ext nameConstraints'
+```
+
+The header again, then the CA: it can sign for postman-echo.com only (name constraints), and it
+lasts a week. A successor comes with 3 days left and signs from 1 day left. Each silo has its own,
+and it goes with the silo. The policy doesn't list postman-echo.com: a silo always reaches its own
+`proxy` and `intercept` hosts.
+
+A client that pins certificates, or trusts only its own CA list, refuses the gate:
+
+```bash
+bin/kvo exec silo agent -n dev -- curl -sS --max-time 5 --cacert /etc/ssl/certs/ISRG_Root_X1.pem https://postman-echo.com/headers; limactl shell kevaso-demo sudo journalctl -u kevasod --no-pager | grep 'refused Kevaso' | tail -1
+```
+
+curl fails, and the host's log says why and what to use instead: `proxy`, `broker` or `env`.
+
+## 7. Where it goes
 
 ```bash
 bin/kvo exec silo agent -n dev -- curl -s --max-time 5 -o /dev/null -w '%{http_code}\n' https://httpbin.org/get
@@ -114,7 +153,7 @@ bin/kvo exec silo agent -n dev -- curl -s --max-time 5 https://example.com
 Nothing: a policy selects the silo, so it reaches only what the policies list. A silo no policy
 selects reaches anything outside the cluster.
 
-## 7. Rotate
+## 8. Rotate
 
 ```bash
 printf 'demo-key-456' | bin/kvo secret set api-key -n dev --from-file token=- && printf 'n3w-pw' | bin/kvo secret set db-password -n dev --from-file password=- && sleep 2 && bin/kvo exec silo agent -n dev -- sh -c 'curl -sS -H "Kevaso-Local: 1" http://169.254.42.1/v1/secrets/api-key/token; echo; cat /run/secrets/db; echo'
@@ -123,7 +162,7 @@ printf 'demo-key-456' | bin/kvo secret set api-key -n dev --from-file token=- &&
 `demo-key-456` and `n3w-pw`: the endpoint gives the new token, and the host rewrote the file. The
 `once` file isn't given again.
 
-## 8. The recovery key leaked
+## 9. The recovery key leaked
 
 ```bash
 eval "$(awk '/^ *(Hostname|Port|User|IdentityFile) /{gsub(/"/,"",$2); print "SSH_"toupper($1)"="$2}' ~/.lima/kevaso-demo/ssh.config)" && bin/kvoadm kms rotate "$SSH_USER@$SSH_HOSTNAME" --ssh-port "$SSH_PORT" --ssh-key "$SSH_IDENTITYFILE" --host-key "$(limactl shell kevaso-demo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')" --new-recovery-key
@@ -136,7 +175,7 @@ up from now on. The secrets didn't change, and the silo didn't notice:
 bin/kvo exec silo agent -n dev -- curl -sS -H 'Kevaso-Local: 1' http://169.254.42.1/v1/secrets/db-password/password
 ```
 
-## 9. Clean up
+## 10. Clean up
 
 ```bash
 limactl delete -f kevaso-demo && rm -rf ~/.kevaso

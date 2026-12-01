@@ -274,3 +274,21 @@ func TestInjectionsAskFirst(t *testing.T) {
 		}
 	}
 }
+
+// The proxy's and gate's own dial for a silo no policy selects (its proxy and intercept hosts)
+// follows the silo's floor: a private address or another host's is the other side's to refuse;
+// link-local, loopback and the cluster's ranges, and this host's own addresses, are never dialled.
+// A selected silo keeps the stricter rule (a private address only when a policy names it).
+func TestTheGatesDialFollowsTheSilosFloor(t *testing.T) {
+	g := &Gate{Own: func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("198.51.100.10")} }}
+	open, closed := Policy{}, Policy{Restricted: true}
+	for addr, ok := range map[string]bool{"10.0.0.5": true, "192.168.1.1": true, "203.0.113.9": true,
+		"198.51.100.10": false, "169.254.169.254": false, "127.0.0.1": false, "10.64.0.7": false} {
+		if err := g.refused(open, netip.MustParseAddr(addr), 443); (err == nil) != ok {
+			t.Errorf("open silo, %s: %v", addr, err)
+		}
+	}
+	if err := g.refused(closed, netip.MustParseAddr("10.0.0.5"), 443); err == nil {
+		t.Error("a selected silo's name led to a private address no policy names")
+	}
+}

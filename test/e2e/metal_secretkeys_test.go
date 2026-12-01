@@ -17,11 +17,13 @@ import (
 // variable, the endpoint answering one key or every key (/v1/secrets/NAME/*) and refusing a bare
 // /v1/secrets/NAME; then one key rotated and one removed, reaching each delivery. Admission
 // refuses "*" as a key, deliver env in secrets, an env reference without a key, a key the secret
-// doesn't have, a silo using secrets without a serviceAccount, and a serviceAccount without use.
+// doesn't have, proxy and intercept without a key or a host, and a mode the secret's
+// allowedDelivery doesn't list (proxy and intercept are listed apart). A silo needs no service
+// account and no use to name a secret of its namespace.
 func TestMetalSecretKeys(t *testing.T) {
 	c := metal(t)
 	ns := "keys"
-	c.namespace(ns, "rolebinding/keys-secrets", "role/keys-secrets", "serviceaccount/keys", "serviceaccount/nobody", "secret/db", "secret/api")
+	c.namespace(ns, "secret/db", "secret/api", "secret/proxied")
 	user, pw, pw2 := randomValue(t, "u-"), randomValue(t, "pw-"), randomValue(t, "pw2-")
 	tok, id := randomValue(t, "sk-"), randomValue(t, "id-")
 	dir := t.TempDir()
@@ -44,8 +46,8 @@ func TestMetalSecretKeys(t *testing.T) {
 		t.Fatalf("--reveal without --key: exit %d %s", code, out)
 	}
 
-	// The ServiceAccount the silos run as, with use on both secrets; nobody has none.
-	c.apply(secretUser(ns, "keys", "db", "api") + "apiVersion: kevaso/v1\nkind: ServiceAccount\nmetadata: { name: nobody, namespace: " + ns + " }\n")
+	// A secret that allows proxy only, not intercept.
+	c.must(tok, "create", "secret", "proxied", "-n", ns, "--from-file", "token=-", "--allow", "proxy")
 
 	// What admission refuses.
 	bad := func(spec string) string {
@@ -59,12 +61,13 @@ spec:
 ` + spec
 	}
 	for _, r := range []struct{ what, spec, want string }{
-		{`"*" as a key`, "  serviceAccount: keys\n  secrets: [{ name: db, key: \"*\" }]\n", "leave it out for every key"},
-		{"deliver env in secrets", "  serviceAccount: keys\n  secrets: [{ name: db, deliver: env }]\n", "deliver env goes in env"},
-		{"an env reference without a key", "  serviceAccount: keys\n  env: [{ name: X, valueFrom: { secretKeyRef: { name: db } } }]\n", "secretKeyRef.key"},
-		{"an unknown key", "  serviceAccount: keys\n  secrets: [{ name: api, key: nope }]\n", `has no key "nope"`},
-		{"secrets without a serviceAccount", "  secrets: [{ name: db }]\n", "serviceAccount is required"},
-		{"a serviceAccount without use", "  serviceAccount: nobody\n  secrets: [{ name: db }]\n", "its service account nobody may not use secret db"},
+		{`"*" as a key`, "  secrets: [{ name: db, key: \"*\" }]\n", "leave it out for every key"},
+		{"deliver env in secrets", "  secrets: [{ name: db, deliver: env }]\n", "deliver env goes in env"},
+		{"an env reference without a key", "  env: [{ name: X, valueFrom: { secretKeyRef: { name: db } } }]\n", "secretKeyRef.key"},
+		{"an unknown key", "  secrets: [{ name: api, key: nope }]\n", `has no key "nope"`},
+		{"proxy without a key", "  secrets: [{ name: proxied, deliver: proxy, to: { host: api.example.com } }]\n", "proxy adds one key"},
+		{"intercept without a host", "  secrets: [{ name: api, key: token, deliver: intercept }]\n", "intercept needs to.host"},
+		{"intercept, which allowedDelivery doesn't list", "  secrets: [{ name: proxied, key: token, deliver: intercept, to: { host: api.example.com } }]\n", "doesn't allow delivery intercept"},
 	} {
 		if out, code := c.kvo(bad(r.spec), "apply", "-f", "-"); code == 0 || !strings.Contains(out, r.want) {
 			t.Fatalf("%s: exit %d %s", r.what, code, out)
@@ -73,8 +76,7 @@ spec:
 		}
 	}
 
-	keys := `  serviceAccount: keys
-  envFrom:
+	keys := `  envFrom:
     - { secretRef: { name: db }, prefix: DB_ }
   env:
     - { name: PGPASSWORD, valueFrom: { secretKeyRef: { name: db, key: password } } }

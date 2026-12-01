@@ -170,6 +170,8 @@ type Gate struct {
 	// the ranges Special always refuses (the host's own public addresses, the cluster's hosts and
 	// load balancers): each is refused unless a policy names exactly it. Nil: none.
 	Internal func() []netip.Prefix
+	// Own are this host's own addresses (nil: its interfaces'): never dialled for a name.
+	Own func() []netip.Addr
 	// Upstream verifies the real hosts (nil: the system roots).
 	Upstream *x509.CertPool
 	Log      func(string, ...any)
@@ -288,10 +290,26 @@ func (g *Gate) atConnect(p Policy) func(network, address string, c syscall.RawCo
 // says. Any other address Special refuses, or one in Internal, is opened only by a CIDR rule of
 // a policy selecting the silo that names it: inside the refused range, for that port, over TCP (a wider
 // rule, 0.0.0.0/0, doesn't name it).
+//
+// For a silo no policy selects (its intercept and proxy hosts), only those ranges and this host's
+// own addresses are refused: a private address, or another host's, is the other side's to accept
+// or not, as the silo's own traffic is.
 func (g *Gate) refused(p Policy, resolved netip.Addr, port uint16) error {
 	a := resolved.Unmap().WithZone("") // a zone would make every range miss it
 	if _, why := neverOpened(a); why != "" {
 		return fmt.Errorf("it resolves to %s (%s), which an egress policy never opens", resolved, why)
+	}
+	if !p.Restricted {
+		own := g.Own
+		if own == nil {
+			own = localAddrs
+		}
+		for _, o := range own() {
+			if o.Unmap().WithZone("") == a {
+				return fmt.Errorf("it resolves to %s, an address of this host", resolved)
+			}
+		}
+		return nil
 	}
 	r, why := Special(a)
 	if why == "" && g.Internal != nil {
@@ -308,6 +326,20 @@ func (g *Gate) refused(p Policy, resolved netip.Addr, port uint16) error {
 		return nil
 	}
 	return fmt.Errorf("it resolves to %s (%s), which a name never leads to: name the address itself in an egress policy's `to` (as %s) to allow it", resolved, why, netip.PrefixFrom(a, a.BitLen()))
+}
+
+// localAddrs are this host's interfaces' addresses.
+func localAddrs() []netip.Addr {
+	as, _ := net.InterfaceAddrs()
+	var out []netip.Addr
+	for _, a := range as {
+		if n, ok := a.(*net.IPNet); ok {
+			if ip, ok := netip.AddrFromSlice(n.IP); ok {
+				out = append(out, ip)
+			}
+		}
+	}
+	return out
 }
 
 // cidrRefused says why a CIDR rule may not dial addr (nil: it may). The same ranges a name never

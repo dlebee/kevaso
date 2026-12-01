@@ -26,7 +26,10 @@ import (
 // openshell-container (Docker) runtimes, each sandbox under a gateway of its own user in a
 // locked-down unit. With no EgressPolicy an OpenShell silo reaches nothing outside (OpenShell only
 // allows what its policy lists); an EgressPolicy selecting it becomes OpenShell's policy, applied
-// to the running sandbox: the name it lists answers, everything else is refused.
+// to the running sandbox: the name it lists answers, everything else is refused. Secrets: file and
+// once are written into the sandbox's /dev/shm as its own user (a file rewritten on rotation, a
+// once file read once, then gone); every other way (env, envFrom, broker, sign, proxy, intercept)
+// is refused at apply.
 //
 //	metal-1  control plane + worker with openshell and openshell-container
 //	client   "the internet": HTTPS for api.*, pass.* and other.* (names from sslip.io)
@@ -142,6 +145,9 @@ func TestOpenShellSilos(t *testing.T) {
 	useAdminKvo(t, "e2e") // kvo's own context is a plain user; these steps are an admin's
 
 	must(kvo.Run, "apiVersion: kevaso/v1\nkind: Namespace\nmetadata: { name: agents }\n", "apply", "-f", "-")
+	shm, shmOnce := randomToken(t), randomToken(t)
+	must(kvo.Run, shm, "create", "secret", "shm", "-n", "agents", "--from-file", "token=-")
+	must(kvo.Run, shmOnce, "create", "secret", "shm-once", "-n", "agents", "--from-file", "token=-")
 	osSilo := func(name, runtime string) string {
 		return fmt.Sprintf(`---
 apiVersion: kevaso/v1
@@ -151,7 +157,29 @@ spec:
   runtime: %s
   container: { image: ubuntu-24.04 }
   resources: { requests: { cpu: 1, memory: 1Gi } }
+  secrets:
+    - { name: shm, key: token, deliver: file }
+    - { name: shm-once, key: token, deliver: once }
 `, name, runtime)
+	}
+	// Every other way in is refused at apply, saying why.
+	for _, rt := range []string{"openshell", "openshell-container"} {
+		for mode, entry := range map[string]string{
+			"broker":    "{ name: shm, key: token }",
+			"proxy":     "{ name: shm, key: token, deliver: proxy, to: { host: " + apiHost + " } }",
+			"intercept": "{ name: shm, key: token, deliver: intercept, to: { host: " + apiHost + " } }",
+		} {
+			m := fmt.Sprintf("apiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: refused, namespace: agents }\nspec:\n  runtime: %s\n  container: { image: ubuntu-24.04 }\n  resources: { requests: { cpu: 1, memory: 1Gi } }\n  secrets: [%s]\n", rt, entry)
+			if out, code := kvoRun(ctx, m, "apply", "-f", "-"); code == 0 || !strings.Contains(out, rt+" can't deliver "+mode+" yet") {
+				t.Errorf("%s, deliver %s: exit %d %s", rt, mode, code, out)
+			} else {
+				t.Logf("%s, deliver %s: refused (%s)", rt, mode, firstLine(out))
+			}
+		}
+		m := fmt.Sprintf("apiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: refused, namespace: agents }\nspec:\n  runtime: %s\n  container: { image: ubuntu-24.04 }\n  resources: { requests: { cpu: 1, memory: 1Gi } }\n  env: [{ name: X, valueFrom: { secretKeyRef: { name: shm, key: token } } }]\n", rt)
+		if out, code := kvoRun(ctx, m, "apply", "-f", "-"); code == 0 || !strings.Contains(out, "can't deliver env or envFrom secrets yet") {
+			t.Errorf("%s, env: exit %d %s", rt, code, out)
+		}
 	}
 	manifest := osSilo("vm", "openshell") + osSilo("ct", "openshell-container")
 	must(kvo.Run, manifest, "apply", "-f", "-")
@@ -210,7 +238,42 @@ spec:
 			}
 			// No EgressPolicy: OpenShell allows nothing outside.
 			refused(t, "no policy: a name", in(s, `/sandbox/hget https://`+passHost+`/`))
+			// file and once, in /dev/shm, written as the sandbox's user.
+			if got := in(s, "cat /dev/shm/secrets/shm/token; echo; stat -c %U /dev/shm/secrets/shm/token; grep ' /dev/shm ' /proc/mounts | awk '{print $3}'"); got != shm+"\n"+in(s, "id -un")+"\ntmpfs" {
+				t.Errorf("a file secret in /dev/shm: %q", got)
+			} else {
+				t.Log("a file secret in /dev/shm (tmpfs), the sandbox user's")
+			}
+			if got := in(s, "cat /dev/shm/secrets/shm-once/token"); got != shmOnce {
+				t.Errorf("a once secret, first read: %q", got)
+			}
+			gone := ""
+			for i := 0; i < 15 && gone != "gone"; i++ {
+				gone = in(s, "cat /dev/shm/secrets/shm-once/token 2>/dev/null || echo gone")
+				time.Sleep(time.Second)
+			}
+			if gone != "gone" {
+				t.Errorf("a once secret, after its first read: %q", gone)
+			} else {
+				t.Log("a once secret: read once, then gone")
+			}
 		})
+	}
+
+	// A rotation reaches the file in both running sandboxes.
+	shm2 := randomToken(t)
+	must(kvo.Run, shm2, "secret", "set", "shm", "-n", "agents", "--from-file", "token=-")
+	for _, s := range []string{"vm", "ct"} {
+		got := ""
+		for i := 0; i < 60 && got != shm2; i++ {
+			got = in(s, "cat /dev/shm/secrets/shm/token")
+			time.Sleep(2 * time.Second)
+		}
+		if got != shm2 {
+			t.Errorf("%s: the rotated file never arrived: %q", s, got)
+		} else {
+			t.Logf("%s: the rotated file arrived", s)
+		}
 	}
 
 	// An EgressPolicy selecting both: one name open. The running sandboxes follow, no restart.

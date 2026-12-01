@@ -28,11 +28,13 @@ import (
 // TestContainerSilos is M9 on real machines: docker and podman silos on the host's silo bridge, so
 // everything the VMs have applies to them: init containers before the main one, a volume that
 // outlives a restart, exposure on the host's address with the client's IP kept, egress allowed by
-// default and limited to one name by an EgressPolicy (the egress gate on SNI), and the broker over
-// the local endpoint.
+// default and limited to one name by an EgressPolicy (the egress gate on SNI), the broker over
+// the local endpoint, and a key added on the way out: intercepted HTTPS (the container trusts its
+// silo's own CA through the mounted bundle; another host passes through unchanged) and plain HTTP
+// through the egress proxy. The key is never in the container.
 //
 //	metal-1  control plane + worker with docker and podman (no KVM needed)
-//	client   "the internet": HTTPS for api.*, other.* (names from sslip.io)
+//	client   "the internet": HTTPS for api.*, pass.*, other.* (names from sslip.io)
 func TestContainerSilos(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
 	defer cancel()
@@ -99,9 +101,9 @@ func TestContainerSilos(t *testing.T) {
 	}
 	metalIP, clientIP := addrOf("metal"), addrOf("client")
 	zone := strings.ReplaceAll(clientIP, ".", "-") + ".sslip.io"
-	apiHost, otherHost := "api."+zone, "other."+zone
+	apiHost, passHost, otherHost := "api."+zone, "pass."+zone, "other."+zone
 	t.Logf("metal-1 %s, client %s (%s)", metalIP, clientIP, zone)
-	setup := strings.ReplaceAll(inetSetup, "DNS:api.allowed.test,DNS:pass.test,DNS:other.blocked.test", "DNS:"+apiHost+",DNS:"+otherHost)
+	setup := strings.ReplaceAll(inetSetup, "DNS:api.allowed.test,DNS:pass.test,DNS:other.blocked.test", "DNS:"+apiHost+",DNS:"+passHost+",DNS:"+otherHost)
 	caOut, err := sh("client", setup)
 	if err != nil {
 		t.Fatalf("internet: %v\n%s", err, caOut)
@@ -141,9 +143,10 @@ func TestContainerSilos(t *testing.T) {
 		"--runtime", "docker", "--runtime", "podman", "--egress-extra-ca", "/etc/kevaso/test-internet-ca.pem")...)
 	useAdminKvo(t, "e2e") // kvo's own context is a plain user; these steps are an admin's
 
-	dbPassword := randomToken(t)
+	dbPassword, apiKey := randomToken(t), randomToken(t)
 	must(kvo.Run, "apiVersion: kevaso/v1\nkind: Namespace\nmetadata: { name: shop }\n", "apply", "-f", "-")
 	must(kvo.Run, dbPassword, "create", "secret", "db-password", "-n", "shop", "--from-file", "password=-")
+	must(kvo.Run, apiKey, "create", "secret", "api-key", "-n", "shop", "--from-file", "token=-", "--allow", "intercept,proxy", "--write-only")
 	box := func(name, runtime string) string {
 		return "---\n" + localClaim("shop", name+"-data", "1Gi") + fmt.Sprintf(`apiVersion: kevaso/v1
 kind: Silo
@@ -153,17 +156,19 @@ spec:
   container: { image: ubuntu-24.04 }
   resources: { requests: { cpu: 1, memory: 512Mi } }
   volumes: [{ name: data, claim: %[1]s-data, mountPath: /data }]
-  serviceAccount: app
-  secrets: [{ name: db-password, key: password }]
+  secrets:
+    - { name: db-password, key: password }
+    - { name: api-key, key: token, deliver: intercept, to: { host: %[3]s } }
+    - { name: api-key, key: token, deliver: proxy, to: { host: %[3]s } }
   init:
     steps:
       - name: first
         run: echo "made by an init container of %[1]s" > /data/marker
       - name: second
         run: test -s /data/marker && hostname > /data/host
-`, name, runtime)
+`, name, runtime, apiHost)
 	}
-	manifest := secretUser("shop", "app", "db-password") + strings.TrimPrefix(box("dk", "docker"), "---\n") + box("pm", "podman") + `---
+	manifest := strings.TrimPrefix(box("dk", "docker"), "---\n") + box("pm", "podman") + `---
 apiVersion: kevaso/v1
 kind: Silo
 metadata: { name: web, namespace: shop }
@@ -223,6 +228,9 @@ spec:
 		}
 	}
 	hgetTLS := "SSL_CERT_FILE=/data/inet-ca.pem /data/hget"
+	key := `"auth": "` + authHash("Bearer "+apiKey) + `"`
+	intercepted := "/data/hget https://" + apiHost + "/v1 'Authorization=Bearer fake'"
+	proxied := "HTTP_PROXY=" + proxyURL + " /data/hget http://" + apiHost + "/v1 'Authorization=Bearer fake'"
 	// ssh is the client's sshd banner over raw TCP: an address and a port no name rule opens.
 	ssh := "timeout 5 bash -c 'exec 3<>/dev/tcp/" + clientIP + "/22; head -c 7 <&3' 2>&1 || echo closed"
 	for _, s := range []string{"dk", "pm"} {
@@ -237,6 +245,22 @@ spec:
 			}
 			expect("/run is a tmpfs", in(s, "grep ' /run ' /proc/mounts"), "tmpfs")
 			expect("default allow: a name no policy limits", in(s, hgetTLS+" https://"+otherHost+"/"), `"host": "`+otherHost+`"`)
+			// intercept: the container's own HTTPS, trusting its silo's CA (SSL_CERT_FILE is the mounted
+			// bundle); its own Authorization is replaced.
+			expect("intercept: the gate adds the key", in(s, intercepted), key)
+			expect("intercept: another host passes through unchanged", in(s, hgetTLS+" https://"+otherHost+"/ 'Authorization=Bearer mine'"), `"auth": "`+authHash("Bearer mine")+`"`)
+			expect("proxy: plain HTTP through the egress proxy (HTTP_PROXY)", in(s, proxied), key)
+			if got := in(s, "HTTP_PROXY="+proxyURL+" /data/hget http://"+otherHost+"/"); !strings.HasPrefix(got, "403") {
+				t.Errorf("proxy: a host with no proxy entry: %q", got)
+			}
+			half := len(apiKey) / 2
+			scan := fmt.Sprintf(`k='%s''%s'; grep -rl -F -e "$k" / --exclude-dir=proc --exclude-dir=sys 2>/dev/null | head -5; `+
+				`for e in /proc/[0-9]*/environ; do grep -q -a -F -e "$k" "$e" 2>/dev/null && echo "$e"; done; echo end`, apiKey[:half], apiKey[half:])
+			if got := in(s, scan); got != "end" {
+				t.Errorf("the key inside the container:\n%s", got)
+			} else {
+				t.Log("the key inside the container (files, environments): none")
+			}
 			expect("default allow: an address and port outside", in(s, ssh), "SSH-2.0")
 			expect("broker over the local endpoint", in(s, "/data/hget http://169.254.42.1/v1/secrets/db-password/password Kevaso-Local=1"), "200 "+dbPassword)
 			if got := in(s, "/data/hget http://169.254.42.1/v1/secrets/other/token Kevaso-Local=1"); !strings.Contains(got, "404") {
@@ -248,8 +272,9 @@ spec:
 		})
 	}
 
-	// An EgressPolicy selecting the boxes: one name on 443, nothing else outside.
-	must(kvo.Run, egressPolicy("shop", "api-only", "egress=app", "{ to: "+apiHost+" }"), "apply", "-f", "-")
+	// An EgressPolicy selecting the boxes: one name on 443, nothing else outside but their own
+	// intercept and proxy host.
+	must(kvo.Run, egressPolicy("shop", "pass-only", "egress=app", "{ to: "+passHost+" }"), "apply", "-f", "-")
 	for _, s := range []string{"dk", "pm"} {
 		t.Run(s+"/policy", func(t *testing.T) {
 			var got string
@@ -264,7 +289,9 @@ spec:
 			} else {
 				t.Logf("a name the policy doesn't list: refused (%s)", got)
 			}
-			expect("the name the policy lists", in(s, hgetTLS+" https://"+apiHost+"/v1"), `"host": "`+apiHost+`"`)
+			expect("the name the policy lists", in(s, hgetTLS+" https://"+passHost+"/v1"), `"host": "`+passHost+`"`)
+			expect("its own intercept host, which the policy doesn't list", in(s, intercepted), key)
+			expect("its own proxy host, which the policy doesn't list", in(s, proxied), key)
 			if got := in(s, ssh); strings.Contains(got, "SSH-") {
 				t.Errorf("an address and port the policy doesn't list answered: %q", got)
 			} else {

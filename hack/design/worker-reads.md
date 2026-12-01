@@ -17,7 +17,7 @@ worker-only host.
 | Caller | What it does instead |
 | --- | --- |
 | `internal/fence`, `kevasod fence-watch` | `runtime.List` of silos on this machine. No client. |
-| `internal/gate` | No client. `internal/worker` gives it the rules for silos on this host, from the EgressPolicy list. |
+| `internal/gate` | No client. `internal/worker` gives it the rules for silos on this host, from the EgressPolicy list and the silos' `proxy` and `intercept` entries, and the headers to add, through the broker (below). Each silo's intercept CAs are kept on this host (`DATA/intercept-ca`, 0600). |
 | `internal/ingress` | Renders and applies a desired state the agent already fetched. No client. |
 | `builtin/kni` | Pure rules from the view `internal/worker` built. No client. |
 | `builtin/kri` (cloud-hypervisor, container, docker, podman, hostexec, openshell) | No client. OpenShell and cloud-hypervisor installers HTTP GET a release tarball, not this API. |
@@ -60,7 +60,7 @@ worker-only host.
 
 | Where | Call | What it is for | What the server already checks |
 | --- | --- | --- | --- |
-| `internal/agent` deliver, pull; local endpoint | POST `/agent/broker` | Secret values, signatures, pull credentials, port open and close, pane reports | The silo is placed on this host, its spec gives it that secret that way, the secret allows the mode, and the silo's ServiceAccount may `use` it. |
+| `internal/agent` deliver, pull; local endpoint | POST `/agent/broker` | Secret values, signatures, pull credentials, port open and close, pane reports | The silo is placed on this host, its spec gives it that secret that way, and the secret allows the mode. No `use` check: a silo may name any secret of its namespace. The egress proxy and gate ask the same way (op `injections`) for the headers of the silo's `proxy` and `intercept` entries. |
 | `internal/agent` ingress loop | GET `/agent/ingress?namespace=&name=` | Routes, certificates (keys included), and challenges for one controller silo | The silo is placed on this host and runs the class. |
 | `internal/agent.fetchClusterSecret` | GET `/apis/kevaso/v1/clustersecrets/NAME/value?for=PLUGIN&side=node\|controller` | The plugin's credential file | The service account of that side may read that name. A worker certificate may ask only for the node side. |
 

@@ -28,11 +28,10 @@ func TestMetal2Worker(t *testing.T) {
 	p := metal2(t)
 	c := p.c1
 	ns := "worker2"
-	c.namespace(ns, "rolebinding/app-secrets", "role/app-secrets", "serviceaccount/app", "secret/pw")
+	c.namespace(ns, "secret/pw")
 	pw := randomValue(t, "pw-")
 	c.must(pw, "create", "secret", "pw", "-n", ns, "--from-file", "password=-")
-	c.apply(secretUser(ns, "app", "pw"))
-	app := "  serviceAccount: app\n  secrets:\n    - { name: pw, key: password }\n    - { name: pw, key: password, deliver: file, path: /run/secrets/pw }\n"
+	app := "  secrets:\n    - { name: pw, key: password }\n    - { name: pw, key: password, deliver: file, path: /run/secrets/pw }\n"
 	for _, name := range []string{metalHost, metalHost2} {
 		var h = c.hostNamed(name)
 		t.Logf("%s: control plane %v, worker %v, external %s, mesh %s", name, h.Spec.Components.ControlPlane != nil, h.Spec.Components.Worker != nil,

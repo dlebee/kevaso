@@ -28,8 +28,10 @@ import (
 //   - a silo of each runs: kvo exec, a terminal of the Mac's size (kvo exec -it), the name it
 //     has on its gateway;
 //   - what OpenShell can't do is refused at admission with its reason: a service (a HostPort
-//     one: it has no network card), any secret (a file, a variable, the local endpoint), a
-//     registry pull;
+//     one: it has no network card), a secret by any way but file and once (env, envFrom, broker,
+//     sign, proxy, intercept: not built on OpenShell yet), a registry pull;
+//   - file and once secrets are written into the sandbox's /dev/shm as its own user: a file
+//     there, rewritten on rotation, and a once file read once, then gone;
 //   - egress: with no EgressPolicy a sandbox reaches nothing outside (OpenShell allows only what
 //     its policy lists); an EgressPolicy selecting it opens the stand-in API's name, applied to
 //     the running sandbox, and a name it doesn't list stays refused;
@@ -43,7 +45,7 @@ import (
 func TestMetalOpenShell(t *testing.T) {
 	c := metal(t)
 	ns := "osh"
-	c.namespace(ns, "egresspolicy/api", "rolebinding/os-secrets", "role/os-secrets", "serviceaccount/os", "secret/plain", "secret/regcred")
+	c.namespace(ns, "egresspolicy/api", "secret/plain", "secret/signer", "secret/shm", "secret/shm-once", "secret/regcred")
 
 	// Side by side: a microVM and a docker silo, from before the runtimes are added.
 	c.apply(vmEcho(ns, "vmside", 8080) + "---\n" + boxEcho(ns, "ctside", 8080))
@@ -63,22 +65,25 @@ func TestMetalOpenShell(t *testing.T) {
 	c.runtimeReady("openshell-container", 25*time.Minute)
 	c.expect("OpenShell's package is installed", c.mustSh("dpkg-query -W -f '${Status} ${Version}' "+openshell.Package+" 2>&1"), "install ok installed "+strings.TrimPrefix(openshell.Version, "v"))
 
-	// Refused at admission, each with its reason. The secrets' ServiceAccount may use plain, so
-	// the refusal is OpenShell's.
+	// Refused at admission, each with its reason. The secrets allow every way, so the refusal is
+	// OpenShell's.
 	c.must("x", "create", "secret", "plain", "-n", ns, "--from-file", "token=-")
+	c.must("", "create", "secret", "signer", "-n", ns, "--type", "ed25519", "--generate", "private-key")
 	c.must("x", "create", "secret", "regcred", "-n", ns, "--type", "registry", "--server", "registry.example", "--username", "u", "--from-file", "password=-")
 	osSilo := func(name, runtime, extra string) string {
 		return fmt.Sprintf("---\napiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: %s, namespace: %s }\nspec:\n  runtime: %s\n  container: { image: ubuntu-24.04 }\n  resources: { requests: { cpu: 1, memory: 1Gi } }\n%s",
 			name, ns, runtime, extra)
 	}
-	c.apply(secretUser(ns, "os", "plain"))
-	const sa = "  serviceAccount: os\n"
 	for _, rt := range []string{"openshell", "openshell-container"} {
 		for what, c2 := range map[string]struct{ extra, want string }{
 			"a HostPort service":          {"  ports: [{ name: web, port: 18150 }]\n  services:\n    - type: HostPort\n      ports: [{ port: web }]\n", "no network interface, so no service"},
-			"a file delivery":             {sa + "  secrets: [{ name: plain, key: token, deliver: file, path: /run/secrets/plain }]\n", rt + " can't deliver secrets"},
-			"an env delivery":             {sa + "  env: [{ name: PLAIN, valueFrom: { secretKeyRef: { name: plain, key: token } } }]\n", rt + " can't deliver secrets"},
-			"the local endpoint (broker)": {sa + "  secrets: [{ name: plain, key: token }]\n", rt + " can't deliver secrets"},
+			"a file outside /dev/shm":     {"  secrets: [{ name: plain, key: token, deliver: file, path: /run/secrets/plain }]\n", "must be a clean path under /dev/shm/"},
+			"an env delivery":             {"  env: [{ name: PLAIN, valueFrom: { secretKeyRef: { name: plain, key: token } } }]\n", rt + " can't deliver env or envFrom secrets yet"},
+			"an envFrom delivery":         {"  envFrom: [{ secretRef: { name: plain } }]\n", rt + " can't deliver env or envFrom secrets yet"},
+			"the local endpoint (broker)": {"  secrets: [{ name: plain, key: token }]\n", rt + " can't deliver broker yet"},
+			"signatures (sign)":           {"  secrets: [{ name: signer, deliver: sign }]\n", rt + " can't deliver sign yet"},
+			"proxy":                       {"  secrets: [{ name: plain, key: token, deliver: proxy, to: { host: " + osInetName + " } }]\n", rt + " can't deliver proxy yet"},
+			"intercept":                   {"  secrets: [{ name: plain, key: token, deliver: intercept, to: { host: " + osInetName + " } }]\n", rt + " can't deliver intercept yet"},
 			"a registry pull":             {"", "OpenShell pulls images through its own gateway"},
 		} {
 			m := osSilo("refused", rt, c2.extra)
@@ -101,7 +106,12 @@ func TestMetalOpenShell(t *testing.T) {
 	// the test's on the machine (kvt-inet0, which the reset removes), with a certificate from the
 	// stand-in internet's CA (which OpenShell's proxy trusts through --egress-extra-ca).
 	c.mustSh(osInetSetup)
-	c.apply(withLabels(osSilo("osvm", "openshell", ""), "egress: os") + withLabels(osSilo("osct", "openshell-container", ""), "egress: os"))
+	// Each with a file and a once secret, written as the sandbox's user into its /dev/shm.
+	shm, shmOnce := randomValue(t, "shm-"), randomValue(t, "once-")
+	c.must(shm, "create", "secret", "shm", "-n", ns, "--from-file", "token=-")
+	c.must(shmOnce, "create", "secret", "shm-once", "-n", ns, "--from-file", "token=-")
+	const shmSecrets = "  secrets:\n    - { name: shm, key: token, deliver: file }\n    - { name: shm-once, key: token, deliver: once }\n"
+	c.apply(withLabels(osSilo("osvm", "openshell", shmSecrets), "egress: os") + withLabels(osSilo("osct", "openshell-container", shmSecrets), "egress: os"))
 	c.waitRunning(ns, 35*time.Minute, "osvm", "osct")
 
 	// No EgressPolicy: OpenShell allows nothing outside. (OpenShell takes at most 4 MiB of piped
@@ -125,6 +135,17 @@ func TestMetalOpenShell(t *testing.T) {
 		t.Run(s, func(t *testing.T) {
 			c := c.with(t)
 			c.expect("kvo exec", func() string { o, _ := c.in(ns, s, "echo exec-ok"); return o }(), "exec-ok")
+			// file and once, in /dev/shm.
+			c.eventually("a file secret in /dev/shm", 2*time.Minute, func() (bool, string) {
+				o, _ := c.in(ns, s, "cat /dev/shm/secrets/shm/token")
+				return o == shm, o
+			})
+			o, _ := c.in(ns, s, "cat /dev/shm/secrets/shm-once/token")
+			c.expect("a once secret: its first read gives the value", o, shmOnce)
+			c.eventually("a once secret: gone after its first read", 30*time.Second, func() (bool, string) {
+				o, _ := c.in(ns, s, "cat /dev/shm/secrets/shm-once/token 2>/dev/null || echo gone")
+				return o == "gone", o
+			})
 			// A terminal of the Mac's size, its exit code.
 			p := startPty(t, c.ctx, kvoBin, 29, 97, "exec", "-it", "silo", s, "-n", ns, "--", "sh", "-c", `echo "tty=$(tty) size=$(stty size)"; exit 5`)
 			p.waitFor("kvo exec -it: a terminal of the Mac's size", regexp.MustCompile(`tty=/dev/pts/\d+ size=29 97`), 2*time.Minute)

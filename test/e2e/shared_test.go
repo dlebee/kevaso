@@ -5,6 +5,8 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -163,20 +165,15 @@ func localClaim(ns, name, size string) string {
 	return "apiVersion: kevaso/v1\nkind: VolumeClaim\nmetadata: { name: " + name + ", namespace: " + ns + " }\nspec: { class: local, size: " + size + " }\n---\n"
 }
 
-// secretUser is the ServiceAccount SA of namespace NS with use on secrets (the names given, or
-// every secret of NS when none is): the ServiceAccount, a Role and a RoleBinding, each ending in
-// "---", to apply before a silo that names serviceAccount: SA and uses secrets.
-func secretUser(ns, sa string, secrets ...string) string {
-	names := ""
-	if len(secrets) > 0 {
-		names = ", resourceNames: [" + strings.Join(secrets, ", ") + "]"
-	}
-	return "apiVersion: kevaso/v1\nkind: ServiceAccount\nmetadata: { name: " + sa + ", namespace: " + ns + " }\n---\n" +
-		"apiVersion: kevaso/v1\nkind: Role\nmetadata: { name: " + sa + "-secrets, namespace: " + ns + " }\n" +
-		"rules:\n  - { verbs: [use], resources: [secrets]" + names + " }\n---\n" +
-		"apiVersion: kevaso/v1\nkind: RoleBinding\nmetadata: { name: " + sa + "-secrets, namespace: " + ns + " }\n" +
-		"roleRef: { kind: Role, name: " + sa + "-secrets }\nsubjects: [{ kind: ServiceAccount, name: " + sa + ", namespace: " + ns + " }]\n---\n"
+// authHash is what the stand-in internet answers for an Authorization header: a SHA-256 prefix,
+// never the value itself.
+func authHash(v string) string {
+	h := sha256.Sum256([]byte(v))
+	return hex.EncodeToString(h[:])[:16]
 }
+
+// proxyURL is the egress proxy every silo reaches on its host (deliver: proxy): plain HTTP.
+const proxyURL = "http://169.254.42.1:3128"
 
 // egressPolicy is an EgressPolicy NAME in NS selecting the silos labelled KEY=VALUE (sel), with
 // the rules given as flow-style YAML ("{ to: 10.0.0.0/8 }"); none: nothing outside. Ends in "---".
