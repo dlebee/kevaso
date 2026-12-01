@@ -77,3 +77,31 @@ func TestReadOnceFile(t *testing.T) {
 		t.Fatal("kept after it is no longer delivered")
 	}
 }
+
+// The silo's intercept CAs (TrustCAs) join its CA bundle, in the mounted folder, and leave it when
+// it intercepts nothing.
+func TestTrustCAsJoinTheBundle(t *testing.T) {
+	ctx := context.Background()
+	f := newFake()
+	r := runtime(t, f)
+	r.CABundle = []byte("HOST-CAS\n")
+	if err := r.Create(ctx, kri.Spec{ID: silo, Image: "ubuntu-24.04"}); err != nil {
+		t.Fatal(err)
+	}
+	p := NamesFor(silo).Dir + "/ca/ca-bundle.crt"
+	if string(f.files[p]) != "HOST-CAS\n" {
+		t.Fatalf("at create: %q", f.files[p])
+	}
+	if _, err := r.SetSecrets(ctx, silo, kri.Secrets{TrustCAs: []byte("SILO-CA-1\nSILO-CA-2\n")}); err != nil {
+		t.Fatal(err)
+	}
+	if string(f.files[p]) != "HOST-CAS\nSILO-CA-1\nSILO-CA-2\n" {
+		t.Fatalf("with the silo's CAs: %q", f.files[p])
+	}
+	if _, err := r.SetSecrets(ctx, silo, kri.Secrets{}); err != nil {
+		t.Fatal(err)
+	}
+	if string(f.files[p]) != "HOST-CAS\n" {
+		t.Fatalf("without: %q", f.files[p])
+	}
+}

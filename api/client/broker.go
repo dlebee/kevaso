@@ -23,12 +23,15 @@ const (
 )
 
 // Ops a host asks for its own silos (never forwarded from a silo): the env, file and once
-// deliveries it writes into them (names and versions; with the values), and the panes pushed to
-// it by its silos (design §10.1): a report, or an HTML pane's bundle (Payload; format:
-// v1.PaneBundleMaxBytes).
+// deliveries it writes into them (names and versions; with the values), the egress proxy's and
+// gate's injections (proxy, intercept) and, for one that needs a person's yes, whether this
+// request may have it (design §8.7), and the panes pushed to it by its silos (design §10.1): a
+// report, or an HTML pane's bundle (Payload; format: v1.PaneBundleMaxBytes).
 const (
 	OpDeliveries     = "deliveries"
 	OpDeliveryValues = "delivery-values"
+	OpInjections     = "injections"
+	OpAskInject      = "ask-inject"
 	OpPane           = "pane"
 	OpPaneBundle     = "pane-bundle"
 )
@@ -61,6 +64,12 @@ type BrokerRequest struct {
 	Approval string `json:"approval,omitempty"`
 	// pane: the report (its silo fields are filled in by the control plane, never taken from here).
 	Pane *v1.PaneReport `json:"pane,omitempty"`
+	// ask-inject: the request the proxy or gate would add the secret to, and which of the two
+	// (Mode: proxy | intercept).
+	Host   string `json:"host,omitempty"`
+	Method string `json:"method,omitempty"`
+	Path   string `json:"path,omitempty"`
+	Mode   string `json:"mode,omitempty"`
 }
 
 // BrokerResponse is the answer.
@@ -76,6 +85,7 @@ type BrokerResponse struct {
 	Signature  []byte            `json:"signature,omitempty"`
 	PublicKey  string            `json:"publicKey,omitempty"`
 	Deliveries []Delivery        `json:"deliveries,omitempty"`
+	Injections []Injection       `json:"injections,omitempty"`
 	// Registry: pull-credential, the credential (nil: none applies, pull anonymously).
 	Registry *RegistryCredential `json:"registry,omitempty"`
 	// Digest: pane-bundle, the name the bundle is stored under (sha256:…).
@@ -107,6 +117,21 @@ type Delivery struct {
 	Env     string `json:"env,omitempty"`
 	Version int64  `json:"version"`
 	Value   []byte `json:"value,omitempty"` // delivery-values only
+}
+
+// Injection is a header the egress proxy (Mode proxy) or gate (Mode intercept) adds to a silo's
+// requests to Host.
+type Injection struct {
+	Mode    string `json:"mode"` // proxy | intercept
+	Host    string `json:"host"`
+	Header  string `json:"header"`
+	Value   string `json:"value"`  // the formatted header value
+	Format  string `json:"format"` // how Value was made from the key, e.g. "Bearer {{value}}"
+	Secret  string `json:"secret"`
+	Key     string `json:"key"` // the one key added
+	Version int64  `json:"version"`
+	// Approval: each request first needs a person's yes (ask with OpAskInject).
+	Approval bool `json:"approval,omitempty"`
 }
 
 // AgentBrokerRequest is a host relaying a silo's request to the control plane

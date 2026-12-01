@@ -141,6 +141,9 @@ func approvalCall(call *brokerCall, req client.BrokerRequest, use string) approv
 		h := sha256.Sum256(req.Payload)
 		c.PayloadHash = hex.EncodeToString(h[:])
 		c.Summary = fmt.Sprintf("sign %d bytes with %s", len(req.Payload), req.Name)
+	case v1.ApprovalForProxy, v1.ApprovalForIntercept:
+		c.Destination = &v1.ApprovalDestination{Host: req.Host, Method: req.Method, Path: req.Path}
+		c.Summary = fmt.Sprintf("add %s to %s https://%s%s (%s)", req.Name, req.Method, req.Host, req.Path, use)
 	}
 	return c
 }

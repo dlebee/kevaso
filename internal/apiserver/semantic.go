@@ -158,15 +158,11 @@ func semantic(obj meta.Object) []string {
 	return errs
 }
 
-// siloSecretProblems: a silo spec's env, envFrom and secrets on their own, and a serviceAccount
-// whenever it uses a secret (the account's use on each is what lets the silo have it).
+// siloSecretProblems: a silo spec's env, envFrom and secrets on their own.
 func siloSecretProblems(sp *v1.SiloSpec, prefix string) []string {
 	var errs []string
 	for _, p := range sp.SecretProblems() {
 		errs = append(errs, prefix+p)
-	}
-	if sp.UsesSecrets() && sp.ServiceAccount == "" {
-		errs = append(errs, prefix+"serviceAccount is required with env, envFrom or secrets: the silo uses a secret as its service account, which needs use on it")
 	}
 	return errs
 }

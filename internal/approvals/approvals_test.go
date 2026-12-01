@@ -265,8 +265,8 @@ func TestK017AnswerIsBoundToTheRequest(t *testing.T) {
 func collidingAsks() (short, long Call) {
 	c := Call{Namespace: "dev", Silo: "s", SiloUID: "u1", Secret: "key", Use: v1.ApprovalForSign, Summary: "sign 32 bytes"}
 	short, long = c, c
-	short.For, short.PayloadHash = "1m", fmt.Sprintf("%016x", 0x133334c)
-	long.For, long.PayloadHash = "12h", fmt.Sprintf("%016x", 0x1e0d3e)
+	short.For, short.PayloadHash = "1m", fmt.Sprintf("%016x", 0x179fa61)
+	long.For, long.PayloadHash = "12h", fmt.Sprintf("%016x", 0x369705)
 	return short, long
 }
 

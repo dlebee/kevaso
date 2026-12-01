@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"time"
 
 	"kevaso.com/core/api/client"
 	"kevaso.com/core/api/meta"
@@ -148,58 +147,32 @@ func TestSiloSecretModes(t *testing.T) {
 	}
 }
 
-// Using a secret needs use on it, for the person who applies the silo and for the silo's service
-// account, which a silo with secrets must name. The account's use is asked again at each delivery:
-// taken away, the silo gets nothing more.
-func TestSiloSecretsRBAC(t *testing.T) {
+// A silo names any secret of its namespace, as in Kubernetes: whoever may write the silo may give
+// it a secret, with no use on it, and the silo needs no service account for it (the namespace is
+// the boundary). Its deliveries and the broker give it. A registry pull secret still needs use.
+func TestSiloSecretsNeedNoUse(t *testing.T) {
 	c := newCluster(t)
 	_ = c.admin.Create(c.ctx, ns("web3"))
 	if err := c.admin.Create(c.ctx, keyed("db", map[string]string{"token": "pw-1"})); err != nil {
 		t.Fatal(err)
 	}
-	role := func(name string, rules ...v1.PolicyRule) {
-		t.Helper()
-		if err := c.admin.Create(c.ctx, &v1.Role{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Role"},
-			ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "web3"}, Rules: rules}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	silos := v1.PolicyRule{Verbs: []string{"get", "list", "watch", "create", "update", "delete"}, Resources: []string{"silos"}}
-	role("silos-only", silos)
-	role("silos-and-db", silos, v1.PolicyRule{Verbs: []string{v1.VerbUse}, Resources: []string{"secrets"}, ResourceNames: []string{"db"}})
-	c.bind(t, "nouse", "Role", "silos-only")
-	c.bind(t, "dev", "Role", "silos-and-db")
-	nouse, dev := c.as(t, "nouse"), c.as(t, "dev")
-	saUses(t, c.ctx, c.admin, "web3", "app")
-	if err := c.admin.Create(c.ctx, &v1.ServiceAccount{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "ServiceAccount"},
-		ObjectMeta: meta.ObjectMeta{Name: "bare", Namespace: "web3"}}); err != nil { // no use on anything
+	if err := c.admin.Create(c.ctx, &v1.Role{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Role"},
+		ObjectMeta: meta.ObjectMeta{Name: "silos-only", Namespace: "web3"},
+		Rules:      []v1.PolicyRule{{Verbs: []string{"get", "list", "watch", "create", "update", "delete"}, Resources: []string{"silos"}}}}); err != nil {
 		t.Fatal(err)
 	}
-	mk := func(name, sa string) *v1.Silo {
-		s := silo(name, "web3")
-		s.Spec.ServiceAccount = sa
-		s.Spec.Secrets = []v1.SiloSecret{{Name: "db", Key: "token"}, {Name: "db", Key: "token", Deliver: v1.DeliverFile}}
-		return s
-	}
+	c.bind(t, "nouse", "Role", "silos-only")
+	nouse := c.as(t, "nouse")
 
-	if err := nouse.Create(c.ctx, mk("a", "app")); status(err) != http.StatusForbidden || !strings.Contains(err.Error(), "nouse may not use secret db") {
-		t.Fatalf("a person without use on the secret: want 403, got %v", err)
+	s := silo("node", "web3")
+	s.Spec.Secrets = []v1.SiloSecret{{Name: "db", Key: "token"}, {Name: "db", Key: "token", Deliver: v1.DeliverFile}}
+	if err := nouse.Create(c.ctx, s); err != nil {
+		t.Fatalf("a person with no use on the secret, a silo with no service account: %v", err)
 	}
-	if err := dev.Create(c.ctx, mk("b", "bare")); status(err) != http.StatusForbidden || !strings.Contains(err.Error(), "its service account bare may not use secret db") {
-		t.Fatalf("a service account without use on the secret: want 403, got %v", err)
-	}
-	if err := dev.Create(c.ctx, mk("c", "")); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "serviceAccount is required") {
-		t.Fatalf("secrets without a service account: want 422, got %v", err)
-	}
-	env := silo("d", "web3")
+	env := silo("env", "web3")
 	env.Spec.EnvFrom = []v1.EnvFromSource{{SecretRef: &v1.SecretReference{Name: "db"}}}
-	if err := c.admin.Create(c.ctx, env); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "serviceAccount is required") {
-		t.Fatalf("envFrom without a service account, from the admin socket: want 422, got %v", err)
-	}
-
-	s := mk("node", "app")
-	if err := dev.Create(c.ctx, s); err != nil {
-		t.Fatalf("both may use it: %v", err)
+	if err := nouse.Create(c.ctx, env); err != nil {
+		t.Fatalf("envFrom with no service account: %v", err)
 	}
 	s.Status.Host = "hv1"
 	if err := c.admin.UpdateStatus(c.ctx, s); err != nil {
@@ -216,37 +189,22 @@ func TestSiloSecretsRBAC(t *testing.T) {
 		return r
 	}
 	if r := broker(client.OpGetSecret); string(r.Value) != "pw-1" {
-		t.Fatalf("the control: the broker gives it: %+v", r)
+		t.Fatalf("the broker gives it: %+v", r)
 	}
 	if ds := secretDeliveries(broker(client.OpDeliveryValues).Deliveries); len(ds) != 1 || string(ds[0].Value) != "pw-1" {
-		t.Fatalf("the control: its file is delivered: %+v", ds)
+		t.Fatalf("its file is delivered: %+v", ds)
 	}
 
-	// The service account loses use: nothing more from the broker, its file left out.
-	if err := c.admin.Delete(c.ctx, "RoleBinding", "web3", "use-secrets-app"); err != nil {
+	// A registry pull secret still needs use.
+	reg := &v1.Secret{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Secret"}, ObjectMeta: meta.ObjectMeta{Name: "pull", Namespace: "web3"},
+		Spec: v1.SecretSpec{Type: v1.SecretRegistry, Server: "ghcr.io", Username: "bot", Data: map[string][]byte{v1.PasswordKey: []byte("x")}}}
+	if err := c.admin.Create(c.ctx, reg); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for r := broker(client.OpGetSecret); len(r.Value) != 0; r = broker(client.OpGetSecret) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the broker still gives the secret to an account without use: %+v", r)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	for _, op := range []string{client.OpDeliveries, client.OpDeliveryValues} {
-		r := broker(op)
-		if r.Error != "" || len(secretDeliveries(r.Deliveries)) != 0 {
-			t.Fatalf("%s for an account without use: %+v", op, r)
-		}
-	}
-	var leftOut bool
-	for _, e := range c.audit.Entries() {
-		if e.Event == "broker" && e.Allowed && strings.Contains(e.Reason, "left out: db (service account app may not use it") {
-			leftOut = true
-		}
-	}
-	if !leftOut {
-		t.Fatal("the audit doesn't say why db was left out")
+	pulled := containerSilo("pulled", "web3", "docker")
+	pulled.Spec.Container = &v1.ContainerSource{Image: "ghcr.io/acme/app:1", Pull: &v1.ImagePull{Secrets: []string{"pull"}}}
+	if err := nouse.Create(c.ctx, pulled); status(err) != http.StatusForbidden || !strings.Contains(err.Error(), "may not use secret pull") {
+		t.Fatalf("a pull secret without use: want 403, got %v", err)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -36,6 +37,7 @@ import (
 	"kevaso.com/core/internal/agent"
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/fence"
+	"kevaso.com/core/internal/gate"
 	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/supervisor"
 	"kevaso.com/core/sdk/driver"
@@ -65,7 +67,7 @@ type Config struct {
 	// MeshSubnet: wait for the control plane to give this host its silo subnet (on the mesh) and
 	// use it; without, silos use 10.64.0.0/24.
 	MeshSubnet bool
-	// EgressExtraCA is a PEM file OpenShell's proxy trusts for upstream hosts, on top of the system
+	// EgressExtraCA is a PEM file the egress gate, proxy and OpenShell's proxy trust for upstream hosts, on top of the system
 	// roots (a company's TLS proxy; the e2e test's stand-in internet).
 	EgressExtraCA string
 	// GatewayScope is how many OpenShell gateways run (host | namespace | silo; default namespace):
@@ -320,8 +322,19 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 	report()
 	nodes.OnChange = func() { go report() }
 	go nodes.Run(ctx)
-	// The egress gate (design §8.1, E025): on a Linux worker with a data directory.
+	// The egress gate and proxy (design §8.1, E025): on a Linux worker with a data directory, with
+	// each silo's intercept CAs kept there (made and removed with the silo; the agent delivers
+	// them into its trust store).
 	withGate := runtime.GOOS == "linux" && cfg.DataDir != ""
+	var cas *gate.SiloCAs
+	var upstream *x509.CertPool
+	if withGate {
+		cas = &gate.SiloCAs{Dir: filepath.Join(cfg.DataDir, "intercept-ca")}
+		var err error
+		if upstream, err = upstreamRoots(cfg.EgressExtraCA); err != nil {
+			cfg.Log("egress gate: extra CA: %v", err)
+		}
+	}
 	for _, rt := range rts { // container silos trust the host's CAs plus the cluster's internal CA
 		if cr, ok := rt.(*container.Runtime); ok {
 			cr.CABundle = caBundle(internal)
@@ -359,7 +372,7 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 					cfg.Log("runtime %s ready", name)
 					if usesBridge(rt) { // the bridge is there now: keep its firewall current (once)
 						networkOnce.Do(func() {
-							go RunNetworkWith(ctx, c, cfg.HostName, cfg.Log, NetworkOptions{Gate: withGate, Held: held, StateFile: stateFile, Bindings: bindings, Announce: (&announcer{nodes: nodes, log: cfg.Log}).sync})
+							go RunNetworkWith(ctx, c, cfg.HostName, cfg.Log, NetworkOptions{Gate: withGate, CAs: cas, Upstream: upstream, Held: held, StateFile: stateFile, Bindings: bindings, Announce: (&announcer{nodes: nodes, log: cfg.Log}).sync})
 						})
 					}
 				}
@@ -418,6 +431,9 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 	}
 	if runtime.GOOS == "linux" {
 		a.Host = hostexec.Local{} // provider volumes: format once, mount
+	}
+	if cas != nil {
+		a.InterceptCA, a.ForgetCA = cas.Bundle, cas.Forget
 	}
 	for _, rt := range rts {
 		if usesBridge(rt) && runtime.GOOS == "linux" { // the local endpoint, on the silo bridge (ADR 0009)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"path"
 	"slices"
@@ -25,9 +26,9 @@ import (
 // Secrets (design §8.4–8.6). A Secret object never holds its value: a value sent with a write is
 // sealed into the vault and dropped before the object is stored, so get, list and watch can't
 // return it. People read a value only through GET …/secrets/NAME/value, with read-value, and never
-// for a write-only secret. Giving a silo a secret (env, envFrom, secrets) needs use on it, for the
-// person who writes the silo and for the silo's ServiceAccount: being able to create silos doesn't
-// give you, or a silo, every secret in the namespace.
+// for a write-only secret. A silo names any secret of its namespace (env, envFrom, secrets), as in
+// Kubernetes: the namespace is the boundary, and RBAC on secrets is for maintaining them (list,
+// write, read-value; use only for registry pull secrets).
 
 // maxSecretValue is the largest value a secret can hold.
 const maxSecretValue = 64 << 10
@@ -439,32 +440,22 @@ func person(ctx context.Context) (user string, ok bool) {
 	return id.Name, true
 }
 
-// canUseSecrets checks use on each named secret in ns, for the person writing when askPerson
-// (with each secret's labels, for selector rules) and for the silo's service account sa (when
-// named), and that each existing secret allows the delivery asked for and has the key named.
-// what names the object, for messages.
-func (s *Server) canUseSecrets(ctx context.Context, ns, sa, what string, uses map[string][]v1.SecretUse, askPerson bool) error {
-	names := make([]string, 0, len(uses))
-	for n := range uses {
-		names = append(names, n)
-	}
-	slices.Sort(names)
+// canUseSecrets checks use on each named secret in ns for the person writing (with each secret's
+// labels, for selector rules), and that each existing secret allows the delivery asked for and
+// has the key named. Registry pull secrets ask it; a silo's own secrets only checkSecretFit. what
+// names the object, for messages.
+func (s *Server) canUseSecrets(ctx context.Context, ns, what string, uses map[string][]v1.SecretUse) error {
 	user, isPerson := person(ctx)
 	var p *rbac.Policy
-	if s.auth != nil {
+	if isPerson && s.auth != nil {
 		var err error
 		if p, err = s.policy.Policy(ctx); err != nil {
 			return err
 		}
 	}
-	for _, name := range names {
-		var sec *v1.Secret
-		if o, err := s.store.Get(ctx, store.Key{Kind: "Secret", Namespace: ns, Name: name}); err == nil {
-			if obj, _, err := v1.Decode(o.Data); err == nil {
-				sec = obj.(*v1.Secret)
-			}
-		}
-		if p != nil && isPerson && askPerson {
+	for _, name := range slices.Sorted(maps.Keys(uses)) {
+		sec := s.secretNamed(ctx, ns, name)
+		if p != nil {
 			a := rbac.Attributes{User: user, Groups: GroupsFrom(ctx), Verb: v1.VerbUse, Resource: "secrets", Namespace: ns, Name: name}
 			if sec != nil {
 				a.Labels = sec.Labels
@@ -473,28 +464,27 @@ func (s *Server) canUseSecrets(ctx context.Context, ns, sa, what string, uses ma
 				return errf(http.StatusForbidden, "Forbidden", "%s%s may not use secret %s (needs use on secrets): %s", pre(what), user, name, d.Reason)
 			}
 		}
-		if p != nil && sa != "" {
-			probe := sec
-			if probe == nil {
-				probe = &v1.Secret{ObjectMeta: meta.ObjectMeta{Namespace: ns, Name: name}}
-			}
-			if d := p.Authorize(serviceAccountUse(ns, sa, probe)); !d.Allowed {
-				return errf(http.StatusForbidden, "Forbidden", "%sits service account %s may not use secret %s (bind it a role with use on secrets): %s", pre(what), sa, name, d.Reason)
-			}
+		if err := secretFits(sec, name, what, uses[name]); err != nil {
+			return err
 		}
-		if sec != nil {
-			have := sec.Status.Keys
-			for _, u := range uses[name] {
-				if !sec.Allows(u.Mode) {
-					return errf(http.StatusUnprocessableEntity, "Invalid", "%ssecret %s doesn't allow delivery %s (it allows %s)", pre(what), name, u.Mode, allowedList(sec))
-				}
-				if len(have) == 0 {
-					continue // no value yet: its keys aren't known
-				}
-				if u.Key != "" && !slices.Contains(have, u.Key) {
-					return errf(http.StatusUnprocessableEntity, "Invalid", "%ssecret %s has no key %q (its keys: %s)", pre(what), name, u.Key, strings.Join(have, ", "))
-				}
-			}
+	}
+	return nil
+}
+
+// secretFits: an existing secret allows each delivery asked for and has each key named (no value
+// yet: its keys aren't known). A secret that doesn't exist yet fits: it is checked when it does,
+// at each delivery.
+func secretFits(sec *v1.Secret, name, what string, uses []v1.SecretUse) error {
+	if sec == nil {
+		return nil
+	}
+	have := sec.Status.Keys
+	for _, u := range uses {
+		if !sec.Allows(u.Mode) {
+			return errf(http.StatusUnprocessableEntity, "Invalid", "%ssecret %s doesn't allow delivery %s (it allows %s)", pre(what), name, u.Mode, allowedList(sec))
+		}
+		if len(have) > 0 && u.Key != "" && !slices.Contains(have, u.Key) {
+			return errf(http.StatusUnprocessableEntity, "Invalid", "%ssecret %s has no key %q (its keys: %s)", pre(what), name, u.Key, strings.Join(have, ", "))
 		}
 	}
 	return nil
@@ -518,11 +508,10 @@ func allowedList(sec *v1.Secret) string {
 	return fmt.Sprint(out)
 }
 
-// checkSecretUse: a silo (or a set's template) that uses secrets needs use on each, for the person
-// writing it and for its service account. A write that changes none of it (a restart, a label, a
-// finalizer) is not asked again: the control plane asks the service account at each delivery.
-// Otherwise the person is asked about what the write adds (a secret, a way or key it didn't use,
-// or every one with another service account), and the service account about every one.
+// checkSecretUse: a silo (or a set's template) names any secret of its namespace, as in
+// Kubernetes: whoever may write the silo may give it a secret (the namespace is the boundary; RBAC
+// on secrets is for maintaining them). What a write adds is checked against the secrets as they
+// are: each must allow the delivery and hold the key named.
 func (s *Server) checkSecretUse(ctx context.Context, t target, obj meta.Object) error {
 	if t.status {
 		return nil
@@ -536,8 +525,6 @@ func (s *Server) checkSecretUse(ctx context.Context, t target, obj meta.Object) 
 			prev = &p.Spec
 		}
 	case *v1.SiloSet:
-		// The set's controller creates its instances as the component: the author's use is
-		// checked here, on the template, as it is on a silo.
 		sp, what = &o.Spec.Template.SiloSpec, "siloset "+o.Name
 		if p, ok := s.stored(ctx, t).(*v1.SiloSet); ok {
 			prev = &p.Spec.Template.SiloSpec
@@ -545,26 +532,20 @@ func (s *Server) checkSecretUse(ctx context.Context, t target, obj meta.Object) 
 	default:
 		return nil
 	}
-	if !sp.UsesSecrets() {
-		return nil
-	}
-	uses := sp.SecretUses()
-	added := map[string][]v1.SecretUse{}
-	for name, us := range uses {
+	for name, us := range sp.SecretUses() {
+		var added []v1.SecretUse
 		for _, u := range us {
-			if prev == nil || prev.ServiceAccount != sp.ServiceAccount || !slices.Contains(prev.SecretUses()[name], u) {
-				added[name] = append(added[name], u)
+			if prev == nil || !slices.Contains(prev.SecretUses()[name], u) {
+				added = append(added, u)
+			}
+		}
+		if len(added) > 0 {
+			if err := secretFits(s.secretNamed(ctx, t.namespace, name), name, what, added); err != nil {
+				return err
 			}
 		}
 	}
-	if len(added) == 0 {
-		return nil
-	}
-	// The person: what's new. The service account: everything (it is what uses them).
-	if err := s.canUseSecrets(ctx, t.namespace, "", what, added, true); err != nil {
-		return err
-	}
-	return s.canUseSecrets(ctx, t.namespace, sp.ServiceAccount, what, uses, false)
+	return nil
 }
 
 // checkOpenShellPolicyNames: a person giving a silo (or a set's template) an OpenShellPolicy it

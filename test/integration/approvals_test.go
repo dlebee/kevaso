@@ -48,7 +48,7 @@ func TestApprovals(t *testing.T) {
 	bad := silo("bad", "web3")
 	bad.Spec.ServiceAccount = "agent"
 	bad.Spec.Secrets = []v1.SiloSecret{{Name: "db-password", Key: "token", Deliver: v1.DeliverFile, Approval: yes}}
-	if err := c.admin.Create(c.ctx, bad); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "approval is for broker and sign only") {
+	if err := c.admin.Create(c.ctx, bad); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "approval is for broker, sign, proxy and intercept") {
 		t.Fatalf("approval on a file delivery: %v", err)
 	}
 

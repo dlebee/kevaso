@@ -41,6 +41,10 @@ import (
 	"kevaso.com/core/sdk/kri"
 )
 
+// CABundlePath is the CA bundle in every container silo: the host's CAs, the cluster's internal
+// CA and the silo's own intercept CAs (deliver: intercept). SSL_CERT_FILE and its kin point at it.
+const CABundlePath = "/etc/ssl/kevaso/ca-bundle.crt"
+
 // Dir is where silos are kept (shared with the VM runtime's address allocation).
 const Dir = cloudhypervisor.ContainersDir
 
@@ -566,8 +570,8 @@ func (r *Runtime) Create(ctx context.Context, spec kri.Spec) error {
 	}
 	n := NamesFor(spec.ID)
 	files := map[string][]byte{
-		n.Dir + "/resolv.conf":   []byte(fmt.Sprintf("nameserver %s\nsearch %s.kevaso kevaso\n", cloudhypervisor.Gateway, spec.ID.Namespace)),
-		n.Dir + "/ca-bundle.crt": r.CABundle,
+		n.Dir + "/resolv.conf":      []byte(fmt.Sprintf("nameserver %s\nsearch %s.kevaso kevaso\n", cloudhypervisor.Gateway, spec.ID.Namespace)),
+		n.Dir + "/ca/ca-bundle.crt": r.CABundle, // the silo's intercept CAs join it (SetSecrets)
 	}
 	for p, b := range files {
 		if err := r.Host.WriteFile(p, b, 0o644); err != nil {
@@ -631,8 +635,10 @@ func (r *Runtime) runArgs(s state, name string) ([]string, error) {
 		args = append(args, "--uts", "container:"+n.Pause)
 	}
 	if len(r.CABundle) > 0 {
-		const ca = "/etc/ssl/certs/kevaso-ca-bundle.crt"
-		args = append(args, "-v", n.Dir+"/ca-bundle.crt:"+ca+":ro",
+		// The folder, not the file: a bundle written again (the silo's intercept CAs rotating) is
+		// renamed into it, and a file's own bind mount would keep the old one.
+		const ca = CABundlePath
+		args = append(args, "-v", n.Dir+"/ca:"+path.Dir(ca)+":ro",
 			"-e", "SSL_CERT_FILE="+ca, "-e", "REQUESTS_CA_BUNDLE="+ca, "-e", "CURL_CA_BUNDLE="+ca, "-e", "NODE_EXTRA_CA_CERTS="+ca)
 	}
 	for _, v := range s.Volumes {

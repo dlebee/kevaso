@@ -259,7 +259,7 @@ Secret spec.server="ghcr.io"
 Secret spec.type="registry" spec.server="ghcr.io" spec.username="bot" spec.allowedDelivery=["env"]
   Secret k: a registry secret is never delivered to a silo (only a host's agent gets it, for a pull) and isn't generated: drop allowedDelivery and generate
 Secret spec.allowedDelivery=["email"]
-  Secret k: spec.allowedDelivery: env, file, once, broker or sign
+  Secret k: spec.allowedDelivery: env, file, once, broker, sign, proxy or intercept
 Secret spec.type="ed25519" spec.valueReadable=true
   Secret k: a signing key is never readable: drop valueReadable
 Secret spec.type="ed25519" spec.allowedDelivery=["env"]
@@ -286,42 +286,54 @@ OpenShellPolicy spec.networkPolicies=[{"name":"web","endpoints":[{"host":"exampl
   OpenShellPolicy p: every endpoint needs a host, a port from 1 to 65535, protocol rest or none, and access read-only, read-write or none
 OpenShellPolicy spec.networkPolicies=[{"name":"web","endpoints":[{"host":"example.com","port":443}],"binaries":[]}]
   OpenShellPolicy p: binaries, when set, are 1 to 16 paths
-Silo spec.secrets=[{"name":"k"}]
-  Silo s: serviceAccount is required with env, envFrom or secrets: the silo uses a secret as its service account, which needs use on it
-Silo spec.serviceAccount="app" spec.secrets=[{"name":"k","key":"*"}]
+Silo spec.secrets=[{"name":"k","key":"*"}]
   Silo s: secrets[0] k: key "*": letters, digits, - _ and . (starting and ending with a letter or a digit); leave it out for every key
-Silo spec.serviceAccount="app" spec.secrets=[{"name":"k","deliver":"inject"}]
-  Silo s: secrets[0] k: deliver "inject": file, once, broker or sign
-Silo spec.serviceAccount="app" spec.secrets=[{"name":"k","deliver":"env"}]
+Silo spec.secrets=[{"name":"k","deliver":"inject"}]
+  Silo s: secrets[0] k: deliver "inject": file, once, broker, sign, proxy or intercept
+Silo spec.secrets=[{"name":"k","deliver":"env"}]
   Silo s: secrets[0] k: deliver env goes in env (one key) or envFrom (every key)
-Silo spec.serviceAccount="app" spec.secrets=[{"name":""}]
+Silo spec.secrets=[{"name":""}]
   Silo s: secrets[0]: name is required
-Silo spec.serviceAccount="app" spec.secrets=[{"name":"k","deliver":"sign","key":"value"}]
+Silo spec.secrets=[{"name":"k","deliver":"sign","key":"value"}]
   Silo s: secrets[0] k: sign uses the key's one private key: leave key out
-Silo spec.serviceAccount="app" spec.secrets=[{"name":"k","deliver":"once","approval":{"required":true}}]
-  Silo s: secrets[0] k: approval is for broker and sign only (the host writes a once secret without asking)
-Silo spec.serviceAccount="app" spec.secrets=[{"name":"k","deliver":"broker","path":"/run/k/v"}]
+Silo spec.secrets=[{"name":"k","deliver":"once","approval":{"required":true}}]
+  Silo s: secrets[0] k: approval is for broker, sign, proxy and intercept (the host writes a once secret without asking)
+Silo spec.secrets=[{"name":"k","deliver":"broker","path":"/run/k/v"}]
   Silo s: secrets[0] k: path is for file and once only
-Silo spec.serviceAccount="app" spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/etc/k"}]
+Silo spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/etc/k"}]
   Silo s: secrets[0] k: path /etc/k must be a clean path under /run/
-Silo spec.serviceAccount="app" spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/run/s,src=/,dst=/run/q/f"}]
+Silo spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/run/s,src=/,dst=/run/q/f"}]
   Silo s: secrets[0] k: path /run/s,src=/,dst=/run/q/f must be a clean path under /run/
-Silo spec.serviceAccount="app" spec.secrets=[{"name":"a","key":"k","deliver":"file","path":"/run/s/k"},{"name":"b","key":"k","deliver":"once","path":"/run/s/k"}]
+Silo spec.secrets=[{"name":"a","key":"k","deliver":"file","path":"/run/s/k"},{"name":"b","key":"k","deliver":"once","path":"/run/s/k"}]
   Silo s: secrets[1] b: /run/s/k is also secrets[0] a's
-Silo spec.serviceAccount="app" spec.env=[{"name":"1A","valueFrom":{"secretKeyRef":{"name":"k","key":"v"}}}]
+Silo spec.env=[{"name":"1A","valueFrom":{"secretKeyRef":{"name":"k","key":"v"}}}]
   Silo s: env[0]: name "1A": letters, digits and _, not starting with a digit
-Silo spec.serviceAccount="app" spec.env=[{"name":"A","valueFrom":{}}]
+Silo spec.env=[{"name":"A","valueFrom":{}}]
   Silo s: env[0] A: valueFrom.secretKeyRef is required
-Silo spec.serviceAccount="app" spec.env=[{"name":"A","valueFrom":{"secretKeyRef":{"name":"k"}}}]
+Silo spec.env=[{"name":"A","valueFrom":{"secretKeyRef":{"name":"k"}}}]
   Silo s: env[0] A: secretKeyRef.key "": name one key (letters, digits, - _ and .)
-Silo spec.serviceAccount="app" spec.env=[{"name":"A","valueFrom":{"secretKeyRef":{"name":"k","key":"v"}}},{"name":"A","valueFrom":{"secretKeyRef":{"name":"k","key":"w"}}}]
+Silo spec.env=[{"name":"A","valueFrom":{"secretKeyRef":{"name":"k","key":"v"}}},{"name":"A","valueFrom":{"secretKeyRef":{"name":"k","key":"w"}}}]
   Silo s: env A is set twice (env[0] and env[1])
-Silo spec.serviceAccount="app" spec.envFrom=[{"prefix":"DB_"}]
+Silo spec.envFrom=[{"prefix":"DB_"}]
   Silo s: envFrom[0]: secretRef.name is required
-Silo spec.serviceAccount="app" spec.envFrom=[{"secretRef":{"name":"k"},"prefix":"9-"}]
+Silo spec.envFrom=[{"secretRef":{"name":"k"},"prefix":"9-"}]
   Silo s: envFrom[0]: prefix "9-": letters, digits and _, not starting with a digit
-SiloSet spec.template.secrets=[{"name":"k"}]
-  SiloSet set: template: serviceAccount is required with env, envFrom or secrets: the silo uses a secret as its service account, which needs use on it
+Silo spec.secrets=[{"name":"k","deliver":"proxy","to":{"host":"api.example.com"}}]
+  Silo s: secrets[0] k: proxy adds one key: name it (key: KEY)
+Silo spec.secrets=[{"name":"k","key":"t","deliver":"intercept"}]
+  Silo s: secrets[0] k: intercept needs to.host: the host it is added for
+Silo spec.secrets=[{"name":"k","key":"t","deliver":"intercept","to":{"host":"*.example.com"}}]
+  Silo s: secrets[0] k: to.host "*.example.com" must be one host name
+Silo spec.secrets=[{"name":"k","key":"t","deliver":"proxy","to":{"host":"10.0.0.1"}}]
+  Silo s: secrets[0] k: to.host "10.0.0.1" must be one host name
+Silo spec.secrets=[{"name":"k","key":"t","deliver":"proxy","to":{"host":"a.example.com","header":"X: y"}}]
+  Silo s: secrets[0] k: to.header "X: y" isn't a header name
+Silo spec.secrets=[{"name":"k","key":"t","deliver":"proxy","to":{"host":"a.example.com","format":"Bearer"}}]
+  Silo s: secrets[0] k: to.format must contain {{value}} once (and no line break)
+Silo spec.secrets=[{"name":"k","key":"t","deliver":"file","to":{"host":"a.example.com"}}]
+  Silo s: secrets[0] k: to is for proxy and intercept only
+SiloSet spec.template.secrets=[{"name":"k","key":"*"}]
+  SiloSet set: template: secrets[0] k: key "*": letters, digits, - _ and . (starting and ending with a letter or a digit); leave it out for every key
 EgressPolicy spec.egress=[{"to":"not a host"}]
   EgressPolicy g: egress "not a host": not a CIDR, an address or a host name
 EgressPolicy spec.siloSelector={"app":"a b"}

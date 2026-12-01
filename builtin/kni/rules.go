@@ -70,6 +70,9 @@ type Silo struct {
 	SourceRanges []string
 	// Endpoint: the silo reaches its host's local endpoint (Host.Endpoint, port 80).
 	Endpoint bool
+	// Proxy: the silo reaches its host's egress proxy (Host.Endpoint, port v1.ProxyPort): it has
+	// proxy entries (deliver: proxy).
+	Proxy bool
 	// Leases (design §7.2d): Leased are the outside ports (by name) that open only on a lease, and
 	// Closed those of them with no active lease now: a closed port has no outside rule at all, and
 	// connections that a lease let in are cut (reset) once it ends. Silo-to-silo access
@@ -1059,6 +1062,9 @@ func Generate(h Host) (string, []Problem) {
 		for _, s := range local {
 			if s.Endpoint && s.IP.IsValid() {
 				w("    iifname %q ip saddr %s ip daddr %s tcp dport 80 accept", h.Bridge, s.IP, h.Endpoint)
+			}
+			if s.Proxy && s.IP.IsValid() && h.GatePort > 0 {
+				w("    iifname %q ip saddr %s ip daddr %s tcp dport %d accept", h.Bridge, s.IP, h.Endpoint, v1.ProxyPort)
 			}
 		}
 	}

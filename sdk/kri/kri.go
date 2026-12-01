@@ -189,6 +189,9 @@ type EnvPath interface {
 type Secrets struct {
 	Files []SecretFile
 	Env   []SecretEnv
+	// TrustCAs are CAs the silo trusts on top of the host's (PEM; the silo's intercept CAs,
+	// deliver: intercept): its CA bundle changes in place, with no restart.
+	TrustCAs []byte
 }
 
 // SecretFile is one secret as a file in the silo, owned by root.

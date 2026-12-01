@@ -2,11 +2,14 @@ package worker
 
 import (
 	"context"
+	"crypto/x509"
 	"net"
 	"net/netip"
 	"strconv"
+	"sync"
 	"time"
 
+	"kevaso.com/core/api/client"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/builtin/kri/cloudhypervisor"
 	"kevaso.com/core/internal/gate"
@@ -15,17 +18,26 @@ import (
 // GatePort is where the egress gate listens on the silo bridge's gateway.
 const GatePort = 15001
 
-// egress runs this host's egress gate (design §8.1 tier 2, E025) for the silos EgressPolicies
-// restrict to names.
+// egress runs this host's egress gate (design §8.1 tier 2, E025): for the silos EgressPolicies
+// restrict to names, for their intercepted hosts (deliver: intercept), and its egress proxy
+// (deliver: proxy) at ProxyAddress.
 type egress struct {
+	c        *client.Client
 	hostName string
 	log      func(string, ...any)
 	bound    *loadedBindings // the loaded ruleset's ports and addresses
+	cas      *gate.SiloCAs   // the silos' intercept CAs
+	upstream *x509.CertPool  // nil: the system roots
 
 	silos    func() []*v1.Silo
 	policies func() []*v1.EgressPolicy
 	hosts    func() []*v1.Host    // nil: none known
 	services func() []*v1.Service // nil: none known
+	now      func() time.Time     // nil: time.Now
+	held     func() bool          // nil: never held
+
+	mu       sync.Mutex
+	injected map[string]cachedInjections // by silo namespace/name
 }
 
 // ClusterAddresses are the addresses of this host and its cluster that a name a policy allows must
@@ -107,24 +119,28 @@ func (e *egress) local(ip netip.Addr) (*v1.Silo, bool) {
 	return siloOnTap(e.hostName, e.silos(), tap)
 }
 
-// run serves the gate on the bridge's gateway until ctx ends.
-func (e *egress) run(ctx context.Context) {
-	addr := net.JoinHostPort(cloudhypervisor.Gateway.String(), strconv.Itoa(GatePort))
-	var l net.Listener
+// listen listens on addr, again every 5s until it can (the address may not be on the bridge
+// yet), or nil once ctx ends.
+func (e *egress) listen(ctx context.Context, what, addr string) net.Listener {
 	for {
-		var err error
-		if l, err = net.Listen("tcp", addr); err == nil {
-			break
+		l, err := net.Listen("tcp", addr)
+		if err == nil {
+			go func() { <-ctx.Done(); _ = l.Close() }()
+			e.log("%s on %s", what, addr)
+			return l
 		}
-		e.log("egress gate: %v (retrying)", err)
+		e.log("%s: %v (retrying)", what, err)
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-time.After(5 * time.Second):
 		}
 	}
-	go func() { <-ctx.Done(); _ = l.Close() }()
-	g := &gate.Gate{
+}
+
+// gate is the egress gate and proxy of this host.
+func (e *egress) gate() *gate.Gate {
+	return &gate.Gate{
 		Silo: func(ip netip.Addr) (gate.Policy, bool) {
 			s, ok := e.local(ip)
 			if !ok {
@@ -132,10 +148,25 @@ func (e *egress) run(ctx context.Context) {
 			}
 			return gate.PolicyFor(s, e.policies()), true
 		},
-		Internal: e.internal,
-		OrigDst:  gate.OriginalDst,
-		Log:      e.log,
+		CAs:        e.cas,
+		Injections: e.injections,
+		Ask:        e.ask,
+		Internal:   e.internal,
+		OrigDst:    gate.OriginalDst,
+		Upstream:   e.upstream,
+		Log:        e.log,
 	}
-	e.log("egress gate on %s", addr)
-	_ = g.Serve(ctx, l)
+}
+
+// run serves the gate on the bridge's gateway, and the proxy at ProxyAddress, until ctx ends.
+func (e *egress) run(ctx context.Context) {
+	g := e.gate()
+	go func() {
+		if l := e.listen(ctx, "egress proxy", net.JoinHostPort(v1.ProxyAddress, strconv.Itoa(v1.ProxyPort))); l != nil {
+			_ = g.ServeProxy(ctx, l)
+		}
+	}()
+	if l := e.listen(ctx, "egress gate", net.JoinHostPort(cloudhypervisor.Gateway.String(), strconv.Itoa(GatePort))); l != nil {
+		_ = g.Serve(ctx, l)
+	}
 }

@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"crypto/x509"
 	"net"
 	"net/netip"
 	"os"
@@ -73,6 +74,9 @@ func NetworkView(hostName string, h *v1.Host, silos []*v1.Silo, policies []*v1.E
 		}
 		ks.GatePorts = gate.PolicyFor(s, policies).Ports()
 		ks.Endpoint = v1.NeedsEndpoint(s)
+		for _, e := range s.Spec.Secrets {
+			ks.Proxy = ks.Proxy || e.Delivery() == v1.DeliverProxy
+		}
 		// routeWhen (design §0.6), per service: no outside rule for a held service.
 		ks.HeldServices = routing.HeldServices(s)
 		ks.Held = len(s.Spec.Services) > 0 && len(ks.HeldServices) == len(s.Spec.Services)
@@ -201,9 +205,13 @@ func RunNetwork(ctx context.Context, c *client.Client, hostName string, log func
 
 // NetworkOptions are RunNetworkWith's.
 type NetworkOptions struct {
-	// Gate runs the egress gate on the bridge's gateway, for silos EgressPolicies restrict to
-	// names (a Linux worker with a data directory).
-	Gate bool
+	// Gate runs the egress gate on the bridge's gateway (silos EgressPolicies restrict to names,
+	// intercepted hosts) and the egress proxy at v1.ProxyAddress (a Linux worker with a data
+	// directory), with the silos' intercept CAs and the roots it verifies hosts with (nil: the
+	// system's).
+	Gate     bool
+	CAs      *gate.SiloCAs
+	Upstream *x509.CertPool
 	// Held, if set, says when to change nothing on the host (§0.7: the control plane is older
 	// than what this worker saw, or another cluster's): the rules, the pool and announced
 	// addresses stay as they are, and the DNS listeners answer from what they have.
@@ -282,8 +290,13 @@ func RunNetworkWith(ctx context.Context, c *client.Client, hostName string, log 
 	defer dnsOn.stop()
 	gatePort := 0
 	if o.Gate {
-		eg := &egress{hostName: hostName, log: log, silos: current, policies: currentPolicies, bound: loaded,
-			hosts: currentHosts, services: currentServices}
+		eg := &egress{c: c, hostName: hostName, log: log, silos: current, policies: currentPolicies, bound: loaded,
+			hosts: currentHosts, services: currentServices, cas: o.CAs, upstream: o.Upstream, held: held}
+		// A secret rotated, or a silo's entries changed: the next request gets the new value.
+		silos.AddHandler(func(informer.Key) { eg.invalidate() })
+		secretsInf := informer.New(c, "Secret")
+		secretsInf.AddHandler(func(informer.Key) { eg.invalidate() })
+		go secretsInf.Run(ctx)
 		go runGate(ctx, eg)
 		gatePort = GatePort
 	}

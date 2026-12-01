@@ -765,6 +765,18 @@ func secretLines(sp *v1.SiloSpec) []string {
 		case v1.DeliverSign:
 			name = e.Name
 			how = "sign: the silo asks for signatures; the key never leaves Kevaso"
+		case v1.DeliverProxy, v1.DeliverIntercept:
+			to := v1.InjectTarget{}
+			if e.To != nil {
+				to = *e.To
+			}
+			if e.Delivery() == v1.DeliverProxy {
+				how = fmt.Sprintf("proxy: plain HTTP to the egress proxy (HTTP_PROXY=http://%s:%d, or that base URL with Host: %s) gets %s: %s added for https://%s; never in the silo",
+					v1.ProxyAddress, v1.ProxyPort, to.Host, to.HeaderOrDefault(), to.FormatOrDefault(), to.Host)
+			} else {
+				how = fmt.Sprintf("intercept: the silo's own HTTPS to %s gets %s: %s added by the egress gate (its own CA, for %s only, in the silo's trust store); never in the silo",
+					to.Host, to.HeaderOrDefault(), to.FormatOrDefault(), to.Host)
+			}
 		}
 		if e.NeedsApproval() {
 			how += "; each use waits for a person's yes"

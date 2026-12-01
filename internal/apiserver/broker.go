@@ -12,7 +12,6 @@ import (
 	"kevaso.com/core/api/client"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/audit"
-	"kevaso.com/core/internal/rbac"
 	"kevaso.com/core/internal/secrets"
 	"kevaso.com/core/internal/store"
 )
@@ -22,8 +21,8 @@ import (
 // arrived (its source address on the bridge, ADR 0009), never the silo's own words. The control
 // plane then checks:
 //   - the host is the silo's host (a host only ever gets secrets for silos placed on it);
-//   - the silo's spec gives it that secret, that way, and the secret allows it;
-//   - the silo's ServiceAccount may use the secret (RBAC use on it), now.
+//   - the silo's spec gives it that secret, that way, and the secret allows it (the namespace is
+//     the boundary: a silo may name any secret of its own).
 //
 // Anything refused answers like a name that doesn't exist, so a silo can't probe for secrets.
 // Every call is audited, allowed or not.
@@ -158,6 +157,10 @@ func (s *Server) broker(ctx context.Context, host string, req client.AgentBroker
 		return client.BrokerResponse{Signature: sig}, "sign" + approved, true
 	case client.OpDeliveries, client.OpDeliveryValues:
 		return s.deliveries(ctx, call, op.Op == client.OpDeliveryValues)
+	case client.OpInjections:
+		return s.injections(ctx, call)
+	case client.OpAskInject:
+		return s.askInject(ctx, call, op)
 	case client.OpPullCredential:
 		return s.brokerPull(ctx, call, op)
 	case client.OpPane, client.OpPaneBundle:
@@ -202,8 +205,8 @@ func hostDeliveries(sp *v1.SiloSpec, name string, have []string) []hostDelivery 
 }
 
 // deliveries are the silo's env, file and once keys for its host to write, with their values
-// when values is set, and its service account's identity. A secret its ServiceAccount may not
-// use, or that doesn't allow the mode, is left out (the audit says which).
+// when values is set, and its service account's identity. A secret that doesn't allow the mode
+// is left out (the audit says which).
 func (s *Server) deliveries(ctx context.Context, call *brokerCall, values bool) (client.BrokerResponse, string, bool) {
 	var out []client.Delivery
 	var left []string
@@ -221,10 +224,6 @@ func (s *Server) deliveries(ctx context.Context, call *brokerCall, values bool) 
 		}
 		ds := hostDeliveries(sp, name, sec.Status.Keys)
 		if len(ds) == 0 {
-			continue
-		}
-		if why := s.serviceAccountUses(ctx, call.silo, sec); why != "" {
-			left = append(left, name+" ("+why+")")
 			continue
 		}
 		var data map[string][]byte
@@ -269,6 +268,65 @@ func (s *Server) deliveries(ctx context.Context, call *brokerCall, values bool) 
 	return client.BrokerResponse{Deliveries: out}, fmt.Sprintf("%d env/file/once deliveries%s", len(out), why), true
 }
 
+// injections are the headers the egress proxy (proxy) and gate (intercept) add for the silo, by
+// host, with their values: each proxy and intercept entry whose secret allows that mode and holds
+// the key named.
+func (s *Server) injections(ctx context.Context, call *brokerCall) (client.BrokerResponse, string, bool) {
+	var out []client.Injection
+	var left []string
+	for _, e := range call.silo.Spec.Secrets {
+		if !e.Injects() || e.To == nil {
+			continue
+		}
+		mode := e.Delivery()
+		sec := s.secretNamed(ctx, call.silo.Namespace, e.Name)
+		switch {
+		case sec == nil:
+			left = append(left, e.Name+" (no such secret)")
+			continue
+		case !sec.Allows(mode):
+			left = append(left, e.Name+" (it doesn't allow "+mode+")")
+			continue
+		case e.Key == "" || !contains(sec.Status.Keys, e.Key):
+			left = append(left, e.Name+" (no key "+e.Key+" now)")
+			continue
+		}
+		value, ver, err := s.vault.KeyValue(ctx, sec, e.Key)
+		if err != nil {
+			left = append(left, e.Name+" ("+err.Error()+")")
+			continue
+		}
+		format := e.To.FormatOrDefault()
+		out = append(out, client.Injection{Mode: mode, Host: strings.ToLower(strings.TrimSuffix(e.To.Host, ".")), Header: e.To.HeaderOrDefault(),
+			Value: strings.Replace(format, "{{value}}", string(value), 1), Format: format,
+			Secret: e.Name, Key: e.Key, Version: ver, Approval: e.NeedsApproval()})
+		clear(value)
+	}
+	why := fmt.Sprintf("%d injections for the egress proxy and gate", len(out))
+	if len(left) > 0 {
+		why += "; left out: " + strings.Join(left, ", ")
+	}
+	return client.BrokerResponse{Injections: out}, why, true
+}
+
+// askInject answers the egress proxy or gate: may this request to host have the secret added
+// (mode proxy or intercept)? An entry that needs no yes answers at once.
+func (s *Server) askInject(ctx context.Context, call *brokerCall, req client.BrokerRequest) (client.BrokerResponse, string, bool) {
+	host := strings.ToLower(strings.TrimSuffix(req.Host, "."))
+	use := map[string]string{v1.DeliverProxy: v1.ApprovalForProxy, v1.DeliverIntercept: v1.ApprovalForIntercept}[req.Mode]
+	for _, e := range call.silo.Spec.Secrets {
+		if e.Name != req.Name || e.Delivery() != req.Mode || !e.Injects() || e.To == nil || strings.ToLower(strings.TrimSuffix(e.To.Host, ".")) != host {
+			continue
+		}
+		if !e.NeedsApproval() {
+			return client.BrokerResponse{}, req.Mode + " needs no approval", true
+		}
+		ok, resp, why := s.needsYes(ctx, approvalCall(call, req, use))
+		return resp, why, ok
+	}
+	return client.BrokerResponse{Error: errNoSecret(req.Name).Error()}, "no " + req.Mode + " entry adds this secret for " + host, false
+}
+
 // brokerSilo finds the silo and checks it's on the asking host.
 func (s *Server) brokerSilo(ctx context.Context, host string, req client.AgentBrokerRequest) (*brokerCall, error) {
 	o, err := s.store.Get(ctx, store.Key{Kind: "Silo", Namespace: req.Namespace, Name: req.Name})
@@ -303,38 +361,8 @@ func (s *Server) secretNamed(ctx context.Context, ns, name string) *v1.Secret {
 	return obj.(*v1.Secret)
 }
 
-// serviceAccountUses says why the silo's ServiceAccount may not use sec now ("" if it may): the
-// silo names none, or RBAC doesn't give it use on the secret (by name or label). Without
-// authentication (kevasod dev) there is no RBAC to ask.
-func (s *Server) serviceAccountUses(ctx context.Context, silo *v1.Silo, sec *v1.Secret) string {
-	sa := silo.Spec.ServiceAccount
-	if sa == "" {
-		return "the silo names no serviceAccount"
-	}
-	if s.auth == nil {
-		return ""
-	}
-	p, err := s.policy.Policy(ctx)
-	if err != nil {
-		return "RBAC can't be read now: " + err.Error()
-	}
-	if d := p.Authorize(serviceAccountUse(silo.Namespace, sa, sec)); !d.Allowed {
-		return "service account " + sa + " may not use it: " + d.Reason
-	}
-	return ""
-}
-
-// serviceAccountUse is RBAC's question "may this service account use this secret", with the
-// groups its token carries.
-func serviceAccountUse(ns, sa string, sec *v1.Secret) rbac.Attributes {
-	return rbac.Attributes{User: rbac.ServiceAccountUser(ns, sa),
-		Groups: []string{rbac.Authenticated, "system:serviceaccounts", "system:serviceaccounts:" + ns},
-		Verb:   v1.VerbUse, Resource: "secrets", Namespace: ns, Name: sec.Name, Labels: sec.Labels}
-}
-
 // siloSecret finds the silo's entry giving it secret name (key, when one is asked for: an entry
-// naming another key doesn't) in mode, and checks the secret allows it and the silo's
-// ServiceAccount may use it. An entry that needs no approval wins over one that does: the silo
+// naming another key doesn't) in mode, and checks the secret allows it. An entry that needs no approval wins over one that does: the silo
 // has the secret without asking anyway.
 func (s *Server) siloSecret(ctx context.Context, call *brokerCall, name, key, mode string) (*v1.Secret, v1.SiloSecret, string) {
 	var found []v1.SiloSecret
@@ -352,9 +380,6 @@ func (s *Server) siloSecret(ctx context.Context, call *brokerCall, name, key, mo
 		return nil, v1.SiloSecret{}, "the secret doesn't exist"
 	case !sec.Allows(mode):
 		return nil, v1.SiloSecret{}, "the secret doesn't allow delivery " + mode
-	}
-	if why := s.serviceAccountUses(ctx, call.silo, sec); why != "" {
-		return nil, v1.SiloSecret{}, why
 	}
 	for _, e := range found {
 		if !e.NeedsApproval() {

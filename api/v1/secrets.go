@@ -29,10 +29,44 @@ const (
 	DeliverOnce   = "once"   // a tmpfs file the host writes in the silo, removed after its first read
 	DeliverBroker = "broker" // the silo asks its local endpoint for it when it needs it
 	DeliverSign   = "sign"   // the silo asks for signatures: the key never leaves Kevaso
+	// DeliverProxy: the silo sends plain HTTP for the host to the egress proxy on its own worker
+	// (forward proxy, or base URL); the proxy adds the header and makes the HTTPS call itself,
+	// verifying the host. Never in the silo; no CA in the silo.
+	DeliverProxy = "proxy"
+	// DeliverIntercept: the silo's own HTTPS to the host is intercepted by the egress gate, which
+	// ends TLS with a CA the silo trusts (its own, name-constrained to its intercepted hosts and
+	// short-lived), adds the header and calls the host. Never in the silo.
+	DeliverIntercept = "intercept"
 )
 
 // Deliveries lists every delivery mode.
-var Deliveries = []string{DeliverEnv, DeliverFile, DeliverOnce, DeliverBroker, DeliverSign}
+var Deliveries = []string{DeliverEnv, DeliverFile, DeliverOnce, DeliverBroker, DeliverSign, DeliverProxy, DeliverIntercept}
+
+// InjectTarget is where the egress gate or proxy adds a secret to a silo's requests (proxy,
+// intercept).
+type InjectTarget struct {
+	Host   string `json:"host"`
+	Header string `json:"header,omitempty"` // default Authorization
+	// Format is the header's value, with {{value}} standing for the key's value (it is not a key
+	// name). Default "Bearer {{value}}".
+	Format string `json:"format,omitempty"`
+}
+
+// HeaderOrDefault is the header, Authorization when it names none.
+func (t InjectTarget) HeaderOrDefault() string {
+	if t.Header == "" {
+		return "Authorization"
+	}
+	return t.Header
+}
+
+// FormatOrDefault is the format, "Bearer {{value}}" when it names none.
+func (t InjectTarget) FormatOrDefault() string {
+	if t.Format == "" {
+		return "Bearer {{value}}"
+	}
+	return t.Format
+}
 
 const (
 	// AllKeys, asked of the local endpoint (/v1/secrets/NAME/*), is every key the silo's entry

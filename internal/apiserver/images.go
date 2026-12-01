@@ -139,7 +139,7 @@ func (s *Server) checkSiloImage(ctx context.Context, ns, what string, spec v1.Si
 	if len(uses) == 0 {
 		return nil
 	}
-	if err := s.canUseSecrets(ctx, ns, "", "", uses, true); err != nil {
+	if err := s.canUseSecrets(ctx, ns, "", uses); err != nil {
 		return fmt.Errorf("%s: pulling with %s: %w", what, strings.Join(slices.Sorted(maps.Keys(uses)), ", "), err)
 	}
 	return nil

@@ -1167,29 +1167,29 @@
  },
  {
   "id": "G-130",
-  "guard": "broker: the silo's ServiceAccount needs use on the secret at each use (broker, sign)",
+  "guard": "broker: a proxy or intercept header only from a secret that allows that mode",
   "file": "internal/apiserver/broker.go",
-  "find": "\tif why := s.serviceAccountUses(ctx, call.silo, sec); why != \"\" {\n\t\treturn nil, v1.SiloSecret{}, why",
-  "replace": "\tif why := s.serviceAccountUses(ctx, call.silo, sec); false && why != \"\" {\n\t\treturn nil, v1.SiloSecret{}, why",
-  "mutation": "check removed",
+  "find": "\t\tcase !sec.Allows(mode):\n\t\t\tleft = append(left, e.Name+\" (it doesn't allow \"+mode+\")\")\n\t\t\tcontinue\n\t\tcase e.Key",
+  "replace": "\t\tcase false:\n\t\t\tleft = append(left, e.Name+\" (it doesn't allow \"+mode+\")\")\n\t\t\tcontinue\n\t\tcase e.Key",
+  "mutation": "allowedDelivery ignored for proxy and intercept",
   "packages": [
    "./internal/apiserver",
    "./test/integration"
   ],
-  "protects": "a secret reaches only the silo, host and delivery its spec gives, with use for its writer and its ServiceAccount"
+  "protects": "a Secret's allowedDelivery limits the ways it reaches a silo, proxy and intercept apart"
  },
  {
   "id": "G-131",
-  "guard": "broker: the silo's ServiceAccount needs use on the secret at each delivery (env, file, once)",
+  "guard": "broker: an approval is asked only for the entry's own mode and host",
   "file": "internal/apiserver/broker.go",
-  "find": "\t\tif why := s.serviceAccountUses(ctx, call.silo, sec); why != \"\" {\n\t\t\tleft = append(left",
-  "replace": "\t\tif why := s.serviceAccountUses(ctx, call.silo, sec); false && why != \"\" {\n\t\t\tleft = append(left",
-  "mutation": "check removed",
+  "find": "if e.Name != req.Name || e.Delivery() != req.Mode || !e.Injects()",
+  "replace": "if e.Name != req.Name || !e.Injects()",
+  "mutation": "mode ignored",
   "packages": [
    "./internal/apiserver",
    "./test/integration"
   ],
-  "protects": "a secret reaches only the silo, host and delivery its spec gives, with use for its writer and its ServiceAccount"
+  "protects": "a yes covers one secret, one way, one host"
  },
  {
   "id": "G-132",
@@ -1532,29 +1532,29 @@
  },
  {
   "id": "G-169",
-  "guard": "apiserver: a person needs use on every secret a silo names",
+  "guard": "apiserver: a person needs use on a registry pull secret",
   "file": "internal/apiserver/secrets.go",
-  "find": "if p != nil && isPerson && askPerson {",
-  "replace": "if false && p != nil && isPerson && askPerson {",
+  "find": "\t\tif p != nil {\n\t\t\ta := rbac.Attributes{User: user, Groups: GroupsFrom(ctx), Verb: v1.VerbUse",
+  "replace": "\t\tif false && p != nil {\n\t\t\ta := rbac.Attributes{User: user, Groups: GroupsFrom(ctx), Verb: v1.VerbUse",
   "mutation": "check removed",
   "packages": [
    "./internal/apiserver",
    "./test/integration"
   ],
-  "protects": "a secret reaches only the silo, host and delivery its spec gives, with use for its writer and its ServiceAccount"
+  "protects": "a pull secret is used only by whoever may use it"
  },
  {
   "id": "G-170",
-  "guard": "apiserver: a silo's ServiceAccount needs use on every secret it names, at apply",
+  "guard": "apiserver: a silo's secret must allow the delivery it asks for",
   "file": "internal/apiserver/secrets.go",
-  "find": "if p != nil && sa != \"\" {",
-  "replace": "if false && p != nil && sa != \"\" {",
+  "find": "\t\tif !sec.Allows(u.Mode) {",
+  "replace": "\t\tif false {",
   "mutation": "check removed",
   "packages": [
    "./internal/apiserver",
    "./test/integration"
   ],
-  "protects": "a secret reaches only the silo, host and delivery its spec gives, with use for its writer and its ServiceAccount"
+  "protects": "a Secret's allowedDelivery limits the ways it reaches a silo"
  },
  {
   "id": "G-180",
@@ -5778,5 +5778,41 @@
    "./builtin/kri/container"
   ],
   "protects": "a read-once file, once read, is gone until the silo's next start"
+ },
+ {
+  "id": "G-1000",
+  "guard": "an intercept CA excludes the names under its hosts",
+  "file": "internal/gate/siloca.go",
+  "find": "\t\tExcludedDNSDomains:          excludedUnder(hosts),",
+  "replace": "\t\tExcludedDNSDomains:          nil,",
+  "mutation": "the CA signs for names under its hosts",
+  "packages": [
+   "./internal/gate"
+  ],
+  "protects": "a silo's intercept CA signs for exactly its intercepted hosts"
+ },
+ {
+  "id": "G-1001",
+  "guard": "the egress proxy serves only hosts the silo proxies a secret for",
+  "file": "internal/gate/inject.go",
+  "find": "\tif !p.Proxy[host] {",
+  "replace": "\tif false {",
+  "mutation": "any host proxied",
+  "packages": [
+   "./internal/gate"
+  ],
+  "protects": "the egress proxy reaches only the hosts the silo's proxy entries name"
+ },
+ {
+  "id": "G-1002",
+  "guard": "an intercepted connection serves only requests for its TLS name",
+  "file": "internal/gate/inject.go",
+  "find": "\t\tif hostOf(r.Host) != sni {",
+  "replace": "\t\tif false {",
+  "mutation": "domain fronting",
+  "packages": [
+   "./internal/gate"
+  ],
+  "protects": "an intercepted secret goes only to its host"
  }
 ]

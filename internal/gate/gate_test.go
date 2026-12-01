@@ -68,20 +68,20 @@ func TestPolicy(t *testing.T) {
 type upstream struct {
 	addr  string
 	roots *x509.CertPool
-	ca    *CA
+	ca    *internetCA
 	mu    sync.Mutex
 	seen  []map[string]string
 }
 
 func newUpstream(t *testing.T) *upstream {
-	ca, err := LoadOrCreateCA(t.TempDir(), "internet")
+	ca, err := newInternetCA()
 	if err != nil {
 		t.Fatal(err)
 	}
 	u := &upstream{ca: ca, roots: x509.NewCertPool()}
 	u.roots.AppendCertsFromPEM(ca.PEM)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got := map[string]string{"host": r.Host, "auth": r.Header.Get("Authorization"), "path": r.URL.Path}
+		got := map[string]string{"host": r.Host, "auth": r.Header.Get("Authorization"), "apikey": r.Header.Get("X-Api-Key"), "path": r.URL.Path}
 		u.mu.Lock()
 		u.seen = append(u.seen, got)
 		u.mu.Unlock()

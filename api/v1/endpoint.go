@@ -15,6 +15,12 @@ const (
 	// EndpointHeader must be on every request, with the value "1": a browser can't send it without a
 	// CORS preflight (refused), and a URL some program is tricked into fetching doesn't carry it.
 	EndpointHeader = "Kevaso-Local"
+	// ProxyAddress and ProxyPort are where every silo reaches its host's egress proxy (deliver:
+	// proxy): plain HTTP, as a forward proxy (HTTP_PROXY=http://169.254.42.1:3128, requests for
+	// http://HOST/…) or as a base URL (http://169.254.42.1:3128/…, with Host: HOST). The proxy adds
+	// the secret and calls https://HOST itself.
+	ProxyAddress = EndpointAddress
+	ProxyPort    = 3128
 )
 
 // NeedsEndpoint reports whether a silo has anything to ask its endpoint for: a broker secret, a
@@ -43,13 +49,13 @@ func NeedsEndpoint(s *Silo) bool {
 }
 
 // HostWrites reports whether the host writes secrets into the silo (env, file or once deliveries,
-// or its service account's identity). Pure.
+// its service account's identity, or its intercept CAs in its trust store). Pure.
 func HostWrites(s *Silo) bool {
 	if s.Spec.ServiceAccount != "" || len(s.Spec.Env) > 0 || len(s.Spec.EnvFrom) > 0 {
 		return true // its identity: ServiceAccountDir
 	}
 	for _, e := range s.Spec.Secrets {
-		if d := e.Delivery(); d == DeliverFile || d == DeliverOnce {
+		if d := e.Delivery(); d == DeliverFile || d == DeliverOnce || d == DeliverIntercept {
 			return true
 		}
 	}

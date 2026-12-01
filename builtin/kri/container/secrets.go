@@ -318,6 +318,11 @@ func (r *Runtime) SetSecrets(ctx context.Context, id kri.ID, sec kri.Secrets) (s
 	} else if err := r.Host.RemoveAll(envFile); err != nil {
 		return "", err
 	}
+	// The CA bundle: the host's, and the silo's intercept CAs (renamed into the mounted folder:
+	// a running container sees it at once).
+	if err := r.Host.WriteFile(NamesFor(id).Dir+"/ca/ca-bundle.crt", append(slices.Clone(r.CABundle), sec.TrustCAs...), 0o644); err != nil {
+		return "", fmt.Errorf("the CA bundle: %w", err)
+	}
 	if err := r.ensureSecretDirs(ctx, id, next); err != nil {
 		return "", err
 	}

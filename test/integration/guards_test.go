@@ -81,7 +81,9 @@ func TestMutationPoliciesCantGetPastGuards(t *testing.T) {
 	t.Run("silo secrets", func(t *testing.T) {
 		policy(t, "Silo", "spec.secrets", `[{'name': 'root-key', 'key': 'token'}]`)
 		withSA := func(name string) *v1.Silo { s := silo(name, "web3"); s.Spec.ServiceAccount = "app"; return s }
-		want(t, "dev", dev.Create(c.ctx, withSA("g1")), http.StatusForbidden, "may not use secret root-key")
+		if err := dev.Create(c.ctx, withSA("g1")); err != nil { // a silo names any secret of its namespace
+			t.Errorf("dev, a person's write as mutated: %v", err)
+		}
 		want(t, "admin socket", c.admin.Create(c.ctx, withSA("g2")), http.StatusForbidden, "policies can't grant privileges")
 	})
 	t.Run("ip use", func(t *testing.T) {

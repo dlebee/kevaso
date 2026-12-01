@@ -47,7 +47,12 @@ const (
 
 // Agent runs this host's silos.
 type Agent struct {
-	Client *client.Client
+	// InterceptCA gives silo uid's intercept CAs for its trust store (deliver: intercept), for its
+	// intercepted hosts: made, rotated, or (no hosts) forgotten as needed. ForgetCA removes them
+	// when the silo leaves this host. Nil: no intercept CAs (no egress gate on this host).
+	InterceptCA func(uid string, hosts []string) ([]byte, error)
+	ForgetCA    func(uid string)
+	Client      *client.Client
 	// SiloAPI carries the silos' own requests to the cluster API (Endpoint.API). Nil:
 	// Client.Anonymous(), which is right only where Client's identity is its TLS certificate.
 	SiloAPI  *client.Client
@@ -1863,6 +1868,9 @@ func (a *Agent) forgetCopy(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1
 	a.forgetDelete(id.UID) // nothing of it left here
 	a.forgetApplied(id.UID)
 	a.forgetPlaced(id.UID)
+	if a.ForgetCA != nil {
+		a.ForgetCA(id.UID) // its intercept CAs go with it, never shared or kept
+	}
 	return nil
 }
 

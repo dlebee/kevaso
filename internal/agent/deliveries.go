@@ -151,6 +151,52 @@ chmod 0600 "$list.kvo-tmp"
 mv -f "$list.kvo-tmp" "$list"
 `
 
+// caScript puts the silo's intercept CAs ($1, PEM, one or two while one rotates; "": none now)
+// in a VM's trust store, and its hash ($2) in a marker, once per bundle: each CA a file of its own
+// (those of the bundle before are removed first). It prints "env-only" when the image has no
+// trust-store tooling: only the environment variables point at a bundle with them.
+const caScript = scriptEnv + `set -e
+m=$R/etc/kevaso/intercept-ca.sha256
+[ "$(cat "$m" 2>/dev/null)" = "$2" ] && exit 0
+mkdir -p "$R/etc/kevaso"
+printf '%s' "$1" > "$R/etc/kevaso/intercept-ca.crt"
+split() { # $1: the folder to put kevaso-intercept-N.crt in
+  rm -f "$R$1"/kevaso-intercept-*.crt
+  [ -s "$R/etc/kevaso/intercept-ca.crt" ] || return 0
+  awk -v d="$R$1" '/BEGIN CERTIFICATE/{n++} n{print > (d "/kevaso-intercept-" n ".crt")}' "$R/etc/kevaso/intercept-ca.crt"
+}
+how=store
+if command -v update-ca-certificates >/dev/null 2>&1; then
+  mkdir -p "$R/usr/local/share/ca-certificates"
+  split /usr/local/share/ca-certificates
+  update-ca-certificates --fresh >/dev/null 2>&1
+  bundle=/etc/ssl/certs/ca-certificates.crt
+elif command -v update-ca-trust >/dev/null 2>&1; then
+  mkdir -p "$R/etc/pki/ca-trust/source/anchors"
+  split /etc/pki/ca-trust/source/anchors
+  update-ca-trust extract
+  bundle=/etc/pki/tls/certs/ca-bundle.crt
+else
+  how=env-only
+  bundle=/etc/kevaso/ca-bundle.crt
+  : > "$R$bundle.kvo-tmp"
+  for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem; do
+    [ -f "$R$f" ] && { cat "$R$f" >> "$R$bundle.kvo-tmp"; echo >> "$R$bundle.kvo-tmp"; break; }
+  done
+  cat "$R/etc/kevaso/intercept-ca.crt" >> "$R$bundle.kvo-tmp"
+  mv -f "$R$bundle.kvo-tmp" "$R$bundle"
+fi
+e=$R/etc/environment
+touch "$e"
+grep -v -e '^NODE_EXTRA_CA_CERTS=' -e '^REQUESTS_CA_BUNDLE=' -e '^SSL_CERT_FILE=' -e '^CURL_CA_BUNDLE=' "$e" > "$e.kvo-tmp" || true
+if [ -s "$R/etc/kevaso/intercept-ca.crt" ]; then
+  printf 'NODE_EXTRA_CA_CERTS=/etc/kevaso/intercept-ca.crt\nREQUESTS_CA_BUNDLE=%s\nSSL_CERT_FILE=%s\nCURL_CA_BUNDLE=%s\n' "$bundle" "$bundle" "$bundle" >> "$e.kvo-tmp"
+fi
+mv -f "$e.kvo-tmp" "$e"
+printf '%s' "$2" > "$m"
+[ "$how" = store ] || echo env-only
+`
+
 // delivered is what the agent last wrote into a silo (this run): its deliveries' key.
 type delivered struct {
 	key  string
@@ -233,7 +279,11 @@ func (a *Agent) deliver(ctx context.Context, rt kri.Runtime, s *v1.Silo) error {
 	if err != nil {
 		return fmt.Errorf("deliveries: %w", err)
 	}
-	key := deliveriesKey(list.Deliveries)
+	ca, err := a.interceptCA(s)
+	if err != nil {
+		return fmt.Errorf("intercept CA: %w", err)
+	}
+	key := deliveriesKey(list.Deliveries) + caHash(ca)
 	if had && last.(delivered).key == key {
 		// Unchanged, unless the silo rebooted behind our back (/run is a tmpfs: it'd be empty).
 		if code, err := rt.Exec(ctx, id, kri.ExecRequest{Command: []string{"test", "-f", DeliveredFile}}); err != nil || code == 0 {
@@ -242,6 +292,16 @@ func (a *Agent) deliver(ctx context.Context, rt kri.Runtime, s *v1.Silo) error {
 		a.log("silo %s/%s lost its secrets (rebooted?): writing them again", s.Namespace, s.Name)
 	}
 	note, werr := a.writeDeliveries(ctx, rt, id, list.Deliveries, ask)
+	if werr == nil && (len(ca) > 0 || had) {
+		var how string
+		if how, werr = execIn(ctx, rt, id, nil, caScript, string(ca), caHash(ca)); werr != nil {
+			werr = fmt.Errorf("the intercept CA in the trust store: %w", werr)
+		} else if len(ca) > 0 && how == "env-only" {
+			note += "; intercept CA trusted through environment variables only (no update-ca-certificates or update-ca-trust in the image)"
+		} else if len(ca) > 0 {
+			note += "; intercept CA trusted"
+		}
+	}
 	cond, reason, msg := meta.ConditionTrue, "Delivered", note
 	if werr != nil {
 		cond, reason, msg = meta.ConditionFalse, "DeliveryFailed", werr.Error()
@@ -254,8 +314,26 @@ func (a *Agent) deliver(ctx context.Context, rt kri.Runtime, s *v1.Silo) error {
 	if werr != nil {
 		return werr
 	}
-	a.remember(s.UID, key, note, len(list.Deliveries) > 0)
+	a.remember(s.UID, key, note, len(list.Deliveries) > 0 || len(ca) > 0)
 	return nil
+}
+
+// interceptCA is what the silo must trust for its intercept entries (deliver: intercept): its own
+// CAs, made or rotated as needed; nil when it intercepts nothing (its CAs are forgotten then).
+func (a *Agent) interceptCA(s *v1.Silo) ([]byte, error) {
+	if a.InterceptCA == nil {
+		return nil, nil
+	}
+	return a.InterceptCA(s.UID, s.Spec.InterceptHosts())
+}
+
+// caHash names a CA bundle ("" for none).
+func caHash(ca []byte) string {
+	if len(ca) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(ca)
+	return hex.EncodeToString(sum[:])
 }
 
 // remember records what was delivered to a silo; with nothing (all removed), nothing is kept, so
@@ -310,8 +388,12 @@ func (a *Agent) deliverFromHost(ctx context.Context, hs kri.HostSecrets, s *v1.S
 		}
 		ds = list.Deliveries
 	}
-	key := deliveriesKey(ds)
-	if !starting && !had && len(ds) == 0 {
+	ca, err := a.interceptCA(s)
+	if err != nil {
+		return fmt.Errorf("intercept CA: %w", err)
+	}
+	key := deliveriesKey(ds) + caHash(ca)
+	if !starting && !had && len(ds) == 0 && len(ca) == 0 {
 		// What an earlier run set may have been taken away while kevasod was down: set nothing,
 		// once per run.
 		if _, checked := a.leftovers.LoadOrStore(s.UID, struct{}{}); checked {
@@ -321,12 +403,12 @@ func (a *Agent) deliverFromHost(ctx context.Context, hs kri.HostSecrets, s *v1.S
 	if !starting && had && last.(delivered).key == key {
 		return nil
 	}
-	note, werr := a.setHostSecrets(ctx, hs, s, ds, ask)
+	note, werr := a.setHostSecrets(ctx, hs, s, ds, ca, ask)
 	cond, reason, msg := meta.ConditionTrue, "Delivered", note
 	if werr != nil {
 		cond, reason, msg = meta.ConditionFalse, "DeliveryFailed", werr.Error()
 	}
-	if len(ds) > 0 || werr != nil || findCond(s.Status.Conditions, "SecretsDelivered") != nil {
+	if len(ds) > 0 || len(ca) > 0 || werr != nil || findCond(s.Status.Conditions, "SecretsDelivered") != nil {
 		if err := a.setStatus(ctx, s, func(st *v1.SiloStatus) {
 			setCond(st, "SecretsDelivered", cond, reason, msg, s.Generation, a.now())
 		}); err != nil {
@@ -336,13 +418,13 @@ func (a *Agent) deliverFromHost(ctx context.Context, hs kri.HostSecrets, s *v1.S
 	if werr != nil {
 		return werr
 	}
-	a.remember(s.UID, key, note, len(ds) > 0)
+	a.remember(s.UID, key, note, len(ds) > 0 || len(ca) > 0)
 	return nil
 }
 
 // setHostSecrets fetches the values and hands them to the runtime; note is the condition's message.
-func (a *Agent) setHostSecrets(ctx context.Context, hs kri.HostSecrets, s *v1.Silo, ds []client.Delivery, ask func(string) (client.BrokerResponse, error)) (string, error) {
-	var sec kri.Secrets
+func (a *Agent) setHostSecrets(ctx context.Context, hs kri.HostSecrets, s *v1.Silo, ds []client.Delivery, ca []byte, ask func(string) (client.BrokerResponse, error)) (string, error) {
+	sec := kri.Secrets{TrustCAs: ca}
 	if len(ds) > 0 {
 		vals, err := ask(client.OpDeliveryValues)
 		if err != nil {
@@ -367,6 +449,9 @@ func (a *Agent) setHostSecrets(ctx context.Context, hs kri.HostSecrets, s *v1.Si
 		return "", err
 	}
 	note := fmt.Sprintf("%d files (a tmpfs of the host's, mounted read-only), %d environment variables", len(sec.Files), len(sec.Env))
+	if len(ca) > 0 {
+		note += "; intercept CA trusted (the container's CA bundle)"
+	}
 	if len(sec.Env) > 0 {
 		inEngine, why := true, ""
 		if p, ok := hs.(kri.EnvPath); ok {

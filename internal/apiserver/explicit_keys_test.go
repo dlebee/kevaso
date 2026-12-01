@@ -118,7 +118,7 @@ func TestExplicitKeysGrantAdmission(t *testing.T) {
 		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Deliver: "inject"}}}, `deliver "inject"`},
 		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Key: "value"}}}, `secret db has no key "value" (its keys: password, username)`},
 		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Key: "a b"}}}, `key "a b"`},
-		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Deliver: v1.DeliverFile, Approval: &v1.ApprovalRule{Required: true}}}}, "approval is for broker and sign only"},
+		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Deliver: v1.DeliverFile, Approval: &v1.ApprovalRule{Required: true}}}}, "approval is for broker, sign, proxy and intercept"},
 		{v1.SiloSpec{Env: []v1.EnvVar{{Name: "PW", ValueFrom: ref("")}}}, "name one key"},
 		{v1.SiloSpec{Env: []v1.EnvVar{{Name: "PW", ValueFrom: ref("nope")}}}, `has no key "nope"`},
 		{v1.SiloSpec{Env: []v1.EnvVar{{Name: "1PW", ValueFrom: ref("password")}}}, "not starting with a digit"},

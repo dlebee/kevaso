@@ -5,12 +5,13 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 )
 
 // A silo's secrets (design §8.5), in its own spec, as Kubernetes does: env sets one variable from
 // one key, envFrom sets one variable per key, and secrets lists the other ways in (file, once,
-// broker, sign). Using a secret needs use on it, for the person who applies the silo and for the
-// silo's ServiceAccount, which a silo with secrets must name.
+// broker, sign, proxy, intercept). A silo names any secret of its namespace: the namespace is the
+// boundary, and a Secret's allowedDelivery limits the ways it may be used.
 
 // EnvVar is one environment variable from one key of a secret.
 type EnvVar struct {
@@ -45,14 +46,17 @@ type SecretReference struct {
 type SiloSecret struct {
 	Name string `json:"name"`
 	// Key names one of the secret's keys; left out, every key (file and once: one file each;
-	// broker: any of them). Not for sign (a signing key has one key).
+	// broker: any of them). Not for sign (a signing key has one key); required for proxy and
+	// intercept (one header carries one key).
 	Key string `json:"key,omitempty"`
-	// Deliver: file | once | broker (default) | sign.
+	// Deliver: file | once | broker (default) | sign | proxy | intercept.
 	Deliver string `json:"deliver,omitempty"`
+	// To (proxy, intercept): the host the secret is added for, and how.
+	To *InjectTarget `json:"to,omitempty"`
 	// Path (file, once): with a key, the file (default /run/secrets/NAME/KEY); without, the folder
 	// with a file per key (default /run/secrets/NAME).
 	Path string `json:"path,omitempty"`
-	// Approval: each use waits for a person's yes (broker and sign only, §8.7).
+	// Approval: each use waits for a person's yes (broker, sign, proxy and intercept, §8.7).
 	Approval *ApprovalRule `json:"approval,omitempty"`
 }
 
@@ -101,6 +105,51 @@ func (e SiloSecret) FilePath(k string) string {
 
 // EnvFromName is the variable key k gets through envFrom with prefix. Pure.
 func EnvFromName(prefix, k string) string { return prefix + envPart(k) }
+
+// headerRE is an HTTP header's name.
+var headerRE = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+
+// injectProblems: a proxy or intercept entry names one key and one host (no wildcard, no
+// address), a header name, and a format with {{value}} once.
+func injectProblems(where string, e SiloSecret) []string {
+	var out []string
+	if e.Key == "" {
+		out = append(out, fmt.Sprintf("%s: %s adds one key: name it (key: KEY)", where, e.Delivery()))
+	}
+	switch {
+	case e.To == nil || e.To.Host == "":
+		out = append(out, fmt.Sprintf("%s: %s needs to.host: the host it is added for", where, e.Delivery()))
+	default:
+		if p, err := (EgressRule{To: e.To.Host}).Parse(); err != nil || p.Host == "" || strings.Contains(e.To.Host, "*") {
+			out = append(out, fmt.Sprintf("%s: to.host %q must be one host name", where, e.To.Host))
+		}
+		if h := e.To.Header; h != "" && !headerRE.MatchString(h) {
+			out = append(out, fmt.Sprintf("%s: to.header %q isn't a header name", where, h))
+		}
+		if f := e.To.Format; f != "" && (strings.Count(f, "{{value}}") != 1 || strings.ContainsAny(f, "\r\n")) {
+			out = append(out, fmt.Sprintf("%s: to.format must contain {{value}} once (and no line break)", where))
+		}
+	}
+	return out
+}
+
+// Injects reports whether the entry adds its secret to the silo's requests (proxy, intercept).
+func (e SiloSecret) Injects() bool {
+	return e.Delivery() == DeliverProxy || e.Delivery() == DeliverIntercept
+}
+
+// InterceptHosts are the hosts the silo's intercept entries name, lower-case, sorted, once each:
+// what its intercept CA may sign for. Pure.
+func (sp *SiloSpec) InterceptHosts() []string {
+	var out []string
+	for _, e := range sp.Secrets {
+		if e.Delivery() == DeliverIntercept && e.To != nil && e.To.Host != "" {
+			out = append(out, strings.ToLower(strings.TrimSuffix(e.To.Host, ".")))
+		}
+	}
+	sort.Strings(out)
+	return slices.Compact(out)
+}
 
 // envNameRE is a variable's name.
 var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -202,15 +251,20 @@ func (sp *SiloSpec) SecretProblems() []string {
 			out = append(out, where+": deliver env goes in env (one key) or envFrom (every key)")
 			continue
 		case !slices.Contains(Deliveries, mode):
-			out = append(out, fmt.Sprintf("%s: deliver %q: file, once, broker or sign", where, e.Deliver))
+			out = append(out, fmt.Sprintf("%s: deliver %q: file, once, broker, sign, proxy or intercept", where, e.Deliver))
 			continue
 		case e.Key != "" && !ValidKey(e.Key):
 			out = append(out, fmt.Sprintf("%s: key %q: letters, digits, - _ and . (starting and ending with a letter or a digit); leave it out for every key", where, e.Key))
 		case mode == DeliverSign && e.Key != "":
 			out = append(out, where+": sign uses the key's one private key: leave key out")
 		}
-		if e.Approval != nil && mode != DeliverBroker && mode != DeliverSign {
-			out = append(out, fmt.Sprintf("%s: approval is for broker and sign only (the host writes a %s secret without asking)", where, mode))
+		if e.Approval != nil && (mode == DeliverFile || mode == DeliverOnce) {
+			out = append(out, fmt.Sprintf("%s: approval is for broker, sign, proxy and intercept (the host writes a %s secret without asking)", where, mode))
+		}
+		if mode == DeliverProxy || mode == DeliverIntercept {
+			out = append(out, injectProblems(where, e)...)
+		} else if e.To != nil {
+			out = append(out, fmt.Sprintf("%s: to is for proxy and intercept only", where))
 		}
 		if e.Path != "" && mode != DeliverFile && mode != DeliverOnce {
 			out = append(out, fmt.Sprintf("%s: path is for file and once only", where))

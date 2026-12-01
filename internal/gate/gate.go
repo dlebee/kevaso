@@ -40,17 +40,35 @@ import (
 	v1 "kevaso.com/core/api/v1"
 )
 
-// Policy is what one silo may reach through the gate.
+// Policy is what one silo may reach through the gate and its proxy.
 type Policy struct {
-	Key   string            // namespace/name, for logs
-	Names []v1.ParsedEgress // host-name rules
-	CIDRs []v1.ParsedEgress // CIDR rules (passthrough when the redirect caught them too)
+	Key string // namespace/name, for logs
+	UID string // the silo's: its own intercept CA
+	// Restricted: EgressPolicies select the silo, and it reaches only Names and CIDRs (and the
+	// hosts it intercepts or proxies). Not restricted, it reaches anything.
+	Restricted bool
+	Names      []v1.ParsedEgress // host-name rules
+	CIDRs      []v1.ParsedEgress // CIDR rules (passthrough when the redirect caught them too)
+	// Intercept are the hosts the gate ends TLS for and adds a secret to (deliver: intercept);
+	// Proxy those the proxy adds a secret for (deliver: proxy). Lower-case.
+	Intercept map[string]bool
+	Proxy     map[string]bool
 }
 
-// PolicyFor builds a silo's gate policy from the EgressPolicies that select it. Pure.
+// PolicyFor builds a silo's gate policy from the EgressPolicies that select it and its own proxy
+// and intercept entries. Pure.
 func PolicyFor(s *v1.Silo, policies []*v1.EgressPolicy) Policy {
-	p := Policy{Key: s.Namespace + "/" + s.Name}
-	for _, r := range v1.EgressOf(s, policies).Rules {
+	eg := v1.EgressOf(s, policies)
+	p := Policy{Key: s.Namespace + "/" + s.Name, UID: s.UID, Restricted: eg.Restricted, Intercept: map[string]bool{}, Proxy: map[string]bool{}}
+	for _, h := range s.Spec.InterceptHosts() {
+		p.Intercept[h] = true
+	}
+	for _, e := range s.Spec.Secrets {
+		if e.Delivery() == v1.DeliverProxy && e.To != nil {
+			p.Proxy[strings.ToLower(strings.TrimSuffix(e.To.Host, "."))] = true
+		}
+	}
+	for _, r := range eg.Rules {
 		e, err := r.Parse()
 		if err != nil {
 			continue
@@ -68,11 +86,19 @@ func PolicyFor(s *v1.Silo, policies []*v1.EgressPolicy) Policy {
 func (p Policy) Ports() []v1.PortRange {
 	var out []v1.PortRange
 	seen := map[v1.PortRange]bool{}
-	for _, n := range p.Names {
-		for _, r := range n.Ports {
-			if !seen[r] {
-				seen[r] = true
-				out = append(out, r)
+	add := func(r v1.PortRange) {
+		if !seen[r] {
+			seen[r] = true
+			out = append(out, r)
+		}
+	}
+	if len(p.Intercept) > 0 {
+		add(v1.PortRange{From: 443, To: 443})
+	}
+	if p.Restricted {
+		for _, n := range p.Names {
+			for _, r := range n.Ports {
+				add(r)
 			}
 		}
 	}
@@ -84,6 +110,7 @@ type Decision int
 
 const (
 	Refuse      Decision = iota
+	Intercept            // end TLS with the silo's intercept CA, add the secret, call the host
 	PassName             // pass through to the SNI name
 	PassAddress          // pass through to the original destination
 )
@@ -91,6 +118,12 @@ const (
 // Decide is the gate's rule for one connection. Pure.
 func (p Policy) Decide(sni string, dst netip.AddrPort) Decision {
 	sni = strings.ToLower(strings.TrimSuffix(sni, "."))
+	if sni != "" && dst.Port() == 443 && p.Intercept[sni] {
+		return Intercept
+	}
+	if !p.Restricted {
+		return PassAddress // no policy selects the silo: anything (the redirect caught it for intercept)
+	}
 	if sni != "" {
 		for _, n := range p.Names {
 			if v1.MatchHost(n.Host, sni) && n.AllowsPort(int(dst.Port())) {
@@ -115,8 +148,16 @@ func contains(l []string, v string) bool {
 	return false
 }
 
-// Gate serves redirected connections.
+// Gate serves redirected connections, and the egress proxy (ServeProxy).
 type Gate struct {
+	// CAs are the silos' intercept CAs (deliver: intercept).
+	CAs *SiloCAs
+	// Injections gives the headers to add for a silo, by host, for mode (proxy or intercept),
+	// fetched from the control plane. One host can carry several headers.
+	Injections func(ctx context.Context, siloKey, mode string) (map[string][]Injection, error)
+	// Ask, for an injection that needs a person's yes, waits until this request may have the
+	// secret: nil once approved, an error when denied, expired or not possible.
+	Ask func(ctx context.Context, siloKey, mode, secret, host, method, path string) error
 	// Silo finds the policy of the local silo with this address (false: not one of ours).
 	Silo func(ip netip.Addr) (Policy, bool)
 	// OrigDst is where the client meant to go (SO_ORIGINAL_DST after an nftables redirect).
@@ -173,6 +214,8 @@ func (g *Gate) handle(ctx context.Context, c net.Conn) {
 		sni = "" // not TLS: only a CIDR rule can let it through
 	}
 	switch p.Decide(sni, dst) {
+	case Intercept:
+		g.intercept(ctx, c, hello, p, strings.ToLower(strings.TrimSuffix(sni, ".")), dst)
 	case PassName:
 		g.pass(ctx, c, hello, p, net.JoinHostPort(sni, strconv.Itoa(int(dst.Port()))), true)
 	case PassAddress:
