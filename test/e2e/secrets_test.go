@@ -315,7 +315,7 @@ spec:
 	}
 	const local = "-H 'Kevaso-Local: 1'"
 	expect("broker: db-password", ep("agent", "/v1/secrets/db-password/password", local), dbPassword+" 200")
-	expect("file delivery in tmpfs", in("agent", "cat /run/secrets/tls.pem; echo; stat -c '%a %U' /run/secrets/tls.pem; df --output=fstype /run/secrets | tail -1"), tlsValue+"\n400 root\ntmpfs")
+	expect("file delivery in tmpfs", in("agent", "cat /run/secrets/tls.pem; echo; stat -c '%a %U' /run/secrets/tls.pem; df --output=fstype /run/secrets | tail -1"), tlsValue+"\n444 root\ntmpfs") // 0444, as Kubernetes (249f8b15)
 	expect("broker: an inject-only key", ep("agent", "/v1/secrets/api-key/token", local), "no secret")
 	expect("broker: the signing key itself", ep("agent", "/v1/secrets/validator-key/private-key", local), "no secret")
 	expect("broker: a file secret isn't the endpoint's", ep("agent", "/v1/secrets/tls-key/tls.pem", local), " 404")
