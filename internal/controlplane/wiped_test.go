@@ -16,7 +16,7 @@ import (
 // /var/lib/kevaso wiped) refuses to start, and is told the fix that matches what it was, from what
 // is left on it: its unit's flags (a store with peers: it may be one of several system nodes) and
 // its cluster record. It is never told to make a cluster when it has a record, or when it may be a
-// member of one that still runs (kvoadm init there makes a second cluster). And the refusal exits
+// member of one that still runs (kvoadm system install there makes a second cluster). And the refusal exits
 // with ExitRefused, which the unit doesn't restart on.
 func TestAWipedSystemNodeIsToldTheFixThatMatchesWhatItWas(t *testing.T) {
 	ha := func(t *testing.T, data string) Config {
@@ -30,7 +30,7 @@ func TestAWipedSystemNodeIsToldTheFixThatMatchesWhatItWas(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	member := []string{"kvoadm host remove cp-1", "kvoadm reset", "kvoadm host add cp-1 --install control-plane", "kvoadm init --restore"}
+	member := []string{"kvoadm host remove cp-1", "kvoadm reset", "kvoadm system add --host cp-1=ADDRESS", "kvoadm system install --restore"}
 	for _, tc := range []struct {
 		name   string
 		cfg    func(*testing.T, string) Config
@@ -38,10 +38,10 @@ func TestAWipedSystemNodeIsToldTheFixThatMatchesWhatItWas(t *testing.T) {
 		want   []string
 		never  []string
 	}{
-		{"wiped, set up with peers (one of several system nodes)", ha, false, member, []string{"kvoadm init creates", "then kvoadm init)"}},
-		{"store gone, record kept, with peers", ha, true, member, []string{"kvoadm init creates", "then kvoadm init)"}},
-		{"wiped, a single system node", single, false, []string{"kvoadm init --restore", "on purpose (kvoadm reset, then kvoadm init)"}, []string{"kvoadm host remove"}},
-		{"store gone, record kept, a single system node", single, true, []string{"kvoadm init --restore"}, []string{"then kvoadm init)", "kvoadm init creates", "kvoadm host remove"}},
+		{"wiped, set up with peers (one of several system nodes)", ha, false, member, []string{"kvoadm system install creates", "then kvoadm system install)"}},
+		{"store gone, record kept, with peers", ha, true, member, []string{"kvoadm system install creates", "then kvoadm system install)"}},
+		{"wiped, a single system node", single, false, []string{"kvoadm system install --restore", "on purpose (kvoadm reset, then kvoadm system install)"}, []string{"kvoadm host remove"}},
+		{"store gone, record kept, a single system node", single, true, []string{"kvoadm system install --restore"}, []string{"then kvoadm system install)", "kvoadm system install creates", "kvoadm host remove"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := filepath.Join(t.TempDir(), "d")
@@ -75,7 +75,7 @@ func TestAWipedSystemNodeIsToldTheFixThatMatchesWhatItWas(t *testing.T) {
 	}
 }
 
-// A system node added with kvoadm host add keeps --join in its unit after the one-time token is
+// A system node added with kvoadm worker install keeps --join in its unit after the one-time token is
 // spent. Wiping /var/lib/kevaso leaves no store and no token: kevasod must refuse (ExitRefused,
 // which the unit does not restart) and say to remove it and add it again. The Linode run exited 1
 // with "joining needs the one-time join token" and systemd restarted it 42 times.
@@ -93,12 +93,12 @@ func TestAJoiningSystemNodeWhoseDataWasWipedRefusesOnce(t *testing.T) {
 	if !errors.As(err, &ce) {
 		t.Fatalf("not a refusal (exit %d): %v", ExitCode(err), err)
 	}
-	for _, w := range []string{"not starting", "kvoadm host remove cp2", "kvoadm reset", "kvoadm host add cp2 --install control-plane"} {
+	for _, w := range []string{"not starting", "kvoadm host remove cp2", "kvoadm reset", "kvoadm system add --host cp2=ADDRESS"} {
 		if !strings.Contains(err.Error(), w) {
 			t.Errorf("the refusal doesn't say %q:\n%v", w, err)
 		}
 	}
-	if strings.Contains(err.Error(), "kvoadm init creates") {
+	if strings.Contains(err.Error(), "kvoadm system install creates") {
 		t.Errorf("told to make a second cluster:\n%v", err)
 	}
 	if ExitCode(err) != ExitRefused || ExitRefused == 1 {

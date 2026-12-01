@@ -155,3 +155,9 @@ func (s *safeBuffer) String() string {
 	defer s.mu.Unlock()
 	return s.b.String()
 }
+
+// localClaim is a VolumeClaim on class local, as YAML to put before the silo naming it (claim:
+// NAME): every volume is a claim's.
+func localClaim(ns, name, size string) string {
+	return "apiVersion: kevaso/v1\nkind: VolumeClaim\nmetadata: { name: " + name + ", namespace: " + ns + " }\nspec: { class: local, size: " + size + " }\n---\n"
+}

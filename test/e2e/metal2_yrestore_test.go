@@ -4,7 +4,6 @@ package e2e
 
 import (
 	"bytes"
-	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,15 +17,17 @@ import (
 	"kevaso.com/core/sdk/kri"
 )
 
-// TestMetal2RestoreKeepsWhatItDoesntKnow is §0.7's worker side of a restore, on the machines:
-// a backup of the cluster, then a microVM with a volume made on machine 2, then machine 1's
-// control plane reset and restored from that backup (kvoadm init --restore: a new history).
-// Machine 2 accepts the restored control plane (it isn't held), and the silo the restored
-// state doesn't know keeps running there with its volume, listed on its Host (KeptSilos).
-// It re-makes machine 1's control plane, so it runs late (before the disk reset).
+// TestMetal2RestoreDeletesWhatItDoesntKnow is §0.7's worker side of a restore, on the machines,
+// under the owner's rule (a copy the store has elsewhere or not at all is assumed lost): a backup
+// of the cluster, then a microVM with a volume made on machine 2, then machine 1's control plane
+// reset and restored from that backup (kvoadm system install --restore: a new history). Machine 2
+// accepts the restored control plane (it isn't held). The silo the restored state doesn't know is
+// deleted there, its own root disk with it; its local volume stays, with its data, and the Host
+// lists nothing kept. It re-makes machine 1's control plane, so it runs late (before the disk
+// reset).
 //
 // Listens on nothing outside.
-func TestMetal2RestoreKeepsWhatItDoesntKnow(t *testing.T) {
+func TestMetal2RestoreDeletesWhatItDoesntKnow(t *testing.T) {
 	p := metal2(t)
 	if p.recoveryKey == "" {
 		t.Skip("needs the cluster this run made (its recovery key): not with KEVASO_METAL_REUSE")
@@ -49,22 +50,31 @@ func TestMetal2RestoreKeepsWhatItDoesntKnow(t *testing.T) {
 	t.Log(kvoadmRun("", append(append([]string{"backup"}, sshArgs...), "--output", file)...))
 
 	// After the backup: a microVM with a volume on machine 2.
-	c.apply(vmEcho(ns, "late", 8080) + on(metalHost2) + "  volumes: [{ name: data, size: 1Gi, mountPath: /data }]\n")
+	c.apply(localClaim(ns, "late-data", "1Gi") + vmEcho(ns, "late", 8080) + on(metalHost2) + "  volumes: [{ name: data, claim: late-data, mountPath: /data }]\n")
 	c.waitRunning(ns, 20*time.Minute, "late")
 	if out, code := c.in(ns, "late", "echo kept > /data/marker && sync"); code != 0 {
 		t.Fatalf("write: %d %s", code, out)
 	}
 	s := c.silo(ns, "late")
 	n := cloudhypervisor.NamesFor(kri.ID{Namespace: ns, Name: "late", UID: s.UID})
-	started := strings.TrimSpace(p.c2.mustSh("systemctl show -p ActiveEnterTimestamp --value " + n.Unit))
-	lvs := strings.TrimSpace(p.c2.mustSh("lvs --noheadings -o lv_name kevaso | tr -d ' ' | grep -c '^kv-' || true"))
+	lvs := func(pattern string) string {
+		return strings.TrimSpace(p.c2.mustSh("lvs --noheadings -o lv_name kevaso | tr -d ' ' | grep -x '" + pattern + "' | sort | tr '\\n' ' ' || true"))
+	}
+	volLV := c.localVolumeLV(ns, "late-data") // the claim's Volume's (kvl-VOLUME), not the silo's
+	root, vols := lvs(n.LV), lvs(volLV)
+	if root == "" || vols == "" {
+		t.Fatalf("before the restore: root disk %q, volumes %q", root, vols)
+	}
+	t.Cleanup(func() { // the volume stays on purpose: removed by hand here
+		_, _ = p.c2.sh("for lv in $(lvs --noheadings -o lv_name kevaso | tr -d ' ' | grep -E '^(" + n.LV + "|" + volLV + ")$'); do lvremove -q -y kevaso/$lv; done; true")
+	})
 
 	// Machine 1's control plane, reset and restored from the backup.
 	_ = p.m1.d.Close()
 	t.Log(kvoadmRun("", append(append([]string{"reset"}, sshArgs...), "--force", "--yes", "--wipe-storage")...))
-	out := kvoadmRun(p.recoveryKey+"\n", append(append([]string{"init"}, sshArgs...), "--kevasod", p.bin, "--no-extra-hardening", "--restore", file, "--no-hosts-added",
-		"--api-server", metalAPIServerFor(cfg1.ExternalIP, cfg1.Address, p.apiPort), "--external-ip", cfg1.ExternalIP)...)
-	t.Logf("kvoadm init --restore:\n%s", out)
+	out := kvoadmRun(p.recoveryKey+"\n", systemInstall(append(sshArgs, "--kevasod", p.bin, "--no-extra-hardening", "--restore", file, "--no-hosts-added",
+		"--api-server", metalAPIServerFor(cfg1.ExternalIP, cfg1.Address, p.apiPort), "--external-ip", cfg1.ExternalIP)...)...)
+	t.Logf("kvoadm system install --restore:\n%s", out)
 	p.mu.Lock()
 	p.m1Worker = false // restored as the system node only
 	p.mu.Unlock()
@@ -77,17 +87,18 @@ func TestMetal2RestoreKeepsWhatItDoesntKnow(t *testing.T) {
 	if o, code := c.kvo("", "get", "silo", "late", "-n", ns); code == 0 {
 		t.Fatalf("the restored state knows the silo made after the backup: %s", o)
 	}
-	time.Sleep(time.Minute) // a resync or two on machine 2
-	c.expect("machine 2 keeps it running", p.c2.mustSh("systemctl is-active "+n.Unit+" || true"), "active")
-	if now := strings.TrimSpace(p.c2.mustSh("systemctl show -p ActiveEnterTimestamp --value " + n.Unit)); now != started {
-		t.Errorf("the kept silo restarted: %q → %q", started, now)
-	}
-	if now := strings.TrimSpace(p.c2.mustSh("lvs --noheadings -o lv_name kevaso | tr -d ' ' | grep -c '^kv-' || true")); now != lvs {
-		t.Errorf("machine 2's logical volumes: %s before, %s after (its disk and volume must stay)", lvs, now)
-	}
-	c.eventually("machine 2 lists it as kept", 3*time.Minute, func() (bool, string) {
-		h := c.hostNamed(metalHost2)
-		k := meta.FindCondition(h.Status.Conditions, agent.ConditionKeptSilos)
-		return k != nil && k.Status == meta.ConditionTrue && strings.Contains(k.Message, ns+"/late"), fmt.Sprint(k)
+	c.eventually("machine 2 deletes its copy, root disk included", 5*time.Minute, func() (bool, string) {
+		active := strings.TrimSpace(p.c2.mustSh("systemctl is-active " + n.Unit + " 2>/dev/null || true"))
+		file := strings.TrimSpace(p.c2.mustSh("ls /etc/systemd/system/" + n.Unit + " 2>/dev/null || true"))
+		r := lvs(n.LV)
+		return active != "active" && file == "" && r == "", "unit " + active + " " + file + "; root disk " + r
 	})
+	if now := lvs(volLV); now != vols {
+		t.Errorf("its local volume: %q before, %q after (local volumes stay)", vols, now)
+	}
+	got := p.c2.mustSh("d=$(mktemp -d); mount -o ro /dev/kevaso/" + volLV + " $d && cat $d/marker; umount $d 2>/dev/null; rmdir $d")
+	c.expect("the kept volume has its data", got, "kept")
+	if k := meta.FindCondition(c.hostNamed(metalHost2).Status.Conditions, agent.ConditionKeptSilos); k != nil && strings.Contains(k.Message, ns+"/late") {
+		t.Errorf("machine 2 still lists it as kept: %s", k.Message)
+	}
 }

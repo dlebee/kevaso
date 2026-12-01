@@ -22,8 +22,8 @@ func TestMetal2InjectCutOff(t *testing.T) {
 	ns := "cutinject2"
 	c.namespace(ns, "secret/api-key")
 	key := randomValue(t, "sk-cut-")
-	// kvoadm host add takes --egress-extra-ca but doesn't put it in the worker's unit (reported):
-	// a drop-in gives machine 2's kevasod the stand-in's CA, as host add was asked to. Before any
+	// kvoadm worker install takes --egress-extra-ca but doesn't put it in the worker's unit (reported):
+	// a drop-in gives machine 2's kevasod the stand-in's CA, as worker install was asked to. Before any
 	// silo is made there: a restart mid-create would cut its disk's lvcreate (reported apart).
 	if !strings.Contains(p.c2.mustSh("systemctl cat kevasod"), "--egress-extra-ca") {
 		exec := strings.TrimSpace(p.c2.mustSh("systemctl show -p ExecStart --value kevasod | sed -n 's/.*argv\\[\\]=\\([^;]*\\) ;.*/\\1/p'"))

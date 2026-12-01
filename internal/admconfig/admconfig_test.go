@@ -85,10 +85,6 @@ func TestTwoFilesSharedAndLocal(t *testing.T) {
 			t.Fatalf("%s: %v %v, want %v", p, st.Mode().Perm(), err, want)
 		}
 	}
-	gi, _ := os.ReadFile(filepath.Join(c.Folder(), ".gitignore"))
-	if !strings.Contains(string(gi), "*\n!cluster.yaml\n") {
-		t.Fatalf(".gitignore:\n%s", gi)
-	}
 	got, err := Load(root, "home")
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +143,7 @@ func TestSharedFileRefusesSecrets(t *testing.T) {
 func TestAddressesLocalThenShared(t *testing.T) {
 	c := New(t.TempDir(), "home")
 	_, _ = c.AddAddresses("h", false, "192.168.1.50")
-	c.RecordHost("h", "root@100.64.0.9", "SHA256:x") // what host add used goes first in the team's list
+	c.RecordHost("h", "root@100.64.0.9", "SHA256:x") // what worker install used goes first in the team's list
 	_, _ = c.AddAddresses("h", false, "192.168.1.50", "h.ts.net")
 	_, _ = c.AddAddresses("h", true, "root@10.0.0.7", "h.ts.net")
 	if got := c.Addresses("h"); !reflect.DeepEqual(got, []string{"root@10.0.0.7", "h.ts.net", "root@100.64.0.9", "192.168.1.50"}) {
@@ -209,7 +205,7 @@ func TestParseAddress(t *testing.T) {
 	}
 }
 
-// Two kvoadm runs at once (host add of two workers) each keep the other's change.
+// Two kvoadm runs at once (worker install of two workers) each keep the other's change.
 func TestUpdatesAtOnceKeepEachOther(t *testing.T) {
 	root := t.TempDir()
 	if err := New(root, "c").Save(); err != nil {
@@ -238,8 +234,11 @@ func TestUpdatesAtOnceKeepEachOther(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Shared.Hosts) != 12 || len(c.Local.Hosts) != 12 {
-		t.Fatalf("lost updates: %d shared, %d local", len(c.Shared.Hosts), len(c.Local.Hosts))
+	if len(c.Shared.Hosts) != 12 {
+		t.Fatalf("lost updates: %d hosts", len(c.Shared.Hosts))
+	}
+	if h := c.Shared.Hosts["w3"]; h.HostKey != "SHA256:k" || len(h.Addresses) != 1 {
+		t.Fatalf("the address and the host key go in the shared file: %+v", h)
 	}
 	if _, err := os.Stat(filepath.Join(c.Folder(), ".lock")); !os.IsNotExist(err) {
 		t.Fatal("the lock is left behind")

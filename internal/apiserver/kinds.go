@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -463,6 +462,9 @@ func unstructuredMaps(u, old *v1.Unstructured) (map[string]any, map[string]any, 
 // admitDefined checks the object against its definition's schema and rules, then the validation
 // policies, and returns what to store.
 func (s *Server) admitDefined(ctx context.Context, t target, old, u *v1.Unstructured) ([]byte, error) {
+	if err := s.holdSystemLabels(ctx, labelsOf(old), u); err != nil { // after mutation policies (prepareDefined)
+		return nil, err
+	}
 	u.ResourceVersion = ""
 	b, err := json.Marshal(u)
 	if err != nil {
@@ -499,8 +501,15 @@ func (s *Server) admitDefined(ctx context.Context, t target, old, u *v1.Unstruct
 
 var subdomainRE = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
 
-// validateObjectName: names are DNS labels, but a KindDefinition's is PLURAL.GROUP.
+// validateObjectName: names are DNS labels, but a KindDefinition's is PLURAL.GROUP and a
+// HostDaemon's PROVIDER.SIDE.HOST.
 func validateObjectName(k v1.KindInfo, name string) error {
+	if k.Kind == "HostDaemon" {
+		if len(name) == 0 || len(name) > 253 || !subdomainRE.MatchString(name) || strings.Count(name, ".") < 2 {
+			return fmt.Errorf("name %q: a HostDaemon is named PROVIDER.SIDE.HOST (juicefs.node.w1)", name)
+		}
+		return nil
+	}
 	if k.Kind == "KindDefinition" {
 		if len(name) == 0 || len(name) > 253 || !subdomainRE.MatchString(name) {
 			return fmt.Errorf("name %q: a KindDefinition is named PLURAL.GROUP (databases.acme.dev)", name)
@@ -540,9 +549,6 @@ func (s *Server) checkDeleteDefinition(ctx context.Context, t target) error {
 		return err
 	}
 	d := obj.(*v1.KindDefinition)
-	if err := s.checkOwnerPlugin(ctx, d); err != nil {
-		return err
-	}
 	left, _, err := s.store.List(ctx, store.Selector{Kind: d.Spec.Resource()})
 	if err != nil {
 		return err
@@ -554,30 +560,6 @@ func (s *Server) checkDeleteDefinition(ctx context.Context, t target) error {
 		}
 		return errf(http.StatusConflict, "Conflict", "KindDefinition %s still has %d object(s) (%s%s): delete them first",
 			d.Name, n, strings.Join(names, ", "), map[bool]string{true: ", …", false: ""}[n > 3])
-	}
-	return nil
-}
-
-// checkOwnerPlugin: a definition a plugin installed goes with the plugin (kvoadm plugin uninstall
-// marks the Plugin as being deleted first), not on its own while the plugin is installed.
-func (s *Server) checkOwnerPlugin(ctx context.Context, d *v1.KindDefinition) error {
-	owner := v1.OwnerPlugin(&d.ObjectMeta)
-	if owner == "" {
-		return nil
-	}
-	o, err := s.store.Get(ctx, store.Key{Kind: "Plugin", Name: owner})
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	p, _, err := v1.Decode(o.Data)
-	if err != nil {
-		return err
-	}
-	if p.GetObjectMeta().DeletionTimestamp == nil {
-		return errf(http.StatusConflict, "Conflict", "KindDefinition %s belongs to plugin %s: kvoadm plugin uninstall %s removes it", d.Name, owner, owner)
 	}
 	return nil
 }

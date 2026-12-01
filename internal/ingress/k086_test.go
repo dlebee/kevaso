@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"kevaso.com/core/sdk/kic"
+	"kevaso.com/core/sdk/kii"
 )
 
 // K-086, ingress items. An Ingress may not take the path ACME HTTP-01 challenges are answered on
@@ -28,7 +28,7 @@ func TestK086AnIngressCantTakeTheChallengePath(t *testing.T) {
 		if d.Refused["shop/ok"] != "" {
 			t.Errorf("/.well-known/other refused: %s", d.Refused["shop/ok"])
 		}
-		if err := kic.CheckState(kic.State{Routes: []kic.Route{{Ingress: "x/y", Host: "a.example.com", Path: p, Backend: kic.Backend{Address: "10.0.0.1", Port: 80}}}}); err == nil {
+		if err := kii.CheckState(kii.State{Routes: []kii.Route{{Ingress: "x/y", Host: "a.example.com", Path: p, Backend: kii.Backend{Address: "10.0.0.1", Port: 80}}}}); err == nil {
 			t.Errorf("CheckState took %s", p)
 		}
 	}

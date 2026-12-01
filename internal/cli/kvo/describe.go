@@ -14,6 +14,7 @@ import (
 	"kevaso.com/core/api/client"
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
+	"kevaso.com/core/sdk/kri"
 )
 
 func describe(ctx context.Context, c *client.Client, o opts, stdout io.Writer) error {
@@ -83,6 +84,47 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 				_, _ = fmt.Fprintln(tw, l)
 			}
 		})
+	case *v1.HostDaemon:
+		kv(0, "Provider", o.Spec.Provider+" "+dash(o.Spec.Version)+" (deleting it deletes this)")
+		kv(0, "Side", o.Spec.Side)
+		kv(0, "Host", o.Spec.Host)
+		kv(0, "Runtime", dash(o.Spec.Runtime))
+		kv(0, "Source", dash(o.Spec.Source))
+		kv(0, "SHA256", dash(o.Spec.SHA256))
+		kv(0, "State", dash(o.Status.State))
+		if o.Status.Reason != "" || o.Status.Message != "" {
+			kv(0, "Reason", dash(o.Status.Reason)+": "+dash(o.Status.Message))
+		}
+		if o.Spec.Side == v1.SideController {
+			act := "no: a standby (the leader uses another copy, or none yet)"
+			if o.Status.Active {
+				act = "yes: the leader uses this copy"
+			}
+			kv(0, "Active", act)
+		}
+		if len(o.Status.Drivers) > 0 {
+			kv(0, "Drivers", pairs(o.Status.Drivers))
+		}
+		if o.Status.ObservedSHA256 != "" && o.Status.ObservedSHA256 != o.Spec.SHA256 {
+			kv(0, "Running", o.Status.ObservedSHA256+" (not the spec's yet)")
+		}
+		if o.Status.LastStart != nil {
+			kv(0, "Last start", fmt.Sprintf("%s (%s ago)", o.Status.LastStart.Local().Format("2006-01-02 15:04:05"), since(*o.Status.LastStart)))
+		}
+	case *v1.Provider:
+		kv(0, "Version", dash(o.Spec.Version))
+		kv(0, "Drivers", dash(strings.Join(o.Spec.Drivers, ", ")))
+		for _, side := range []string{v1.SideNode, v1.SideController} {
+			if sd := o.Side(side); sd != nil {
+				kv(0, strings.ToUpper(side[:1])+side[1:]+" side", dash(sd.Runtime))
+			}
+		}
+		kv(0, "Nodes", fmt.Sprintf("%d/%d running", o.Status.Nodes.Running, o.Status.Nodes.Total))
+		kv(0, "Controllers", fmt.Sprintf("%d/%d running, active on %s", o.Status.Controllers.Running, o.Status.Controllers.Total, dash(o.Status.ActiveHost)))
+		if len(o.Status.DNS) > 0 {
+			kv(0, "DNS", strings.Join(o.Status.DNS, ", "))
+		}
+		kv(0, "Per host", "kvo get hostdaemons (named "+o.Name+".SIDE.HOST)")
 	case *v1.Silo:
 		kv(0, "Runtime", o.Spec.Runtime)
 		img := dash(o.Spec.From())
@@ -98,14 +140,17 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 		if c := o.Spec.Command(); len(c) > 0 {
 			kv(0, "Command", strings.Join(c, " "))
 		}
-		describePull(kv, o)
+		describePull(kv, o, env)
+		if o.Spec.Protected {
+			kv(0, "Protected", "yes: its set's scale-in never removes it (kvo protect silo "+o.Name+" --off)")
+		}
 		if o.Spec.Exclusive {
 			kv(0, "Exclusive", "at most one copy ever runs: updates stop-first, no automatic failover")
 		}
 		if set := ownerSet(o); set != "" {
 			kv(0, "SiloSet", set+" (revision "+dash(o.Labels[v1.LabelRevision])+")")
 		}
-		kv(0, "Resources", fmt.Sprintf("%d CPU, %s memory", o.Spec.Resources.CPU, dash(o.Spec.Resources.Memory)))
+		kv(0, "Resources", resourcesLine(o.Spec.Runtime, o.Spec.Resources))
 		disk := dash(o.Spec.Disk.Size)
 		if o.Spec.Disk.Class != "" {
 			disk += " (" + o.Spec.Disk.Class + ")"
@@ -126,6 +171,9 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 		}
 		kv(0, "Phase", dash(o.Status.Phase))
 		kv(0, "Host", dash(o.Status.Host))
+		if line := restartLine(o); line != "" {
+			kv(0, "Restart", line)
+		}
 		if o.Status.MovingFrom != "" {
 			kv(0, "Moving from", o.Status.MovingFrom+" (it stops the silo and lets go first)")
 		}
@@ -195,7 +243,7 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 			vols := o.Spec.Volumes
 			tables = append(tables, func() {
 				_, _ = fmt.Fprintln(tw, "Volumes:")
-				_, _ = fmt.Fprintln(tw, "  NAME	CLASS	SIZE	MOUNT	WHERE	STATE")
+				_, _ = fmt.Fprintln(tw, "  NAME	CLAIM	CLASS	SIZE	MOUNT	WHERE	STATE")
 				for _, v := range vols {
 					class := v.Class
 					if class == "" {
@@ -219,7 +267,7 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 							state = vs.Message
 						}
 					}
-					_, _ = fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", v.Name, class, size, v.MountPath, where, state)
+					_, _ = fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\n", v.Name, dash(v.Claim), class, size, v.MountPath, where, state)
 				}
 			})
 		}
@@ -338,7 +386,6 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 		}
 		kv(0, "Components", dash(strings.Join(comps, ", ")))
 		if wk := o.Spec.Components.Worker; wk != nil {
-			kv(0, "Worker labels", pairs(wk.Labels))
 			var ts []string
 			for _, t := range wk.Taints {
 				ts = append(ts, fmt.Sprintf("%s=%s:%s", t.Key, t.Value, t.Effect))
@@ -411,9 +458,6 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 		kv(0, "Type", typ)
 		if typ == v1.SecretRegistry {
 			kv(0, "Registry", o.Spec.Server+" as "+o.Spec.Username)
-			if o.DefaultPull() {
-				kv(0, "Default pull", "yes: silos in "+o.Namespace+" pulling from "+o.Spec.Server+" use it unless they name another")
-			}
 		}
 		if o.Status.Version == 0 {
 			kv(0, "Value", "none yet")
@@ -452,14 +496,6 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 				note += ": renew it soon (kvo secret set " + o.Name + " --from-file " + key + "=-)"
 			}
 			kv(0, "Expires", note)
-		}
-	case *v1.ClusterSecret:
-		kv(0, "Description", dash(o.Spec.Description))
-		if o.Status.Version == 0 || o.Status.ChangedAt == nil {
-			kv(0, "Value", "none yet")
-		} else {
-			kv(0, "Value", fmt.Sprintf("version %d, changed %s ago (kvo get clustersecret %s --reveal --key KEY, or --key \"*\")", o.Status.Version, since(*o.Status.ChangedAt), o.Name))
-			kv(0, "Keys", keysLine(o.Status.Keys))
 		}
 	case *v1.OpenShellPolicy:
 		for i, rule := range o.Spec.NetworkPolicies {
@@ -720,4 +756,35 @@ func ownerSet(s *v1.Silo) string {
 		}
 	}
 	return ""
+}
+
+// resourcesLine is describe's Resources: requests and limits, and what they come to on this
+// runtime (a VM's size, a container's caps, or best effort).
+func resourcesLine(rt string, r v1.Resources) string {
+	list := func(l v1.ResourceList) string {
+		return "cpu " + dash(string(l.CPU)) + ", memory " + dash(string(l.Memory))
+	}
+	if v1.VMRuntime(rt) {
+		req := r.Requested()
+		return fmt.Sprintf("requests %s (a VM of %d vCPU, %s)", list(r.Requests), kri.VCPUs(req.CPU), v1.FormatBytes(req.Memory))
+	}
+	if r.Requests == (v1.ResourceList{}) && r.Limits == (v1.ResourceList{}) {
+		return "none (best effort: nothing reserved, no cap)"
+	}
+	line := "requests " + list(r.Requests) + "; limits " + list(r.Limits)
+	if lim := r.Limited().CPU; v1.WholeCPUs(rt) && lim%1000 != 0 {
+		line += fmt.Sprintf(" (%s gives whole CPUs: its CPU limit rounds up to %d)", rt, kri.VCPUs(lim))
+	}
+	return line
+}
+
+// restartLine is describe's Restart: the last kvo restart, done or waiting ("" for none asked).
+func restartLine(s *v1.Silo) string {
+	if s.Spec.Restart == "" {
+		return ""
+	}
+	if s.RestartDue() {
+		return "asked " + s.Spec.Restart + ": waiting for its host to restart it"
+	}
+	return "done (asked " + s.Spec.Restart + ")"
 }

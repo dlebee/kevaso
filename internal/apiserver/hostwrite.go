@@ -75,7 +75,7 @@ func boundHostWrite(oh v1.HostStatus, nh *v1.HostStatus, host string, now time.T
 // largeSteps says what changed by a large step in what the host offers, after its first report.
 func largeSteps(oh, nh v1.HostStatus) []string {
 	var out []string
-	if oh.Allocatable == (v1.Resources{}) {
+	if oh.Allocatable == (v1.HostResources{}) {
 		return nil // its first report
 	}
 	far := func(a, b float64) bool { return a > 0 && (b > 2*a || b < a/2) }
@@ -88,13 +88,13 @@ func largeSteps(oh, nh v1.HostStatus) []string {
 		out = append(out, fmt.Sprintf("allocatable memory %s → %s", oh.Allocatable.Memory, nh.Allocatable.Memory))
 	}
 	var added []string
-	for _, c := range nh.MountClasses {
-		if !slices.Contains(oh.MountClasses, c) {
+	for _, c := range nh.MountDrivers {
+		if !slices.Contains(oh.MountDrivers, c) {
 			added = append(added, c)
 		}
 	}
 	if len(added) > 0 {
-		out = append(out, "mount classes added: "+strings.Join(added, ", "))
+		out = append(out, "mount drivers added: "+strings.Join(added, ", "))
 	}
 	return out
 }

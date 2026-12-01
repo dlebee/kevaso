@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -108,17 +107,14 @@ func TestWorkerReadScope(t *testing.T) {
 	mustCreate(t, e, &v1.IngressClass{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "IngressClass"},
 		ObjectMeta: meta.ObjectMeta{Name: "edge"},
 		Spec:       v1.IngressClassSpec{Controller: v1.IngressController{Driver: "nginx", Namespace: "idle", Silo: "proxy"}}})
-	place(t, e, "theirs", "dev", "hv3", v1.SiloSpec{Runtime: "cloud-hypervisor"})
+	place(t, e, "theirs", "dev", "hv3", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}})
 	mustCreate(t, e, &v1.Grant{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Grant"},
 		ObjectMeta: meta.ObjectMeta{Name: "theirs", Namespace: "dev"},
 		Spec:       v1.GrantSpec{Egress: []v1.EgressRule{{To: "example.com"}}}})
 
-	cluster := map[string]bool{"Host": true, "Silo": true, "Service": true, "IngressClass": true, "IP": true}
-	related := map[string]bool{"Grant": true, "Secret": true, "Lease": true, "Ingress": true, "OpenShellPolicy": true}
+	cluster := map[string]bool{"Host": true, "Silo": true, "Service": true, "IngressClass": true, "IP": true, "StorageClass": true, "Provider": true, "Volume": true}
+	related := map[string]bool{"Grant": true, "Secret": true, "Lease": true, "Ingress": true, "OpenShellPolicy": true, "HostDaemon": true}
 	for _, k := range v1.Kinds() {
-		if k.Kind == "ClusterSecret" {
-			continue
-		}
 		_, err := worker.List(e.ctx, k.Kind, "")
 		switch {
 		case cluster[k.Kind] || related[k.Kind]:
@@ -133,15 +129,6 @@ func TestWorkerReadScope(t *testing.T) {
 	}
 	if _, err := worker.Watch(e.ctx, "Role", "", "0"); code(err) != http.StatusForbidden {
 		t.Fatalf("watch Role: want 403, got %v", err)
-	}
-	if _, err := worker.List(e.ctx, "ClusterSecret", ""); err != nil {
-		t.Fatalf("list ClusterSecret: %v", err)
-	}
-	if _, err := worker.Watch(e.ctx, "ClusterSecret", "", "0"); err != nil {
-		t.Fatalf("watch ClusterSecret: %v", err)
-	}
-	if err := worker.Call(e.ctx, http.MethodGet, "/apis/kevaso/v1/clustersecrets/bucket/value?for=juicefs&side=controller", nil, nil); code(err) != http.StatusForbidden || !strings.Contains(err.Error(), "only for a plugin's node side") {
-		t.Fatalf("worker value side=controller: want 403 naming the side, got %v", err)
 	}
 	if err := worker.Call(e.ctx, http.MethodGet, "/apis/kevaso/v1/namespaces/dev/secrets/x/value", nil, nil); code(err) != http.StatusForbidden {
 		t.Fatalf("secret value: want 403, got %v", err)
@@ -226,22 +213,20 @@ func TestWorkerReadsOnlyWhatIsOnIt(t *testing.T) {
 		mustCreate(t, e, &v1.Secret{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Secret"},
 			ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"}})
 	}
-	for _, name := range []string{"pull", "defaultpull"} {
-		labels := map[string]string{}
-		if name == "defaultpull" {
-			labels[v1.LabelDefaultPull] = "true"
-		}
+	for _, name := range []string{"pull", "sapull", "otherpull"} {
 		mustCreate(t, e, &v1.Secret{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Secret"},
-			ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev", Labels: labels},
+			ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
 			Spec:       v1.SecretSpec{Type: v1.SecretRegistry, Server: "ghcr.io", Username: "u"}})
 	}
+	mustCreate(t, e, &v1.ServiceAccount{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "ServiceAccount"},
+		ObjectMeta: meta.ObjectMeta{Name: "builder", Namespace: "dev"}, ImagePullSecrets: []string{"sapull"}})
 
-	place(t, e, "web", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor", Grants: []string{"use"}})
+	place(t, e, "web", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{"use"}})
 	place(t, e, "puller", "dev", "hv2", v1.SiloSpec{Runtime: "docker",
-		Container: &v1.ContainerSource{Image: "ghcr.io/acme/web:1", Pull: &v1.ImagePull{SecretRef: "pull"}},
-		Resources: v1.Resources{CPU: 1, Memory: "1Gi"}})
-	place(t, e, "far", "dev", "hv3", v1.SiloSpec{Runtime: "cloud-hypervisor", Grants: []string{"far"}})
-	moving := place(t, e, "moving", "dev", "hv3", v1.SiloSpec{Runtime: "cloud-hypervisor", Grants: []string{"leave"}})
+		ServiceAccount: "builder", Container: &v1.ContainerSource{Image: "ghcr.io/acme/web:1", Pull: &v1.ImagePull{Secrets: []string{"pull"}}},
+		Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}})
+	place(t, e, "far", "dev", "hv3", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{"far"}})
+	moving := place(t, e, "moving", "dev", "hv3", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{"leave"}})
 	moving.Status.MovingFrom = "hv2"
 	if err := e.admin.UpdateStatus(e.ctx, moving); err != nil {
 		t.Fatal(err)
@@ -278,7 +263,7 @@ func TestWorkerReadsOnlyWhatIsOnIt(t *testing.T) {
 	mustCreate(t, e, osp("unused", "idle"))
 	osSpec := func(policy string) v1.SiloSpec {
 		return v1.SiloSpec{Runtime: "openshell", Container: &v1.ContainerSource{Image: "ubuntu-24.04"},
-			Resources: v1.Resources{CPU: 1, Memory: "256Mi"}, OpenShellPolicies: []string{policy}}
+			Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}}, OpenShellPolicies: []string{policy}}
 	}
 	place(t, e, "osp-web", "dev", "hv2", osSpec("use"))
 	place(t, e, "osp-far", "dev", "hv3", osSpec("far"))
@@ -309,12 +294,12 @@ func TestWorkerReadsOnlyWhatIsOnIt(t *testing.T) {
 	}
 
 	secrets := namesOf(t, worker, e.ctx, "Secret", "")
-	for _, want := range []string{"db", "signing", "pull"} {
+	for _, want := range []string{"db", "signing", "pull", "sapull"} { // its own pull secret and its service account's
 		if !hasName(secrets, "dev", want) {
 			t.Errorf("secret %s not listed: %v", want, secrets)
 		}
 	}
-	for _, ban := range []string{"other", "defaultpull"} {
+	for _, ban := range []string{"other", "otherpull"} {
 		if hasName(secrets, "dev", ban) {
 			t.Errorf("secret %s listed: %v", ban, secrets)
 		}
@@ -356,7 +341,7 @@ func TestWorkerReadsOnlyWhatIsOnIt(t *testing.T) {
 	if err := e.admin.Update(e.ctx, web); err != nil {
 		t.Fatal(err)
 	}
-	back := place(t, e, "back", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor"})
+	back := place(t, e, "back", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}})
 	back.Labels = map[string]string{"app": "back"}
 	if err := e.admin.Update(e.ctx, back); err != nil {
 		t.Fatal(err)
@@ -479,7 +464,7 @@ func TestWorkerWatchDoesNotReplay(t *testing.T) {
 	mustCreate(t, e, &v1.Grant{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Grant"},
 		ObjectMeta: meta.ObjectMeta{Name: "use", Namespace: "dev"},
 		Spec:       v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "db", Key: "password"}}}})
-	place(t, e, "web", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor", Grants: []string{"use"}})
+	place(t, e, "web", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{"use"}})
 	mustCreate(t, e, &v1.Secret{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Secret"},
 		ObjectMeta: meta.ObjectMeta{Name: "other", Namespace: "dev", Labels: map[string]string{"gen": "v1"}}})
 
@@ -517,7 +502,7 @@ func TestWorkerWatchStartsWhenTheSiloArrives(t *testing.T) {
 	if got := secretEvs(t, gather(ch, time.Second)); len(got) != 0 {
 		t.Fatalf("before anything is placed here: %+v", got)
 	}
-	place(t, e, "web", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor", Grants: []string{"use"}})
+	place(t, e, "web", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{"use"}})
 	if got := secretEvs(t, gather(ch, 5*time.Second)); len(got) != 1 || got[0] != (secretEv{"ADDED", "db", "v2"}) {
 		t.Fatalf("when the silo arrives: %+v", got)
 	}
@@ -533,7 +518,7 @@ func TestWorkerWatchDropsWhenTheSiloLeaves(t *testing.T) {
 	mustCreate(t, e, &v1.Grant{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Grant"},
 		ObjectMeta: meta.ObjectMeta{Name: "use", Namespace: "dev"},
 		Spec:       v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "db", Key: "password"}}}})
-	s := place(t, e, "web", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor", Grants: []string{"use"}})
+	s := place(t, e, "web", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{"use"}})
 
 	cancel, ch := watchSecrets(t, e, worker)
 	defer cancel()

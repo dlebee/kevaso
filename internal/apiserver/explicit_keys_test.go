@@ -88,20 +88,6 @@ func TestExplicitKeysValueRead(t *testing.T) {
 	if err := e.admin.Call(e.ctx, http.MethodGet, p+"?key=value", nil, &v); err == nil || !strings.Contains(err.Error(), `has no key "value"`) {
 		t.Fatalf("?key=value (no fallback): %v", err)
 	}
-
-	// A ClusterSecret's read is the same.
-	if err := e.admin.Create(e.ctx, &v1.ClusterSecret{TypeMeta: tmeta("ClusterSecret"), ObjectMeta: meta.ObjectMeta{Name: "bucket"},
-		Spec: v1.ClusterSecretSpec{Data: map[string][]byte{"access-key": []byte("ak")}}}); err != nil {
-		t.Fatal(err)
-	}
-	cp := "/apis/kevaso/v1/clustersecrets/bucket/value"
-	if err := e.admin.Call(e.ctx, http.MethodGet, cp, nil, &v); err == nil || !strings.Contains(err.Error(), "name a key") {
-		t.Fatalf("clustersecret, no key named: %v", err)
-	}
-	v = client.SecretValue{}
-	if err := e.admin.Call(e.ctx, http.MethodGet, cp+"?key=*", nil, &v); err != nil || string(v.Data["access-key"]) != "ak" {
-		t.Fatalf("clustersecret ?key=*: %v %+v", err, v)
-	}
 }
 
 func TestExplicitKeysGrantAdmission(t *testing.T) {
@@ -164,7 +150,7 @@ func TestExplicitKeysBroker(t *testing.T) {
 	silos := map[string]*v1.Silo{}
 	for name, grant := range map[string]string{"api": "one", "job": "all"} {
 		s := &v1.Silo{TypeMeta: tmeta("Silo"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
-			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ghcr.io/acme/api:v1"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}, Grants: []string{grant}}}
+			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ghcr.io/acme/api:v1"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{grant}}}
 		must(e.admin.Create(e.ctx, s))
 		s.Status.Host = "hv2"
 		must(e.admin.UpdateStatus(e.ctx, s))

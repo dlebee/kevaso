@@ -206,7 +206,7 @@ func (l *Local) Decrypt(_ context.Context, ciphertext []byte, keyID string) ([]b
 
 // ── the recovery key ─────────────────────────────────────────────────────────
 
-// RecoveryKey is printed once by kvoadm init, to keep offline. It's 32 random bytes, shown as
+// RecoveryKey is printed once by kvoadm system install, to keep offline. It's 32 random bytes, shown as
 // KVR1- and base32 in groups of four.
 type RecoveryKey []byte
 

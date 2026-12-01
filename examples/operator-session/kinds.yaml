@@ -1,4 +1,4 @@
-# The two kinds the plugin owns. Uninstalling it removes them (refused while sessions exist).
+# The two kinds the operator owns (sessions.example.dev, sessiontemplates.example.dev).
 apiVersion: kevaso/v1
 kind: KindDefinition
 metadata: { name: sessiontemplates.example.dev }

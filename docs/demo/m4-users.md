@@ -19,13 +19,13 @@ limactl create --name=kevaso-demo --vm-type=vz --cpus=2 --memory=2 --disk=10 --m
 ```
 
 ```bash
-eval "$(awk '/^ *(Hostname|Port|User|IdentityFile) /{gsub(/"/,"",$2); print "SSH_"toupper($1)"="$2}' ~/.lima/kevaso-demo/ssh.config)" && PIN=$(limactl shell kevaso-demo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}') && bin/kvoadm init "$SSH_USER@$SSH_HOSTNAME" --ssh-port "$SSH_PORT" --ssh-key "$SSH_IDENTITYFILE" --host-key "$PIN" --kevasod bin/kevasod-linux-arm64 --name hv1 --cluster demo --api-server https://127.0.0.1:6443
+eval "$(awk '/^ *(Hostname|Port|User|IdentityFile) /{gsub(/"/,"",$2); print "SSH_"toupper($1)"="$2}' ~/.lima/kevaso-demo/ssh.config)" && PIN=$(limactl shell kevaso-demo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}') && bin/kvoadm init --ssh-key "$SSH_IDENTITYFILE" --cluster demo && bin/kvoadm system install --host "$SSH_USER@$SSH_HOSTNAME" --ssh-port "$SSH_PORT" --host-key "$PIN" --kevasod bin/kevasod-linux-arm64 --name hv1 --api-server https://127.0.0.1:6443
 ```
 
 ## 2. Two namespaces, a secret in one
 
 ```bash
-printf 'apiVersion: kevaso/v1\nkind: Namespace\nmetadata: { name: payments }\n---\napiVersion: kevaso/v1\nkind: Namespace\nmetadata: { name: secret-project }\n---\napiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: ledger, namespace: secret-project }\nspec: { runtime: cloud-hypervisor, vm: { image: ubuntu-24.04 }, resources: { cpu: 1, memory: 1Gi } }\n' | bin/kvo apply -f -
+printf 'apiVersion: kevaso/v1\nkind: Namespace\nmetadata: { name: payments }\n---\napiVersion: kevaso/v1\nkind: Namespace\nmetadata: { name: secret-project }\n---\napiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: ledger, namespace: secret-project }\nspec: { runtime: cloud-hypervisor, vm: { image: ubuntu-24.04 }, resources: { requests: { cpu: 1, memory: 1Gi } } }\n' | bin/kvo apply -f -
 ```
 
 ## 3. Invite bob
@@ -64,7 +64,7 @@ bin/kvo ns payments
 ```
 
 ```bash
-printf '{"apiVersion":"kevaso/v1","kind":"Silo","metadata":{"name":"api"},"spec":{"runtime":"cloud-hypervisor","vm":{"image":"ubuntu-24.04"},"resources":{"cpu":1,"memory":"1Gi"}}}' | bin/kvo apply -f -
+printf '{"apiVersion":"kevaso/v1","kind":"Silo","metadata":{"name":"api"},"spec":{"runtime":"cloud-hypervisor","vm":{"image":"ubuntu-24.04"},"resources":{"requests":{"cpu":1,"memory":"1Gi"}}}}' | bin/kvo apply -f -
 ```
 
 ```bash

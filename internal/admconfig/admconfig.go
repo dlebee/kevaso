@@ -1,8 +1,12 @@
-// Package admconfig is kvoadm's own configuration: one folder per cluster,
-// ~/.kevaso/clusters/CLUSTER/ (or $KVOADM_HOME/clusters/CLUSTER/), holding two files.
+// Package admconfig is kvoadm's own configuration: one folder per cluster, made by kvoadm init
+// before any machine is touched, holding two files. Locate says which folder a command acts on:
+// --cluster-dir, else $KVOADM_CLUSTER_DIR, else a cluster.yaml in the current directory or a
+// parent (as git finds .git, so a team can keep the folder in a repository), else
+// ~/.kevaso/clusters/CLUSTER/ (or $KVOADM_HOME/clusters/CLUSTER/).
 //
 // cluster.yaml is the team's, meant to be committed to a shared repository. It holds nothing
-// secret, and kvoadm refuses one that does:
+// secret, and kvoadm refuses one that does. Its hosts are the cluster's inventory: every host's
+// role, the SSH addresses to try in order, and its SSH host key's fingerprint:
 //
 //	cluster: home
 //	server: https://cp1:6443,https://cp2:6443
@@ -10,23 +14,23 @@
 //	  -----BEGIN CERTIFICATE-----
 //	  …
 //	hosts:
-//	  sys:   {addresses: [root@203.0.113.9]}
-//	  home1: {addresses: [root@192.168.1.50, root@home1.tailnet.ts.net]}
+//	  sys:   {role: full, silos: true, addresses: [root@203.0.113.9:22], hostKey: SHA256:…}
+//	  db:    {role: db-only, addresses: [root@203.0.113.10:22], hostKey: SHA256:…}
+//	  home1: {role: worker, addresses: [root@192.168.1.50:22, root@home1.tailnet.ts.net], hostKey: SHA256:…}
 //	admins:
 //	  - name: david
 //	    sshKeys: ["ssh-ed25519 AAAA… david@laptop"]
 //
-// local.yaml is this machine's alone, never committed (the folder's .gitignore keeps everything
-// but cluster.yaml out): which admin you are, your SSH private key's path, your admin credential
-// (admin.crt and admin.key beside it), the host keys you pinned, and addresses only you use, tried
-// before the shared ones:
+// local.yaml is this machine's alone, never committed (the folder's .gitignore names it and the
+// other private files): which admin you are, your SSH private key's path, your admin credential
+// (admin.crt and admin.key beside it), and addresses only you use, tried before the shared ones:
 //
 //	admin: david
 //	sshKey: /Users/david/.ssh/id_ed25519
 //	certificate: admin.crt
 //	key: admin.key
 //	hosts:
-//	  home1: {addresses: [root@10.0.0.7], hostKey: SHA256:…}
+//	  home1: {addresses: [root@10.0.0.7]}
 //
 // The admins' public keys are what `kvoadm admins sync` puts on every host's authorized_keys, so
 // adding an admin is a commit and a sync. kvo's file (~/.kevaso/config.yaml) is separate, a
@@ -60,14 +64,32 @@ const EnvCluster = "KVOADM_CLUSTER"
 // EnvHome replaces ~/.kevaso as the folder that holds clusters/.
 const EnvHome = "KVOADM_HOME"
 
+// EnvDir is the cluster's folder itself when --cluster-dir isn't given.
+const EnvDir = "KVOADM_CLUSTER_DIR"
+
+// DefaultCluster is the name kvoadm init gives a cluster when none is said.
+const DefaultCluster = "kevaso"
+
+// A host's role in the inventory.
+const (
+	RoleFull   = "full"    // a control plane: the API, the controllers and a vote in the store
+	RoleDBOnly = "db-only" // a vote in the store only: no API
+	RoleWorker = "worker"  // runs silos
+)
+
 // SharedFile and LocalFile are the two files in a cluster's folder.
 const (
 	SharedFile = "cluster.yaml"
 	LocalFile  = "local.yaml"
 )
 
-// gitignore keeps everything but the shared file out of a repository made of the folder.
-const gitignore = "# kvoadm: only cluster.yaml is shared. local.yaml, credentials and keys stay on this machine.\n*\n!cluster.yaml\n!.gitignore\n"
+// gitignoreMark opens kvoadm's lines in the folder's .gitignore; PrivateFiles are those lines:
+// everything kvoadm keeps in the folder besides cluster.yaml. The folder may be a repository's own
+// (with other files in it), so the private files are named one by one.
+const gitignoreMark = "# kvoadm: only cluster.yaml is shared. These stay on this machine."
+
+// PrivateFiles are the folder's files that must stay out of git.
+var PrivateFiles = []string{LocalFile, "admin.crt", "admin.key", "ca.crt", "kvo-admin.yaml", "signing.key", "ssh/", ".lock", "*.tmp"}
 
 // Shared is cluster.yaml: what a team of admins keeps together. Nothing in it is secret.
 type Shared struct {
@@ -78,10 +100,14 @@ type Shared struct {
 	Admins  []Admin               `yaml:"admins,omitempty"` // whose keys every host lets in
 }
 
-// SharedHost is how the team reaches a host: addresses in the order to try,
-// [USER@]ADDRESS[:PORT], an IP or a hostname.
+// SharedHost is one host of the inventory: its role (full, db-only or worker), whether a full
+// control plane also runs silos, how the team reaches it (addresses in the order to try,
+// [USER@]ADDRESS[:PORT], an IP or a hostname), and its SSH host key's fingerprint.
 type SharedHost struct {
+	Role      string   `yaml:"role,omitempty"`
+	Silos     bool     `yaml:"silos,omitempty"` // a full control plane that also runs silos
 	Addresses []string `yaml:"addresses,omitempty"`
+	HostKey   string   `yaml:"hostKey,omitempty"` // SHA256:…
 }
 
 // Admin is one administrator and the SSH public keys they log in with.
@@ -102,7 +128,6 @@ type Local struct {
 // LocalHost is this machine's addition for one host.
 type LocalHost struct {
 	Addresses []string `yaml:"addresses,omitempty"` // tried before the shared ones
-	HostKey   string   `yaml:"hostKey,omitempty"`   // the SSH host key pinned for it (SHA256:…)
 }
 
 // Config is one cluster: both files and the folder.
@@ -169,16 +194,23 @@ func Pick(root, flag string) (string, error) {
 }
 
 // New is an empty config for a cluster's folder under root (not written yet).
-func New(root, cluster string) *Config {
-	return &Config{Shared: Shared{Cluster: cluster}, dir: Dir(root, cluster)}
+func New(root, cluster string) *Config { return NewDir(Dir(root, cluster), cluster) }
+
+// NewDir is an empty config for a cluster in the folder dir (not written yet).
+func NewDir(dir, cluster string) *Config {
+	return &Config{Shared: Shared{Cluster: cluster}, dir: dir}
 }
 
-// Load reads a cluster's two files. A missing local.yaml is an empty one (a teammate's clone).
-func Load(root, cluster string) (*Config, error) {
-	c := &Config{dir: Dir(root, cluster)}
+// Load reads the two files of a cluster's folder under root.
+func Load(root, cluster string) (*Config, error) { return LoadDir(Dir(root, cluster)) }
+
+// LoadDir reads the two files of the folder dir. A missing local.yaml is an empty one (a
+// teammate's clone).
+func LoadDir(dir string) (*Config, error) {
+	c := &Config{dir: dir}
 	b, err := os.ReadFile(c.SharedPath())
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("no cluster %q: %s doesn't exist (kvoadm init makes it)", cluster, c.SharedPath())
+		return nil, fmt.Errorf("no cluster folder at %s: %s doesn't exist (kvoadm init makes it)", dir, c.SharedPath())
 	}
 	if err != nil {
 		return nil, err
@@ -187,7 +219,7 @@ func Load(root, cluster string) (*Config, error) {
 		return nil, fmt.Errorf("%s: %w", c.SharedPath(), err)
 	}
 	if c.Shared.Cluster == "" {
-		c.Shared.Cluster = cluster
+		c.Shared.Cluster = filepath.Base(dir)
 	}
 	if b, err := os.ReadFile(c.LocalPath()); err == nil {
 		if err := yaml.Unmarshal(b, &c.Local); err != nil {
@@ -215,6 +247,13 @@ func decodeShared(b []byte, s *Shared) error {
 			if _, _, _, _, err := ssh.ParseAuthorizedKey([]byte(k)); err != nil {
 				return fmt.Errorf("admin %s: %q is not an SSH public key (an authorized_keys line)", a.Name, short(k))
 			}
+		}
+	}
+	for name, h := range s.Hosts {
+		switch h.Role {
+		case "", RoleFull, RoleDBOnly, RoleWorker:
+		default:
+			return fmt.Errorf("host %s: role %q: want %s, %s or %s", name, h.Role, RoleFull, RoleDBOnly, RoleWorker)
 		}
 	}
 	return nil
@@ -262,12 +301,10 @@ func (c *Config) CAPEM() []byte { return []byte(c.Shared.CA) }
 // SSHKey is this admin's private key path ("" when local.yaml names none).
 func (c *Config) SSHKey() string { return c.Local.SSHKey }
 
-// Save writes both files and the .gitignore: folder 0700, local.yaml 0600, cluster.yaml 0644.
+// Save writes both files: local.yaml 0600, cluster.yaml 0644. A folder it makes is 0700; one
+// that was there (a repository's) keeps its mode.
 func (c *Config) Save() error {
 	if err := os.MkdirAll(c.dir, 0o700); err != nil {
-		return err
-	}
-	if err := os.Chmod(c.dir, 0o700); err != nil {
 		return err
 	}
 	shared, err := yaml.Marshal(c.Shared)
@@ -285,7 +322,7 @@ func (c *Config) Save() error {
 		path string
 		data []byte
 		mode os.FileMode
-	}{{c.SharedPath(), shared, 0o644}, {c.LocalPath(), local, 0o600}, {filepath.Join(c.dir, ".gitignore"), []byte(gitignore), 0o644}} {
+	}{{c.SharedPath(), shared, 0o644}, {c.LocalPath(), local, 0o600}} {
 		if err := writeAtomic(f.path, f.data, f.mode); err != nil {
 			return err
 		}
@@ -307,7 +344,7 @@ func (c *Config) Update(change func(*Config) error) error {
 	defer unlock()
 	cur := &Config{dir: c.dir}
 	if fileExists(c.SharedPath()) {
-		fresh, err := Load(filepath.Dir(filepath.Dir(c.dir)), filepath.Base(c.dir))
+		fresh, err := LoadDir(c.dir)
 		if err != nil {
 			return err
 		}
@@ -374,6 +411,10 @@ func (c *Config) Context() kvoconfig.Context {
 
 // Client is an API client as this admin. The certificate is renewed in the folder when it's due.
 func (c *Config) Client() (*client.Client, error) {
+	if c.Shared.Server == "" {
+		return nil, fmt.Errorf("cluster %s has no machine yet (%s names no server): kvoadm system install --host ADDRESS installs the first one",
+			c.Cluster(), c.SharedPath())
+	}
 	if c.Local.Certificate == "" || c.Local.Key == "" {
 		return nil, fmt.Errorf("cluster %s: no admin credential on this machine (%s names none): kvoadm users resign ADDRESS --name YOU writes one",
 			c.Cluster(), c.LocalPath())
@@ -412,8 +453,26 @@ func (c *Config) HasHost(host string) bool {
 	return s || l
 }
 
-// HostKey is the SSH host key this machine pinned for a host.
-func (c *Config) HostKey(host string) string { return c.Local.Hosts[host].HostKey }
+// HostKey is the SSH host key's fingerprint the inventory holds for a host.
+func (c *Config) HostKey(host string) string { return c.Shared.Hosts[host].HostKey }
+
+// SetRole notes a host's role in the inventory: full, db-only or worker, and whether a full
+// control plane also runs silos.
+func (c *Config) SetRole(host, role string, silos bool) {
+	h := c.Shared.Hosts[host]
+	h.Role, h.Silos = role, silos && role == RoleFull
+	c.setShared(host, h)
+}
+
+// HostNames are the inventory's hosts, sorted.
+func (c *Config) HostNames() []string {
+	out := make([]string, 0, len(c.Shared.Hosts))
+	for n := range c.Shared.Hosts {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
 
 // AddAddresses appends addresses to a host's list: the team's (shared) or this machine's (local).
 // It reports the ones it added.
@@ -462,20 +521,16 @@ func (c *Config) RemoveAddresses(host string, addrs ...string) []string {
 }
 
 // RecordHost notes a host kvoadm just set up: the address it used goes first in the team's list
-// when it's new there, and the host key it pinned is kept on this machine.
+// when it's new there, and the host key it saw is kept beside it.
 func (c *Config) RecordHost(host, addr, hostKey string) {
-	if addr != "" {
-		h := c.Shared.Hosts[host]
-		if !slices.Contains(h.Addresses, addr) {
-			h.Addresses = append([]string{addr}, h.Addresses...)
-		}
-		c.setShared(host, h)
+	h := c.Shared.Hosts[host]
+	if addr != "" && !slices.Contains(h.Addresses, addr) {
+		h.Addresses = append([]string{addr}, h.Addresses...)
 	}
 	if hostKey != "" {
-		h := c.Local.Hosts[host]
 		h.HostKey = hostKey
-		c.setLocal(host, h)
 	}
+	c.setShared(host, h)
 }
 
 // ForgetHost drops a host from both files (kvoadm host remove).
@@ -542,7 +597,7 @@ func (c *Config) setShared(name string, h SharedHost) {
 	if c.Shared.Hosts == nil {
 		c.Shared.Hosts = map[string]SharedHost{}
 	}
-	if len(h.Addresses) == 0 {
+	if len(h.Addresses) == 0 && h.Role == "" && h.HostKey == "" {
 		delete(c.Shared.Hosts, name)
 		return
 	}
@@ -553,7 +608,7 @@ func (c *Config) setLocal(name string, h LocalHost) {
 	if c.Local.Hosts == nil {
 		c.Local.Hosts = map[string]LocalHost{}
 	}
-	if len(h.Addresses) == 0 && h.HostKey == "" {
+	if len(h.Addresses) == 0 {
 		delete(c.Local.Hosts, name)
 		return
 	}

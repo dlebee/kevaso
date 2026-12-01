@@ -54,7 +54,7 @@ func TestK015ConfirmFencedIsRefusedWhileTheSourceHostHasAFreshStartClaim(t *test
 			Spec: v1.HostSpec{InternalIP: "10.0.0.1", Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "docker"}}}}}}
 		must(c.Create(ctx, h))
 		h.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}
-		h.Status.Allocatable = v1.Resources{CPU: 4, Memory: "8Gi"}
+		h.Status.Allocatable = v1.HostResources{CPU: 4, Memory: "8Gi"}
 		h.Status.Conditions = []meta.Condition{{Type: "Ready", Status: meta.ConditionTrue, LastTransitionTime: now}}
 		if n == "hv1" { // its Ready condition says lost
 			h.Status.Conditions = []meta.Condition{{Type: "Ready", Status: meta.ConditionUnknown, Reason: hostctl.ReasonLost, LastTransitionTime: now.Add(-time.Hour)}}
@@ -62,7 +62,7 @@ func TestK015ConfirmFencedIsRefusedWhileTheSourceHostHasAFreshStartClaim(t *test
 		must(c.UpdateStatus(ctx, h))
 	}
 	s := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "s", Namespace: "d"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}}}
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}}}
 	must(c.Create(ctx, s))
 	s.Status.Host, s.Status.Phase = "hv1", "Scheduled"
 	// hv1's agent claimed the start a moment ago: it is running, or about to run, the silo.

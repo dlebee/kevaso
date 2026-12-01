@@ -26,8 +26,8 @@ import (
 //   - a silo it couldn't confirm stopped is logged loudly on every try and named on the Host
 //     (ConditionFenceUnconfirmed) once contact is back, and never reported stopped on the silo;
 //   - a silo it confirmed stopped is reported on the silo (fence.ConditionStopped) once contact is
-//     back, for the start claim it stopped: the control plane restarts an opted-in silo elsewhere
-//     only on that report, never on this host's silence alone (Rule 1).
+//     back, for the start claim it stopped; the silo then starts here again, unless a person moved
+//     it meanwhile (Rule 1: the control plane never starts it elsewhere on this host's silence).
 type fencing struct {
 	a           *Agent
 	mu          sync.Mutex
@@ -206,7 +206,7 @@ func (f *fencing) stop(ctx context.Context, t fenceTarget) {
 }
 
 func (f *fencing) unconfirm(t fenceTarget, why string) {
-	f.a.log("FENCE FAULT: %s (%s) must stop and isn't confirmed stopped: %s. Trying again every %s; it isn't reported stopped, so the control plane doesn't start it elsewhere by itself (a person's move --confirm-fenced would run a second copy)",
+	f.a.log("FENCE FAULT: %s (%s) must stop and isn't confirmed stopped: %s. Trying again every %s; the control plane never starts it elsewhere by itself, and a person's move --confirm-fenced would run a second copy",
 		t.id, t.runtime, why, fence.CheckEvery)
 	f.mu.Lock()
 	f.unconfirmed[t.id.UID] = t.id.String() + " (" + t.runtime + "): " + why
@@ -269,7 +269,7 @@ func sameClaim(x, y *meta.Condition) bool {
 // while the silo is still placed here, its runtime still says nothing of it runs, and its stored
 // start claim is the one the fence stopped: a start since (a new claim) makes the report of no
 // use, and a write that raced one conflicts and is read again. A report not written is the safe
-// side: nothing is restarted elsewhere without it.
+// side.
 func (a *Agent) reportStopped(ctx context.Context, stopped []stoppedSilo) {
 	for _, x := range stopped {
 		o, ok := a.silos.Get(x.t.id.Namespace, x.t.id.Name)
@@ -292,7 +292,7 @@ func (a *Agent) reportStopped(ctx context.Context, stopped []stoppedSilo) {
 			meta.SetCondition(&cur.Conditions, fence.StoppedCondition(a.HostName, claim, s.Generation), a.now())
 		})
 		if err != nil {
-			a.log("fence: reporting %s stopped: %v (the control plane restarts it elsewhere only on that report)", x.t.id, err)
+			a.log("fence: reporting %s stopped: %v", x.t.id, err)
 		}
 	}
 }
@@ -305,7 +305,7 @@ func (a *Agent) reportUnconfirmed(ctx context.Context, unconfirmed []string) {
 	if len(unconfirmed) > 0 {
 		cond.Status, cond.Reason = meta.ConditionTrue, "NotConfirmed"
 		cond.Message = "during the last outage this host's fence couldn't confirm these silos stopped: " + strings.Join(unconfirmed, "; ") +
-			". None was reported stopped, so the control plane didn't start them elsewhere by itself; if a person moved one meanwhile (--confirm-fenced), two copies may have run: check its other host and its data. " +
+			". The control plane didn't start them elsewhere by itself; if a person moved one meanwhile (--confirm-fenced), two copies may have run: check its other host and its data. " +
 			"Each is disarmed (FenceArmed False, KillFailed) until a kill of it here is confirmed; the host is not rebooted for it."
 		a.log("FENCE FAULT reported: %s", cond.Message)
 	}

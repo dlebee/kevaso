@@ -1,29 +1,42 @@
-# Example plugin operator: sessions
+# Example operator: sessions
 
-A plugin that adds two kinds, `SessionTemplate` and `Session` (`sessions.example.dev/v1`), and
+An operator that adds two kinds, `SessionTemplate` and `Session` (`sessions.example.dev/v1`), and
 the controller for them: each Session gets `spec.replicas` silos (default 1) made from its
 template, named `SESSION-0`, `SESSION-1`, …, and its status says which exist and how far along
-they are. It's the worked example for plugin operators (ADR 0006) and what
-`test/integration/operator_test.go` installs.
+they are. An operator is a custom kind plus a silo running its controller (brainstorm §6, rule
+2): nothing is installed on the hosts; a cluster admin applies it with kvo.
 
 | File | What it is |
 |---|---|
-| `plugin.yaml` | The package: name, version, the controller program, the files below |
 | `kinds.yaml` | The two `KindDefinition`s (a scale subresource, a transition rule: the template can't change) |
-| `policies.yaml` | A `ValidationPolicy` on sessions (a plugin's policies apply to its own kinds only) |
-| `roles.yaml` | What the controller may do, shown before install |
-| `session/` | The controller, on `kevaso.com/core/api` and `kevaso.com/core/sdk` only |
+| `policies.yaml` | A `ValidationPolicy` on sessions |
+| `operator.yaml` | Its namespace, the controller's ServiceAccount, its ClusterRole and Role (its LeaderLease) with their bindings, and the SiloSet running the controller |
+| `Dockerfile` | The controller's image |
+| `session/` | The controller, on `kevaso.com/core/api` and `kevaso.com/core/sdk` only: `client.InCluster` (the silo's service account) and `controller.LeaderElector` (one copy acts) |
 | `cmd/kevaso-operator-session/` | Its program |
 | `sample.yaml` | A template and a session |
 
-Build the controller for the host, install, try it, and remove it:
+Nothing publishes the controller's image: build it from core's root, push it where the cluster's
+workers pull from, and name it in `operator.yaml` (IMAGE), by its digest:
 
 ```bash
-GOOS=linux GOARCH=amd64 go build -o examples/operator-session/bin/kevaso-operator-session ./examples/operator-session/cmd/kevaso-operator-session
+docker buildx build --platform linux/amd64,linux/arm64 -f examples/operator-session/Dockerfile -t REGISTRY/kevaso-operator-session:dev --push .
+```
+
+A private registry needs a pull secret on the SiloSet's template (examples/08-images-and-registries.yaml).
+
+Apply it, try it, and remove it:
+
+```bash
+kvo apply -f examples/operator-session/kinds.yaml
 ```
 
 ```bash
-kvoadm plugin install root@cp1.example.com --package examples/operator-session
+kvo apply -f examples/operator-session/policies.yaml
+```
+
+```bash
+kvo apply -f examples/operator-session/operator.yaml
 ```
 
 ```bash
@@ -39,12 +52,37 @@ kvo scale session fix-login-bug --replicas 2 -n dev
 ```
 
 ```bash
-kvoadm plugin list
+kvo delete session fix-login-bug -n dev
 ```
 
 ```bash
-kvoadm plugin uninstall sessions
+kvo delete sessiontemplate claude -n dev
 ```
 
-Uninstall is refused while sessions exist; delete them first (`kvo delete session fix-login-bug -n dev`),
-or add `--force`.
+Then the operator itself: its cluster role binding first (a namespace that a binding outside it
+still names can't be deleted), then its namespace (the SiloSet, the service account, its Role and
+binding go with it), its cluster role, its policy and its kinds.
+
+```bash
+kvo delete clusterrolebinding sessions-controller
+```
+
+```bash
+kvo delete namespace sessions-system --yes
+```
+
+```bash
+kvo delete clusterrole sessions-controller
+```
+
+```bash
+kvo delete validationpolicy sessions-not-in-system
+```
+
+```bash
+kvo delete kinddefinition sessions.example.dev
+```
+
+```bash
+kvo delete kinddefinition sessiontemplates.example.dev
+```

@@ -50,7 +50,7 @@ func runningSilo(t *testing.T) (*fake.Runtime, kri.ID) {
 // further. Any other error is returned and the silo keeps running.
 func TestRemovedHostStopsSilosAndKeepsDisks(t *testing.T) {
 	rt, id := runningSilo(t)
-	srv := removedAPI("host hv1 was removed from the cluster; join it again with kvoadm host add", http.StatusUnauthorized)
+	srv := removedAPI("host hv1 was removed from the cluster; join it again with kvoadm worker install", http.StatusUnauthorized)
 	defer srv.Close()
 	c := client.New(srv.URL)
 	a := &Agent{

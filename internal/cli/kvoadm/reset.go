@@ -21,7 +21,7 @@ type ResetOptions struct {
 	WipeStorage bool // remove the volume group and its volumes even on a real disk, or with no silo using them
 }
 
-const resetUsage = "usage: kvoadm reset [USER@]ADDRESS --ssh-key PATH [--host-key SHA256:…] [--ssh-port N] [--dry-run] [--yes] [--force] [--wipe-storage]"
+const resetUsage = "usage: kvoadm reset [USER@]ADDRESS [--host-key SHA256:…] [--ssh-port N] [--ssh-wait D] [--dry-run] [--yes] [--force] [--wipe-storage]"
 
 func parseReset(args []string) (ResetOptions, error) {
 	var o ResetOptions
@@ -59,7 +59,7 @@ func resetCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer
 	}
 	prepareTarget(targetCluster(ctx), &o.InitOptions) // the cluster folder's key, when none is given
 	if o.SSHKey == "" {
-		return errors.New("--ssh-key PATH: reset logs in with a key (no password logins)")
+		return fmt.Errorf("%w (reset logs in with a key: no password logins)", errNoSSHKey())
 	}
 	in := bufio.NewReader(stdin)
 	conn, used, _, err := dialHostUsed(ctx, o.InitOptions, in, stdin, out)
@@ -251,7 +251,7 @@ func runReset(ctx context.Context, h hostRunner, o ResetOptions, in *bufio.Reade
 	if len(failed) > 0 {
 		return fmt.Errorf("%d step(s) failed, though the checklist found nothing left", len(failed))
 	}
-	_, _ = fmt.Fprintf(out, "\n→ %s is clean: every checklist item passed. kvoadm init or host add can set it up again.\n", o.Address)
+	_, _ = fmt.Fprintf(out, "\n→ %s is clean: every checklist item passed. kvoadm system install or worker install can set it up again.\n", o.Address)
 	return nil
 }
 

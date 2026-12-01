@@ -17,8 +17,9 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/controlplane"
 	"kevaso.com/core/internal/plugins"
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/driver"
+	"kevaso.com/core/sdk/drivertest"
+	"kevaso.com/core/sdk/khi"
 )
 
 // IP objects in a real control plane with the fake plugin (networking v2): a Provider IP made by
@@ -31,7 +32,7 @@ import (
 type ipRig struct {
 	ctx        context.Context
 	admin      *client.Client
-	fake       *kplugintest.Fake
+	fake       *drivertest.Fake
 	eventually func(what string, cond func() (bool, string))
 }
 
@@ -41,10 +42,10 @@ func newIPRig(t *testing.T) *ipRig {
 	t.Cleanup(cancel)
 	dir, _ := os.MkdirTemp("/tmp", "kvi")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	fake := kplugintest.New()
-	fake.Machines["203.0.113.5"] = kplugin.HostInfo{ID: "42", Region: "ca-central"}
+	fake := drivertest.New()
+	fake.Machines["203.0.113.5"] = khi.HostInfo{ID: "42", Region: "ca-central"}
 	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
-	if err := reg.Add(ctx, fake); err != nil {
+	if err := reg.Add(ctx, plugins.Local("fake", "0.0.0", fake)); err != nil {
 		t.Fatal(err)
 	}
 	cp, err := controlplane.Start(ctx, controlplane.Config{Create: true, ClusterName: "it", HostName: "cp-1", InternalIP: "127.0.0.1",
@@ -79,7 +80,7 @@ func newIPRig(t *testing.T) *ipRig {
 		meta.SetCondition(&h.Status.Conditions, meta.Condition{Type: "Ready", Status: meta.ConditionTrue, Reason: "WorkerUp"}, now)
 		h.Status.LastHeartbeat = &now
 		h.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}
-		h.Status.Allocatable = v1.Resources{CPU: 8, Memory: "16Gi"}
+		h.Status.Allocatable = v1.HostResources{CPU: 8, Memory: "16Gi"}
 	}
 	writeHostStatus(ctx, t, admin, w1, beat)
 	go func() { // the worker's heartbeats
@@ -109,13 +110,13 @@ func TestProviderIPWaitsForTheProvider(t *testing.T) {
 	if err := admin.Create(ctx, ns("mail")); err != nil {
 		t.Fatal(err)
 	}
-	fake.SetShareRefused(fmt.Errorf("w1 can't take another IPv4: ask the provider's support to raise the limit: %w", kplugin.ErrConflict))
+	fake.SetShareRefused(fmt.Errorf("w1 can't take another IPv4: ask the provider's support to raise the limit: %w", driver.ErrConflict))
 	if err := admin.Create(ctx, &v1.IP{TypeMeta: tm("IP"), ObjectMeta: meta.ObjectMeta{Name: "edge", Namespace: "mail"},
 		Spec: v1.IPSpec{Type: v1.IPTypeProvider, Provider: "fake", Region: "ca-central"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := admin.Create(ctx, &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "mx", Namespace: "mail"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "postfix"}, Resources: v1.Resources{CPU: 1, Memory: "256Mi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "postfix"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}},
 			Ports:    []v1.SiloPort{{Name: "smtp", Port: 2525}},
 			Services: []v1.SiloService{{Name: "mx", Type: v1.ServiceHostPort, HostPort: &v1.HostPortSource{IP: "edge"}, Ports: []v1.ServicePort{{Port: "smtp", As: 25}}}}}}); err != nil {
 		t.Fatal(err)
@@ -164,7 +165,7 @@ func TestIPs(t *testing.T) {
 	}
 	silo := func(name string) *v1.Silo {
 		return &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "mail"},
-			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "postfix"}, Resources: v1.Resources{CPU: 1, Memory: "256Mi"},
+			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "postfix"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}},
 				Ports: []v1.SiloPort{{Name: "smtp", Port: 2525}},
 				Services: []v1.SiloService{{Name: name, Type: v1.ServiceHostPort, HostPort: &v1.HostPortSource{IP: "edge"},
 					Ports: []v1.ServicePort{{Port: "smtp", As: 25}}}},
@@ -204,7 +205,7 @@ func TestIPs(t *testing.T) {
 		e, _ := ip("edge")
 		lbs, _, _ := fake.Snapshot()
 		lb, ok := lbs[e.UID]
-		return ok && lb.Class == kplugintest.ClassIP && lb.Address == addr && len(lb.Backends) == 1 && lb.Backends[0].Name == "w1" &&
+		return ok && lb.Class == drivertest.ClassIP && lb.Address == addr && len(lb.Backends) == 1 && lb.Backends[0].Name == "w1" &&
 			meta.IsTrue(e.Status.Conditions, "Shared") && e.Status.Announce, fmt.Sprintf("%+v %+v announce %v", lb, e.Status.Conditions, e.Status.Announce)
 	}) // fake-ip announces (like Linode's shared IPs): blue's host puts it on its loopback
 	if err := admin.Create(ctx, silo("green")); err != nil {
@@ -269,13 +270,13 @@ func TestNamespaceCascadeReleasesBalancersAndIPs(t *testing.T) {
 		t.Fatal(err)
 	}
 	web := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "shop", Labels: map[string]string{"app": "web"}},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "nginx"}, Resources: v1.Resources{CPU: 1, Memory: "256Mi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "nginx"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}},
 			Ports: []v1.SiloPort{{Name: "http", Port: 8080}},
 			Services: []v1.SiloService{{Type: v1.ServiceLoadBalancer, LoadBalancer: &v1.LoadBalancerSpec{Provider: "fake"},
 				Ports: []v1.ServicePort{{Port: "http", As: 80}}}}}}
 	relay := &v1.SiloSet{TypeMeta: tm("SiloSet"), ObjectMeta: meta.ObjectMeta{Name: "relay", Namespace: "shop"},
 		Spec: v1.SiloSetSpec{Instances: 1, IPs: "pool", Template: v1.SiloTemplate{SiloSpec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "postfix"},
-			Resources: v1.Resources{CPU: 1, Memory: "256Mi"}, Ports: []v1.SiloPort{{Name: "smtp", Port: 2525}},
+			Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}}, Ports: []v1.SiloPort{{Name: "smtp", Port: 2525}},
 			Services: []v1.SiloService{{Type: v1.ServiceHostPort, HostPort: &v1.HostPortSource{Own: true}, Ports: []v1.ServicePort{{Port: "smtp", As: 25}}}}}}}}
 	for _, o := range []meta.Object{
 		web,

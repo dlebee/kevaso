@@ -414,7 +414,7 @@ final class HostileSuiteTests: XCTestCase {
         let frame = NSRect(x: screen.maxX - 340, y: screen.minY + 24, width: 320, height: 220)
         let view = try SealedPaneView(paneID: "p-t17-floating", root: h.dir("t17-floating"), ruleList: h.ruleList)
         TestPane.ignoreOcclusion(view.web!)
-        let ident = PaneIdentity(silo: "sandbox-untrusted", siloUID: "s17", namespace: "team", host: "w2", trust: .untrusted)
+        let ident = PaneIdentity(silo: "sandbox-untrusted", siloUID: "s17", namespace: "team", host: "w2")
         let w = PaneWindowController(key: "t17", frame: frame, rootView: PaneFrame(identity: ident, paneName: "overview", stale: false) {
             SealedViewHost(view: view)
         })

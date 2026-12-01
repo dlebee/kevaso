@@ -239,7 +239,8 @@ func TestMetal2ResetCutDuringConvert(t *testing.T) {
 
 // TestMetal2VolumeDroppedFromSpec is host-code's second batch: a microVM with a local volume, the
 // volume taken out of its spec: it restarts, the guest no longer mounts it, its status lists it
-// no more, and its host says it let it go. What becomes of the volume's logical volume is recorded.
+// no more, and its host says it let it go. The volume's logical volume (kvl-VOLUME, its claim's
+// Volume's) stays: the data is the claim's.
 //
 // Listens on nothing outside.
 func TestMetal2VolumeDroppedFromSpec(t *testing.T) {
@@ -247,7 +248,7 @@ func TestMetal2VolumeDroppedFromSpec(t *testing.T) {
 	c := p.c1
 	ns := "dropvol2"
 	c.namespace(ns)
-	c.apply(vmEcho(ns, "vm", 8080) + "  volumes: [{ name: data, size: 1Gi, mountPath: /data }]\n")
+	c.apply(localClaim(ns, "vm-data", "1Gi") + vmEcho(ns, "vm", 8080) + "  volumes: [{ name: data, claim: vm-data, mountPath: /data }]\n")
 	c.waitRunning(ns, 20*time.Minute, "vm")
 	if out, code := c.in(ns, "vm", "echo kept > /data/marker && sync"); code != 0 {
 		t.Fatalf("write: %d %s", code, out)
@@ -256,8 +257,9 @@ func TestMetal2VolumeDroppedFromSpec(t *testing.T) {
 	host := map[string]*mt{metalHost: p.c1, metalHost2: p.c2}[s.Status.Host]
 	n := cloudhypervisor.NamesFor(kri.ID{Namespace: ns, Name: "vm", UID: s.UID})
 	started := strings.TrimSpace(host.mustSh("systemctl show -p ActiveEnterTimestamp --value " + n.Unit))
+	volLV := c.localVolumeLV(ns, "vm-data")
 	lvs := func() string {
-		return strings.TrimSpace(host.mustSh("lvs --noheadings -o lv_name kevaso | tr -d ' ' | grep '^" + n.LV + "' | sort | tr '\\n' ' '"))
+		return strings.TrimSpace(host.mustSh("lvs --noheadings -o lv_name kevaso | tr -d ' ' | grep -E '^(" + n.LV + "|" + volLV + ")$' | sort | tr '\\n' ' '"))
 	}
 	before := lvs()
 	since := strings.TrimSpace(host.mustSh("date -u '+%Y-%m-%d %H:%M:%S'"))
@@ -274,6 +276,10 @@ func TestMetal2VolumeDroppedFromSpec(t *testing.T) {
 			t.Errorf("its status still lists the volume: %+v", v)
 		}
 	}
-	t.Logf("its LVs before: %q; after: %q", before, lvs())
+	after := lvs()
+	t.Logf("its LVs before: %q; after: %q", before, after)
+	if !strings.Contains(before, volLV) || !strings.Contains(after, volLV) {
+		t.Errorf("the claim's LV %s: before %q, after %q (it stays: the data is the claim's)", volLV, before, after)
+	}
 	t.Logf("its host's journal:\n%s", host.mustSh("journalctl -u kevasod --no-pager --since '"+since+"' | grep -E '"+ns+"/vm' | grep -iE 'volume|let go|releas|restart' | tail -6"))
 }

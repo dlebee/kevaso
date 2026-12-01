@@ -20,8 +20,8 @@ import (
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/drivertest"
+	"kevaso.com/core/sdk/klbi"
 )
 
 // setEnv runs the IP and IPSet controllers in an engine over an API server in memory, with the
@@ -30,13 +30,13 @@ type setEnv struct {
 	t    *testing.T
 	ctx  context.Context
 	c    *client.Client
-	fake *kplugintest.Fake
+	fake *drivertest.Fake
 }
 
 func newSetEnv(t *testing.T) *setEnv { return newSetEnvWith(t, nil) }
 
 // newSetEnvWith runs the controllers with a fake plugin declaring n (nil: FakeNetworking).
-func newSetEnvWith(t *testing.T, n *kplugin.Networking) *setEnv {
+func newSetEnvWith(t *testing.T, n *klbi.Networking) *setEnv {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	srv, err := apiserver.New(store.NewMemory(0), clock.Real{})
 	if err != nil {
@@ -49,10 +49,10 @@ func newSetEnvWith(t *testing.T, n *kplugin.Networking) *setEnv {
 	c := client.New(ts.URL)
 	dir, _ := os.MkdirTemp("/tmp", "kvs")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	fake := kplugintest.New()
+	fake := drivertest.New()
 	fake.Networking = n
 	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
-	if err := reg.Add(ctx, fake); err != nil {
+	if err := reg.Add(ctx, plugins.Local("fake", "0.0.0", fake)); err != nil {
 		t.Fatal(err)
 	}
 	e := engine.New(clock.Real{})
@@ -110,7 +110,7 @@ func (e *setEnv) set(name string) *v1.IPSet {
 	return &x
 }
 
-var ownTemplate = v1.SiloTemplate{SiloSpec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+var ownTemplate = v1.SiloTemplate{SiloSpec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 	Ports:    []v1.SiloPort{{Name: "smtp", Port: 25}},
 	Services: []v1.SiloService{{Type: v1.ServiceHostPort, HostPort: &v1.HostPortSource{Own: true}, Ports: []v1.ServicePort{{Port: "smtp"}}}}}}
 

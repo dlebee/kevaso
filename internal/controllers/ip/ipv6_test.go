@@ -7,14 +7,14 @@ import (
 
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/drivertest"
 )
 
 // The IPv6 effort: a Provider IP of family IPv6 from a provider that doesn't declare providerIPv6
 // is refused at apply; one that got in anyway (its provider stopped declaring it) is never
 // reserved as IPv4 and says why, with the ways that work. A Host IP of an IPv6 host address takes it.
 func TestAProviderIPv6WithoutTheCapabilityIsNotReservedAndAHostIPv6Is(t *testing.T) {
-	n := kplugintest.FakeNetworking()
+	n := drivertest.FakeNetworking()
 	n.NoProviderIPv6 = "a /64 moves as one unit"
 	e := newSetEnvWith(t, n)
 	e.must(e.c.Create(e.ctx, &v1.Host{TypeMeta: tm("Host"), ObjectMeta: meta.ObjectMeta{Name: "metal-1"},
@@ -43,7 +43,7 @@ func TestAProviderIPv6WithoutTheCapabilityIsNotReservedAndAHostIPv6Is(t *testing
 // A provider declaring providerIPv6 is asked for an IPv6 address (the reservation says the
 // family), and the IP gets it.
 func TestAProviderIPv6IsReservedByAProviderThatFloatsIPv6(t *testing.T) {
-	n := kplugintest.FakeNetworking()
+	n := drivertest.FakeNetworking()
 	n.ProviderIPv6 = true
 	e := newSetEnvWith(t, n)
 	e.must(e.c.Create(e.ctx, &v1.IP{TypeMeta: tm("IP"), ObjectMeta: meta.ObjectMeta{Name: "edge6", Namespace: "d"},

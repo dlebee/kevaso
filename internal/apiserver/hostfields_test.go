@@ -24,7 +24,7 @@ func TestAWorkersHostStatusIsBoundedPerField(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.Status.ControlPlane = &v1.ControlPlaneStatus{APIURL: "https://10.0.0.2:6443", DNSSuffix: "kevaso"}
-	h.Status.Allocatable = v1.Resources{CPU: 8, Memory: "16Gi"}
+	h.Status.Allocatable = v1.HostResources{CPU: 8, Memory: "16Gi"}
 	if err := e.admin.UpdateStatus(e.ctx, &h); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestAWorkersHostStatusIsBoundedPerField(t *testing.T) {
 		t.Fatalf("changing a published inner key: %v, want 403", err)
 	}
 	// Capacity: a large step is recorded, and the worker can't take the record away.
-	if err := write(func(x *v1.Host) { x.Status.Allocatable = v1.Resources{CPU: 800, Memory: "16Gi"} }); err != nil {
+	if err := write(func(x *v1.Host) { x.Status.Allocatable = v1.HostResources{CPU: 800, Memory: "16Gi"} }); err != nil {
 		t.Fatal(err)
 	}
 	c := meta.FindCondition(stored().Status.Conditions, "ReportedChange")
@@ -88,7 +88,7 @@ func TestAWorkersHostStatusIsBoundedPerField(t *testing.T) {
 	}
 	if err := write(func(x *v1.Host) {
 		x.Status.Conditions = nil
-		x.Status.MountClasses = []string{"juicefs"}
+		x.Status.MountDrivers = []string{"juicefs"}
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestAHostsSiloIPIsInsideItsSubnet(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "dev"},
-		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor"}}
+		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}}}
 	if err := e.admin.Create(e.ctx, s); err != nil {
 		t.Fatal(err)
 	}

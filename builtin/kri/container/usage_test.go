@@ -18,7 +18,7 @@ func TestUsageReadsTheMainContainersCgroup(t *testing.T) {
 	if _, err := r.Usage(ctx, silo); !errors.Is(err, kri.ErrNotFound) {
 		t.Fatalf("absent: %v", err)
 	}
-	if err := r.Create(ctx, kri.Spec{ID: silo, Image: "ubuntu-24.04", CPU: 1, Memory: 512 << 20}); err != nil {
+	if err := r.Create(ctx, kri.Spec{ID: silo, Image: "ubuntu-24.04", CPUMilli: 1000, Memory: 512 << 20}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.Usage(ctx, silo); !errors.Is(err, kri.ErrNotRunning) {

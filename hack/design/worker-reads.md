@@ -5,7 +5,7 @@ the read rule in this file's design section. There is no field selector and no l
 `client.List` or `client.Watch`: a call is one kind, and either one namespace or all of them
 (`namespace ""`). Every informer below is `informer.New`, which lists all namespaces and then
 watches them. Secret values are not in these objects; a value is a different request, and a host
-is already refused it except a ClusterSecret value with `?for=PLUGIN`.
+is already refused it. (ClusterSecret and its host delivery are gone, ADR 0013: the rows below that name them are history.)
 
 A system node's controllers, and the mesh agent on a system node, use kevasod's own component
 client, not a host certificate. They are not in this inventory. The worker on a system node is:
@@ -45,6 +45,7 @@ worker-only host.
 | `internal/agent.Run` | list, watch | Grant | all | Deliver files and env, apply a runtime policy, fan out a grant change | Grants named by silos placed here. |
 | `internal/agent.Run` | list, watch | OpenShellPolicy | all | Apply a runtime policy and fan out a policy change | OpenShellPolicies named by `spec.openshellPolicies` of silos placed here. |
 | `internal/agent.Run` | list, watch | Secret | all | Fan out a secret change onto the silos here that receive it | The object is not read (no value is in it). The handler looks at grants to see which local silos name the secret. |
+| `internal/agent.Run`, `runLocalVolumes` | list, watch | Volume | cluster | Mount a silo's local claim; list and delete local Volumes' data | The Volume bound to a local claim a silo here names (its `status.host` must be this host), and the local Volumes being deleted whose `status.host` is this host. A Volume carries no data, only its class, size, claim and where its data is. |
 | `internal/agent.runIngress` | list, watch | IngressClass | all | Find controller silos on this host and report their status | Classes for which `Controller.Runs` is true of a silo here. |
 | `internal/agent` ingress report | get | IngressClass | cluster | Read-modify-write of this silo's entry in the class status | The class that silo runs. |
 | `internal/agent.RunTunnels` | list | Host | cluster | One dial-out tunnel per system node that serves the API | Every Host's `spec.components.controlPlane` and `status.controlPlane.apiURL`. |
@@ -95,7 +96,7 @@ placement writes). There is no separate index.
 | IngressClass | Cluster-wide | A class does not change when a silo is placed, so a watch filtered to "classes whose controller is here" would hide a class that already existed. A class is the driver, its options, and which silo runs it. Certificate keys are not on it; they come from GET `/agent/ingress`. |
 | Grant | On this host | Named by `spec.grants` of a silo on this host, in that silo's namespace. |
 | OpenShellPolicy | On this host | Named by `spec.openshellPolicies` of a silo on this host, in that silo's namespace. |
-| Secret | On this host | Metadata only. A value stays refused (403 on `…/value`); the broker delivers values for silos on this host. The secret is named by a grant of a silo on this host (`Grant.SecretNames`, which includes a signing key), or it is that silo's `container.pull.secretRef`. A namespace's default pull secret is not included: the worker never reads that object; the broker resolves it when the silo pulls. An Ingress's TLS secret is not included: it arrives through GET `/agent/ingress`. |
+| Secret | On this host | Metadata only. A value stays refused (403 on `…/value`); the broker delivers values for silos on this host. The secret is named by a grant of a silo on this host (`Grant.SecretNames`, which includes a signing key), or it is one of that silo's pull secrets (its `container.pull.secrets`, then its service account's `imagePullSecrets`). An Ingress's TLS secret is not included: it arrives through GET `/agent/ingress`. |
 | Lease | On this host | `spec.silo` and `spec.siloUID` are a silo on this host, in that silo's namespace. |
 | Ingress | On this host | A rule's backend is a silo on this host: the silo's own service, or a Service that selects it (`ingress.Targets`). An ingress that only targets silos elsewhere is not returned. The controller's certificate material is not on the Ingress. |
 | Anything else | Never | Namespace, Role, RoleBinding, ClusterRole, ClusterRoleBinding, IP, Issuer, Certificate, VMImage, SiloSet, Approval, Pane, KindDefinition, ValidationPolicy, MutationPolicy, Plugin, ServiceAccount, ClusterSecret, and any kind defined at runtime. List and watch of these are refused, not returned empty. ClusterSecret is the rule it already had: a host has no clustersecret access of its own; GET `…/value?for=PLUGIN` is unchanged. |

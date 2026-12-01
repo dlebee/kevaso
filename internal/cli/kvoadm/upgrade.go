@@ -21,7 +21,7 @@ import (
 	"kevaso.com/core/internal/upgrade"
 )
 
-// kvoadm upgrade --kevasod PATH [--kevasod PATH…] [--ssh-key PATH] [--batch N] [--version V] [--dry-run]
+// kvoadm upgrade --kevasod PATH [--kevasod PATH…] [--batch N] [--version V] [--dry-run]
 //
 // One --kevasod per OS and CPU the cluster has (a Linux build for the Linux hosts, a macOS one for
 // the Macs): each host gets the build for its own, and the roll is refused before any host is
@@ -68,7 +68,10 @@ func binaryVersionOf(bin string) string {
 // only the version it was built with. A flag that names a different version is refused.
 func UpgradeTarget(stamped, flag string) (string, error) {
 	if stamped == "" || stamped == devVersion {
-		return "", fmt.Errorf("this kevasod carries no version (build it with -X %s=vX.Y.Z): --version is refused", versionVar)
+		if flag != "" {
+			return "", fmt.Errorf("this kevasod carries no version (build it with -X %s=vX.Y.Z): --version %s is refused", versionVar, flag)
+		}
+		return "", fmt.Errorf("this kevasod carries no version: build it with -X %s=vX.Y.Z", versionVar)
 	}
 	if flag != "" && flag != stamped {
 		return "", fmt.Errorf("--version %s is refused: this kevasod reports %s", flag, stamped)
@@ -162,6 +165,7 @@ func upgradeBuilds(bins []string, flag string) (map[string]string, string, error
 func upgradeCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
 	var bins []string
 	var sshKey, target, kctx string
+	var sshWait *time.Duration
 	batch, dry := 2, false
 	for i := 0; i < len(args); i++ {
 		next := func() (string, error) {
@@ -180,6 +184,14 @@ func upgradeCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writ
 			}
 		case "--ssh-key":
 			sshKey, err = next()
+		case "--ssh-wait":
+			var v string
+			if v, err = next(); err == nil {
+				var d time.Duration
+				if d, err = parseSSHWait(v); err == nil {
+					sshWait = &d
+				}
+			}
 		case "--version":
 			target, err = next()
 		case "--cluster":
@@ -202,7 +214,7 @@ func upgradeCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writ
 	if err != nil {
 		return err
 	}
-	c, kc, err := adminClient(kctx)
+	c, kc, err := adminClient(ctx, kctx)
 	if err != nil {
 		return err
 	}
@@ -210,6 +222,7 @@ func upgradeCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writ
 	if err != nil {
 		return err
 	}
+	noteUnlisted(kc, hosts, out)
 	plan, err := upgrade.MakePlan(UpgradeNodes(hosts), target, batch)
 	if err != nil {
 		return err
@@ -227,7 +240,7 @@ func upgradeCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writ
 	if len(plan.Steps) == 0 {
 		return nil
 	}
-	d := &sshDriver{c: c, kc: kc, sshKey: sshKey, stdin: stdin, out: out, target: target, started: map[string]time.Time{}, builds: map[string]signedBuild{}}
+	d := &sshDriver{c: c, kc: kc, sshKey: sshKey, sshWait: sshWait, stdin: stdin, out: out, target: target, started: map[string]time.Time{}, builds: map[string]signedBuild{}}
 	// Every host to roll, and what it runs, before any is touched: a host with no build for its
 	// OS and CPU refuses the whole roll (a Linux kevasod on a Mac would never start).
 	platforms := map[string]string{}
@@ -273,6 +286,7 @@ type sshDriver struct {
 	builds  map[string]signedBuild // by PlatformKey
 	target  string                 // the version each build must report on its host
 	sshKey  string
+	sshWait *time.Duration // --ssh-wait
 	stdin   io.Reader
 	out     io.Writer
 	mu      sync.Mutex
@@ -305,7 +319,7 @@ func (d *sshDriver) dial(ctx context.Context, name string) (*sshboot.Conn, error
 	if err := d.c.Get(ctx, "Host", "", name, &h); err != nil {
 		return nil, err
 	}
-	conn, _, err := dialHostAt(ctx, d.kc, &h, InitOptions{SSHKey: d.sshKey}, d.stdin, d.out)
+	conn, _, err := dialHostAt(ctx, d.kc, &h, InitOptions{SSHKey: d.sshKey, SSHWait: d.sshWait}, d.stdin, d.out)
 	return conn, err
 }
 
@@ -342,6 +356,7 @@ func (d *sshDriver) Install(ctx context.Context, name string) error {
 		return fmt.Errorf("no --kevasod for %s (%s)", name, k)
 	}
 	// Verified on the host first, then run there (kevasod version) before it replaces anything.
+	conn.Progress = UploadProgress(func(f string, a ...any) { _, _ = fmt.Fprintf(d.out, "→ %s: "+f+"\n", append([]any{name}, a...)...) })
 	ran, err := conn.InstallBinaryChecked(ctx, "kevasod", b.data, b.sig, "version")
 	if err != nil {
 		return err

@@ -87,7 +87,7 @@ func livedIn() map[string][]meta.Object {
 		Spec: v1.HostSpec{InternalIP: "10.0.0.5", ExternalIP: "203.0.113.10", Region: "ca-central",
 			Components: v1.HostComponents{ControlPlane: &v1.ControlPlaneSpec{},
 				Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "cloud-hypervisor"}, {Name: "docker"}}, Taints: []v1.Taint{{Key: "gpu", Value: "yes", Effect: v1.NoSchedule}}}}},
-		Status: v1.HostStatus{Allocatable: v1.Resources{CPU: 3, Memory: "4886Mi"}, LastHeartbeat: &created,
+		Status: v1.HostStatus{Allocatable: v1.HostResources{CPU: 3, Memory: "4886Mi"}, LastHeartbeat: &created,
 			Conditions: []meta.Condition{{Type: "Ready", Status: meta.ConditionTrue, Reason: "WorkerUp", LastTransitionTime: created}},
 			Runtimes:   map[string]v1.RuntimeStatus{"cloud-hypervisor": {State: "Ready", Version: "v54.1"}, "docker": {State: "Installing", Message: "3/5 engine"}}}}
 	h.Status.Network.MeshIP = "10.63.0.2"
@@ -141,7 +141,7 @@ func netObjects(created time.Time) map[string][]meta.Object {
 		Status: v1.IPSetStatus{Members: []v1.IPSetMemberStatus{{Ordinal: 0, IP: "edge-0", Address: "172.232.0.20", UsedBy: "edge-0"}, {Ordinal: 1, IP: "edge-1"}}}}
 	smtpPorts := []v1.SiloPort{{Name: "smtp", Port: 25}, {Name: "https", Port: 8443}, {Name: "metrics", Port: 9090}}
 	smtp := &v1.Silo{ObjectMeta: om("smtp", "mail", nil),
-		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Ports: smtpPorts, Services: []v1.SiloService{
+		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Ports: smtpPorts, Services: []v1.SiloService{
 			{Name: "smtp", Type: v1.ServiceHostPort, HostPort: &v1.HostPortSource{IP: "mail"}, Ports: []v1.ServicePort{{Port: "smtp"}}},
 			{Name: "webmail", Type: v1.ServiceHostPort, Ports: []v1.ServicePort{{Port: "https", As: 443}}},
 			{Name: "smtp-metrics", Ports: []v1.ServicePort{{Port: "metrics", AllowFrom: []string{"monitoring/prometheus"}}}},

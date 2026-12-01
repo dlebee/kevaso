@@ -43,6 +43,7 @@ var sites = map[string]string{
 	"internal/agent/agent.go command":                          "dynamic: a silo's own init step",
 	"internal/agent/deliveries.go execIn":                      "a constant script, dynamic arguments",
 	"internal/agent/deliveries.go hasDeliveries":               "scriptEnv and a test -s of the delivery list",
+	"internal/agent/localvolumes.go growFilesystem":            "a constant script, the device as $1: asks a SCSI device to rescan (a volume grown at its provider)",
 	"internal/apiserver/silostreams.go ":                       "LoginShell",
 	"internal/ingress/apply.go ListCmd":                        "listScript",
 	"internal/ingress/apply.go ReadIfCmd":                      "readScript: cat a file, or exit 3 if there is none (K-063)",
@@ -356,6 +357,9 @@ func TestEveryHostSnippet(t *testing.T) {
 	for rel, at := range got.pkgCalls {
 		if strings.HasPrefix(rel, "internal/cli/kvoadm/check.go") || strings.Contains(rel, "hostpkg") {
 			continue // the host check only asks whether apt-get exists; hostpkg is the lock itself
+		}
+		if strings.HasPrefix(rel, "internal/hostreset/") {
+			continue // the reset runs over SSH after it stopped kevasod, whose installs hostpkg.Lock orders; it waits on dpkg's own lock
 		}
 		if takesLock(files[rel]) {
 			continue

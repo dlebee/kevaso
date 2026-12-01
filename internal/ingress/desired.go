@@ -1,7 +1,7 @@
 // Package ingress computes what an ingress controller serves (design §7.3) and applies it to a stock
 // proxy from outside. Desire is pure: the control plane calls it per IngressClass with what the
 // store holds, and the agent of each controller silo's host renders the result with the class's
-// driver (sdk/kic) and applies it (apply.go).
+// driver (sdk/kii) and applies it (apply.go).
 package ingress
 
 import (
@@ -13,13 +13,13 @@ import (
 
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/names"
-	"kevaso.com/core/sdk/kic"
+	"kevaso.com/core/sdk/kii"
 )
 
 // Inputs is everything Desire looks at for one class.
 type Inputs struct {
 	Class     *v1.IngressClass
-	Driver    kic.Driver // the class's driver; nil: not one this cluster knows
+	Driver    kii.Driver // the class's driver; nil: not one this cluster knows
 	Ingresses []*v1.Ingress
 	// Silos and Services are the cluster's, to find the service a rule names: a silo's own
 	// service (by its name) or a standalone Service.
@@ -38,7 +38,7 @@ type Inputs struct {
 type Desired struct {
 	Class  string    `json:"class"`
 	Driver string    `json:"driver"`
-	State  kic.State `json:"state"`
+	State  kii.State `json:"state"`
 	// Problem: the class can't be served at all (an unknown driver, an option it refuses); State
 	// is empty and nothing is applied.
 	Problem string `json:"problem,omitempty"`
@@ -54,18 +54,18 @@ func Routed(s *v1.Silo) bool {
 
 // CheckIngress is what d refuses in ing (nil: nothing): its annotations for d, and host names or
 // paths that can't go into a proxy's configuration.
-func CheckIngress(d kic.Driver, ing *v1.Ingress) error {
+func CheckIngress(d kii.Driver, ing *v1.Ingress) error {
 	info := d.Info()
-	if err := kic.CheckKnobs(info.Annotations, kic.Annotations(info.Name, ing.Annotations), "annotation "+info.Name+"/"); err != nil {
+	if err := kii.CheckKnobs(info.Annotations, kii.Annotations(info.Name, ing.Annotations), "annotation "+info.Name+"/"); err != nil {
 		return err
 	}
-	probe := kic.State{}
+	probe := kii.State{}
 	for _, h := range ing.Spec.Hosts {
 		for _, r := range ing.Spec.Rules {
-			probe.Routes = append(probe.Routes, kic.Route{Ingress: ing.Namespace + "/" + ing.Name, Host: strings.ToLower(strings.TrimSuffix(h, ".")), Path: pathOf(r), Backend: kic.Backend{Address: "0.0.0.0", Port: 1}})
+			probe.Routes = append(probe.Routes, kii.Route{Ingress: ing.Namespace + "/" + ing.Name, Host: strings.ToLower(strings.TrimSuffix(h, ".")), Path: pathOf(r), Backend: kii.Backend{Address: "0.0.0.0", Port: 1}})
 		}
 	}
-	return kic.CheckState(probe)
+	return kii.CheckState(probe)
 }
 
 func pathOf(r v1.IngressRule) string {
@@ -80,13 +80,13 @@ func pathOf(r v1.IngressRule) string {
 // by name, challenges by token.
 func Desire(in Inputs) Desired {
 	c := in.Class
-	out := Desired{Class: c.Name, Driver: c.Spec.Controller.Driver, State: kic.State{Class: c.Name}}
+	out := Desired{Class: c.Name, Driver: c.Spec.Controller.Driver, State: kii.State{Class: c.Name}}
 	if in.Driver == nil {
 		out.Problem = fmt.Sprintf("no ingress driver named %q", c.Spec.Controller.Driver)
 		return out
 	}
 	info := in.Driver.Info()
-	if err := kic.CheckKnobs(info.Options, c.Spec.Controller.Options, "option "); err != nil {
+	if err := kii.CheckKnobs(info.Options, c.Spec.Controller.Options, "option "); err != nil {
 		out.Problem = err.Error()
 		return out
 	}
@@ -118,7 +118,7 @@ func Desire(in Inputs) Desired {
 			out.Refused[who] = err.Error()
 			continue
 		}
-		knobs := kic.Annotations(info.Name, ing.Annotations)
+		knobs := kii.Annotations(info.Name, ing.Annotations)
 		tls := !ing.Spec.TLS.None
 		allowed := map[string]bool{}
 		for _, h := range ing.Spec.Hosts {
@@ -150,7 +150,7 @@ func Desire(in Inputs) Desired {
 					continue
 				}
 				claimed[key] = true
-				out.State.Routes = append(out.State.Routes, kic.Route{Ingress: who, Host: h, Path: pathOf(r), Backend: b, TLS: tls, Annotations: knobs})
+				out.State.Routes = append(out.State.Routes, kii.Route{Ingress: who, Host: h, Path: pathOf(r), Backend: b, TLS: tls, Annotations: knobs})
 			}
 		}
 		if !tls || in.Bundle == nil {
@@ -171,7 +171,7 @@ func Desire(in Inputs) Desired {
 			hosts = append(hosts, h)
 		}
 		sort.Strings(hosts)
-		out.State.Certificates = append(out.State.Certificates, kic.Certificate{Name: name, Ingress: who, Hosts: hosts, Chain: chain, Key: key})
+		out.State.Certificates = append(out.State.Certificates, kii.Certificate{Name: name, Ingress: who, Hosts: hosts, Chain: chain, Key: key})
 	}
 	sort.SliceStable(out.State.Routes, func(i, j int) bool {
 		a, b := out.State.Routes[i], out.State.Routes[j]
@@ -185,10 +185,10 @@ func Desire(in Inputs) Desired {
 	})
 	sort.Slice(out.State.Certificates, func(i, j int) bool { return out.State.Certificates[i].Name < out.State.Certificates[j].Name })
 	for t, ka := range in.Challenges {
-		out.State.Challenges = append(out.State.Challenges, kic.Challenge{Token: t, KeyAuthorization: ka})
+		out.State.Challenges = append(out.State.Challenges, kii.Challenge{Token: t, KeyAuthorization: ka})
 	}
 	sort.Slice(out.State.Challenges, func(i, j int) bool { return out.State.Challenges[i].Token < out.State.Challenges[j].Token })
-	if err := kic.CheckState(out.State); err != nil { // a challenge the driver can't take: leave them all out
+	if err := kii.CheckState(out.State); err != nil { // a challenge the driver can't take: leave them all out
 		out.State.Challenges = nil
 	}
 	return out
@@ -202,7 +202,7 @@ func claimKey(host, path string) string { return host + " " + strings.ToLower(pa
 // port it opens; a standalone Service, its cluster IP and that port of it (while it has an
 // endpoint). ok is false when the service, or that port of it, isn't there (yet), or isn't
 // routed to now.
-func Backend(silos []*v1.Silo, svcs []*v1.Service, ns string, t v1.IngressTarget, routed func(*v1.Silo) bool) (kic.Backend, bool) {
+func Backend(silos []*v1.Silo, svcs []*v1.Service, ns string, t v1.IngressTarget, routed func(*v1.Silo) bool) (kii.Backend, bool) {
 	if routed == nil {
 		routed = Routed
 	}
@@ -210,22 +210,22 @@ func Backend(silos []*v1.Silo, svcs []*v1.Service, ns string, t v1.IngressTarget
 	switch {
 	case svc != nil:
 		if svc.Status.ClusterIP == "" || len(svc.Status.Endpoints) == 0 {
-			return kic.Backend{}, false
+			return kii.Backend{}, false
 		}
 		for _, p := range svc.Spec.Ports {
 			if p.Name == t.Port {
-				return kic.Backend{Address: svc.Status.ClusterIP, Port: p.Port}, true
+				return kii.Backend{Address: svc.Status.ClusterIP, Port: p.Port}, true
 			}
 		}
 	case s != nil:
 		if !routed(s) || s.Status.SiloIP == "" {
-			return kic.Backend{}, false
+			return kii.Backend{}, false
 		}
 		if p, ok := s.Spec.OpenPort(t.Port); ok {
-			return kic.Backend{Address: s.Status.SiloIP, Port: p.Number}, true
+			return kii.Backend{Address: s.Status.SiloIP, Port: p.Number}, true
 		}
 	}
-	return kic.Backend{}, false
+	return kii.Backend{}, false
 }
 
 // Targets are the silos and declared ports a rule's service sends to: a silo's own service, that
@@ -307,7 +307,7 @@ func HostWrite(old, next v1.IngressClassStatus, host string) error {
 // it is): the class's driver refuses it (an annotation it doesn't know, a value it won't take), or a
 // controller left it out because its proxy refused it (design §0.8: only it is held back). The
 // message is that Ingress's own part of the controller's report (LeftOutMessage).
-func Refused(drivers kic.Registry, class *v1.IngressClass, ing *v1.Ingress) (reason, msg string) {
+func Refused(drivers kii.Registry, class *v1.IngressClass, ing *v1.Ingress) (reason, msg string) {
 	d, err := drivers.Get(class.Spec.Controller.Driver)
 	if err != nil {
 		return "NoDriver", fmt.Sprintf("ingress class %s names driver %q, which this cluster doesn't have", class.Name, class.Spec.Controller.Driver)

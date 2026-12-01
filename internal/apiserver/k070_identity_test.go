@@ -22,7 +22,7 @@ func TestOnAClusterOnlyTheSourceHostEndsAHandoff(t *testing.T) {
 	_ = e.admin.Create(e.ctx, host("hv1"))
 	_ = e.admin.Create(e.ctx, host("hv2"))
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "dev"},
-		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor"}}
+		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}}}
 	if err := e.admin.Create(e.ctx, s); err != nil {
 		t.Fatal(err)
 	}

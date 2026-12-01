@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -155,24 +154,16 @@ func TestAHeldWorkerChangesNothingUntilANewHistory(t *testing.T) {
 		t.Fatalf("another cluster's answer was kept: %+v", w)
 	}
 
-	// A deliberate restore (a new history, epoch 2): accepted. web, which the restored state
-	// doesn't know, is kept. new is not started until the control plane marks it settled.
+	// A deliberate restore (a new history, epoch 2): accepted, and acted on: the restored state is
+	// the desired state. web, which it doesn't have, is removed (its local volumes would stay); new,
+	// which it places here, starts (no settle step, as in Kubernetes).
 	switchTo(client.ControlPlaneSeen{ClusterID: "c1", History: "h2", Epoch: 2, Revision: 10})
-	notChanging("after the new history, before it is settled", 1500*time.Millisecond, map[string]kri.State{"web": kri.Running, "new": kri.Absent})
-	var neu v1.Silo
-	if err := c.Get(ctx, "Silo", "dev", "new", &neu); err != nil {
-		t.Fatal(err)
-	}
-	neu.Status.Restore = &v1.SiloRestore{History: "h2", Phase: v1.RestoreSettled}
-	if err := c.UpdateStatus(ctx, &neu); err != nil {
-		t.Fatal(err)
-	}
-	for deadline := time.Now().Add(10 * time.Second); state("new") != kri.Running; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); state("web") != kri.Absent || state("new") != kri.Running; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("not started after the silo was settled: %s", state("new"))
+			t.Fatalf("after the new history: web %s (want removed), new %s (want running)", state("web"), state("new"))
 		}
 	}
-	notChanging("after the silo was settled", 1500*time.Millisecond, map[string]kri.State{"web": kri.Running, "new": kri.Running})
+	notChanging("after the new history", 1500*time.Millisecond, map[string]kri.State{"web": kri.Absent, "new": kri.Running})
 	if w := kept(); w.Held || w.History != "h2" || w.Epoch != 2 {
 		t.Fatalf("after the new history, on disk: %+v", w)
 	}
@@ -182,17 +173,6 @@ func TestAHeldWorkerChangesNothingUntilANewHistory(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("ControlPlaneBehind not cleared: %+v", behind())
-		}
-	}
-	// What it keeps is listed for the operator, on the Host.
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		var h v1.Host
-		_ = c.Get(ctx, "Host", "", "hv1", &h)
-		if k := meta.FindCondition(h.Status.Conditions, agent.ConditionKeptSilos); k != nil && k.Status == meta.ConditionTrue && strings.Contains(k.Message, "dev/web") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the kept silo isn't listed on the Host: %+v", h.Status.Conditions)
 		}
 	}
 	stop()

@@ -1,12 +1,14 @@
-// Package session is the example plugin operator's controller (examples/operator-session): for
+// Package session is the example operator's controller (examples/operator-session): for
 // each Session it keeps spec.replicas silos made from the session's SessionTemplate, and reports
 // them in the session's status. It's built on the public modules only (kevaso.com/core/api and
-// kevaso.com/core/sdk), as any plugin's controller would be.
+// kevaso.com/core/sdk), as any operator's controller would be.
 package session
 
 import (
 	"context"
 	"fmt"
+	"log"
+	"os"
 	"reflect"
 	"slices"
 	"strconv"
@@ -18,7 +20,6 @@ import (
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/sdk/controller"
-	"kevaso.com/core/sdk/operator"
 )
 
 // The plugin's names.
@@ -70,16 +71,29 @@ type Template struct {
 	} `json:"spec"`
 }
 
-// Main is the controller program: it reads the credentials kvoadm plugin install gave it, reports
-// a heartbeat, and runs until ctx ends.
-func Main(ctx context.Context, creds *operator.Credentials) error {
-	c, err := creds.Client(ctx)
+// Main is the controller program, in a silo of the operator's SiloSet: it acts as the silo's
+// service account (spec.serviceAccount, client.InCluster), and only the copy holding the
+// controller's LeaderLease acts; the others wait to take over.
+func Main(ctx context.Context) error {
+	c, err := client.InCluster("")
 	if err != nil {
 		return err
 	}
-	go operator.Heartbeat(ctx, c, creds.Plugin.Name, creds.Plugin.Version)
-	Run(ctx, c)
-	return nil
+	ns, err := client.Namespace("")
+	if err != nil {
+		return err
+	}
+	id, err := os.Hostname() // the silo's name
+	if err != nil {
+		return err
+	}
+	return Lead(ctx, c, ns, id, log.Printf)
+}
+
+// Lead runs the controller as client c while copy id holds the controller's LeaderLease in ns.
+func Lead(ctx context.Context, c *client.Client, ns, id string, logf func(string, ...any)) error {
+	e := &controller.LeaderElector{Client: c, Namespace: ns, Name: "sessions-controller", ID: id, Log: logf}
+	return e.Run(ctx, func(ctx context.Context) { Run(ctx, c) })
 }
 
 // Run runs the controller with a client until ctx ends.

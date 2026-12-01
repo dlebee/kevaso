@@ -110,8 +110,17 @@ func (s *Server) admitBuiltin(ctx context.Context, t target, old, obj meta.Objec
 			return nil, errf(http.StatusUnprocessableEntity, "Invalid", "MutationPolicy %s: %v", o.Name, err)
 		}
 	}
+	if err := s.holdSystemLabels(ctx, labelsOf(old), obj); err != nil {
+		return nil, err
+	}
 	if t.status {
 		return s.admit(t.kind.Kind, obj)
+	}
+	if err := s.fillClaims(ctx, obj); err != nil { // before the rules: they see each claim volume's class
+		return nil, err
+	}
+	if err := s.claimGrowth(ctx, old, obj); err != nil {
+		return nil, err
 	}
 	set, err := s.policySet(ctx)
 	if err != nil {
@@ -126,6 +135,9 @@ func (s *Server) admitBuiltin(ctx context.Context, t target, old, obj meta.Objec
 	}
 	before := privileges(obj)
 	if obj, err = s.mutateBuiltin(ctx, t, req, old, obj); err != nil {
+		return nil, err
+	}
+	if err := s.holdSystemLabels(ctx, labelsOf(old), obj); err != nil { // a mutation policy is no way around it
 		return nil, err
 	}
 	if err := checkMutatedSecretValue(obj); err != nil {

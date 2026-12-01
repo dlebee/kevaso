@@ -12,7 +12,6 @@
 //	kvo cp SRC DST [--max-size 1GiB]   copy a file or folder in or out: one side is silo/NAME:/PATH
 //	kvo ui silo NAME [--no-browser]   a small local web page for one silo: a terminal and its files
 //	kvo move silo NAME --to HOST [--recreate] [--confirm-fenced [--insist]]   move it (with its data if it can); --confirm-fenced and --insist need create on hosts/confirm-off (cluster-admin)
-//	kvo restore status | kvo restore settle SILO --to HOST [-n NS]   a frozen silo, cluster-admin only
 //	kvo login [SERVER --ca sha256:…] [--context NAME] [--no-browser]   sign in (browser + invite code)
 //	kvo logout                    forget this context's session
 //	kvo ctx [NAME]                list contexts, or switch to one
@@ -20,20 +19,22 @@
 //	kvo auth can-i VERB RESOURCE[/NAME|/SUBRESOURCE] [-n NS]   exits 0 for yes, 1 for no
 //	kvo auth whoami
 //	kvo create token NAME [-n NS] [--duration 1h]   a service account token, for CI ($KVO_TOKEN)
-//	kvo invite NAME [--group G]… [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--ttl 30m]   a one-time sign-in code for a person
+//	kvo label KIND NAME KEY=VALUE … [KEY- …] [-n NS]   set or remove labels on any object (kevaso.com/ ones are Kevaso's)
+//	kvo users invite NAME [--group G]… [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--ttl 30m]   a one-time sign-in code for a person
 //	        and, if given, a role: a Role in NS, a ClusterRole in NS only, or a ClusterRole everywhere
 //	        (cluster-admin only; prints the kvo login line and the code to send them)
+//	kvo users list | kvo users disable NAME      people (by role: list and update on users)
+//	kvo host list | drain NAME | uncordon NAME   hosts (by role: a cluster-admin)
+//	kvo ingress install [--class public] [--driver nginx|caddy|kong] [--public] [--host-port internal|external | --provider P]
+//	        [--host NAME=NAMESPACE[,NAMESPACE]]… [--image REF] [--runtime NAME] [--option K=V]…   an ingress class and its proxy silo
+//	kvo ingress assign CLASS --host NAME=NAMESPACE[,NAMESPACE]…   host names a class serves, per namespace
 //	kvo create secret NAME (--from-file KEY=F|KEY=-… | --generate KEY) [--type opaque|ed25519|ecdsa-p256]
 //	        [--write-only] [--allow broker,inject,file,env] [-l KEY=VALUE]…   values never on argv; keys always named
 //	kvo create secret NAME --type registry --server HOST --username U --from-file password=-
-//	        [--default-pull]                    a registry credential, write-only; the password on stdin
+//	                                            a registry credential, write-only; the password on stdin
 //	kvo secret set NAME --from-file KEY=F|KEY=-…   set these keys (rotate): every silo using it follows
 //	kvo secret set NAME --remove-key KEY…      remove keys
 //	kvo get secret NAME --reveal --key KEY|"*"   one key, or every key (read-value; never a write-only secret)
-//	kvo create clustersecret NAME [--description D] --from-file KEY=F|KEY=-…
-//	kvo set clustersecret NAME --from-file KEY=F|KEY=-… | --remove-key KEY…
-//	kvo get clustersecret [NAME] [--reveal --key KEY|"*"]   spec and status; --reveal is the value
-//	kvo delete clustersecret NAME
 //	kvo get approvals | kvo watch approvals    silos waiting for a person's yes to use a secret
 //	kvo pane watch SILO                        follow a silo's panes (plain text; one way)
 //	kvo pane bundle PANE -o FILE               save an HTML pane's bundle (for the panes app)
@@ -48,7 +49,7 @@
 //
 // The cluster comes from --server or $KVO_SERVER (plain HTTP, for `kevasod dev`), otherwise from the
 // kvo config's current context (or --context): TLS with a pinned CA and a client certificate, as
-// `kvoadm init` writes it. With neither, it's http://127.0.0.1:8080. M4 adds `kvo login`.
+// `kvoadm system install` writes it. With neither, it's http://127.0.0.1:8080. M4 adds `kvo login`.
 package kvo
 
 import (
@@ -72,7 +73,6 @@ import (
 	"kevaso.com/core/api/client"
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/internal/invite"
 	"kevaso.com/core/internal/kvoconfig"
 )
 
@@ -92,7 +92,6 @@ type opts struct {
 	request                                  string // kvo approve: the request read
 	all, noBrowser                           bool
 	secret                                   secretOpts
-	cluster                                  clusterOpts
 	sets                                     setOpts
 	term                                     termOpts  // exec -it, cp, ui (terminal.go, copy.go)
 	lease                                    leaseOpts // kvo open / close (leases.go)
@@ -100,9 +99,9 @@ type opts struct {
 	args                                     []string
 	command                                  []string // after --
 	ctxNamespace                             string   // the context's default namespace
-	ctxServer                                string   // the server this command talks to (kvo invite prints it)
-	groups                                   []string // kvo invite --group
-	role, clusterRole, ttl                   string   // kvo invite --role, --cluster-role, --ttl
+	ctxServer                                string   // the server this command talks to (kvo users invite prints it)
+	groups                                   []string // kvo users invite --group
+	role, clusterRole, ttl                   string   // kvo users invite --role, --cluster-role, --ttl
 	topWatch                                 bool     // kvo top --watch
 }
 
@@ -137,6 +136,9 @@ func parse(args []string, env func(string) string) (opts, error) {
 		case "-o", "--output":
 			o.output, err = val()
 		case "-f", "--filename":
+			if o.file != "" { // only one is read: a second would be dropped without a word
+				return o, fmt.Errorf("one -f per command (kvo applies one file, or - for stdin): apply each file on its own, or put them in one file with --- between")
+			}
 			o.file, err = val()
 		case "-A", "--all-namespaces":
 			o.all = true
@@ -205,8 +207,6 @@ func parse(args []string, env func(string) string) (opts, error) {
 		case "--type": // a secret's, or an IP's
 			o.secret.typ, err = val()
 			o.ip.typ = o.secret.typ
-		case "--default-pull":
-			o.secret.defaultPull = true
 		case "--write-only":
 			o.secret.writeOnly = true
 		case "--registry":
@@ -245,8 +245,6 @@ func parse(args []string, env func(string) string) (opts, error) {
 			o.ip.hostAddress, err = val()
 		case "--provider":
 			o.ip.provider, err = val()
-		case "--description":
-			o.cluster.description, err = val()
 		case "--region":
 			o.ip.region, err = val()
 		default:
@@ -263,13 +261,21 @@ func parse(args []string, env func(string) string) (opts, error) {
 }
 
 // Run runs one kvo command and returns its exit code.
+// Commands are kvo's commands, as its usage lists them: each is one Run knows (kvo_test.go).
+var Commands = []string{"apply", "get", "describe", "label", "top", "delete", "watch", "exec", "ssh", "cp", "ui", "scale", "reset",
+	"restart", "protect", "move", "pane", "create", "secret", "ip", "approve", "deny", "open", "close", "ingress", "host", "users", "login",
+	"logout", "ctx", "ns", "auth", "plugin"}
+
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(stderr, "usage: kvo apply|get|describe|top|delete|watch|exec|ssh|cp|ui|scale|reset|protect|move|restore|pane|create|secret|set|ip|approve|deny|open|close|invite|login|logout|ctx|ns|auth …")
+		_, _ = fmt.Fprintln(stderr, "usage: kvo "+strings.Join(Commands, "|")+" …")
 		return 2
 	}
 	if code, ok := pluginDispatch(ctx, args, stdin, stdout, stderr); ok { // kvo plugin …, kvo NAME (plugins.go)
 		return code
+	}
+	if args[0] == "ingress" { // its own flags (ingress.go)
+		return ingressCommand(ctx, args[1:], stdout, stderr)
 	}
 	o, err := parse(args[1:], os.Getenv)
 	if err != nil {
@@ -314,25 +320,25 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		switch what {
 		case "secret":
 			err = createSecret(ctx, c, o, stdin, stdout)
-		case "clustersecret":
-			err = createClusterSecret(ctx, c, o, stdin, stdout)
 		case "ip":
 			err = createIP(ctx, c, o, stdout)
-		default:
+		case "token":
 			err = createToken(ctx, c, o, stdout)
+		default:
+			err = fmt.Errorf("kvo create makes a token (kvo create token NAME), a secret or an ip; anything else (a namespace too) is written in YAML and applied: kvo apply -f FILE")
 		}
 	case "secret":
 		err = secretCommand(ctx, c, o, stdin, stdout)
-	case "set":
-		err = setClusterSecret(ctx, c, o, stdin, stdout)
 	case "ip":
 		err = ipCommand(ctx, c, o, stdout)
-	case "invite":
-		err = inviteCmd(ctx, c, o, stdout)
+	case "users":
+		err = usersCommand(ctx, c, o, stdout)
+	case "host":
+		err = hostCommand(ctx, c, o, stdout)
+	case "label":
+		err = label(ctx, c, o, stdout)
 	case "move":
 		err = move(ctx, c, o, stdout)
-	case "restore":
-		err = restoreCommand(ctx, c, o, stdout)
 	case "pane":
 		err = paneCommand(ctx, c, o, stdout)
 	case "approve", "deny":
@@ -347,6 +353,8 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		err = scale(ctx, c, o, stdout)
 	case "reset":
 		err = reset(ctx, c, o, stdout)
+	case "restart":
+		err = restart(ctx, c, o, stdout)
 	case "protect":
 		err = protect(ctx, c, o, stdout)
 	case "exec", "ssh":
@@ -429,15 +437,6 @@ func clientFor(o *opts) (*client.Client, error) {
 		o.ctxNamespace, o.ctxServer = cfg.Contexts[name].Namespace, cfg.Contexts[name].Server
 	}
 	return c, err
-}
-
-// inviteCmd: kvo invite NAME [--group G]… [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--ttl D]. The control plane allows it
-// for a cluster-admin only, however they signed in: no kvoadm or SSH needed.
-func inviteCmd(ctx context.Context, c *client.Client, o opts, stdout io.Writer) error {
-	if len(o.args) != 1 {
-		return errors.New("invite needs NAME (kvo invite NAME [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME])")
-	}
-	return invite.Create(ctx, c, o.ctxServer, invite.Request{User: o.args[0], Groups: o.groups, Namespace: o.namespace, Role: o.role, ClusterRole: o.clusterRole, TTL: o.ttl}, stdout)
 }
 
 // createToken: kvo create token NAME [-n NS] [--duration 1h] prints a service account token.
@@ -606,12 +605,6 @@ func get(ctx context.Context, c *client.Client, o opts, stdout io.Writer) error 
 		ns = defaultNS(o)
 	}
 	if o.secret.reveal {
-		if k.Kind == "ClusterSecret" {
-			if len(o.args) != 2 {
-				return errors.New("--reveal works with one clustersecret: kvo get clustersecret NAME --reveal --key KEY")
-			}
-			return revealValue(ctx, c, "ClusterSecret", "", o.args[1], o.secret.key, stdout)
-		}
 		if k.Kind != "Secret" || len(o.args) != 2 {
 			return errors.New("--reveal works with one secret: kvo get secret NAME --reveal --key KEY")
 		}
@@ -807,8 +800,8 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 		head = append(head, "STATUS")
 	case "Secret":
 		head = append(head, "TYPE", "VERSION", "UPDATED", "READABLE")
-	case "ClusterSecret":
-		head = append(head, "DESCRIPTION", "VERSION", "CHANGED")
+	case "LeaderLease":
+		head = append(head, "HOLDER", "RENEWED", "TRANSITIONS")
 	case "Grant":
 		head = append(head, "EGRESS", "SECRETS")
 	case "OpenShellPolicy":
@@ -833,6 +826,16 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 		head = append(head, leaseHead...)
 	case "Pane":
 		head = append(head, "SILO", "PANE", "KIND", "STATE", "UPDATED")
+	case "HostDaemon":
+		head = append(head, "PROVIDER", "SIDE", "HOST", "RUNTIME", "VERSION", "STATE", "ACTIVE", "LAST START")
+	case "Provider":
+		head = append(head, "VERSION", "NODES", "CONTROLLERS", "ACTIVE")
+	case "VolumeClaim":
+		head = append(head, "CLASS", "SIZE", "CAPACITY", "STATUS", "VOLUME")
+	case "Volume":
+		head = append(head, "CLASS", "SIZE", "RECLAIM", "STATUS", "CLAIM", "HOST") // HOST: where a local one's data is
+	case "StorageClass":
+		head = append(head, "PROVIDER", "DRIVER", "RECLAIM")
 	}
 	head = append(head, "AGE")
 	_, _ = fmt.Fprintln(tw, strings.Join(head, "\t"))
@@ -894,18 +897,29 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 				ver = fmt.Sprint(o.Status.Version)
 			}
 			row = append(row, typ, ver, updated, readable)
-		case *v1.ClusterSecret:
-			changed := "-"
-			if o.Status.ChangedAt != nil {
-				changed = since(*o.Status.ChangedAt)
-			}
-			ver := "no value"
-			if o.Status.Version > 0 {
-				ver = fmt.Sprint(o.Status.Version)
-			}
-			row = append(row, dash(o.Spec.Description), ver, changed)
 		case *v1.OpenShellPolicy:
 			row = append(row, fmt.Sprint(len(o.Spec.NetworkPolicies)))
+		case *v1.HostDaemon:
+			active, started := "-", "-"
+			if o.Spec.Side == v1.SideController {
+				active = "no"
+				if o.Status.Active {
+					active = "yes"
+				}
+			}
+			if o.Status.LastStart != nil {
+				started = since(*o.Status.LastStart) + " ago"
+			}
+			row = append(row, o.Spec.Provider, o.Spec.Side, o.Spec.Host, dash(o.Spec.Runtime), dash(o.Spec.Version), dash(o.Status.State), active, started)
+		case *v1.Provider:
+			count := func(c v1.ProviderSideCount) string { return fmt.Sprintf("%d/%d", c.Running, c.Total) }
+			row = append(row, dash(o.Spec.Version), count(o.Status.Nodes), count(o.Status.Controllers), dash(o.Status.ActiveHost))
+		case *v1.LeaderLease:
+			renewed := "-"
+			if o.Spec.RenewTime != nil {
+				renewed = since(*o.Spec.RenewTime) + " ago"
+			}
+			row = append(row, dash(o.Spec.Holder), renewed, fmt.Sprint(o.Spec.Transitions))
 		case *v1.Grant:
 			var eg, secs []string
 			for _, e := range o.Spec.Egress {
@@ -973,6 +987,23 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 				latest = diskOf(o.Spec.Versions[n-1])
 			}
 			row = append(row, strings.Join(vs, ","), latest)
+		case *v1.VolumeClaim:
+			status := dash(o.Status.Phase)
+			if o.Status.Resizing != "" {
+				status += ", resizing " + dash(o.Status.Capacity) + "→" + o.Status.Resizing
+				if o.Status.ResizeNote != "" {
+					status += ", " + o.Status.ResizeNote
+				}
+			}
+			row = append(row, o.Spec.Class, o.Spec.Size, dash(o.Status.Capacity), status, dash(o.Status.Volume))
+		case *v1.StorageVolume:
+			claim := "-"
+			if r := o.Spec.ClaimRef; r != nil {
+				claim = r.Namespace + "/" + r.Name
+			}
+			row = append(row, o.Spec.Class, o.Spec.Size, o.Reclaim(), dash(o.Status.Phase), claim, dash(o.Status.Host))
+		case *v1.StorageClass:
+			row = append(row, dash(o.Spec.Provider), dash(o.Spec.Driver), o.Reclaim())
 		}
 		row = append(row, age(m))
 		_, _ = fmt.Fprintln(tw, strings.Join(row, "\t"))
@@ -1014,14 +1045,51 @@ func del(ctx context.Context, c *client.Client, o opts, stdin io.Reader, stdout 
 	if err := c.Delete(ctx, k.Kind, ns, o.args[1], pre); err != nil {
 		return deleteRefusal(k.Kind, err)
 	}
-	_, _ = fmt.Fprintf(stdout, "%s/%s deleted\n", strings.ToLower(k.Kind), o.args[1])
+	_, _ = fmt.Fprintln(stdout, deletedLine(ctx, c, k.Kind, ns, o.args[1]))
 	return nil
+}
+
+// deletedLine says what a delete that was accepted did: gone, or held by a finalizer until what
+// holds it lets go (a claim a silo still uses), naming it and, where the object says why, why.
+func deletedLine(ctx context.Context, c *client.Client, kind, ns, name string) string {
+	what := strings.ToLower(kind) + "/" + name
+	p, err := client.Path(kind, ns, name)
+	if _, builtin := v1.Lookup(kind); !builtin { // a kind a KindDefinition made (a Session)
+		var r v1.APIResource
+		if r, err = c.Resolve(ctx, kind); err == nil {
+			p = r.PathFor(ns, name)
+		}
+	}
+	if err != nil {
+		return what + " deleted"
+	}
+	b, err := c.Raw(ctx, http.MethodGet, p)
+	if err != nil {
+		return what + " deleted" // gone already (or unreadable now: the delete itself was accepted)
+	}
+	var held struct {
+		Metadata struct {
+			DeletionTimestamp *time.Time `json:"deletionTimestamp"`
+			Finalizers        []string   `json:"finalizers"`
+		} `json:"metadata"`
+		Status struct {
+			Message string `json:"message"`
+		} `json:"status"`
+	}
+	if json.Unmarshal(b, &held) != nil || held.Metadata.DeletionTimestamp == nil || len(held.Metadata.Finalizers) == 0 {
+		return what + " deleted"
+	}
+	line := what + " is being deleted, waiting on " + strings.Join(held.Metadata.Finalizers, ", ")
+	if m := held.Status.Message; m != "" {
+		line += ": " + m
+	}
+	return line
 }
 
 // execIn runs o.command in a silo, wiring this process's streams to it.
 func execIn(ctx context.Context, c *client.Client, o opts, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	if len(o.args) != 2 || len(o.command) == 0 {
-		return 0, errors.New("exec needs silo NAME -- COMMAND")
+		return 0, errors.New("exec needs a silo and a command: kvo exec silo NAME [-n NS] -- COMMAND")
 	}
 	if k, err := kindOf(o.args[0]); err != nil || k.Kind != "Silo" {
 		return 0, errors.New("exec works on silos: kvo exec silo NAME -- COMMAND")

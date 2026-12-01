@@ -1,7 +1,8 @@
 # 01 · One host that is both the control plane and the worker (what M3 runs).
 #
-#   kvoadm init USER@ADDRESS --name hv1 --worker   # sets up the host: control plane + worker
-#   kvo apply -f examples/01-one-host.yaml         # the namespace and the silo
+#   kvoadm init                                                  # the cluster folder, with your SSH key
+#   kvoadm system install --host USER@ADDRESS --kevasod PATH --name hv1 --worker   # sets up the host: control plane + worker
+#   kvoadm kvo apply -f examples/01-one-host.yaml  # the namespace and the silo (a namespace is the admin's)
 #
 # The full example in the design adds a private service and named ports (M6).
 
@@ -15,7 +16,7 @@ metadata: { name: hello, namespace: demo }
 spec:
   runtime: cloud-hypervisor       # a microVM with a real network card
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 1Gi }
+  resources: { requests: { cpu: 1, memory: 1Gi } }  # a VM is made this size (requests only: it uses all of it)
   disk: { size: 10Gi }            # thin LVM on the host
   init:                           # run inside the VM, in order, before the silo is Ready
     steps:
@@ -26,4 +27,4 @@ spec:
         run: |
           import platform; print("kernel", platform.release())
       - name: gateway
-        run: ping -c1 -W2 10.64.0.1
+        run: ping -c1 -W2 "$(ip -4 route show default | awk '{print $3; exit}')"   # the host's bridge, 10.64.N.1

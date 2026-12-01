@@ -8,8 +8,16 @@ Silo spec.openshellPolicies=["web"]
   Silo s: openshellPolicies is only for runtime openshell or openshell-container; docker can't use one
 SiloSet spec.template.openshellPolicies=["web"]
   SiloSet set: template: openshellPolicies is only for runtime openshell or openshell-container; docker can't use one
-Silo spec.resources={"cpu":-1}
-  Silo s: spec.resources.cpu can't be negative
+Silo spec.resources={"requests":{"cpu":"-1"}}
+  Silo s: resources.requests.cpu "-1": want CPUs as Kubernetes writes them: 500m, 1, 2.5 (at most three decimals)
+Silo spec.runtime="cloud-hypervisor" spec.container=null spec.vm={"image":"ubuntu-24.04"} spec.resources={"requests":{"cpu":"2","memory":"4Gi"},"limits":{"cpu":"2"}}
+  Silo s: resources.limits: runtime cloud-hypervisor runs a virtual machine, made the size it requests and using all of it: set resources.requests only (no limits)
+Silo spec.runtime="cloud-hypervisor" spec.container=null spec.vm={"image":"ubuntu-24.04"} spec.resources={}
+  Silo s: resources.requests: runtime cloud-hypervisor runs a virtual machine, which needs a size: set both cpu and memory (e.g. requests: { cpu: 2, memory: 4Gi })
+Silo spec.resources={"requests":{"memory":"2Gi"},"limits":{"memory":"1Gi"}}
+  Silo s: resources.limits.memory 1Gi is under its request 2Gi
+SiloSet spec.template.resources={"requests":{"cpu":"2"},"limits":{"cpu":"500m"}}
+  SiloSet set: template.resources.limits.cpu 500m is under its request 2; template: resources.limits.cpu 500m is under its request 2
 Silo spec.tolerations=[{"key":""}]
   Silo s: every toleration needs a key
 Silo spec.tolerations=[{"key":"k","effect":"NoExecute"}]
@@ -33,15 +41,35 @@ Silo spec.availability={"onControlPlaneLoss":"Stop","after":"10s"}
 Silo spec.availability={"onControlPlaneLoss":"Stop","after":"soon"}
   Silo s: availability.after "soon": want a duration from 30s to 24h0m0s (e.g. 2m)
 Silo spec.volumes=[{"name":"Data","mountPath":"/d"}]
-  Silo s: every volume needs a name (lower-case letters, digits, -), an absolute mountPath of letters, digits, . _ - and / (no . or .. part), and a class: local, or a plugin's (e.g. linode-block)
+  Silo s: every volume needs a name (lower-case letters, digits, -) and an absolute mountPath of letters, digits, . _ - and / (no . or .. part); every volume is a VolumeClaim's, local ones too: make the claim (kind VolumeClaim, spec: {class: local, size: 10Gi}), then name it here (claim: NAME)
 Silo spec.volumes=[{"name":"d","mountPath":"/d:rw,z"}]
-  Silo s: every volume needs a name (lower-case letters, digits, -), an absolute mountPath of letters, digits, . _ - and / (no . or .. part), and a class: local, or a plugin's (e.g. linode-block)
+  Silo s: every volume needs a name (lower-case letters, digits, -) and an absolute mountPath of letters, digits, . _ - and / (no . or .. part); every volume is a VolumeClaim's, local ones too: make the claim (kind VolumeClaim, spec: {class: local, size: 10Gi}), then name it here (claim: NAME)
 Silo spec.volumes=[{"name":"d","mountPath":"/a/../b"}]
-  Silo s: every volume needs a name (lower-case letters, digits, -), an absolute mountPath of letters, digits, . _ - and / (no . or .. part), and a class: local, or a plugin's (e.g. linode-block)
-Silo spec.volumes=[{"name":"d","class":"linode-block","mountPath":"/d"}]
-  Silo s: a volume on a plugin's storage class needs a size (e.g. 10Gi)
+  Silo s: every volume needs a name (lower-case letters, digits, -) and an absolute mountPath of letters, digits, . _ - and / (no . or .. part); every volume is a VolumeClaim's, local ones too: make the claim (kind VolumeClaim, spec: {class: local, size: 10Gi}), then name it here (claim: NAME)
+Silo spec.volumes=[{"name":"d","mountPath":"/d"}]
+  Silo s: every volume is a VolumeClaim's, local ones too: make the claim (kind VolumeClaim, spec: {class: local, size: 10Gi}), then name it here (claim: NAME)
 Silo spec.volumes=[{"name":"d","mountPath":"/a"},{"name":"d","mountPath":"/b"}]
-  Silo s: volume names must be unique
+  Silo s: volume names must be unique; every volume is a VolumeClaim's, local ones too: make the claim (kind VolumeClaim, spec: {class: local, size: 10Gi}), then name it here (claim: NAME)
+Silo spec.volumes=[{"name":"d","claim":"Bad","mountPath":"/d"}]
+  Silo s: every volume is a VolumeClaim's, local ones too: make the claim (kind VolumeClaim, spec: {class: local, size: 10Gi}), then name it here (claim: NAME)
+SiloSet spec.volumeClaimTemplates=[{"name":"data","spec":{"class":"Bad","size":"1Gi"}}]
+  SiloSet set: every volumeClaimTemplate needs a name, a class (local, or a provider's) and a size, and names no Volume (each instance's claim gets its own)
+SiloSet spec.volumeClaimTemplates=[{"name":"data","spec":{"class":"shared","size":"1Gi"}},{"name":"data","spec":{"class":"shared","size":"1Gi"}}]
+  SiloSet set: volumeClaimTemplate names must be unique
+VolumeClaim metadata.name="Data"
+  VolumeClaim Data: a VolumeClaim's name is lower-case letters, digits and -, at most 63
+VolumeClaim spec.class="Bad"
+  VolumeClaim data: spec.class is a StorageClass: local (a host's own disk), or a provider's
+VolumeClaim spec.size=""
+  VolumeClaim data: spec.size is needed (e.g. 10Gi)
+VolumeClaim spec.volume="Bad"
+  VolumeClaim data: spec.volume names a Released Volume to take
+Volume spec.class="Bad"
+  Volume vol-1: spec.class is a StorageClass
+Volume spec.size=""
+  Volume vol-1: spec.size is needed
+Volume spec.reclaimPolicy="Keep"
+  Volume vol-1: spec.reclaimPolicy is Delete or Retain
 Silo spec.update={"strategy":"Yolo"}
   Silo s: update.strategy must be StopFirst or StartFirst
 Silo spec.update={"strategy":"StartFirst"}
@@ -66,8 +94,8 @@ Silo spec.panes={"maxPanes":1}
   Silo s: panes needs http.port (1 to 65535): where the silo answers its host's pane requests; without spec.panes there are none
 Silo spec.panes={"http":{"port":8080,"path":"/x?y"}}
   Silo s: panes.http.path: an absolute path (starting with /), no query, at most 200 characters
-Silo spec.container.pull={"secretRef":""}
-  Silo s: container.pull needs secretRef: a registry secret in the namespace
+Silo spec.container.pull={"secrets":[]}
+  Silo s: container.pull needs secrets: 1 to 16 registry secrets in the namespace, tried in order before the service account's
 Silo spec.placement={"spread":{"by":"rack","selector":{"a":"b"}}}
   Silo s: placement.spread needs by (host, zone or region) and a selector
 Silo spec.ports=[{"name":"Web","port":80}]
@@ -232,8 +260,6 @@ Secret spec.server="ghcr.io"
   Secret k: spec.server and spec.username are for type: registry
 Secret spec.type="registry" spec.server="ghcr.io" spec.username="bot" spec.allowedDelivery=["env"]
   Secret k: a registry secret is never delivered to a silo (only a host's agent gets it, for a pull) and isn't generated: drop allowedDelivery and generate
-Secret metadata.labels={"kevaso.com/default-pull":"true"}
-  Secret k: kevaso.com/default-pull: "true", on a registry secret only (it makes it the namespace's pull secret for its server)
 Secret spec.allowedDelivery=["email"]
   Secret k: spec.allowedDelivery: broker, inject, file, env or sign
 Secret spec.type="ed25519" spec.valueReadable=true
@@ -304,6 +330,42 @@ Grant spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/run/s/a:b"}]
   Grant g: secret k: path "/run/s/a:b" must be under /run/ (tmpfs: a secret file never reaches the silo's disk), a clean path of letters, digits, . _ - and /
 Grant spec.secrets=[{"name":"k","key":"k","deliver":"file","path":"/etc/k"}]
   Grant g: secret k: path "/etc/k" must be under /run/ (tmpfs: a secret file never reaches the silo's disk), a clean path of letters, digits, . _ - and /
+StorageClass metadata.name="local"
+  StorageClass local: local is the built-in class (the host's own disk): its object sets only spec.reclaimPolicy and spec.allowVolumeExpansion (no provider, driver, parameters or secretRef)
+StorageClass metadata.name="Shared"
+  StorageClass Shared: a StorageClass's name is lower-case letters, digits and -, at most 63 (volumes name it)
+StorageClass spec.provider="Juice"
+  StorageClass shared: spec.provider is a Provider's name
+StorageClass spec.driver=""
+  StorageClass shared: spec.driver is a storage driver its provider serves (kvo get provider NAME lists them)
+StorageClass spec.secretRef={"name":"Bad"}
+  StorageClass shared: spec.secretRef.name is a Secret's name in kevaso-system
+StorageClass spec.reclaimPolicy="Keep"
+  StorageClass shared: spec.reclaimPolicy is Delete or Retain (the default: the data is kept where it lives)
+Provider metadata.name="9juice"
+  Provider 9juice: a Provider's name is a lower-case letter, then letters, digits and -, at most 31
+Provider spec.version=""
+  Provider juicefs: spec.version is needed (the provider's version)
+Provider spec.nodeSide.runtime="docker"
+  Provider juicefs: each side needs its runtime: process (a hardened systemd unit) or openshell (an OpenShell sandbox)
+Provider spec.drivers=["csi"]
+  Provider juicefs: spec.drivers lists the interfaces it brings: khi, ksi, klbi, kai, kdi
+Provider spec.nodeSide!
+  Provider juicefs: a Provider has a node side, a controller side, or both
+Provider spec.secretRef={"name":"Bad"}
+  Provider juicefs: spec.secretRef.name is a Secret's name in kevaso-system
+Provider spec.nodeSide={"runtime":"process","sources":[{"os":"linux","arch":"amd64","url":"https://example.com/n","sha256":"abc"}]}
+  Provider juicefs: each side has sources, one per OS (linux, darwin) and CPU (amd64, arm64), each with the binary's url and sha256 (64 hex digits)
+Provider spec.controllerSide={"runtime":"process","placement":{"on":"anywhere"},"sources":[{"os":"linux","arch":"amd64","url":"https://example.com/c","sha256":"ababababa…
+  Provider juicefs: controllerSide.placement.on is workers (the default) or systemNodes; copies is 0 or more
+Provider spec.devicePrefixes=["/dev/sd"]
+  Provider juicefs: spec.devicePrefixes: device prefix "/dev/sd": the start of a device's name under /dev/disk/by-id/ (e.g. /dev/disk/by-id/scsi-0Linode_Volume_)
+Provider spec.nodeSide={"runtime":"process","needs":{"hostMounts":true},"sources":[{"os":"linux","arch":"amd64","url":"https://example.com/n","sha256":"ababababababababa…
+  Provider juicefs: nodeSide.needs: hostMounts needs root
+Provider spec.nodeSide={"runtime":"process","sources":[{"os":"linux","arch":"amd64","url":"ftp://example.com/n","sha256":"abababababababababababababababababababababababa…
+  Provider juicefs: nodeSide.sources[linux/amd64].url "ftp://example.com/n": an http(s) URL
+LeaderLease spec.leaseDurationSeconds=0
+  LeaderLease ctl: spec.leaseDurationSeconds is from 1 to 3600
 IngressClass spec.controller.driver=""
   IngressClass public: spec.controller.driver names the proxy's driver (nginx, caddy, kong…)
 IngressClass spec.controller.siloSet="ingress"
@@ -340,10 +402,6 @@ ClusterRole rules=[{"verbs":["sudo"],"resources":["silos"]}]
   ClusterRole r: verbs must be *, get, list, watch, create, update, patch, delete, or for secrets use, read-value, write and approve, for ips use, or for silos/exposure open and approve
 Role rules=[{"verbs":["get"],"resources":["silos"],"selector":{"a":"b"}}]
   Role r: a rule's selector (by label) only works on secrets and silos/exposure
-Role rules=[{"verbs":["get"],"resources":["clustersecrets"]}]
-  Role r: a Role can't grant clustersecrets or clustersecrets/value: use a ClusterRole
-Role rules=[{"verbs":["get"],"resources":["clustersecrets/value"]}]
-  Role r: a Role can't grant clustersecrets or clustersecrets/value: use a ClusterRole
 ClusterRole rules=[{"verbs":["get"]}]
   ClusterRole r: every rule needs verbs and resources (no such overload: size)
 Role rules=[{"verbs":["sudo"],"resources":["silos"]}]

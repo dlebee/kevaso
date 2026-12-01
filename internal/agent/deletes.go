@@ -87,7 +87,7 @@ func (a *Agent) loadSeenDeletes() {
 //
 // Only a delete event of the delete watch, on a history this worker accepts and while it isn't
 // held, is a delete seen (watchDeletes). A NotFound, or another silo of that name, read anywhere
-// is not one: a restore (kvoadm init --restore), or a system node behind, says the same of a silo
+// is not one: a restore (kvoadm system install --restore), or a system node behind, says the same of a silo
 // nobody deleted (review-batch4 claim 1).
 func (a *Agent) sawDelete(id kri.ID, keep bool, hist string) {
 	a.seenDeleted.Store(id.UID, hist)

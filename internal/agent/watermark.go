@@ -199,7 +199,7 @@ func (w *Watermark) Judged(sentAt int64, seen client.ControlPlaneSeen, stamped b
 	next, v := client.JudgeStamp(w.kept, keptAtSend, seen, stamped)
 	if v == client.Accept && w.kept.Held && seen.ClusterID == w.kept.ClusterID && seen.History == w.kept.History {
 		// K-107: a hold within one history is a store rolled back (a healthy member never answers
-		// lower in one history). It ends only on a new history (kvoadm init --restore) or a
+		// lower in one history). It ends only on a new history (kvoadm system install --restore) or a
 		// person's command (kvoadm host trust-control-plane), never by the rolled-back store's
 		// revision passing what this worker kept: workers pass it at different times, and a silo
 		// moved since the backup would run on two of them.
@@ -242,7 +242,7 @@ func (w *Watermark) Judged(sentAt int64, seen client.ControlPlaneSeen, stamped b
 		case client.Foreign:
 			w.log("ignoring a control plane of another cluster (%s; this worker's is %s)", seen.ClusterID, w.kept.ClusterID)
 		case client.NewHistory:
-			w.log("a new history of cluster %s (epoch %d, a deliberate restore): accepted; what it doesn't know is kept, and nothing this worker is not already running starts until that silo is settled", seen.ClusterID, seen.Epoch)
+			w.log("a new history of cluster %s (epoch %d, a deliberate restore): accepted: it is the desired state now (what it doesn't place here goes, local volume data kept)", seen.ClusterID, seen.Epoch)
 		}
 	}
 	w.last, w.seen, w.kept = v, seen, next
@@ -305,13 +305,6 @@ func (w *Watermark) state() (client.Watermark, client.ControlPlaneSeen, client.V
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.kept, w.seen, w.last
-}
-
-// trusted is the history this worker is acting on, and its epoch. Epoch 0 is no answer yet.
-func (w *Watermark) trusted() (epoch int64, history string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.kept.Epoch, w.kept.History
 }
 
 // ControlPlaneJudge is the judge of the control plane's answers (client.Client.ControlPlane): the
@@ -410,7 +403,7 @@ func (a *Agent) controlPlaneCondition(kept client.Watermark, seen client.Control
 	if why := w.Unreadable(); why != "" {
 		return meta.Condition{Type: ConditionControlPlaneBehind, Status: meta.ConditionTrue, Reason: "WatermarkUnreadable",
 			Message: fmt.Sprintf("this worker's record of its control plane (%s) is unreadable (%s): it can't tell whether this control plane is older than one it saw. %s. "+
-				"Check that this host's control plane is the one it last used (not one restored from an older backup outside kvoadm init --restore), "+
+				"Check that this host's control plane is the one it last used (not one restored from an older backup outside kvoadm system install --restore), "+
 				"then run kvoadm host trust-control-plane [USER@]ADDRESS (the address of %s)", w.path, why, meanwhile, a.HostName)}
 	}
 	if why := w.NotSaved(); why != "" {
@@ -420,7 +413,7 @@ func (a *Agent) controlPlaneCondition(kept client.Watermark, seen client.Control
 	if kept.Held {
 		return meta.Condition{Type: ConditionControlPlaneBehind, Status: meta.ConditionTrue, Reason: "Held",
 			Message: fmt.Sprintf("the control plane is older than what this worker saw: kept history %s revision %d (epoch %d), seen history %s revision %d (epoch %d). "+
-				"Every silo keeps running as it is and nothing is applied until a deliberate restore (kvoadm init --restore) starts a new history, "+
+				"Every silo keeps running as it is and nothing is applied until a deliberate restore (kvoadm system install --restore) starts a new history, "+
 				"or a person who checked the control plane runs kvoadm host trust-control-plane [USER@]ADDRESS for this host (it doesn't end by itself)",
 				kept.History, kept.Revision, kept.Epoch, seen.History, seen.Revision, seen.Epoch)}
 	}
@@ -434,8 +427,6 @@ func (a *Agent) controlPlaneCondition(kept client.Watermark, seen client.Control
 // left the condition goes.
 func (a *Agent) reportKept(ctx context.Context, said string) string {
 	a.pruneKept(ctx)
-	a.takeKeptRemovals()
-	a.writeKeptFile()
 	var kept []string
 	a.keptNoted.Range(func(_, v any) bool {
 		if c, ok := v.(keptCopy); ok {

@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 
 /// The app's state: the panes in one namespace of one cluster (listed, then watched), which ones the
-/// person turned on (remembered per cluster), what the client knows of their silos (host, trust),
+/// person turned on (remembered per cluster), what the client knows of their silos (host),
 /// and one controller per open HTML pane.
 @MainActor
 public final class PaneStore: ObservableObject {
@@ -50,7 +50,7 @@ public final class PaneStore: ObservableObject {
     public func identity(_ p: Pane) -> PaneIdentity {
         let info = silos[p.spec.siloUID]
         return PaneIdentity(silo: p.spec.silo, siloUID: p.spec.siloUID, namespace: p.metadata.namespace,
-                            host: info?.host, trust: info?.trust ?? .unknown)
+                            host: info?.host)
     }
 
     /// Lists and watches the panes of `config.namespace`. `scope` names the cluster, so switches and
@@ -142,9 +142,9 @@ public final class PaneStore: ObservableObject {
         guard let api else { return }
         for p in panes.values where silos[p.spec.siloUID] == nil {
             let uid = p.spec.siloUID, silo = p.spec.silo
-            silos[uid] = SiloInfo(host: "…", trust: .unknown)
+            silos[uid] = SiloInfo(host: "…")
             Task { [weak self] in
-                let info = (try? await api.silo(silo)) ?? SiloInfo(host: "?", trust: .unknown)
+                let info = (try? await api.silo(silo)) ?? SiloInfo(host: "?")
                 self?.silos[uid] = info
             }
         }

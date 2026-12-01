@@ -31,6 +31,7 @@ type fake struct {
 	onPull     func(engine string, args []string) (int, error)  // a pull, if set (pull_test.go)
 	replies    map[string]string                                // command line prefix → its stdout (envshim_test.go)
 	v6         map[int][2]string                                // pid → its namespace's IPv6 address and default route (ipv6_test.go)
+	volumes    map[string]bool                                  // the engine's volumes
 }
 
 func newFake() *fake {
@@ -137,8 +138,25 @@ func (f *fake) Run(ctx context.Context, c hostexec.Cmd) (int, error) {
 			}
 			return 5, nil
 		case "volume":
-			if a[1] == "inspect" {
-				return fail("no such volume")
+			if f.volumes == nil {
+				f.volumes = map[string]bool{}
+			}
+			switch a[1] {
+			case "inspect":
+				if !f.volumes[a[len(a)-1]] {
+					return fail("no such volume")
+				}
+			case "create":
+				f.volumes[a[len(a)-1]] = true
+			case "rm":
+				if !f.volumes[a[len(a)-1]] {
+					return fail("Error: No such volume: " + a[len(a)-1])
+				}
+				delete(f.volumes, a[len(a)-1])
+			case "ls":
+				for v := range f.volumes {
+					out(v + "\n")
+				}
 			}
 		}
 	}
@@ -214,7 +232,7 @@ func TestLifecycle(t *testing.T) {
 	r := runtime(t, f)
 	// A VM already holds .2: the container gets .3 (one pool for the bridge).
 	f.files[cloudhypervisor.SilosDir+"/abc/silo.json"] = []byte(`{"ip":"10.64.0.2"}`)
-	spec := kri.Spec{ID: silo, Image: "ubuntu-24.04", CPU: 2, Memory: 512 << 20, Volumes: []kri.Volume{{Name: "data", MountPath: "/data"}}}
+	spec := kri.Spec{ID: silo, Image: "ubuntu-24.04", CPUMilli: 2000, Memory: 512 << 20, Volumes: []kri.Volume{{Name: "data", MountPath: "/data", ID: "vol-data"}}}
 	if err := r.Create(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +243,7 @@ func TestLifecycle(t *testing.T) {
 	n := NamesFor(silo)
 	for _, want := range []string{
 		"docker pull --quiet docker.io/library/ubuntu:24.04",
-		"docker volume create --label kevaso.com/uid=u1 " + VolumeName(silo, "data"),
+		"docker volume create --label kevaso.com/volume=vol-data " + VolumeName("vol-data"),
 		"docker import --change ENTRYPOINT [\"/kevaso-pause\"] - localhost/kevaso-pause:",
 		"docker run -d --name " + n.Pause + " --hostname api --network none --read-only --cap-drop ALL",
 		"ip link add " + n.Veth + " type veth peer name " + n.Peer,
@@ -253,7 +271,7 @@ func TestLifecycle(t *testing.T) {
 	// Init containers: the silo's image, its network and volumes, removed after.
 	code, err := r.RunInit(ctx, silo, kri.InitStep{Name: "migrate", Shell: "bash", Run: "echo hi > /data/x"}, io.Discard)
 	init := f.last("docker run --rm")
-	if err != nil || code != 0 || !strings.Contains(init, "--network container:"+n.Pause) || !strings.Contains(init, VolumeName(silo, "data")+":/data") ||
+	if err != nil || code != 0 || !strings.Contains(init, "--network container:"+n.Pause) || !strings.Contains(init, VolumeName("vol-data")+":/data") ||
 		!strings.HasSuffix(init, "--entrypoint bash docker.io/library/ubuntu:24.04 -c echo hi > /data/x") {
 		t.Fatalf("init container: %d %v\n%s", code, err, init)
 	}
@@ -298,8 +316,11 @@ func TestLifecycle(t *testing.T) {
 	if err := r.Delete(ctx, silo); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.containers) != 0 || f.last("docker volume rm") == "" || f.last("ip link del "+n.Veth) == "" {
+	if len(f.containers) != 0 || f.last("ip link del "+n.Veth) == "" {
 		t.Fatalf("delete left %v", f.containers)
+	}
+	if f.last("docker volume rm") != "" || !f.volumes[VolumeName("vol-data")] {
+		t.Fatal("delete removed the local Volume's data: it is the Volume's, not the silo's")
 	}
 	if st, _ := r.Status(ctx, silo); st.State != kri.Absent {
 		t.Fatal("state kept")

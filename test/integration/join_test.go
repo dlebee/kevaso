@@ -41,7 +41,7 @@ func TestAWorkerOnlyHostJoinsAndRunsSilos(t *testing.T) {
 	admin := client.NewUnix(filepath.Join(dir, "a.sock"))
 	server := "https://" + cp.APIAddr
 
-	// What kvoadm host add does: the Host object, then a join token for it.
+	// What kvoadm worker install does: the Host object, then a join token for it.
 	if err := admin.Create(ctx, &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"}, ObjectMeta: meta.ObjectMeta{Name: "worker-1"},
 		Spec: v1.HostSpec{InternalIP: "127.0.0.2", Region: "ca-central",
 			Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "cloud-hypervisor"}}}}}}); err != nil {
@@ -114,7 +114,7 @@ type testWorker struct {
 	cancel context.CancelFunc
 }
 
-// joinWorker does what kvoadm host add and kevasod worker do, in-process.
+// joinWorker does what kvoadm worker install and kevasod worker do, in-process.
 func joinWorker(t *testing.T, ctx context.Context, admin *client.Client, server string, caPEM []byte, dir, name string, rt *fake.Runtime) *testWorker {
 	t.Helper()
 	if err := admin.Create(ctx, &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"}, ObjectMeta: meta.ObjectMeta{Name: name},
@@ -236,23 +236,18 @@ func TestLosingAHost(t *testing.T) {
 		c := meta.FindCondition(s.Status.Conditions, "HostUnreachable")
 		return s.Status.Phase == "Running" && s.Status.Host == "w1" && c != nil && c.Status == meta.ConditionFalse
 	})
-	// The stale copy of stateless on w1 is stopped and kept with its disk, never deleted: a
-	// person's --confirm-fenced move is no delete, and no handoff from w1 (review claim A, K-004).
+	// The stale copy of stateless on w1 is deleted, its own disk with it: a person moved it to w2
+	// (--confirm-fenced), and what a worker ran is assumed lost once the store has it elsewhere.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		st, _ := rt1.Status(ctx, kri.ID{Namespace: "demo", Name: "stateless", UID: stale.UID})
-		if st.State == kri.Stopped || st.State == kri.Created {
+		if st.State == kri.Absent {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("w1's stale copy of stateless: %s, want stopped and kept", st.State)
+			t.Fatalf("w1's stale copy of stateless: %s, want deleted", st.State)
 		}
 		time.Sleep(50 * time.Millisecond)
-	}
-	for _, c := range rt1.CallLog() {
-		if c == "delete demo/stateless" {
-			t.Fatalf("w1 deleted its copy (and its disk) on a confirmed-fenced move: %v", rt1.CallLog())
-		}
 	}
 }
 
@@ -292,7 +287,7 @@ func TestDrainingAHost(t *testing.T) {
 	joinWorker(t, ctx, admin, server, cp.CA.PEM, dir, "w2", rt2)
 
 	out, errs, code := run(ctx, kvoadmCmd, "", "host", "drain", "w1")
-	if code != 0 || !strings.Contains(out, "demo/stateless: recreated elsewhere") || !strings.Contains(out, "demo/precious stays: onHostLoss Wait") {
+	if code != 0 || !strings.Contains(out, "demo/stateless: recreated elsewhere") || !strings.Contains(out, "demo/precious stays: onHostLoss isn't set, and its default, Wait, pins it to w1") {
 		t.Fatalf("drain: %d\n%s%s", code, out, errs)
 	}
 	waitSilo(t, ctx, admin, "stateless", func(s *v1.Silo) bool { return s.Status.Phase == "Running" && s.Status.Host == "w2" })

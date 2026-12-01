@@ -19,8 +19,8 @@ func TestControlPlaneUnitsDontRestartARefusedStart(t *testing.T) {
 	}
 	want := "RestartPreventExitStatus=" + strconv.Itoa(controlplane.ExitRefused)
 	units := map[string]string{
-		"kvoadm init": Unit(InitOptions{Name: "cp-1", Address: "10.0.0.1", InternalIP: "10.0.0.1", Cluster: "c"}),
-		"kvoadm host add --install control-plane": SystemNodeUnit(HostAddOptions{Name: "cp-2", Address: "10.0.0.2"}, []string{"https://10.0.0.1:6443"}, false, false),
+		"kvoadm system install": Unit(InitOptions{Name: "cp-1", Address: "10.0.0.1", InternalIP: "10.0.0.1", Cluster: "c"}),
+		"kvoadm system add":     SystemNodeUnit(HostAddOptions{Name: "cp-2", Address: "10.0.0.2"}, []string{"https://10.0.0.1:6443"}, false, false),
 	}
 	for what, u := range units {
 		if !strings.Contains(u, want) || !strings.Contains(u, "Restart=always") {

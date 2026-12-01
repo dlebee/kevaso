@@ -50,7 +50,7 @@ func TestWhatASiloStartsFrom(t *testing.T) {
 	}
 	mk := func(name, runtime string, f func(*v1.SiloSpec)) *v1.Silo {
 		s := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "demo"},
-			Spec: v1.SiloSpec{Runtime: runtime, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}}}
+			Spec: v1.SiloSpec{Runtime: runtime, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}}}
 		f(&s.Spec)
 		return s
 	}
@@ -75,7 +75,7 @@ func TestWhatASiloStartsFrom(t *testing.T) {
 
 	// A container silo: its image is the registry reference as it is, pulled with its secret.
 	api := mk("api", "docker", func(s *v1.SiloSpec) {
-		s.Container = &v1.ContainerSource{Image: "ghcr.io/acme/api:v1", Pull: &v1.ImagePull{SecretRef: "ghcr-pull"}, Command: []string{"/app", "--serve"}}
+		s.Container = &v1.ContainerSource{Image: "ghcr.io/acme/api:v1", Pull: &v1.ImagePull{Secrets: []string{"ghcr-pull"}}, Command: []string{"/app", "--serve"}}
 	})
 	inline := mk("inline", "cloud-hypervisor", func(s *v1.SiloSpec) { s.VM = &v1.VMSource{Disk: disk("c")} })
 	named := mk("named", "cloud-hypervisor", func(s *v1.SiloSpec) { s.VM = &v1.VMSource{Image: "geth-node:v1"} })
@@ -85,7 +85,7 @@ func TestWhatASiloStartsFrom(t *testing.T) {
 		}
 	}
 	s := waitSilo(t, ctx, admin, "api", func(s *v1.Silo) bool { return s.Status.Image != nil && s.Status.Image.Ref != "" })
-	if s.Status.Image.From != "ghcr.io/acme/api:v1" || s.Status.Image.Ref != "ghcr.io/acme/api:v1" || s.Spec.Pull().SecretRef != "ghcr-pull" {
+	if s.Status.Image.From != "ghcr.io/acme/api:v1" || s.Status.Image.Ref != "ghcr.io/acme/api:v1" || s.Spec.Pull().Secrets[0] != "ghcr-pull" {
 		t.Fatalf("container: %+v", s.Status.Image)
 	}
 	// An inline disk goes to the runtime as a VMImage version's does: its URL and the hash it must have.
@@ -101,7 +101,7 @@ func TestWhatASiloStartsFrom(t *testing.T) {
 	// A set of VMs on an inline disk rolls when the disk changes.
 	set := &v1.SiloSet{TypeMeta: tm("SiloSet"), ObjectMeta: meta.ObjectMeta{Name: "pool", Namespace: "demo"},
 		Spec: v1.SiloSetSpec{Instances: 1, UpgradePolicy: v1.UpgradeRolling, Template: v1.SiloTemplate{
-			SiloSpec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{CPU: 1, Memory: "1Gi"}, VM: &v1.VMSource{Disk: disk("d")}}}}}
+			SiloSpec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, VM: &v1.VMSource{Disk: disk("d")}}}}}
 	if err := admin.Create(ctx, set); err != nil {
 		t.Fatal(err)
 	}

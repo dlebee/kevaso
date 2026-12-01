@@ -7,10 +7,9 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"slices"
+	"reflect"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"kevaso.com/core/api/client"
@@ -18,11 +17,11 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/admconfig"
 	"kevaso.com/core/internal/fence"
-	"kevaso.com/core/internal/moves"
+	"kevaso.com/core/internal/hostops"
 	"kevaso.com/core/internal/sshboot"
 )
 
-// HostAddOptions are kvoadm host add's flags, on top of init's SSH ones.
+// HostAddOptions are kvoadm worker install's flags, on top of init's SSH ones.
 type HostAddOptions struct {
 	InitOptions
 	Labels       map[string]string
@@ -59,8 +58,8 @@ func parseHostAdd(args []string) (HostAddOptions, error) {
 				err = errors.New("--install worker or --install control-plane")
 			}
 			o.Install = v
-		case "--state-only":
-			o.StateOnly = true
+		case "--state-only", "--db-only":
+			return o, errors.New(a + " isn't a worker's flag: a db-only system node is added with kvoadm system add --host [NAME=][USER@]ADDRESS,db-only")
 		case "--cluster-dns":
 			o.ClusterDNS, err = val()
 		case "--label":
@@ -72,6 +71,9 @@ func parseHostAdd(args []string) (HostAddOptions, error) {
 				o.Labels[k] = lv
 				if errs := v1.HostLabelProblems("--label", map[string]string{k: lv}); ok && len(errs) > 0 {
 					err = errors.New(errs[0])
+				}
+				if ok && v1.IsSystemLabel(k) {
+					err = fmt.Errorf("--label %s: kevaso.com/ labels are Kevaso's own, kept from the host (--region, --zone, its name): use a key of your own", k)
 				}
 			}
 		case "--region":
@@ -107,10 +109,29 @@ func parseHostAdd(args []string) (HostAddOptions, error) {
 	case len(o.Runtimes) == 1 && o.Runtimes[0] == "none":
 		o.Runtimes = nil // a worker with no runtime yet (e.g. a box without KVM, for now)
 	}
-	if o.StateOnly && o.Install != "control-plane" {
-		return o, errors.New("--state-only goes with --install control-plane")
-	}
 	return o, nil
+}
+
+// updateWorkerRuntimes sets an existing Host's worker runtimes, retrying on a conflict (its
+// kevasod writes the Host's status as it goes).
+func updateWorkerRuntimes(ctx context.Context, c *client.Client, name string, runtimes []v1.RuntimeSpec) error {
+	for try := 0; ; try++ {
+		var h v1.Host
+		if err := c.Get(ctx, "Host", "", name, &h); err != nil {
+			return err
+		}
+		if h.Spec.Components.Worker == nil {
+			h.Spec.Components.Worker = &v1.WorkerSpec{}
+		}
+		if reflect.DeepEqual(h.Spec.Components.Worker.Runtimes, runtimes) {
+			return nil
+		}
+		h.Spec.Components.Worker.Runtimes = runtimes
+		err := c.Update(ctx, &h)
+		if err == nil || !client.IsConflict(err) || try >= 4 {
+			return err
+		}
+	}
 }
 
 // WorkerUnit is the systemd unit of a worker-only host.
@@ -175,23 +196,21 @@ func installUnits(ctx context.Context, conn *sshboot.Conn, us []UnitFile) error 
 	return nil
 }
 
-// loadCluster reads kvoadm's config for a cluster: the --cluster flag, else $KVOADM_CLUSTER,
-// else the only cluster folder there is. Never kvo's current context.
-func loadCluster(cluster string) (*admconfig.Config, error) {
-	root, err := admconfig.Root()
+// loadCluster reads kvoadm's config for the cluster a command acts on (admconfig.Locate):
+// --cluster-dir, else $KVOADM_CLUSTER_DIR, else a cluster.yaml in the current directory or a
+// parent, else ~/.kevaso/clusters/NAME (--cluster, else $KVOADM_CLUSTER, else the only one).
+// Never kvo's current context.
+func loadCluster(ctx context.Context, cluster string) (*admconfig.Config, error) {
+	dir, err := admconfig.Locate(admconfig.Where{Dir: clusterDir(ctx), Cluster: cluster})
 	if err != nil {
 		return nil, err
 	}
-	name, err := admconfig.Pick(root, cluster)
-	if err != nil {
-		return nil, err
-	}
-	return admconfig.Load(root, name)
+	return admconfig.LoadDir(dir)
 }
 
 // adminClient connects as the admin of a cluster (loadCluster picks it).
-func adminClient(cluster string) (*client.Client, *admconfig.Config, error) {
-	cfg, err := loadCluster(cluster)
+func adminClient(ctx context.Context, cluster string) (*client.Client, *admconfig.Config, error) {
+	cfg, err := loadCluster(ctx, cluster)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -207,7 +226,7 @@ func adminClient(cluster string) (*client.Client, *admconfig.Config, error) {
 // then on only dials out.
 func hostAdd(ctx context.Context, o HostAddOptions, stdin io.Reader, out io.Writer) error {
 	say := func(f string, a ...any) { _, _ = fmt.Fprintf(out, "→ "+f+"\n", a...) }
-	c, kc, err := adminClient(o.AdminCluster)
+	c, kc, err := adminClient(ctx, o.AdminCluster)
 	if err != nil {
 		return err
 	}
@@ -215,18 +234,36 @@ func hostAdd(ctx context.Context, o HostAddOptions, stdin io.Reader, out io.Writ
 	if err := needCredential(o.InitOptions); err != nil {
 		return err
 	}
-	facts, err := lookFirst(ctx, o.InitOptions, stdin, out)
+	if hosts, err := listHosts(ctx, c); err == nil {
+		noteUnlisted(kc, hosts, out)
+	}
+	look := o.InitOptions
+	look.DryRun = false // a dry run shows what would be installed too, then stops
+	facts, err := lookFirst(ctx, look, stdin, out)
 	if err != nil {
 		return err
 	}
 	mac := facts["os_id"] == "macos"
 	if mac {
+		given := o
 		if !o.runtimesGiven {
-			o.Runtimes = []string{"tart"}
+			given.Runtimes = nil
 		}
-		if bad := macRefusals(o); len(bad) > 0 {
+		if bad := macRefusals(given); len(bad) > 0 {
 			return fmt.Errorf("not on a Mac: %s", strings.Join(bad, "; "))
 		}
+	}
+	// What the flags left out, from what's on the machine: asked in a terminal, proposed otherwise.
+	ask := stdin
+	if o.DryRun {
+		ask = strings.NewReader("")
+	}
+	if _, err := planWorker(&o, facts, true, ask, out); err != nil {
+		return err
+	}
+	say("the same, with no question: %s", WorkerCommand(o))
+	if o.DryRun {
+		return ErrDryRun
 	}
 	o.looked = true
 	ca := kc.CAPEM()
@@ -242,10 +279,17 @@ func hostAdd(ctx context.Context, o HostAddOptions, stdin io.Reader, out io.Writ
 	for _, r := range o.Runtimes {
 		runtimes = append(runtimes, v1.RuntimeSpec{Name: r})
 	}
-	h := &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"}, ObjectMeta: meta.ObjectMeta{Name: o.Name},
+	h := &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"}, ObjectMeta: meta.ObjectMeta{Name: o.Name, Labels: o.Labels},
 		Spec: v1.HostSpec{InternalIP: o.InternalIP, ExternalIP: o.ExternalIP, Region: o.Region, Zone: o.Zone, Network: v1.HostNetwork{BehindNAT: o.BehindNAT},
-			Components: v1.HostComponents{Worker: &v1.WorkerSpec{Labels: o.Labels, Runtimes: runtimes}}}}
-	if err := c.Create(ctx, h); err != nil && !client.IsAlreadyExists(err) {
+			Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: runtimes}}}}
+	switch err := c.Create(ctx, h); {
+	case client.IsAlreadyExists(err):
+		// Run again (a runtime added, say): the Host's runtimes are this run's, as its unit's are.
+		// Its labels, addresses and the rest stay as the cluster has them.
+		if err := updateWorkerRuntimes(ctx, c, o.Name, runtimes); err != nil {
+			return fmt.Errorf("register host %s: %w", o.Name, err)
+		}
+	case err != nil:
 		return fmt.Errorf("register host %s: %w", o.Name, err)
 	}
 	say("host %s registered (worker; region %s)", o.Name, dashOr(o.Region))
@@ -283,13 +327,13 @@ func hostAdd(ctx context.Context, o HostAddOptions, stdin io.Reader, out io.Writ
 		}
 		say("worker started (kevasod.service), joining %s; fence started (%s)", server, FenceUnitName)
 	}
-	// How kvoadm reaches it, kept on its Host (and so in backups): kvoadm init --restore uses it to
+	// How kvoadm reaches it, kept on its Host (and so in backups): kvoadm system install --restore uses it to
 	// reconnect the worker to a restored control plane.
 	target := fmt.Sprintf("%s@%s", o.User, net.JoinHostPort(o.Address, strconv.Itoa(o.SSHPort)))
 	if err := annotateSSH(ctx, c, o.Name, target, conn.Fingerprint); err != nil {
 		say("couldn't record how to reach %s (%v): after a restore, reconnect it with kvoadm host reconnect", o.Name, err)
 	}
-	recordHostAddress(kc, o.Name, target, conn.Fingerprint, say)
+	recordHost(kc, o.Name, admconfig.RoleWorker, false, target, conn.Fingerprint, say)
 	syncAdminsTo(ctx, kc, conn, o.InitOptions, say)
 
 	// 4. It joins and reports.
@@ -329,82 +373,42 @@ func dashOr(s string) string {
 	return s
 }
 
-// hostList prints the cluster's hosts, the way design §3.4 shows them.
+// hostList prints the cluster's hosts (hostops.PrintList), and the folder's hosts the cluster
+// doesn't know.
 func hostList(ctx context.Context, kctx string, out io.Writer) error {
-	c, _, err := adminClient(kctx)
+	c, kc, err := adminClient(ctx, kctx)
 	if err != nil {
 		return err
 	}
-	l, err := c.List(ctx, "Host", "")
+	all, err := hostops.List(ctx, c)
 	if err != nil {
 		return err
 	}
-	tw := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "NAME\tINTERNAL IP\tEXTERNAL IP\tREGION\tZONE\tLABELS\tCOMPONENTS\tSTATUS")
-	for _, raw := range l.Items {
-		obj, _, err := v1.Decode(raw)
-		if err != nil {
-			return err
-		}
-		h := obj.(*v1.Host)
-		var comps []string
-		labels := ""
-		if h.Spec.Components.ControlPlane != nil {
-			comps = append(comps, "control-plane")
-		}
-		if h.Spec.Components.Worker != nil {
-			comps = append(comps, "worker")
-			labels = labelList(h.Spec.Components.Worker.Labels)
-		}
-		st := "NotReady"
-		if c := meta.FindCondition(h.Status.Conditions, "Ready"); c != nil {
-			st = map[meta.ConditionStatus]string{meta.ConditionTrue: "Ready", meta.ConditionFalse: "NotReady", meta.ConditionUnknown: "Unknown"}[c.Status]
-			if c.Status != meta.ConditionTrue && c.Message != "" {
-				st += " (" + c.Message + ")"
-			}
-		}
-		if h.Spec.Unschedulable {
-			st += " · cordoned"
-		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", h.Name, dashOr(h.Internal()), dashOr(h.External()), dashOr(h.Spec.Region), dashOr(h.Spec.Zone), dashOr(labels), strings.Join(comps, ", "), st)
-	}
-	return tw.Flush()
+	defer noteUnlisted(kc, all, out)
+	return hostops.PrintList(all, out)
 }
 
-// hostCmd dispatches kvoadm host add|list|… .
+// hostCmd dispatches kvoadm worker install|list|… .
 func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("host needs add, install, uninstall, remove, confirm-off, enable-worker, reconnect, list, label, drain, uncordon, addresses, ssh, trust-control-plane or kept")
+		return errors.New("host needs uninstall, remove, confirm-off, enable-worker, reconnect, list, sync, drain, uncordon, addresses, ssh, trust-control-plane, kept or pin-signing-key")
 	}
 	switch args[0] {
 	case "add":
-		o, err := parseHostAdd(args[1:])
-		if err != nil {
-			return err
-		}
-		add := hostAdd
-		if o.Install == "control-plane" {
-			add = hostAddSystemNode
-		}
-		if err := add(ctx, o, stdin, out); !errors.Is(err, ErrDryRun) {
-			return err
-		}
-		_, _ = fmt.Fprintln(out, "Dry run: nothing was changed.")
-		return nil
+		return errors.New("kvoadm host add is gone: a worker is set up with kvoadm worker install --host [NAME=][USER@]ADDRESS --kevasod PATH, a system node with kvoadm system add --host [NAME=][USER@]ADDRESS[,db-only] --kevasod PATH")
 	case "enable-worker":
 		return enableWorker(ctx, args[1:], stdin, out)
-	case "install", "uninstall":
+	case "pin-signing-key":
+		return pinSigningKeyCmd(ctx, args[1:], stdin, out)
+	case "install":
+		return errors.New("kvoadm host install is gone: a worker becomes a system node with kvoadm system add --host HOST[,db-only] (the same shape checks as any system add)")
+	case "uninstall":
 		if len(args) < 3 || args[2] != "control-plane" {
-			return fmt.Errorf("host %s HOST control-plane [--state-only] (workers: kvoadm host add / enable-worker)", args[0])
+			return errors.New("host uninstall HOST control-plane [--cluster NAME]")
 		}
-		o, kctx := HostAddOptions{}, ""
+		kctx := ""
 		for i := 3; i < len(args); i++ {
 			switch {
-			case args[i] == "--state-only":
-				o.StateOnly = true
-			case args[i] == "--ssh-key" && i+1 < len(args):
-				o.SSHKey = args[i+1]
-				i++
 			case args[i] == "--cluster" && i+1 < len(args):
 				kctx = args[i+1]
 				i++
@@ -412,11 +416,7 @@ func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer)
 				return fmt.Errorf("unknown flag %s", args[i])
 			}
 		}
-		o.AdminCluster = kctx
-		if args[0] == "uninstall" {
-			return hostRemoveSystemNode(ctx, args[1], kctx, false, false, stdin, out)
-		}
-		return hostInstallControlPlane(ctx, args[1], o, stdin, out)
+		return hostRemoveSystemNode(ctx, args[1], kctx, false, false, stdin, out)
 	case "confirm-off":
 		return hostConfirmOff(ctx, args[1:], stdin, out)
 	case "remove":
@@ -443,14 +443,14 @@ func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer)
 		return hostReconnect(ctx, args[1:], stdin, out)
 	case "trust-control-plane":
 		return trustControlPlane(ctx, args[1:], stdin, out)
-	case "kept":
-		return hostKept(ctx, args[1:], stdin, out)
 	case "addresses":
 		return hostAddresses(ctx, args[1:], out)
 	case "ssh":
 		return hostSSH(ctx, args[1:], out)
+	case "sync":
+		return hostSync(ctx, args[1:], out)
 	case "label":
-		return hostLabel(ctx, args[1:], out)
+		return errors.New("a host's labels are kvo's: kvoadm kvo label host NAME KEY=VALUE … (KEY- removes one), or kvo label host … as a cluster admin")
 	case "list":
 		kctx := ""
 		if len(args) == 3 && args[1] == "--cluster" {
@@ -465,128 +465,11 @@ func hostCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer)
 		if len(args) == 4 && args[2] == "--cluster" {
 			kctx = args[3]
 		}
-		return hostDrain(ctx, args[1], kctx, args[0] == "uncordon", out)
+		c, _, err := adminClient(ctx, kctx)
+		if err != nil {
+			return err
+		}
+		return hostops.Drain(ctx, c, args[1], args[0] == "uncordon", out)
 	}
 	return fmt.Errorf("unknown host command %q", args[0])
-}
-
-// DrainPlan splits the silos on a host into the ones drain moves off (onHostLoss: Recreate: a
-// fresh instance elsewhere) and the ones that stay (Wait: pinned to it by their local disk). Pure.
-//
-// A silo in a handoff (moving here from another host that hasn't let go: moves.HandingOff) is in
-// neither (K-070): rewriting its movingFrom would lose the source, and the next host wouldn't wait
-// for it. DrainHandoffs lists them.
-func DrainPlan(host string, silos []*v1.Silo) (move, stay []*v1.Silo) {
-	for _, s := range silos {
-		if s.Status.Host != host || s.DeletionTimestamp != nil || moves.HandingOff(s.Status) {
-			continue
-		}
-		if s.Policy() == v1.OnHostLossRecreate {
-			move = append(move, s)
-		} else {
-			stay = append(stay, s)
-		}
-	}
-	return move, stay
-}
-
-// DrainHandoffs are the silos on host that drain leaves alone because a handoff to it is under way
-// (K-070). Pure.
-func DrainHandoffs(host string, silos []*v1.Silo) []*v1.Silo {
-	var out []*v1.Silo
-	for _, s := range silos {
-		if s.Status.Host == host && s.DeletionTimestamp == nil && moves.HandingOff(s.Status) {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
-// hostDrain cordons a host and moves off what can move. uncordon undoes the cordon.
-// DrainStatus is the status kvoadm host drain writes for a silo it moves off host: placed
-// afresh, and handed off as kvo move does (movingFrom: host). The host it lands on may start it
-// only once host has stopped it and let go (its agent clears movingFrom), so it never runs
-// twice. Pure.
-func DrainStatus(s *v1.Silo, host string, now time.Time) v1.SiloStatus {
-	st := s.Status
-	st.Conditions = slices.Clone(st.Conditions)
-	st.Host, st.Phase, st.SiloIP, st.SiloIPv6, st.Init = "", "Pending", "", "", nil
-	st.MovingFrom = host
-	meta.SetCondition(&st.Conditions, meta.Condition{Type: "Ready", Status: meta.ConditionFalse, Reason: "Drained",
-		Message: "moved off " + host + " by kvoadm host drain: a fresh instance from its image (onHostLoss: Recreate)", ObservedGeneration: s.Generation}, now)
-	return st
-}
-
-func hostDrain(ctx context.Context, name, kctx string, uncordon bool, out io.Writer) error {
-	say := func(f string, a ...any) { _, _ = fmt.Fprintf(out, "→ "+f+"\n", a...) }
-	c, _, err := adminClient(kctx)
-	if err != nil {
-		return err
-	}
-	for attempt := 0; ; attempt++ {
-		var h v1.Host
-		if err := c.Get(ctx, "Host", "", name, &h); err != nil {
-			return err
-		}
-		h.Spec.Unschedulable = !uncordon
-		err := c.Update(ctx, &h)
-		if err == nil {
-			break
-		}
-		if !client.IsConflict(err) || attempt > 5 {
-			return err
-		}
-	}
-	if uncordon {
-		say("%s is schedulable again", name)
-		return nil
-	}
-	say("%s is cordoned: no new silos land on it", name)
-	l, err := c.List(ctx, "Silo", "")
-	if err != nil {
-		return err
-	}
-	var silos []*v1.Silo
-	for _, raw := range l.Items {
-		obj, _, err := v1.Decode(raw)
-		if err != nil {
-			return err
-		}
-		silos = append(silos, obj.(*v1.Silo))
-	}
-	move, stay := DrainPlan(name, silos)
-	now := time.Now().UTC().Truncate(time.Second)
-	later := func(s *v1.Silo, from string) {
-		say("%s/%s: a move from %s is under way: left as it is; drain again once it has landed", s.Namespace, s.Name, from)
-	}
-	for _, s := range DrainHandoffs(name, silos) {
-		later(s, s.Status.MovingFrom)
-	}
-	for _, s := range move {
-		// Read afresh and written at that version, refused while a handoff is under way (K-070):
-		// one that began after the list is left alone, never overwritten.
-		_, err := c.StartHandoff(ctx, s, func(cur *v1.Silo) (v1.SiloStatus, error) {
-			if cur.Status.Host != name {
-				return v1.SiloStatus{}, fmt.Errorf("placed on %q now, not on %s", cur.Status.Host, name)
-			}
-			return DrainStatus(cur, name, now), nil
-		})
-		if errors.Is(err, client.ErrHandoffUnderWay) {
-			var cur v1.Silo
-			_ = c.Get(ctx, "Silo", s.Namespace, s.Name, &cur)
-			later(s, cur.Status.MovingFrom)
-			continue
-		}
-		if err != nil {
-			return fmt.Errorf("move %s/%s: %w", s.Namespace, s.Name, err)
-		}
-		say("%s/%s: recreated elsewhere (onHostLoss: Recreate)", s.Namespace, s.Name)
-	}
-	for _, s := range stay {
-		say("%s/%s stays: onHostLoss %s pins it to %s (its disk is local). Delete it, or change its policy, to empty the host", s.Namespace, s.Name, s.Policy(), name)
-	}
-	if len(stay) == 0 {
-		say("%s is empty of silos once the moved ones are gone", name)
-	}
-	return nil
 }

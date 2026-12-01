@@ -12,12 +12,12 @@ import (
 	"strings"
 	"testing"
 
-	"kevaso.com/core/builtin/kic/caddy"
-	"kevaso.com/core/builtin/kic/kong"
-	"kevaso.com/core/builtin/kic/nginx"
+	"kevaso.com/core/builtin/kii/caddy"
+	"kevaso.com/core/builtin/kii/kong"
+	"kevaso.com/core/builtin/kii/nginx"
 	"kevaso.com/core/internal/ingress"
 	"kevaso.com/core/internal/ingress/ingresstest"
-	"kevaso.com/core/sdk/kic"
+	"kevaso.com/core/sdk/kii"
 )
 
 // §0.8 (2026-11-14): a held ingress class holds back only the broken Ingress. Driven through the
@@ -27,7 +27,7 @@ import (
 // rig is one driver's pretend proxy.
 type rig struct {
 	name   string
-	driver kic.Driver
+	driver kii.Driver
 	px     *ingresstest.Proxy
 	served func() string // what the proxy runs now
 	calls  int
@@ -49,7 +49,7 @@ func poisonLine(cfg []byte) int {
 			continue
 		}
 		for n := i + 1; n <= len(lines); n++ {
-			if len(kic.MarkedBlame(cfg, n)) > 0 {
+			if len(kii.MarkedBlame(cfg, n)) > 0 {
 				return n
 			}
 		}
@@ -60,7 +60,7 @@ func poisonLine(cfg []byte) int {
 
 func rigs(blame bool) []*rig {
 	var out []*rig
-	for _, d := range []kic.Driver{nginx.Driver{}, caddy.Driver{}, kong.Driver{}} {
+	for _, d := range []kii.Driver{nginx.Driver{}, caddy.Driver{}, kong.Driver{}} {
 		r := &rig{name: d.Info().Name, driver: d, px: ingresstest.New(), blame: blame}
 		switch r.name {
 		case "nginx":
@@ -89,8 +89,8 @@ func rigs(blame bool) []*rig {
 			r.px.Reset(map[string][]byte{caddy.ConfigPath: []byte(ingresstest.CaddyImageConfig)})
 			r.served = func() string { f, _, _ := r.px.Snapshot(); return string(f[caddy.ConfigPath]) }
 		case "kong":
-			r.call = func(_ context.Context, c kic.Call) (int, string, error) {
-				if c.Method == "GET" && c.Path == "/status" { // what Kong runs (kic.Reader)
+			r.call = func(_ context.Context, c kii.Call) (int, string, error) {
+				if c.Method == "GET" && c.Path == "/status" { // what Kong runs (kii.Reader)
 					return 200, kongStatus(r.live), nil
 				}
 				r.calls++
@@ -138,13 +138,13 @@ func kongStatus(live []byte) string {
 	return `{"database":{"reachable":true},"server":{"connections_active":1},"configuration_hash":"` + h + `"}`
 }
 
-func route(ing, host string, port int) kic.Route {
-	return kic.Route{Ingress: ing, Host: host, Path: "/", Backend: kic.Backend{Address: "10.64.0.5", Port: port}}
+func route(ing, host string, port int) kii.Route {
+	return kii.Route{Ingress: ing, Host: host, Path: "/", Backend: kii.Backend{Address: "10.64.0.5", Port: port}}
 }
 
-func want(routes ...kic.Route) ingress.Desired {
-	return ingress.Desired{Class: "public", State: kic.State{Class: "public", Routes: routes,
-		Challenges: []kic.Challenge{{Token: "tok", KeyAuthorization: "tok.thumb"}}}}
+func want(routes ...kii.Route) ingress.Desired {
+	return ingress.Desired{Class: "public", State: kii.State{Class: "public", Routes: routes,
+		Challenges: []kii.Challenge{{Token: "tok", KeyAuthorization: "tok.thumb"}}}}
 }
 
 func TestOneBrokenIngressHoldsBackOnlyItself(t *testing.T) {
@@ -223,7 +223,7 @@ func TestTheClassIsHeldOnlyWhenItsOwnPartFails(t *testing.T) {
 		t.Run(r.name, func(t *testing.T) {
 			ctx := context.Background()
 			w := want(route("shop/a", "a.example.com", 80))
-			w.State.Challenges = []kic.Challenge{{Token: poison, KeyAuthorization: poison + ".x"}} // breaks the base itself
+			w.State.Challenges = []kii.Challenge{{Token: poison, KeyAuthorization: poison + ".x"}} // breaks the base itself
 			res, err := ingress.ApplyEach(ctx, r.exec, r.call, r.driver, w, nil, "", &ingress.Memory{}, 0)
 			if err != nil {
 				t.Fatal(err)
@@ -248,7 +248,7 @@ func TestBisectingIsBounded(t *testing.T) {
 		}
 		t.Run(r.name, func(t *testing.T) {
 			ctx := context.Background()
-			var routes []kic.Route
+			var routes []kii.Route
 			for i := 0; i < 16; i++ {
 				h := fmt.Sprintf("h%02d.example.com", i)
 				if i == 3 || i == 11 {

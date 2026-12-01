@@ -3,7 +3,10 @@ package apiserver
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
+	"strings"
 
 	"kevaso.com/core/api/client"
 	"kevaso.com/core/api/meta"
@@ -12,34 +15,74 @@ import (
 )
 
 // Images and pulls (design §0.2): a silo's source fits its runtime (vm: a VMImage, an inline disk
-// or a built-in OS image for cloud-hypervisor; container: a registry reference for the rest), and a pull secret is named
-// only by someone with use on it, only where Kevaso pulls the image itself, and only for the
-// image's own registry. The credential reaches a host's agent alone (brokerPull), for silos placed
-// on that host.
+// or a built-in OS image for cloud-hypervisor; container: a registry reference for the rest). A
+// pull uses the silo's own container.pull.secrets, then its service account's imagePullSecrets,
+// the first one for the image's registry (v1.PullSecretFor); none: no credentials. There is no
+// namespace default. A silo names a pull secret only with use on it, and only where Kevaso pulls
+// the image itself. The credential reaches a host's agent alone (brokerPull), for silos placed on
+// that host.
 
-// checkImages is the guard for images and pull secrets on silos and sets, and for default pull
-// secrets on Secrets.
+// checkImages is the guard for images and pull secrets on silos, sets and service accounts.
 func (s *Server) checkImages(ctx context.Context, t target, obj meta.Object) error {
 	if t.status {
 		return nil
 	}
 	switch o := obj.(type) {
 	case *v1.Silo:
-		var had *v1.ImagePull
+		var had []string
 		if prev, ok := s.stored(ctx, t).(*v1.Silo); ok {
-			had = prev.Spec.Pull()
+			had = v1.PullSecrets(prev.Spec, nil)
 		}
 		return s.checkSiloImage(ctx, t.namespace, "Silo "+o.Name, o.Spec, had)
 	case *v1.SiloSet:
-		var had *v1.ImagePull
+		var had []string
 		if prev, ok := s.stored(ctx, t).(*v1.SiloSet); ok {
-			had = prev.Spec.Template.Pull()
+			had = v1.PullSecrets(prev.InstanceSpec(), nil)
 		}
 		return s.checkSiloImage(ctx, t.namespace, "SiloSet "+o.Name, o.InstanceSpec(), had)
+	case *v1.ServiceAccount:
+		for _, n := range o.ImagePullSecrets {
+			if err := s.registrySecretNamed(ctx, t.namespace, "ServiceAccount "+o.Name, "imagePullSecrets", n); err != nil {
+				return err
+			}
+		}
 	case *v1.Secret:
-		return s.checkDefaultPull(ctx, t, o)
+		if o.Spec.Type == v1.SecretRegistry {
+			if _, err := v1.RegistryHost(o.Spec.Server); err != nil {
+				return errf(http.StatusUnprocessableEntity, "Invalid", "Secret %s: spec.server %q: %v", o.Name, o.Spec.Server, err)
+			}
+		}
 	}
 	return nil
+}
+
+// registrySecretNamed refuses a pull secret that isn't there or isn't a registry secret.
+func (s *Server) registrySecretNamed(ctx context.Context, ns, what, field, name string) error {
+	sec := s.secretNamed(ctx, ns, name)
+	if sec == nil {
+		return errf(http.StatusUnprocessableEntity, "Invalid", "%s: %s: no secret %q in namespace %s (kvo create secret %s --type registry --server HOST --username U --from-file password=-)", what, field, name, ns, name)
+	}
+	if sec.Spec.Type != v1.SecretRegistry {
+		return errf(http.StatusUnprocessableEntity, "Invalid", "%s: %s: secret %s is type %s, not registry", what, field, sec.Name, dash(sec.Spec.Type, v1.SecretOpaque))
+	}
+	return nil
+}
+
+// serviceAccountNamed is the ServiceAccount ns/name as stored (nil when there's none).
+func (s *Server) serviceAccountNamed(ctx context.Context, ns, name string) *v1.ServiceAccount {
+	if name == "" {
+		return nil
+	}
+	o, err := s.store.Get(ctx, store.Key{Kind: "ServiceAccount", Namespace: ns, Name: name})
+	if err != nil {
+		return nil
+	}
+	obj, _, err := v1.Decode(o.Data)
+	if err != nil {
+		return nil
+	}
+	sa, _ := obj.(*v1.ServiceAccount)
+	return sa
 }
 
 // stored is the object as it's stored now (nil on create).
@@ -58,7 +101,7 @@ func (s *Server) stored(ctx context.Context, t target) meta.Object {
 	return o
 }
 
-func (s *Server) checkSiloImage(ctx context.Context, ns, what string, spec v1.SiloSpec, had *v1.ImagePull) error {
+func (s *Server) checkSiloImage(ctx context.Context, ns, what string, spec v1.SiloSpec, had []string) error {
 	isImage := func(name string) bool {
 		_, err := s.store.Get(ctx, store.Key{Kind: "VMImage", Namespace: ns, Name: name})
 		return err == nil
@@ -66,8 +109,11 @@ func (s *Server) checkSiloImage(ctx context.Context, ns, what string, spec v1.Si
 	if p := v1.SourceProblems(spec, isImage); len(p) > 0 {
 		return errf(http.StatusUnprocessableEntity, "Invalid", "%s: %s", what, joinMessages(p))
 	}
+	if n := spec.ServiceAccount; n != "" && s.serviceAccountNamed(ctx, ns, n) == nil {
+		return errf(http.StatusUnprocessableEntity, "Invalid", "%s: serviceAccount: no service account %q in namespace %s (kvo apply one: kind: ServiceAccount)", what, n, ns)
+	}
 	pull := spec.Pull()
-	if pull == nil || pull.SecretRef == "" {
+	if pull == nil || len(pull.Secrets) == 0 {
 		return nil
 	}
 	rt := spec.Runtime
@@ -78,61 +124,23 @@ func (s *Server) checkSiloImage(ctx context.Context, ns, what string, spec v1.Si
 		return errf(http.StatusUnprocessableEntity, "Invalid",
 			"%s: container.pull isn't available on %s: OpenShell pulls images through its own gateway, whose CLI takes no registry credential, so Kevaso can't hand it one for a pull without leaving it in OpenShell's config (use a public image, or docker or podman)", what, rt)
 	}
-	sec := s.secretNamed(ctx, ns, pull.SecretRef)
-	if sec == nil {
-		return errf(http.StatusUnprocessableEntity, "Invalid", "%s: container.pull.secretRef: no secret %q in namespace %s (kvo create secret %s --type registry …)", what, pull.SecretRef, ns, pull.SecretRef)
-	}
-	if sec.Spec.Type != v1.SecretRegistry {
-		return errf(http.StatusUnprocessableEntity, "Invalid", "%s: container.pull.secretRef: secret %s is type %s, not registry", what, sec.Name, dash(sec.Spec.Type, v1.SecretOpaque))
-	}
-	ref, err := v1.ParseImageRef(v1.PullRef(spec.From()))
-	if err != nil {
+	if _, err := v1.ParseImageRef(v1.PullRef(spec.From())); err != nil {
 		return errf(http.StatusUnprocessableEntity, "Invalid", "%s: container.pull: %v", what, err)
 	}
-	if h, _ := v1.RegistryHost(sec.Spec.Server); h != ref.Registry {
-		return errf(http.StatusUnprocessableEntity, "Invalid", "%s: container.pull.secretRef: secret %s is for %s; the image is on %s", what, sec.Name, h, ref.Registry)
+	uses := map[string][]secretUse{}
+	for _, n := range pull.Secrets {
+		if err := s.registrySecretNamed(ctx, ns, what, "container.pull.secrets", n); err != nil {
+			return err
+		}
+		if !slices.Contains(had, n) { // named already: the writer changes something else
+			uses[n] = nil
+		}
 	}
-	if had != nil && had.SecretRef == pull.SecretRef {
-		return nil // named already: the writer changes something else
-	}
-	if err := s.canUseSecrets(ctx, ns, map[string][]secretUse{pull.SecretRef: nil}); err != nil {
-		return fmt.Errorf("%s: pulling with secret %s: %w", what, pull.SecretRef, err)
-	}
-	return nil
-}
-
-// checkDefaultPull: making a registry secret the namespace's default for its server hands it to
-// every silo there, so it needs use on it (like naming it), and one server has one default.
-func (s *Server) checkDefaultPull(ctx context.Context, t target, sec *v1.Secret) error {
-	if sec.Spec.Type != v1.SecretRegistry {
+	if len(uses) == 0 {
 		return nil
 	}
-	host, err := v1.RegistryHost(sec.Spec.Server)
-	if err != nil {
-		return errf(http.StatusUnprocessableEntity, "Invalid", "Secret %s: spec.server %q: %v", sec.Name, sec.Spec.Server, err)
-	}
-	if !sec.DefaultPull() {
-		return nil
-	}
-	if prev, ok := s.stored(ctx, t).(*v1.Secret); !ok || !prev.DefaultPull() {
-		if err := s.canUseSecrets(ctx, t.namespace, map[string][]secretUse{sec.Name: nil}); err != nil {
-			return fmt.Errorf("making %s the namespace's default pull secret for %s: %w", sec.Name, host, err)
-		}
-	}
-	objs, _, err := s.store.List(ctx, store.Selector{Kind: "Secret", Namespace: t.namespace})
-	if err != nil {
-		return err
-	}
-	for _, o := range objs {
-		other, _, err := v1.Decode(o.Data)
-		if err != nil {
-			continue
-		}
-		o2 := other.(*v1.Secret)
-		if h, _ := v1.RegistryHost(o2.Spec.Server); o2.Name != sec.Name && o2.DefaultPull() && h == host {
-			return errf(http.StatusConflict, "Conflict", "Secret %s: %s is already the default pull secret for %s in namespace %s (remove its %s label first)",
-				sec.Name, o2.Name, host, t.namespace, v1.LabelDefaultPull)
-		}
+	if err := s.canUseSecrets(ctx, ns, uses); err != nil {
+		return fmt.Errorf("%s: pulling with %s: %w", what, strings.Join(slices.Sorted(maps.Keys(uses)), ", "), err)
 	}
 	return nil
 }
@@ -141,8 +149,7 @@ func (s *Server) checkDefaultPull(ctx context.Context, t target, sec *v1.Secret)
 // (OpPullCredential, never forwarded from a silo). op.Name is the image. It must be the spec's
 // image, or the status ref when that ref is on the same registry (a runtime may rebuild the
 // reference it was given). A status ref on another registry is not this silo's image, so the
-// namespace's default pull secret for that registry is not handed out. No credential applies:
-// an empty answer.
+// silo's pull secrets are not handed out for it. No credential applies: an empty answer.
 func (s *Server) brokerPull(ctx context.Context, call *brokerCall, op client.BrokerRequest) (client.BrokerResponse, string, bool) {
 	silo := call.silo
 	if !pullImageOf(silo, op.Name) {
@@ -151,21 +158,32 @@ func (s *Server) brokerPull(ctx context.Context, call *brokerCall, op client.Bro
 	if !v1.PullRuntime(silo.Spec.Runtime) {
 		return client.BrokerResponse{}, "no pull credential: " + silo.Spec.Runtime + " pulls by itself", true
 	}
-	var all []*v1.Secret
-	if silo.Spec.Pull() == nil || silo.Spec.Pull().SecretRef == "" {
-		objs, _, err := s.store.List(ctx, store.Selector{Kind: "Secret", Namespace: silo.Namespace})
-		if err != nil {
-			return client.BrokerResponse{Error: "try again"}, err.Error(), false
-		}
-		for _, o := range objs {
-			if x, _, err := v1.Decode(o.Data); err == nil {
-				all = append(all, x.(*v1.Secret))
-			}
-		}
+	// What it names must be there: a pull secret or a service account gone since the silo was
+	// accepted stops the pull (never a pull without it), and the next one goes once it's back.
+	stop := func(why string) (client.BrokerResponse, string, bool) {
+		return client.BrokerResponse{Error: why + ": nothing is pulled until it's back"}, why, false
 	}
-	name := v1.PullSecretFor(silo.Spec.Pull(), op.Name, all)
+	sa := s.serviceAccountNamed(ctx, silo.Namespace, silo.Spec.ServiceAccount)
+	if silo.Spec.ServiceAccount != "" && sa == nil {
+		return stop(fmt.Sprintf("service account %s (spec.serviceAccount) is gone from namespace %s", silo.Spec.ServiceAccount, silo.Namespace))
+	}
+	names := v1.PullSecrets(silo.Spec, sa)
+	own := len(v1.PullSecrets(silo.Spec, nil))
+	byName := map[string]*v1.Secret{}
+	for i, n := range names {
+		where := "container.pull.secrets"
+		if i >= own {
+			where = "service account " + sa.Name + "'s imagePullSecrets"
+		}
+		sec := s.secretNamed(ctx, silo.Namespace, n)
+		if sec == nil || sec.Spec.Type != v1.SecretRegistry {
+			return stop(fmt.Sprintf("registry secret %s (in %s) is gone from namespace %s", n, where, silo.Namespace))
+		}
+		byName[n] = sec
+	}
+	name := v1.PullSecretFor(names, op.Name, byName)
 	if name == "" {
-		return client.BrokerResponse{}, "no pull secret for " + op.Name, true
+		return client.BrokerResponse{}, "no pull secret for " + op.Name + ": pulled without credentials", true
 	}
 	refuse := func(why string) (client.BrokerResponse, string, bool) {
 		return client.BrokerResponse{Error: "pull secret " + name + ": " + why}, why, false
@@ -174,7 +192,7 @@ func (s *Server) brokerPull(ctx context.Context, call *brokerCall, op client.Bro
 	if err != nil {
 		return refuse(err.Error())
 	}
-	sec := s.secretNamed(ctx, silo.Namespace, name)
+	sec := byName[name]
 	if sec == nil || sec.Spec.Type != v1.SecretRegistry {
 		return refuse("no registry secret " + name + " in namespace " + silo.Namespace)
 	}
@@ -218,10 +236,11 @@ func dash(v, def string) string {
 	return v
 }
 
-// pullOf is a silo's pull secret, for privileges.
-func pullOf(p *v1.ImagePull) string {
-	if p == nil || p.SecretRef == "" {
+// pullOf is a silo's pull secrets and service account, for privileges.
+func pullOf(spec v1.SiloSpec) string {
+	p := v1.PullSecrets(spec, nil)
+	if len(p) == 0 && spec.ServiceAccount == "" {
 		return ""
 	}
-	return "|pull:" + p.SecretRef
+	return fmt.Sprint("|pull:", p, "|serviceAccount:", spec.ServiceAccount)
 }

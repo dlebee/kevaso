@@ -44,7 +44,7 @@ func TestAControllerFinalizerStaysUntilItsControllerRemovesIt(t *testing.T) {
 	}
 	silo := func(name, finalizer string) *v1.Silo {
 		return &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "d", Finalizers: []string{finalizer}},
-			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}}}
+			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}}}
 	}
 	hold := func(name, finalizer string) *v1.Silo {
 		t.Helper()
@@ -108,14 +108,6 @@ func TestAControllerFinalizerStaysUntilItsControllerRemovesIt(t *testing.T) {
 		t.Fatalf("a finalizer that is not the controller's: %v", err)
 	}
 
-	plug := hold("plug", v1.PluginFinalizer)
-	if err := clear(user, plug); err != nil {
-		t.Fatalf("removing %s: %v", v1.PluginFinalizer, err)
-	}
-	if err := comp.Get(ctx, "Silo", "d", "plug", plug); !client.IsNotFound(err) {
-		t.Fatalf("after removing %s: %v", v1.PluginFinalizer, err)
-	}
-
 	gone := hold("gone", "kevaso.com/volumes")
 	if err := clear(comp, gone); err != nil {
 		t.Fatalf("the controller removing its finalizer: %v", err)
@@ -147,7 +139,7 @@ func TestASecondApplyKeepsAControllerFinalizer(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "d"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}}}
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}}}
 	if err := comp.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +149,7 @@ func TestASecondApplyKeepsAControllerFinalizer(t *testing.T) {
 	}
 	apply := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "d", ResourceVersion: s.ResourceVersion},
 		Spec: s.Spec}
-	apply.Spec.Resources.Memory = "2Gi"
+	apply.Spec.Resources.Requests.Memory = "2Gi"
 	b, err := json.Marshal(apply)
 	if err != nil {
 		t.Fatal(err)
@@ -169,18 +161,18 @@ func TestASecondApplyKeepsAControllerFinalizer(t *testing.T) {
 	if err := user.DryRunUpdate(ctx, &trial); err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
-	if len(trial.Finalizers) != 1 || trial.Finalizers[0] != "kevaso.com/volumes" || trial.Spec.Resources.Memory != "2Gi" {
-		t.Fatalf("dry run answer: finalizers %v memory %s", trial.Finalizers, trial.Spec.Resources.Memory)
+	if len(trial.Finalizers) != 1 || trial.Finalizers[0] != "kevaso.com/volumes" || trial.Spec.Resources.Requests.Memory != "2Gi" {
+		t.Fatalf("dry run answer: finalizers %v memory %s", trial.Finalizers, trial.Spec.Resources.Requests.Memory)
 	}
 	var stored v1.Silo
-	if err := comp.Get(ctx, "Silo", "d", "web", &stored); err != nil || stored.Spec.Resources.Memory != "1Gi" || len(stored.Finalizers) != 1 {
-		t.Fatalf("stored after the dry run: %v memory %s finalizers %v", err, stored.Spec.Resources.Memory, stored.Finalizers)
+	if err := comp.Get(ctx, "Silo", "d", "web", &stored); err != nil || stored.Spec.Resources.Requests.Memory != "1Gi" || len(stored.Finalizers) != 1 {
+		t.Fatalf("stored after the dry run: %v memory %s finalizers %v", err, stored.Spec.Resources.Requests.Memory, stored.Finalizers)
 	}
 	if err := user.Update(ctx, apply); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	if err := comp.Get(ctx, "Silo", "d", "web", &stored); err != nil || stored.Spec.Resources.Memory != "2Gi" || len(stored.Finalizers) != 1 || stored.Finalizers[0] != "kevaso.com/volumes" {
-		t.Fatalf("after apply: %v memory %s finalizers %v", err, stored.Spec.Resources.Memory, stored.Finalizers)
+	if err := comp.Get(ctx, "Silo", "d", "web", &stored); err != nil || stored.Spec.Resources.Requests.Memory != "2Gi" || len(stored.Finalizers) != 1 || stored.Finalizers[0] != "kevaso.com/volumes" {
+		t.Fatalf("after apply: %v memory %s finalizers %v", err, stored.Spec.Resources.Requests.Memory, stored.Finalizers)
 	}
 }
 

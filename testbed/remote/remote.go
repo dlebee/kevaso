@@ -223,6 +223,16 @@ func (d *Driver) drop(c *sshboot.Conn, err error) {
 	}
 }
 
+// Listen listens on the machine (a remote forward over the SSH connection), e.g. a worker's
+// 127.0.0.1:5000 for testbed/registry's Tunnel: a connection made there reaches this listener.
+func (d *Driver) Listen(network, addr string) (net.Listener, error) {
+	c, err := d.connect(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	return c.Listen(network, addr)
+}
+
 // Run runs a shell script as root and returns its combined output.
 func (d *Driver) Run(ctx context.Context, script string, stdin []byte) (string, error) {
 	c, err := d.connect(ctx)

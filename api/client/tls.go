@@ -114,11 +114,12 @@ type Credentials struct {
 }
 
 type certRequest struct {
-	Token string `json:"token,omitempty"`
-	Host  string `json:"host,omitempty"`
-	Role  string `json:"role,omitempty"`
-	Name  string `json:"name,omitempty"`
-	CSR   string `json:"csr"`
+	Token   string `json:"token,omitempty"`
+	Host    string `json:"host,omitempty"`
+	Role    string `json:"role,omitempty"`
+	Name    string `json:"name,omitempty"`
+	CSR     string `json:"csr"`
+	Replace bool   `json:"replace,omitempty"`
 }
 
 type certResponse struct {
@@ -192,8 +193,18 @@ func (c *Client) SignUserCSR(ctx context.Context, name string, csrPEM []byte) (c
 // SignUserCSRAs is SignUserCSR for a role: "" or cluster-admin, or user (no power of its own: only
 // what RBAC binds to the name). Only works over the admin socket.
 func (c *Client) SignUserCSRAs(ctx context.Context, name, role string, csrPEM []byte) (certPEM, caPEM []byte, err error) {
+	return c.signUserCSR(ctx, certRequest{Name: name, Role: role, CSR: string(csrPEM)})
+}
+
+// ReplaceUserCSR is SignUserCSRAs that also revokes every certificate of that name issued before
+// this one, of any role (the admin's and kvo's plain one): they are refused from now on. Only works over the admin socket.
+func (c *Client) ReplaceUserCSR(ctx context.Context, name, role string, csrPEM []byte) (certPEM, caPEM []byte, err error) {
+	return c.signUserCSR(ctx, certRequest{Name: name, Role: role, CSR: string(csrPEM), Replace: true})
+}
+
+func (c *Client) signUserCSR(ctx context.Context, req certRequest) (certPEM, caPEM []byte, err error) {
 	var resp certResponse
-	if err := c.do(ctx, http.MethodPost, "/admin/certs", certRequest{Name: name, Role: role, CSR: string(csrPEM)}, &resp); err != nil {
+	if err := c.do(ctx, http.MethodPost, "/admin/certs", req, &resp); err != nil {
 		return nil, nil, err
 	}
 	return []byte(resp.Certificate), []byte(resp.CA), nil

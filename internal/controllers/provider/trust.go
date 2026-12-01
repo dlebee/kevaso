@@ -71,10 +71,10 @@ func recordKey(s *v1.Silo, volume string) store.Key {
 	return store.Key{Kind: VolumeRecordKind, Namespace: s.Namespace, Name: s.UID + "." + volume}
 }
 
-// recorded is the part of a volume's status the control plane decides: all but mounted and the
-// message.
+// recorded is the part of a volume's status the control plane decides: all but mounted, the size
+// its host grew its filesystem to (both the host's), and the message.
 func recorded(vs v1.VolumeStatus) v1.VolumeStatus {
-	vs.Mounted, vs.Message = false, ""
+	vs.Mounted, vs.FilesystemSize, vs.Message = false, "", ""
 	return vs
 }
 
@@ -111,7 +111,7 @@ func trusted(vs v1.VolumeStatus, rec *store.Object, wanted bool) (v1.VolumeStatu
 		}
 		r := full.VolumeStatus
 		if recorded(vs) != r {
-			r.Mounted, r.Message = vs.Mounted, "its status disagreed with the control plane's record; put back"
+			r.Mounted, r.FilesystemSize, r.Message = vs.Mounted, vs.FilesystemSize, "its status disagreed with the control plane's record; put back"
 			return r, true, nil
 		}
 		return vs, true, nil

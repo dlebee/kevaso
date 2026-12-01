@@ -142,10 +142,11 @@ func TestSiloSetsAndServices(t *testing.T) {
 		return []string{info.User + "@" + info.Host, "--ssh-port", strconv.Itoa(info.Port), "--ssh-key", info.KeyFile,
 			"--host-key", strings.Fields(out)[1], "--kevasod", bin}
 	}
-	t.Logf("%s", must(kvoadm.Run, "", append(append([]string{"init"}, sshArgs("a")...),
-		"--name", "a", "--cluster", "e2e", "--api-server", "https://127.0.0.1:6443", "--internal-ip", aIP, "--worker", "--runtime", "docker")...))
-	t.Logf("%s", must(kvoadm.Run, "", append(append([]string{"host", "add"}, sshArgs("b")...),
-		"--name", "b", "--install", "worker", "--runtime", "docker", "--internal-ip", bIP, "--server", "https://"+aIP+":6443")...))
+	t.Logf("%s", must(kvoadm.Run, "", systemInstall(append(sshArgs("a"),
+		"--name", "a", "--cluster", "e2e", "--api-server", "https://127.0.0.1:6443", "--internal-ip", aIP, "--worker", "--runtime", "docker")...)...))
+	t.Logf("%s", must(kvoadm.Run, "", append(append([]string{"worker", "install", "--host"}, sshArgs("b")...),
+		"--name", "b", "--runtime", "docker", "--internal-ip", bIP, "--server", "https://"+aIP+":6443")...))
+	useAdminKvo(t, "e2e") // kvo's own context is a plain user; these steps are an admin's
 
 	// Both workers' docker Ready first: spread is a preference, and a placed silo never moves.
 	for deadline := time.Now().Add(15 * time.Minute); ; {
@@ -171,9 +172,10 @@ func TestSiloSetsAndServices(t *testing.T) {
 		v1.Namespace{TypeMeta: tm("Namespace"), ObjectMeta: meta.ObjectMeta{Name: "web3"}},
 		v1.SiloSet{TypeMeta: tm("SiloSet"), ObjectMeta: meta.ObjectMeta{Name: "echo", Namespace: "web3"},
 			Spec: v1.SiloSetSpec{Instances: 2, Spread: "host", UpgradePolicy: v1.UpgradeRolling,
+				VolumeClaimTemplates: []v1.VolumeClaimTemplate{{Name: "data", Spec: v1.VolumeClaimSpec{Class: v1.VolumeLocal, Size: "1Gi"}}},
 				Template: v1.SiloTemplate{Labels: map[string]string{"app": "echo"}, SiloSpec: v1.SiloSpec{
-					Runtime: "docker", Container: &v1.ContainerSource{Image: py("3.12"), Command: []string{"python3", "-c", echoServer}}, Resources: v1.Resources{Memory: "256Mi"},
-					Volumes:  []v1.Volume{{Name: "data", MountPath: "/data"}},
+					Runtime: "docker", Container: &v1.ContainerSource{Image: py("3.12"), Command: []string{"python3", "-c", echoServer}}, Resources: v1.Resources{Requests: v1.ResourceList{Memory: "256Mi"}},
+					Volumes:  []v1.Volume{{Name: "data", Claim: "data", MountPath: "/data"}},
 					Init:     &v1.Init{Steps: []v1.InitStep{{Name: "first", Run: "test -s /data/first || date +%s%N > /data/first"}}},
 					Ports:    []v1.SiloPort{{Name: "http", Port: 8080}},
 					Services: []v1.SiloService{{Ports: []v1.ServicePort{{Port: "http", AllowFrom: []string{"client"}}}, RouteWhen: v1.RouteWhenReady}},
@@ -184,7 +186,7 @@ func TestSiloSetsAndServices(t *testing.T) {
 	}
 	for _, n := range []string{"client", "stranger"} {
 		objs = append(objs, v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: n, Namespace: "web3"},
-			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: py("3.12"), Command: []string{"sleep", "infinity"}}, Resources: v1.Resources{Memory: "128Mi"}}})
+			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: py("3.12"), Command: []string{"sleep", "infinity"}}, Resources: v1.Resources{Requests: v1.ResourceList{Memory: "128Mi"}}}})
 	}
 	var docs []string
 	for _, o := range objs {

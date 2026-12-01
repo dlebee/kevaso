@@ -58,7 +58,7 @@ const VG = cloudhypervisor.VG
 
 // Paths are Kevaso's own files, removed by every reset. Each is under one of AllowedRoots.
 var Paths = []string{
-	"/usr/local/bin/kevasod", "/usr/local/bin/kevaso-plugin-*", "/usr/local/lib/kevaso",
+	"/usr/local/bin/kevasod", "/usr/local/lib/kevaso",
 	"/etc/kevaso", "/etc/kevaso-silos.nft", "/etc/profile.d/kevaso-secrets.sh",
 	"/etc/systemd/system/kevasod.service", "/etc/systemd/system/kevaso-*.service", "/etc/systemd/system/kevaso-*.socket", "/etc/systemd/system/kevaso-*.d",
 	"/opt/kevaso",
@@ -397,15 +397,60 @@ type Step struct {
 
 // PlanInput is what the plan needs to know.
 type PlanInput struct {
-	Purge      []string // packages to purge
-	Tables     []string // nftables tables to delete, "FAMILY NAME"
-	IPForward  string   // the record's value; "" leaves it as it is
-	IPForward6 string   // the record's IPv6 forwarding; "" leaves it as it is
-	DockerOurs bool     // Kevaso installed Docker: every container and image goes, then Docker itself
-	PodmanOurs bool     // Kevaso installed podman: every container, image and its storage go
+	Purge []string // packages to purge
+	// PurgeRecorded: the purge also takes, as the step finds them when it runs, the watched
+	// packages Kevaso's install record (hostpkg.InstalledFile) names and that are installed: an
+	// install the stop cut off is recorded by the step before (DpkgRepairScript) and was not
+	// installed yet when Purge was read.
+	PurgeRecorded bool
+	Tables        []string // nftables tables to delete, "FAMILY NAME"
+	IPForward     string   // the record's value; "" leaves it as it is
+	IPForward6    string   // the record's IPv6 forwarding; "" leaves it as it is
+	DockerOurs    bool     // Kevaso installed Docker: every container and image goes, then Docker itself
+	PodmanOurs    bool     // Kevaso installed podman: every container, image and its storage go
 	// DockerJSON is what happens to Docker's daemon.json when Docker stays.
 	DockerJSON DockerJSON
 	Storage    Storage
+}
+
+// DpkgRepairScript finishes what the stop cut off: an interrupted dpkg (dpkg --configure -a, when
+// dpkg --audit names something, waiting up to five minutes for the lock), and an install whose
+// record kevasod hadn't written (hostpkg.Recording's snapshot of what was there before, under an
+// hour old: what is installed now and wasn't then is Kevaso's, appended to its record). Nothing on a
+// host without dpkg.
+var DpkgRepairScript = `command -v dpkg >/dev/null || exit 0
+if [ -n "$(dpkg --audit 2>/dev/null)" ]; then
+  echo "a package install was cut off: finishing it (dpkg --configure -a)"
+  ok=0
+  for i in $(seq 60); do
+    DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a && { ok=1; break; }
+    sleep 5
+  done
+  [ $ok = 1 ] || exit 1
+fi
+f=` + hostpkg.InstalledFile + `
+for b in "$f".before-*; do
+  [ -f "$b" ] || continue
+  if [ -n "$(find "$b" -mmin -60 2>/dev/null)" ]; then
+    echo "an install's record wasn't written: recording what it installed"
+    dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' 2>/dev/null | awk '$1 == "ii" {print $2}' | LC_ALL=C sort -u | LC_ALL=C comm -13 "$b" - >> "$f"
+  fi
+done
+rm -f ` + hostpkg.InstalledFile + `.before-*
+exit 0`
+
+// recordedPurge is a shell line setting $p to the purge list ok plus the watched packages the
+// install record names that are installed now. Only watched names are taken from the file.
+func recordedPurge(ok []string) string {
+	return `p=` + shQuote(strings.Join(ok, " ")) + `
+for x in $(cat ` + hostpkg.InstalledFile + ` 2>/dev/null); do
+  case " ` + strings.Join(Watched(), " ") + ` " in *" $x "*) ;; *) continue ;; esac
+  case " $p " in *" $x "*) continue ;; esac
+  dpkg-query -W -f '${db:Status-Abbrev}' "$x" 2>/dev/null | grep -q '^i' && p="$p $x"
+done
+p=$(echo $p)
+[ -n "$p" ] || exit 0
+`
 }
 
 // Plan is the reset, in order. Pure.
@@ -416,8 +461,8 @@ func Plan(in PlanInput) []Step {
 		steps = append(steps, Step{Name: name, Script: script, Destructive: true})
 	}
 
-	// 1. Nothing restarts anything: kevasod and the fence first, then every silo, gateway and
-	// plugin unit, then the tests' transient units.
+	// 1. Nothing restarts anything: kevasod and the fence first, then every silo and gateway
+	// unit, then the tests' transient units.
 	add(StopStep, StopUnitsScript("kevasod.service", "kevaso-fence.service"))
 	// Each unit by itself: disable (a transient unit has no file, and disable --now would then
 	// stop nothing), stop (a failure is printed and fails the step), then SIGKILL to whatever
@@ -444,7 +489,7 @@ true`)
 	} else {
 		destroys("remove Kevaso's containers and volumes (by label)", `if command -v docker >/dev/null && systemctl is-active -q docker; then
   ids=$(docker ps -aq --filter label=kevaso.com/uid); [ -z "$ids" ] || docker rm -f $ids >/dev/null
-  vs=$(docker volume ls -q --filter label=kevaso.com/uid); [ -z "$vs" ] || docker volume rm -f $vs >/dev/null
+  vs=$(docker volume ls -q --filter label=kevaso.com/volume); [ -z "$vs" ] || docker volume rm -f $vs >/dev/null
 fi
 true`)
 	}
@@ -469,7 +514,7 @@ true`)
 	} else {
 		destroys("remove Kevaso's podman containers and volumes (by label)", `if command -v podman >/dev/null; then
   ids=$(podman ps -aq --filter label=kevaso.com/uid); [ -z "$ids" ] || podman rm -f -t 0 $ids >/dev/null
-  vs=$(podman volume ls -q --filter label=kevaso.com/uid); [ -z "$vs" ] || podman volume rm -f $vs >/dev/null
+  vs=$(podman volume ls -q --filter label=kevaso.com/volume); [ -z "$vs" ] || podman volume rm -f $vs >/dev/null
 fi
 true`)
 	}
@@ -536,16 +581,29 @@ for d in $(losetup -n -O NAME -j `+StorageImage+`); do losetup -d "$d"; done
 rm -f `+StorageImage)
 	}
 
-	// 5. Packages Kevaso installed, then what came with them.
+	// 5. Packages Kevaso installed, then what came with them. First, a package install that the
+	// stop above cut off (kevasod installing a runtime's packages when the reset killed it) is
+	// finished, or dpkg refuses every purge ("dpkg was interrupted") and the host stays half
+	// installed. Only when dpkg says one was interrupted; it waits for the lock as apt does.
+	add("finish an interrupted package install", DpkgRepairScript)
 	var ok []string
 	for _, p := range in.Purge {
 		if safeWord(p) {
 			ok = append(ok, p)
 		}
 	}
-	if len(ok) > 0 {
-		add("purge "+strings.Join(ok, " "), "DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq "+strings.Join(ok, " ")+
-			" && DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y -qq")
+	// Wait for the dpkg lock as the install does: apt-daily or unattended-upgrades holding it for a
+	// minute made the purge fail at once and left the packages behind.
+	apt := "DEBIAN_FRONTEND=noninteractive apt-get -o " + hostpkg.LockTimeout
+	switch {
+	case in.PurgeRecorded:
+		name := "purge " + strings.Join(ok, " ")
+		if len(ok) == 0 {
+			name = "purge what Kevaso's install record names"
+		}
+		add(name, recordedPurge(ok)+apt+" purge -y -qq $p && "+apt+" autoremove --purge -y -qq")
+	case len(ok) > 0:
+		add("purge "+strings.Join(ok, " "), apt+" purge -y -qq "+strings.Join(ok, " ")+" && "+apt+" autoremove --purge -y -qq")
 	}
 
 	// 6. Docker's configuration, files, the tests' /etc/hosts lines, users.

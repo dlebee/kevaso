@@ -38,7 +38,7 @@ func TestRunNetworkFirstApplyAfterARestartKeepsOpenLeases(t *testing.T) {
 	mk(&v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"}, ObjectMeta: meta.ObjectMeta{Name: "hv1"},
 		Spec: v1.HostSpec{ExternalIP: "198.51.100.10", Components: v1.HostComponents{Worker: &v1.WorkerSpec{}}}})
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "api", Namespace: "dev"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "nginx"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "nginx"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 			Ports:    []v1.SiloPort{{Name: "debug", Port: 9229}},
 			Services: []v1.SiloService{{Type: v1.ServiceHostPort, Ports: []v1.ServicePort{{Port: "debug", Sources: []string{"203.0.113.7"}, Lease: &v1.PortLease{Max: "1h"}}}}}}}
 	mk(s)

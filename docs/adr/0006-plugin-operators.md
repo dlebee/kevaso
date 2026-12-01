@@ -1,5 +1,8 @@
 # ADR 0006: Plugin operators
 
+> **Superseded (2026-11-29) by ADR 0013:** nothing of a provider is installed on a host any more.
+> `kvoadm plugin install`, host plugin units, `--package` operators and ClusterSecret are removed.
+
 **Status:** accepted · **Date:** 2026-11-13
 
 ## Context

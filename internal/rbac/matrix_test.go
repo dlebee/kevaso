@@ -22,11 +22,11 @@ var (
 		"silos/status", "silos/exec", "silos/move", "silos/restore-settle", "silos/ssh", "silos/files", "silos/usage", v1.ResourceExposure, "silosets/scale",
 		"serviceaccounts/token", "services/expose-public", "ingresses/publish-public",
 		"secrets", "approvals", "panes", "leases", "ips", "ipsets", "roles", "rolebindings", "runs",
-		"hosts", "hosts/confirm-off", "hosts/usage", "namespaces", "clusterroles", "clusterrolebindings", "clustersecrets", "kinddefinitions", "validationpolicies", "plugins", "issuers", "ingressclasses",
+		"hosts", "hosts/confirm-off", "hosts/usage", "namespaces", "clusterroles", "clusterrolebindings", "kinddefinitions", "validationpolicies", "issuers", "ingressclasses",
 	}
 	rw        = []string{"get", "list", "watch", "create", "update", "patch", "delete"}
 	ro        = []string{"get", "list", "watch"}
-	workloadR = []string{"silos", "silosets", "services", "vmimages", "serviceaccounts", "grants", "openshellpolicies", "ingresses", "certificates"}
+	workloadR = []string{"silos", "silosets", "services", "vmimages", "serviceaccounts", "grants", "openshellpolicies", "ingresses", "certificates", "volumeclaims"}
 )
 
 // grants is a role's spec: resource → the verbs it allows (secrets' list and write aliases

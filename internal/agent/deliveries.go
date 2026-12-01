@@ -29,6 +29,13 @@ import (
 // environment) gets them through SetSecrets instead, before the silo starts and whenever they
 // change: nothing is exec'd into the silo, and its image needs no shell.
 
+// SecretFileMode is a delivered secret file's mode, its folder's 0755 (as Kubernetes does): an
+// image that runs as a user other than root reads its service account's token and its file
+// secrets, and a VM's login shell of any user sources its env secrets (EnvFile). A container's
+// are in its own tmpfs (0700 on the host, root's), reached only through its mounts; a VM's are
+// in its own /run.
+const SecretFileMode = 0o444
+
 // Where env deliveries go and what was written, inside the silo.
 const (
 	EnvFile       = "/run/kevaso/secrets.env"
@@ -64,7 +71,7 @@ if [ "$3" = secret ]; then
   # a secret that was one file and is now a folder of keys, or the other way round
   if [ -f "$R$d" ] && [ ! -L "$R$d" ]; then rm -f -- "$R$d"; fi
   if [ -d "$R$p" ] && [ ! -L "$R$p" ]; then rm -rf -- "$R$p"; fi
-  (umask 027; mkdir -p "$R$d")
+  (umask 022; mkdir -p "$R$d"); chmod 0755 "$R$d"
   t=$(fstype "$d")
   case "$t" in tmpfs|ramfs) ;; *) echo "kevaso: $d is on ${t:-an unknown filesystem}, not tmpfs: no secret is written there" >&2; exit 4 ;; esac
 else
@@ -354,7 +361,7 @@ func (a *Agent) setHostSecrets(ctx context.Context, hs kri.HostSecrets, s *v1.Si
 		for _, d := range vals.Deliveries {
 			switch d.Mode {
 			case v1.DeliverFile:
-				sec.Files = append(sec.Files, kri.SecretFile{Secret: d.Name, Path: path.Clean(d.Path), Mode: 0o400, Value: d.Value, Version: d.Version})
+				sec.Files = append(sec.Files, kri.SecretFile{Secret: d.Name, Path: path.Clean(d.Path), Mode: SecretFileMode, Value: d.Value, Version: d.Version})
 			case v1.DeliverEnv:
 				sec.Env = append(sec.Env, kri.SecretEnv{Secret: d.Name, Name: d.Env, Value: d.Value, Version: d.Version})
 			}
@@ -407,7 +414,7 @@ func (a *Agent) writeDeliveries(ctx context.Context, rt kri.Runtime, id kri.ID, 
 				if !strings.HasPrefix(p, "/run/") {
 					return "", fmt.Errorf("secret %s: %s isn't under /run (tmpfs)", d.Name, d.Path)
 				}
-				if _, err := execIn(ctx, rt, id, d.Value, writeScript, p, "0400", "secret"); err != nil {
+				if _, err := execIn(ctx, rt, id, d.Value, writeScript, p, fmt.Sprintf("%04o", SecretFileMode), "secret"); err != nil {
 					return "", fmt.Errorf("secret %s to %s: %w", d.Name, p, err)
 				}
 				written = append(written, p)
@@ -419,7 +426,7 @@ func (a *Agent) writeDeliveries(ctx context.Context, rt kri.Runtime, id kri.ID, 
 		}
 		if len(env) > 0 {
 			text := envFileText(env)
-			_, err := execIn(ctx, rt, id, text, writeScript, EnvFile, "0400", "secret")
+			_, err := execIn(ctx, rt, id, text, writeScript, EnvFile, fmt.Sprintf("%04o", SecretFileMode), "secret") // read by a login shell of any user, as the files are
 			clear(text)
 			if err != nil {
 				return "", fmt.Errorf("env secrets: %w", err)

@@ -16,10 +16,6 @@ import (
 // restore's replay would remove the live root disk.
 const PlacedUnderFile = "placed-under.json"
 
-// historyNotRecorded is historyPlaced's answer for a copy with no record after a new history:
-// not a history any control plane has, so the handoff compares unequal and is kept.
-const historyNotRecorded = "no record"
-
 // placedEntry is one silo's last placement here.
 type placedEntry struct {
 	UID     string `json:"uid"`

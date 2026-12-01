@@ -12,21 +12,31 @@ Debian 12) and for Macs (Apple Silicon, macOS 26), signed, with checksums. What'
 each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
 
 - setup in explicit steps ([guide](https://dlebee.github.io/kevaso-docs/setup/prepare/)): you make Kevaso's SSH key and
-  check the machine's fingerprint, `kvoadm init` first looks without changing anything (`--dry-run` stops there), then
+  check the machine's fingerprint, `kvoadm init` makes the cluster's folder and records the key in it
+  (it touches no machine; no later command needs `--ssh-key`), `kvoadm system install --host ADDRESS` first looks without changing anything (`--dry-run` stops there), then
   installs the control plane (signed `kevasod` verified on the host) and gives you `kvo` access, and
-  `kvoadm host enable-worker` lets the same machine run silos. Running `kvoadm init` again keeps
-  the installed host name, addresses, etcd peer listen and join flags; a value you pass that
-  differs is refused unless `--replace-unit`;
+  `kvoadm host enable-worker` lets the same machine run silos. With several `--host` it sets up the
+  whole control plane (`--host a=ADDR --host b=ADDR --host c=ADDR,db-only`): one host or three and
+  more, never two; every machine is looked at before any is changed, the others join the store as
+  learners and are promoted one after the other, and `kvoadm system add --host …` grows a cluster
+  later the same way. Running the same command again goes on from what's done and never installs
+  a finished host twice (`--replace-unit` writes one host's unit again; without it a value that
+  differs from the installed unit's is refused);
 - `kevasod control-plane`: the API over TLS with client certificates from the cluster's private CA,
   a root-only admin socket, one-time join tokens for hosts, SQLite storage, a Ready heartbeat;
-- `kvoadm init … --worker`: the same host also runs silos. The worker installs pinned, digest-checked
+- `kvoadm system install … --worker`: the same host also runs silos. The worker installs pinned, digest-checked
   Cloud Hypervisor + firmware + an Ubuntu 24.04 image, thin-LVM disks, a bridge with NAT and
   silo↔silo isolation, and boots each silo as a locked-down VMM (own user, no capabilities, seccomp);
-- a scheduler (runtime, labels, taints, CPU/memory) and the silo's **init steps**, run inside the VM;
+- a scheduler (runtime, labels, taints, CPU/memory) and the silo's **init steps**, run inside the VM.
+  A host has one list of labels (`kvo label host hv2 disk=ssd`, `kvo label KIND NAME` for any
+  object); `placement.hostSelector` matches them, and the `kevaso.com/` ones Kevaso keeps from the
+  host itself (`kevaso.com/hostname`, `region`, `zone`, `provider`). Only kvoadm and Kevaso's
+  controllers set `kevaso.com/` labels;
 - `kvo apply / get / describe / delete / watch` for Namespaces, Hosts and Silos, using the context
-  `kvoadm init` writes (`~/.kevaso/config.yaml`), and `kvo exec silo NAME -- CMD` through the
+  `kvoadm system install` writes (`~/.kevaso/config.yaml`), and `kvo exec silo NAME -- CMD` through the
   agent's dial-out tunnel (hosts need no inbound port);
-- people: `kvoadm users invite bob --namespace payments` gives a one-time code; bob runs
+- people: `kvoadm users invite bob --namespace payments` (or `kvo users invite` as a cluster-admin;
+  `users list` and `users disable` the same in both) gives a one-time code; bob runs
   `kvo login SERVER --ca sha256:…` (browser sign-in; the control plane is its own OIDC issuer behind
   its private CA, pinned by fingerprint), and tokens go to the macOS Keychain. A refresh token
   presented again within a minute of being replaced is a race between two commands, and the session
@@ -36,11 +46,13 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   and an audit log of every decision. `kvo move --confirm-fenced` (and `--insist` with it) asserts
   that the old copy is off: that needs `create` on `hosts/confirm-off`, which is cluster-scoped and
   only cluster-admin has by default. editor and admin keep a plain move (`create` on `silos/move`);
-- many hosts: `kvoadm host add … --install worker [--region R] [--behind-nat]` sets up a worker-only
+- many hosts: `kvoadm worker install --host [NAME=]ADDRESS … [--region R] [--behind-nat]` looks at the
+  machine, proposes the runtimes it can run and where silo disks go (asking in a terminal, with a
+  flag for every question), and sets up a worker-only
   machine that joins with a one-time token and only dials out. Hosts are on a WireGuard mesh run
   by the control plane (each its own silo subnet; boxes behind NAT reach each other through a relay,
   end-to-end encrypted inside it, so the relay sees only UDP). Placement by region/zone, host
-  leases, `onHostLoss: Wait | Recreate` with agent-side fencing, `kvoadm host drain / uncordon / list`;
+  leases, `onHostLoss: Wait | Recreate` with agent-side fencing, `kvo host drain / uncordon / list` (as a cluster-admin, or the same through `kvoadm host`);
 - addresses, ports and names (ADR 0010): a host has an internal and/or an external IP; a silo
   declares its ports (`spec.ports`) and its service (`spec.service`) opens them, port by port: to
   other silos on its silo IP (`allowFrom`), on its host's internal or external IP (`hostPort`,
@@ -57,14 +69,14 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   grant is not forwarded names outside the cluster (silos and services in the cluster's zone still
   resolve). Exposing publicly needs its own permission;
 - secrets: `Secret` values sealed with envelope encryption under a local KMS (a recovery key printed
-  once by `kvoadm init`), never returned by reads; `Grant`s say what a silo may reach and use.
+  once by `kvoadm system install`), never returned by reads; `Grant`s say what a silo may reach and use.
   Silos reach nothing outside the cluster without one. API keys are **injected** at the host's
   egress gate, so they never enter the silo; other secrets are written into the silo's tmpfs by its
   host (files, env for legacy apps) or fetched on demand from a plain HTTP endpoint only that silo
   reaches (`curl -H 'Kevaso-Local: 1' http://169.254.42.1/v1/secrets/NAME/KEY`, ADR 0009); nothing of
   Kevaso's is installed in a silo; signing keys stay outside (`Sign`, with slashing protection). Per-secret RBAC (`list`, `use`, `read-value`, `write`, by name or
   label), write-only secrets, and rotation that reaches every silo using a secret;
-- Mac workers (ADR 0012): a Mac joins with `kvoadm host add` (a signed, notarized `kevasod` under
+- Mac workers (ADR 0012): a Mac joins with `kvoadm worker install` (a signed, notarized `kevasod` under
   launchd) and runs macOS silos with the `tart` runtime, at most two at a time (Apple's licence),
   isolated from each other and from the Mac's network; it can sit behind NAT and dials out like any
   worker. Xcode and the iOS Simulator run inside such a silo;
@@ -80,36 +92,37 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   host writes. The silo's own process drops `MKNOD`, `NET_RAW` and `SYS_CHROOT` (no new devices,
   no raw sockets, no chroot), on top of `no-new-privileges` and the pid limit;
 - HTTPS: an ingress controller is a silo running a stock proxy (nginx, Caddy, Kong) exactly as its
-  vendor ships it, driven from outside: an **ingress driver** (`sdk/kic`) renders the routes,
+  vendor ships it, driven from outside: an **ingress driver** (`sdk/kii`) renders the routes,
   certificates and ACME challenges into that proxy's config, and the host's agent writes it in,
-  runs the proxy's own check and only then reloads (`kvoadm ingress install` makes a class with a
+  runs the proxy's own check and only then reloads (`kvo ingress install` makes a class with a
   stock nginx behind a load balancer). A host name is published only when the class assigns it
-  to that namespace (`--host NAME=NAMESPACE`, repeatable, or `kvoadm ingress assign`, or
+  to that namespace (`--host NAME=NAMESPACE`, repeatable, or `kvo ingress assign`, or
   `IngressClass.spec.hosts`; `NAME` may be a one-label suffix `*.example.com`). `IngressClass` and `Ingress` route
   host names and paths to private silos, each Ingress opening exactly one path through the
   firewall. Certificates are automatic and renewed: Kevaso makes the key and keeps the lifecycle,
-  and a **cert-controller** (`sdk/kcc`) turns a CSR into a chain. Built in: `acme` (Let's Encrypt or
+  and a **cert-controller** (`sdk/kci`) turns a CSR into a chain. Built in: `acme` (Let's Encrypt or
   your own CA, cert-manager-style solvers: http01 through the ingress controllers, dns01 through a
   DNS provider program, wildcards) and `internal-ca`; anything else (certbot…) is a program on the
   control-plane host that Issuers can only name;
 - backups: `kvoadm backup` writes the control plane's state sealed to the recovery key, and
-  `kvoadm init --restore FILE` brings it back on a fresh machine, the master key rebuilt from the
+  `kvoadm system install --restore FILE` brings it back on a fresh machine, the master key rebuilt from the
   recovery key. The host name is checked against the backup before anything is written, so a name
   the backup does not have leaves the machine unchanged. A silo that two hosts report a copy of,
   or whose only copy is on a live host the backup does not already name, stays frozen (`Frozen`,
-  reason `RestoreConflict`). `kvoadm init --restore` and `kvoadm restore status` print one
+  reason `RestoreConflict`). `kvoadm system install --restore` and `kvoadm restore status` print one
   `kvoadm restore settle SILO -n NS --to HOST` per holder once hosts have reported. That command
-  (cluster-admin only; the same through `kvo restore settle` when kvo has the context) places it
+  (cluster-admin only, from the cluster folder) places it
   there with no handoff, so every other copy stays stopped with its disk;
-- providers: a plugin protocol (`sdk/kplugin`, gRPC over a unix socket, like CSI) for load-balancer classes,
-  storage classes and DNS, installed with `kvoadm plugin install` as a hardened unit holding its
-  cloud token alone. The first is [Linode](https://github.com/dlebee/kevaso-provider-linode):
+- providers: a provider's controller is a regular container silo in the protected `kevaso-system`
+  namespace, applied with `kvo`, holding its cloud token as an ordinary Secret there; nothing of a
+  provider is installed on a host (ADR 0013, being built). The first is [Linode](https://github.com/dlebee/kevaso-provider-linode):
   NodeBalancers, Block Storage volumes (formatted once, deleted with the silo), shared IPs announced
   over BGP that follow their silo to another Linode, and Linode DNS for Ingress host names;
 - sets and images: a silo says what it starts from in a block named for what the image is:
   `container: { image, pull, command }` for docker, podman and OpenShell, where the image is just a
   registry reference, pulled from a private registry with a `registry` secret only its host's agent
-  ever gets; `vm: { image }` or `vm: { disk: { url, sha256 } }` for cloud-hypervisor, where a
+  ever gets (the silo's `container.pull.secrets`, then the `imagePullSecrets` of the ServiceAccount
+  it names in `spec.serviceAccount`: the first for the image's registry; none, no credentials); `vm: { image }` or `vm: { disk: { url, sha256 } }` for cloud-hypervisor, where a
   `VMImage` is a bootable disk with versions that never change (a URL and its SHA-256, checked by
   every host). A `vm.disk` fetch is capped at the silo's `disk.size`, or at the runtime's default
   disk (20 GiB) when none is stated: a larger body is refused and

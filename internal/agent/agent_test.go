@@ -51,7 +51,7 @@ func setup(t *testing.T) *env {
 func (e *env) place(t *testing.T, name, host string, init *v1.Init) {
 	t.Helper()
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
-		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}, Init: init}}
+		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Init: init}}
 	if err := e.c.Create(e.ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestReadiness(t *testing.T) {
 		return "", 0
 	}
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "rpc", Namespace: "dev"},
-		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 			Probes: &v1.Probes{Readiness: &v1.Probe{Exec: &v1.ExecProbe{Command: []string{"check-synced"}}, Period: "50ms"}}}}
 	if err := e.c.Create(e.ctx, s); err != nil {
 		t.Fatal(err)
@@ -393,19 +393,36 @@ func TestReadiness(t *testing.T) {
 	e.wait(t, "rpc", func(s *v1.Silo) bool { return meta.IsTrue(s.Status.Conditions, "Ready") })
 }
 
-// A volume is kept data (design §0.3). A host that finds the old copy of a silo now placed on
-// another host removes that copy, and with it (every runtime does, on Delete) its local volumes.
-// Admission never lets a silo with a host-local volume be recreated elsewhere, so that copy should
-// never hold one; if it does anyway (here: its status moved by hand), the host stops the copy and
-// keeps it, volumes and all, until the silo is deleted. A copy without local volumes is stopped
-// and kept too, its disk with it: placed elsewhere with no handoff from this host is no proof it may
-// go (review claim A; rootdisk_test.go).
-func TestOldCopyWithLocalVolumesIsKept(t *testing.T) {
+// localClaim makes a local VolumeClaim and its Volume, Bound, its data placed on host (what the
+// claims and local-volumes controllers would write).
+func (e *env) localClaim(t *testing.T, claim, vol, host string) {
+	t.Helper()
+	cl := &v1.VolumeClaim{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "VolumeClaim"}, ObjectMeta: meta.ObjectMeta{Name: claim, Namespace: "dev"},
+		Spec: v1.VolumeClaimSpec{Class: v1.VolumeLocal, Size: "1Gi"}}
+	if err := e.c.Create(e.ctx, cl); err != nil {
+		t.Fatal(err)
+	}
+	v := &v1.StorageVolume{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Volume"}, ObjectMeta: meta.ObjectMeta{Name: vol},
+		Spec: v1.StorageVolumeSpec{Class: v1.VolumeLocal, Size: "1Gi", ClaimRef: &v1.ClaimRef{Namespace: "dev", Name: claim, UID: cl.UID}}}
+	if err := e.c.Create(e.ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	v.Status = v1.StorageVolumeStatus{Phase: v1.VolumeBound, Host: host}
+	if err := e.c.UpdateStatus(e.ctx, v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An old copy whose silo the store has elsewhere goes, its own disk with it (the owner: assumed
+// lost), whether it had a local volume or not; the local Volume's data stays on this host: it is
+// the Volume's, never this cleanup's to delete.
+func TestAnOldCopyGoesAndItsLocalVolumeStays(t *testing.T) {
 	e := setup(t)
+	e.localClaim(t, "db", "vol-db", "hv1")
 	mk := func(name string, vols []v1.Volume) *v1.Silo {
 		t.Helper()
 		s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
-			Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"}, Volumes: vols}}
+			Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Volumes: vols}}
 		if err := e.c.Create(e.ctx, s); err != nil {
 			t.Fatal(err)
 		}
@@ -415,8 +432,11 @@ func TestOldCopyWithLocalVolumesIsKept(t *testing.T) {
 		}
 		return e.wait(t, name, func(s *v1.Silo) bool { return meta.IsTrue(s.Status.Conditions, "Ready") })
 	}
-	keep := mk("keep", []v1.Volume{{Name: "db", MountPath: "/var/lib/db"}})
+	keep := mk("keep", []v1.Volume{{Name: "db", Claim: "db", MountPath: "/var/lib/db"}})
 	plain := mk("plain", nil)
+	if sp, ok := e.rt.Spec(kri.ID{Namespace: "dev", Name: "keep", UID: keep.UID}); !ok || len(sp.Volumes) != 1 || sp.Volumes[0].ID != "vol-db" {
+		t.Fatalf("the silo's local volume wasn't its Volume's: %+v", sp.Volumes)
+	}
 	for _, s := range []*v1.Silo{keep, plain} {
 		s.Status.Host = "hv2" // recreated elsewhere, as the control plane would after losing hv1
 		if err := e.c.UpdateStatus(e.ctx, s); err != nil {
@@ -427,34 +447,17 @@ func TestOldCopyWithLocalVolumesIsKept(t *testing.T) {
 		ids, _ := e.rt.List(e.ctx)
 		return slices.ContainsFunc(ids, func(id kri.ID) bool { return id.Name == name })
 	}
-	calls := func() []string { return e.rt.CallLog() }
-	until := func(what string, ok func() bool) {
-		t.Helper()
-		for !ok() {
-			select {
-			case <-e.ctx.Done():
-				t.Fatalf("%s: calls %v", what, calls())
-			case <-time.After(10 * time.Millisecond):
-			}
+	deadline := time.After(10 * time.Second)
+	for has("plain") || has("keep") {
+		select {
+		case <-deadline:
+			t.Fatalf("old copies stayed: %v", e.rt.CallLog())
+		case <-time.After(10 * time.Millisecond):
 		}
 	}
-	until("plain stopped", func() bool { return slices.Contains(calls(), "stop dev/plain") })
-	until("keep stopped", func() bool { return slices.Contains(calls(), "stop dev/keep") })
-	time.Sleep(200 * time.Millisecond) // more reconciles: still kept
-	if !has("plain") || slices.Contains(calls(), "delete dev/plain") {
-		t.Fatalf("the copy placed elsewhere with no handoff was removed: %v", calls())
+	if held, _ := e.rt.ListLocalVolumes(e.ctx); !slices.Equal(held, []string{"vol-db"}) {
+		t.Fatalf("local Volumes held %v: the Volume's data went with the copy", held)
 	}
-	if !has("keep") || slices.Contains(calls(), "delete dev/keep") {
-		t.Fatalf("the copy with a local volume was removed: %v", calls())
-	}
-	if st, err := e.rt.Status(e.ctx, kri.ID{Namespace: "dev", Name: "keep", UID: keep.UID}); err != nil || st.State == kri.Running {
-		t.Fatalf("kept copy still running: %+v %v", st, err)
-	}
-	// Deleting the silo removes it, volumes too.
-	if err := e.c.Delete(e.ctx, "Silo", "dev", "keep"); err != nil {
-		t.Fatal(err)
-	}
-	until("keep removed once deleted", func() bool { return !has("keep") })
 }
 
 // Found on the metal machine after a reboot: the agent started a microVM while its runtime was

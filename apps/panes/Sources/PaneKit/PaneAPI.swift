@@ -44,24 +44,11 @@ public enum APIError: Error, Equatable, CustomStringConvertible {
 }
 
 /// What the client knows about a silo, read from the Silo object with the same token (never from
-/// anything the silo reports): where it runs, and whether it is marked untrusted.
+/// anything the silo reports): where it runs.
 public struct SiloInfo: Equatable, Sendable {
     public var host: String?
-    public var trust: SiloTrust
-    public init(host: String?, trust: SiloTrust) {
+    public init(host: String?) {
         self.host = host
-        self.trust = trust
-    }
-}
-
-/// Whether a silo is trusted. The label `kevaso.com/trust: untrusted` on the Silo object marks it
-/// untrusted; a silo the client couldn't read is `unknown` and drawn like an untrusted one.
-public enum SiloTrust: String, Equatable, Sendable {
-    case trusted, untrusted, unknown
-    public static let label = "kevaso.com/trust"
-
-    public static func from(labels: [String: String]?) -> SiloTrust {
-        labels?[label] == "untrusted" ? .untrusted : .trusted
     }
 }
 
@@ -71,7 +58,7 @@ public enum PaneEvent: Equatable, Sendable {
     case deleted(Pane)
 }
 
-/// The control plane's pane API: list, watch, get a silo's host and trust, download a bundle. Every
+/// The control plane's pane API: list, watch, get a silo's host, download a bundle. Every
 /// request goes through a session pinned to the cluster's CA.
 public final class PaneAPI: @unchecked Sendable {
     public let config: ServerConfig
@@ -163,17 +150,15 @@ public final class PaneAPI: @unchecked Sendable {
         }
     }
 
-    /// A silo's host (status.host) and trust (its labels), for the identity the client draws.
+    /// A silo's host (status.host), for the identity the client draws.
     public func silo(_ silo: String) async throws -> SiloInfo {
         let (d, _) = try await get("/apis/kevaso/v1/namespaces/\(Self.seg(config.namespace))/silos/\(Self.seg(silo))")
         struct S: Decodable {
-            struct M: Decodable { var labels: [String: String]? }
             struct St: Decodable { var host: String? }
-            var metadata: M?
             var status: St?
         }
         let s = try JSONDecoder.kevaso.decode(S.self, from: d)
-        return SiloInfo(host: s.status?.host, trust: SiloTrust.from(labels: s.metadata?.labels))
+        return SiloInfo(host: s.status?.host)
     }
 
     /// The namespaces this token can list (empty when it may not list them).

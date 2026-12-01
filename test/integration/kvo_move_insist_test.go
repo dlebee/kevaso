@@ -33,7 +33,7 @@ func TestKvoMoveInsistIsTheFlagTheRefusalNames(t *testing.T) {
 			Spec: v1.HostSpec{InternalIP: "10.0.0.1", Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "docker"}}}}}}
 		must(c.Create(ctx, hst))
 		hst.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}
-		hst.Status.Allocatable = v1.Resources{CPU: 4, Memory: "8Gi"}
+		hst.Status.Allocatable = v1.HostResources{CPU: 4, Memory: "8Gi"}
 		hst.Status.Conditions = []meta.Condition{{Type: "Ready", Status: meta.ConditionTrue, LastTransitionTime: now}}
 		if n == "hv1" {
 			hst.Status.Conditions = []meta.Condition{{Type: "Ready", Status: meta.ConditionUnknown, Reason: hostctl.ReasonLost, LastTransitionTime: now.Add(-time.Hour)}}

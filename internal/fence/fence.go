@@ -83,8 +83,8 @@ const RecordFile = "record.json"
 // the last heartbeat (its own Host status write) that succeeded, never a later answer, and never
 // a time it got from elsewhere. The control plane sees that write after it was sent, so its own
 // "last heard of this host" is never earlier than the agent's LastContact; each side then counts
-// a duration on its own clock. The control plane starts another copy only StopMargin after
-// StopAfter (internal/controllers/silo).
+// a duration on its own clock. A handoff from a silent host ends by itself only StopMargin
+// after StopAfter (internal/controllers/silo, K-119).
 const RecordVersion = 2
 
 // Record is what the agent writes.

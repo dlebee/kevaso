@@ -14,7 +14,7 @@ import (
 	"kevaso.com/core/internal/agent"
 )
 
-const trustUsage = "usage: kvoadm host trust-control-plane [USER@]ADDRESS --ssh-key PATH [--host-key SHA256:…] [--ssh-port N] [--data DIR] [--yes]"
+const trustUsage = "usage: kvoadm host trust-control-plane [USER@]ADDRESS [--host-key SHA256:…] [--ssh-port N] [--ssh-wait D] [--data DIR] [--yes]"
 
 // WatermarkFile is a worker's record of its control plane, under its data folder (kevasod --data).
 const WatermarkFile = "control-plane-watermark.json"
@@ -57,7 +57,7 @@ func parseTrust(args []string) (TrustOptions, error) {
 // plane it reaches is older than one it saw. Once a person has checked that it isn't, this sets
 // the unreadable record aside (kept, renamed) and restarts kevasod, which then takes the control
 // plane it reaches as its first. A readable record is never touched: a held worker is released by
-// a new history (kvoadm init --restore), not by this. kevasod reads an unreadable record again by
+// a new history (kvoadm system install --restore), not by this. kevasod reads an unreadable record again by
 // itself while it holds for it (a read error that passes ends the hold on its own).
 func trustControlPlane(ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
 	o, err := parseTrust(args)
@@ -66,7 +66,7 @@ func trustControlPlane(ctx context.Context, args []string, stdin io.Reader, out 
 	}
 	prepareTarget(targetCluster(ctx), &o.InitOptions) // the cluster folder's key, when none is given
 	if o.SSHKey == "" {
-		return errors.New("--ssh-key PATH: kvoadm logs in with a key (no password logins)")
+		return fmt.Errorf("%w (this command logs in with a key: no password logins)", errNoSSHKey())
 	}
 	in := bufio.NewReader(stdin)
 	conn, _, err := dialHost(ctx, o.InitOptions, in, stdin, out)
@@ -109,10 +109,10 @@ func runTrust(ctx context.Context, h hostRunner, o TrustOptions, in *bufio.Reade
 			return fmt.Errorf("%s on %s is readable and not held: nothing to set aside (kevasod reads an unreadable record again by itself every second, so that hold ends once the file reads; the Host's ControlPlaneBehind says so)", file, o.Address)
 		}
 		// K-107: a hold within one history ends only by this command or a new history.
-		why = fmt.Sprintf("held: its control plane (cluster %s, history %s) answered older than revision %d, which this worker saw; a hold within one history ends only by a new history (kvoadm init --restore) or by this command", k.ClusterID, k.History, k.Revision)
+		why = fmt.Sprintf("held: its control plane (cluster %s, history %s) answered older than revision %d, which this worker saw; a hold within one history ends only by a new history (kvoadm system install --restore) or by this command", k.ClusterID, k.History, k.Revision)
 	}
 	_, _ = fmt.Fprintf(out, "%s on %s: %s.\nkvoadm will keep it as %s.unreadable-TIME and restart kevasod: the worker then trusts the control plane it reaches next as its own.\n"+
-		"Do this only once you know that control plane is the newest of this cluster (not one restored from an older backup outside kvoadm init --restore), and that every silo this host runs is placed here in it.\n"+
+		"Do this only once you know that control plane is the newest of this cluster (not one restored from an older backup outside kvoadm system install --restore), and that every silo this host runs is placed here in it.\n"+
 		"If another worker still holds, trust the host the silo is placed on now before this one.\n", file, o.Address, why, file)
 	if !o.Yes {
 		_, _ = fmt.Fprintf(out, "Type yes to go on: ")

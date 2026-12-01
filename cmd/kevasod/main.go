@@ -3,24 +3,25 @@
 //	kevasod control-plane --name HOST [--internal-ip IP] [--external-ip IP] [--listen 0.0.0.0:6443] [--data /var/lib/kevaso]
 //	        [--admin-socket /run/kevaso/admin.sock] [--cluster NAME] [--extra-name NAME]…
 //	        [--store sqlite|etcd] [--etcd-peer-listen HOST:PORT]
-//	    the control-plane component (installed by `kvoadm init` as a systemd service)
+//	    the control-plane component (installed by `kvoadm system install` as a systemd service)
 //
 //	kevasod worker --name HOST --server https://CP:6443 [--ca-file /etc/kevaso/ca.crt]
 //	        [--token-file /etc/kevaso/join-token] [--data /var/lib/kevaso] [--runtime NAME]…
-//	    a worker-only host (installed by `kvoadm host add`): joins with the one-time token the first
+//	    a worker-only host (installed by `kvoadm worker install`): joins with the one-time token the first
 //	    time, then runs silos and reports to the control plane, dialing out only
 //
 //	kevasod fence-watch [--runtime NAME]… [--fence-after 30s] [--dir /run/kevaso-fence]
-//	    a worker host's fence (kevaso-fence.service, installed by `kvoadm host add`): stops the
+//	    a worker host's fence (kevaso-fence.service, installed by `kvoadm worker install`): stops the
 //	    host's Recreate and Move silos when its agent hasn't reached the control plane for too long,
 //	    cut off or not running at all
 //
-//	kevasod admin sign-user --name NAME [--admin-socket PATH] < csr.pem
+//	kevasod admin sign-user --name NAME [--role user] [--replace] [--wait 2m] [--admin-socket PATH] < csr.pem
 //	    on a control-plane host, as root: sign a user's CSR through the admin socket; prints JSON
 //	    {certificate, ca}. kvoadm runs it over SSH, so the user's key never leaves their machine.
+//	    --replace revokes every certificate of that name issued before this one, of any role
 //
 //	kevasod admin create-cluster --cluster NAME [--data /var/lib/kevaso]
-//	    the explicit create (kvoadm init runs it before installing the unit): the next start of
+//	    the explicit create (kvoadm system install runs it before installing the unit): the next start of
 //	    the control plane here makes cluster NAME. Without it, a control plane never creates a
 //	    cluster (brainstorm §0.7); on a node that already belongs to NAME it changes nothing
 //
@@ -28,8 +29,11 @@
 //	    puts a backup into a fresh data dir; its next start begins a new history of the cluster
 //	    (a new epoch), which workers accept as a deliberate restore
 //
+//	kevasod admin hosts
+//	    on a control-plane host, as root: the cluster's Hosts through the admin socket, as JSON
+//
 //	kevasod admin recovery-key
-//	    the recovery key for secrets, made once (kvoadm init prints it); refused after that
+//	    the recovery key for secrets, made once (kvoadm system install prints it); refused after that
 //
 //	kevasod admin kms-rotate [--new-recovery-key]
 //	    a new master key: every secret's data key re-wrapped, the old key retired; with
@@ -62,8 +66,8 @@ import (
 	"time"
 
 	"kevaso.com/core/api/client"
-	"kevaso.com/core/builtin/kcc/acme"
-	kccexec "kevaso.com/core/builtin/kcc/exec"
+	"kevaso.com/core/builtin/kci/acme"
+	kccexec "kevaso.com/core/builtin/kci/exec"
 	"kevaso.com/core/builtin/kri/cloudhypervisor"
 	"kevaso.com/core/builtin/kri/container/ocienv"
 	"kevaso.com/core/internal/agent"
@@ -80,26 +84,29 @@ import (
 	"kevaso.com/core/internal/store"
 	"kevaso.com/core/internal/version"
 	"kevaso.com/core/internal/worker"
-	"kevaso.com/core/sdk/kcc"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/driver"
+	"kevaso.com/core/sdk/kci"
 	"kevaso.com/core/sdk/kri"
 )
 
 const defaultAdminSocket = "/run/kevaso/admin.sock"
 
-func usage() {
-	fmt.Fprintln(os.Stderr, `usage:
-  kevasod control-plane --name HOST --address ADDR [--listen 0.0.0.0:6443] [--data /var/lib/kevaso]
+// usageText is kevasod's usage: every flag it names is one kevasod defines (main_test.go).
+const usageText = `usage:
+  kevasod control-plane --name HOST [--internal-ip IP] [--external-ip IP] [--listen 0.0.0.0:6443] [--data /var/lib/kevaso]
                         [--store sqlite|etcd] [--etcd-peer-listen HOST:PORT] [--cluster-dns NAME]
                         [--join https://CP:6443]… [--join-token-file F] [--ca-file F] [--state-only]
   kevasod version
   kevasod worker --name HOST --server https://CP:6443 [--ca-file F] [--token-file F] [--data D]
   kevasod fence-watch [--runtime NAME]… [--fence-after 30s]
-  kevasod admin sign-user --name NAME < csr.pem
-  kevasod admin recovery-key | kms-rotate [--new-recovery-key] | backup
+  kevasod admin sign-user --name NAME [--replace] < csr.pem
+  kevasod admin hosts | recovery-key | kms-rotate [--new-recovery-key] | backup
   kevasod admin create-cluster --cluster NAME [--data /var/lib/kevaso]
   kevasod admin restore [--data /var/lib/kevaso] < {"backup":…,"recoveryKey":…}
-  kevasod dev [--listen 127.0.0.1:8080] [--data PATH]`)
+  kevasod dev [--listen 127.0.0.1:8080] [--data PATH]`
+
+func usage() {
+	fmt.Fprintln(os.Stderr, usageText)
 	os.Exit(2)
 }
 
@@ -143,6 +150,8 @@ func main() {
 				req.NewRecoveryKey = true
 			}
 			err = runAdminCall(ctx, "/admin/kms/rotate", req, &client.KMSRotation{})
+		case len(os.Args) >= 3 && os.Args[2] == "hosts":
+			err = runAdminHosts(ctx)
 		case len(os.Args) >= 3 && os.Args[2] == "backup":
 			err = runAdminCall(ctx, "/admin/backup", nil, &client.Backup{})
 		case len(os.Args) >= 3 && os.Args[2] == "restore":
@@ -217,12 +226,12 @@ func runControlPlane(ctx context.Context, args []string) error {
 	fs.DurationVar(&cfg.Approvals.MaxFor, "approval-max-access", 12*time.Hour, "the longest approved access a silo may ask for")
 	fs.DurationVar(&cfg.Leases.Max, "lease-max", 24*time.Hour, "the longest a port may be open on a lease; a silo's lease.max above it is refused")
 	fs.DurationVar(&cfg.Leases.DefaultMax, "lease-default-max", time.Hour, "the longest lease of a silo whose lease sets no max")
-	pluginsDir := fs.String("plugins-dir", kplugin.Dir, "provider plugins' sockets: DIR/NAME/plugin.sock (\"\": none)")
+	pluginsDir := fs.String("plugins-dir", driver.Dir, "providers' sockets: DIR/NAME/{controller,node}.sock (\"\": none)")
 	var join multi
 	fs.Var(&join, "join", "first start of a new system node: a control plane of the cluster to join (repeatable, or comma-separated)")
 	joinToken := fs.String("join-token-file", "/etc/kevaso/join-token", "with --join: the one-time join token (role system-node)")
 	joinCA := fs.String("ca-file", "/etc/kevaso/ca.crt", "with --join: the cluster CA to pin")
-	fs.BoolVar(&cfg.StateOnly, "state-only", false, "a light system node: run the etcd member only (no API, no controllers); needs --store etcd")
+	fs.BoolVar(&cfg.StateOnly, "state-only", false, "a db-only system node: run the etcd member only (no API, no controllers); needs --store etcd")
 	fs.StringVar(&cfg.ClusterDNS, "cluster-dns", "", "the control plane's DNS name (one record per system node): in the API certificate and the OIDC issuer")
 	_ = fs.Parse(args)
 	if len(join) > 0 {
@@ -255,7 +264,7 @@ func runControlPlane(ctx context.Context, args []string) error {
 			return fmt.Errorf("--cert-controller %w", err)
 		}
 		if cfg.CertControllers == nil {
-			cfg.CertControllers = kcc.Registry{}
+			cfg.CertControllers = kci.Registry{}
 		}
 		cfg.CertControllers[n] = &kccexec.CertController{Name: n, Program: p}
 	}
@@ -271,7 +280,6 @@ func runControlPlane(ctx context.Context, args []string) error {
 	}
 	// Every host delivers the cluster secrets of the plugins installed on it. A system node
 	// with no --worker has no agent otherwise, and a plugin's controller side is installed there.
-	cfg.PluginsEtc = plugins.DefaultManifests
 	if *withWorker {
 		if len(runtimes) == 0 {
 			runtimes = multi{"cloud-hypervisor"}
@@ -285,9 +293,10 @@ func runControlPlane(ctx context.Context, args []string) error {
 			lbl[k] = v
 		}
 		cfg.Worker = &worker.Config{Runtimes: runtimes, Labels: lbl, EgressExtraCA: *egressCA, GatewayScope: *gwScope,
-			PluginsEtc: plugins.DefaultManifests, DetectIPv6: worker.DetectIPv6,
-			Storage: cloudhypervisor.StorageOptions{LoopFile: *loop, LoopSize: *loopSize, Device: *device}}
+			DetectIPv6: worker.DetectIPv6,
+			Storage:    cloudhypervisor.StorageOptions{LoopFile: *loop, LoopSize: *loopSize, Device: *device}, Supervise: true}
 	}
+	cfg.Supervise = true
 	logger := log.New(os.Stderr, "", log.LstdFlags)
 	cfg.Log = logger.Printf
 	if *pluginsDir != "" {
@@ -303,7 +312,7 @@ func runControlPlane(ctx context.Context, args []string) error {
 func runWorker(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("worker", flag.ExitOnError)
 	var jc worker.JoinConfig
-	fs.StringVar(&jc.HostName, "name", "", "this host's name (as kvoadm host add registered it)")
+	fs.StringVar(&jc.HostName, "name", "", "this host's name (as kvoadm worker install registered it)")
 	fs.StringVar(&jc.Server, "server", "", "the control plane's API URL")
 	fs.StringVar(&jc.CAFile, "ca-file", "/etc/kevaso/ca.crt", "the cluster CA")
 	fs.StringVar(&jc.TokenFile, "token-file", "/etc/kevaso/join-token", "the one-time join token")
@@ -353,8 +362,8 @@ func runWorker(ctx context.Context, args []string) error {
 	contact := &worker.Contact{}
 	contact.SetFence(true) // a worker only: the control plane is elsewhere and carries on without it
 	wc := worker.Config{HostName: jc.HostName, Runtimes: runtimes, DataDir: jc.DataDir, Clock: clock.Real{}, Log: logger.Printf,
-		PluginsEtc: plugins.DefaultManifests, DetectIPv6: worker.DetectIPv6,
-		Storage: cloudhypervisor.StorageOptions{LoopFile: *loop, LoopSize: *loopSize, Device: *device}, Contact: contact, MeshSubnet: *withMesh, TartSoftnet: *tartSoftnet, TartUser: *tartUser, EgressExtraCA: *egressCA, GatewayScope: *gwScope, Watermark: wm}
+		DetectIPv6: worker.DetectIPv6,
+		Storage:    cloudhypervisor.StorageOptions{LoopFile: *loop, LoopSize: *loopSize, Device: *device}, Contact: contact, MeshSubnet: *withMesh, TartSoftnet: *tartSoftnet, TartUser: *tartUser, EgressExtraCA: *egressCA, GatewayScope: *gwScope, Watermark: wm, Supervise: true}
 	rts, err := worker.NewRuntimes(wc)
 	if err != nil {
 		return err
@@ -404,6 +413,7 @@ func runSignUser(ctx context.Context, args []string) error {
 	role := fs.String("role", "", "cluster-admin (default) or user (only what RBAC binds to the name)")
 	sock := fs.String("admin-socket", defaultAdminSocket, "admin unix socket")
 	wait := fs.Duration("wait", 2*time.Minute, "how long to wait for the control plane to come up")
+	replace := fs.Bool("replace", false, "revoke every certificate of this name issued before this one, of any role")
 	_ = fs.Parse(args)
 	csr, err := io.ReadAll(io.LimitReader(os.Stdin, 64<<10))
 	if err != nil {
@@ -412,7 +422,11 @@ func runSignUser(ctx context.Context, args []string) error {
 	c := client.NewUnix(*sock)
 	deadline := time.Now().Add(*wait)
 	for {
-		cert, ca, err := c.SignUserCSRAs(ctx, *name, *role, csr)
+		sign := c.SignUserCSRAs
+		if *replace {
+			sign = c.ReplaceUserCSR
+		}
+		cert, ca, err := sign(ctx, *name, *role, csr)
 		if err == nil {
 			return json.NewEncoder(os.Stdout).Encode(map[string]string{"certificate": string(cert), "ca": string(ca)})
 		}
@@ -486,6 +500,18 @@ func runCreateCluster(args []string) error {
 
 // runAdminCall POSTs to the admin socket (as root on a control-plane host) and prints the JSON
 // answer: the recovery key (once), or a master key rotation.
+// runAdminHosts prints the cluster's Hosts as one JSON line, read through the admin socket (kvoadm
+// init --from builds its inventory from it, over SSH, before it has a certificate).
+func runAdminHosts(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	l, err := client.NewUnix(defaultAdminSocket).List(ctx, "Host", "")
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(l)
+}
+
 func runAdminCall(ctx context.Context, path string, in, out any) error {
 	c := client.NewUnix(defaultAdminSocket)
 	if err := c.Call(ctx, http.MethodPost, path, in, out); err != nil {

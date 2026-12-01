@@ -16,7 +16,7 @@ func grant(name string, spec v1.GrantSpec) *v1.Grant {
 }
 
 func TestFor(t *testing.T) {
-	s := &v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "agent"}, Spec: v1.SiloSpec{Runtime: "openshell", Grants: []string{"web", "anthropic"}}}
+	s := &v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "agent"}, Spec: v1.SiloSpec{Runtime: "openshell", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{"web", "anthropic"}}}
 	grants := []*v1.Grant{
 		grant("web", v1.GrantSpec{Egress: []v1.EgressRule{
 			{To: "api.github.com"}, {To: "*.npmjs.org", Ports: []string{"443", "8443"}}, {To: "203.0.113.7/32", Ports: []string{"5432"}},
@@ -48,7 +48,7 @@ func TestFor(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
-	s := &v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "agent"}, Spec: v1.SiloSpec{Runtime: "openshell", Grants: []string{"bad"}}}
+	s := &v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "agent"}, Spec: v1.SiloSpec{Runtime: "openshell", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{"bad"}}}
 	bad := grant("bad", v1.GrantSpec{
 		Egress: []v1.EgressRule{
 			{To: "0.0.0.0/0", Ports: []string{"30303"}, Protocols: []string{"tcp", "udp"}}, // a range, and UDP
@@ -75,7 +75,7 @@ func TestCheck(t *testing.T) {
 // A credential that needs a person's yes can't be handed to a runtime that injects by itself: it's
 // left out, and the problem says why (design §8.7).
 func TestApprovalInjectionsStayOutOfSelfEnforcedPolicies(t *testing.T) {
-	s := &v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "agent"}, Spec: v1.SiloSpec{Runtime: "openshell", Grants: []string{"admin"}}}
+	s := &v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "agent"}, Spec: v1.SiloSpec{Runtime: "openshell", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{"admin"}}}
 	grants := []*v1.Grant{grant("admin", v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "gh-admin", Deliver: v1.DeliverInject,
 		To: &v1.InjectTarget{Host: "api.github.com"}, Approval: &v1.ApprovalRule{Required: true}}}})}
 	p, problems := For(s, grants, nil, []client.Injection{{Host: "api.github.com", Header: "Authorization", Format: "Bearer {{value}}", Raw: []byte("x"), Secret: "gh-admin", Approval: true}})
@@ -92,7 +92,7 @@ func TestApprovalInjectionsStayOutOfSelfEnforcedPolicies(t *testing.T) {
 // Nothing of either is the same deny-all. A name with no object is left out.
 func TestGrantsAndOpenShellPoliciesAreOneFile(t *testing.T) {
 	s := &v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "box"},
-		Spec: v1.SiloSpec{Runtime: "openshell", Grants: []string{"web"}, OpenShellPolicies: []string{"b", "gone", "a"}}}
+		Spec: v1.SiloSpec{Runtime: "openshell", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{"web"}, OpenShellPolicies: []string{"b", "gone", "a"}}}
 	grants := []*v1.Grant{grant("web", v1.GrantSpec{Egress: []v1.EgressRule{{To: "b.example.com"}, {To: "a.example.com"}}})}
 	policies := []*v1.OpenShellPolicy{
 		{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "a"}, Spec: v1.OpenShellPolicySpec{NetworkPolicies: []v1.OpenShellNetworkPolicy{{
@@ -124,7 +124,7 @@ func TestGrantsAndOpenShellPoliciesAreOneFile(t *testing.T) {
 	if got != want {
 		t.Fatalf("policy file:\n%s\nwant:\n%s", got, want)
 	}
-	empty, _ := For(&v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "box"}, Spec: v1.SiloSpec{Runtime: "openshell"}}, nil, nil, nil)
+	empty, _ := For(&v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "box"}, Spec: v1.SiloSpec{Runtime: "openshell", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}}}, nil, nil, nil)
 	if yaml := openshell.PolicyYAML(empty); yaml != openshell.PolicyYAML(kri.Policy{}) || strings.Contains(yaml, "network_policies") {
 		t.Fatalf("no grants and no policies:\n%s", yaml)
 	}

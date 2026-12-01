@@ -40,7 +40,7 @@ metadata: { name: box, namespace: %s }
 spec:
   runtime: openshell
   container: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 1Gi }
+  resources: { requests: { cpu: 1, memory: 1Gi } }
 %s`, ns, extra)
 	}
 	c.apply(fmt.Sprintf(`apiVersion: kevaso/v1

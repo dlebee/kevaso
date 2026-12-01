@@ -225,10 +225,10 @@ func (j *joiner) join(ctx context.Context, host string, recipient []byte) (clien
 	var resp client.SystemNodeJoinResponse
 	srv := j.st.etcd
 	if srv == nil {
-		return resp, refuse(http.StatusConflict, "StoreNotHA", "this cluster keeps its state in SQLite: switch the control plane to etcd first (kvoadm store migrate)")
+		return resp, refuse(http.StatusConflict, "StoreNotHA", "this cluster keeps its state in SQLite: kvoadm system add switches the control plane to etcd before it joins a host")
 	}
 	if len(srv.Etcd.Peers) == 0 {
-		return resp, refuse(http.StatusConflict, "NoPeerListener", "this control plane's etcd member has no peer listener: run kvoadm store migrate on it (it adds --etcd-peer-listen)")
+		return resp, refuse(http.StatusConflict, "NoPeerListener", "this control plane's etcd member has no peer listener: kvoadm system add gives it one (--etcd-peer-listen) before it joins a host")
 	}
 	hosts, err := storeHosts(ctx, j.st)
 	if err != nil {
@@ -242,7 +242,7 @@ func (j *joiner) join(ctx context.Context, host string, recipient []byte) (clien
 		}
 	}
 	if me == nil {
-		return resp, refuse(http.StatusConflict, "NotDeclared", "host %s isn't declared with the control-plane component (kvoadm host add declares it first)", host)
+		return resp, refuse(http.StatusConflict, "NotDeclared", "host %s isn't declared with the control-plane component (kvoadm system add declares it first)", host)
 	}
 	cli, err := srv.Client()
 	if err != nil {
@@ -268,15 +268,18 @@ func (j *joiner) join(ctx context.Context, host string, recipient []byte) (clien
 	}
 	if !present {
 		step := etcd.NextStep(desired, ms)
-		switch {
-		case step.Action == etcd.AddLearner && step.Name == host:
+		switch step.Action {
+		case etcd.AddLearner:
+			// The step names the first host that's missing; this one is missing too, and it is
+			// the one whose machine is here. A learner has no vote: adding it is safe either way.
+			step.Name, step.PeerURL = me.Name, me.PeerURL
 			if err := etcd.Apply(ctx, cli, step); err != nil {
 				return resp, refuse(http.StatusServiceUnavailable, "Busy", "%v", err)
 			}
-		case step.Action == etcd.Blocked:
+		case etcd.Blocked:
 			return resp, refuse(http.StatusConflict, "NoMajority", "%s", step.Reason)
 		default:
-			return resp, refuse(http.StatusConflict, "Busy", "another membership change comes first (%s %s: %s); one system node joins at a time", step.Action, step.Name, step.Reason)
+			return resp, refuse(http.StatusConflict, "Busy", "another membership change comes first (%s %s: %s): try again when it's done", step.Action, step.Name, step.Reason)
 		}
 	}
 	initial, err := etcd.Cluster(ctx, cli, desired)
@@ -512,7 +515,7 @@ func startStateOnly(ctx context.Context, cfg Config, st *cpStore) (*Running, err
 		_ = st.Close()
 		close(r.done)
 	}()
-	cfg.Log("light system node %s: etcd member only (peer %s), no API", cfg.HostName, st.etcd.PeerURL)
+	cfg.Log("db-only system node %s: etcd member only (peer %s), no API", cfg.HostName, st.etcd.PeerURL)
 	return r, nil
 }
 
@@ -537,7 +540,7 @@ func storeHeartbeat(ctx context.Context, st store.Store, cfg Config, rep selfRep
 			h := obj.(*v1.Host)
 			now := cfg.Clock.Now()
 			meta.SetCondition(&h.Status.Conditions, meta.Condition{Type: "Ready", Status: meta.ConditionTrue, Reason: "StoreMemberUp",
-				Message: "light system node: store member, no API", ObservedGeneration: h.Generation}, now.UTC().Truncate(time.Second))
+				Message: "db-only system node: store member, no API", ObservedGeneration: h.Generation}, now.UTC().Truncate(time.Second))
 			setHeartbeat(h, now)
 			reportSelf(h, rep)
 			h.ResourceVersion = ""

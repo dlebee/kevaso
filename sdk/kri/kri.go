@@ -48,11 +48,21 @@ type Info struct {
 	Capabilities Capabilities
 }
 
+// VCPUs is CPUMilli thousandths of a CPU as whole vCPUs, rounded up (a VM can't have half of
+// one); 0 for 0.
+func VCPUs(milli int64) int {
+	return int((milli + 999) / 1000)
+}
+
 // Spec is what to create.
 type Spec struct {
-	ID        ID
-	Image     string
-	CPU       int
+	ID    ID
+	Image string
+	// CPUMilli and Memory are the silo's size, from its resources: a virtual machine's (its
+	// requests: the runtime makes it CPUMilli rounded up to whole vCPUs, VCPUs) or a container's
+	// cap (its limits: a CPU quota of CPUMilli thousandths, a memory maximum). 0: none (a
+	// container with no limit).
+	CPUMilli  int64
 	Memory    int64 // bytes
 	DiskBytes int64
 	Volumes   []Volume
@@ -88,6 +98,18 @@ type Volume struct {
 	// HostPath, if set, is a folder on the host that already holds the volume (a provider's block
 	// volume, mounted by the agent): the runtime binds it instead of making storage of its own.
 	HostPath string
+	// ID, when HostPath is empty, is the local Volume's name (class local: the host's own disk).
+	// The runtime keeps its storage under that name, made on first use and kept as it is after:
+	// it is the Volume's, not the silo's, so deleting the silo never removes it (LocalVolumes).
+	ID string
+}
+
+// LocalVolumes is a runtime that keeps local Volumes' storage on this host (Volume.ID). List
+// says which it holds (every one, whichever silo used it); Delete removes one, which no silo of
+// this host uses any more (the agent makes sure): the Volume itself is being deleted.
+type LocalVolumes interface {
+	ListLocalVolumes(ctx context.Context) ([]string, error)
+	DeleteLocalVolume(ctx context.Context, id string) error
 }
 
 // VolumeSetter is a runtime whose silos' volumes are fixed while they run (a VM's disks and shares
@@ -116,18 +138,18 @@ type GuestHostKeySetter interface {
 	SetGuestHostKey(ctx context.Context, id ID, pub string) error
 }
 
-// HostStorage is a runtime that can say whether a copy holds storage of its own on this host:
-// a root logical volume, or any volume logical volume of that silo. A volume taken out of the
-// spec keeps its volume until the silo is deleted, so the spec is not the answer.
-type HostStorage interface {
-	HasHostStorage(ctx context.Context, id ID) (bool, error)
+// LocalVolumeGrower is a LocalVolumes runtime that grows a local Volume's storage to at least
+// sizeBytes (its claim grew), never shrinking it. usable is what the silo using it can use now: the
+// new size, or, where the silo's own system must grow its filesystem and only does so at its next
+// boot (a VM's guest), the size it had when it last started.
+type LocalVolumeGrower interface {
+	GrowLocalVolume(ctx context.Context, id string, sizeBytes int64) (usable int64, err error)
 }
 
-// HostVolume is a runtime that can say whether a copy holds a volume logical volume on this
-// host (a name kv-…-), apart from its root disk. A handoff keeps the copy for that volume.
-// The root disk is not one: a recreate removes it with the copy.
-type HostVolume interface {
-	HasHostVolume(ctx context.Context, id ID) (bool, error)
+// HostStorage is a runtime that can say whether a copy holds a disk of its own on this host (a
+// root logical volume; local Volumes are not the copy's: LocalVolumes).
+type HostStorage interface {
+	HasHostStorage(ctx context.Context, id ID) (bool, error)
 }
 
 // InitStep is one init step (design §0.2): a script run by a shell or any interpreter.

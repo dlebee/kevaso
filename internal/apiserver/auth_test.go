@@ -209,7 +209,7 @@ func TestWorkerWritesOnlyItsOwnSilosStatus(t *testing.T) {
 	_ = e.admin.Create(e.ctx, host("hv2"))
 	mk := func(name, onHost string) {
 		s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
-			Spec: v1.SiloSpec{Runtime: "cloud-hypervisor"}}
+			Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}}}
 		_ = e.admin.Create(e.ctx, s)
 		s.Status.Host = onHost
 		if err := e.admin.UpdateStatus(e.ctx, s); err != nil {
@@ -329,7 +329,7 @@ func TestTunnelAndExecAuthorization(t *testing.T) {
 	_ = e.admin.Create(e.ctx, ns("dev"))
 	_ = e.admin.Create(e.ctx, host("hv2"))
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "dev"},
-		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor"}}
+		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}}}
 	if err := e.admin.Create(e.ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +409,7 @@ func TestInProcessAgentTunnel(t *testing.T) {
 	}
 	_ = c.Create(ctx, ns("dev"))
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "dev"},
-		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor"}}
+		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}}}
 	if err := c.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}

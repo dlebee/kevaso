@@ -14,6 +14,11 @@ make lab-down LAB=smoke
 `LAB=name` is a lowercase DNS label of at most 12 characters. `make lab-up LAB=name RECREATE=1`
 replaces a lab of that name. `PAIR=1` is a pair lab (below), not the three-node cluster.
 `lab-down` of a name that is not there does nothing, and it removes a pair lab the same way.
+`BARE=1` (`kvlab up --bare`) is the three cluster VMs with Kevaso not installed, for running
+`kvoadm system install` by hand: its `env.sh` has each VM as a `--host` value (`LAB_HOST_SYS`,
+`LAB_HOST_W1`, `LAB_HOST_W2`: name, SSH address and port, internal IP and host key), the lab key
+(`LAB_KEY`), the `kevasod` built from this worktree (`LAB_KEVASOD`), the published API URL
+(`LAB_API`), and puts the built `kvoadm` and `kvo` first on `PATH`.
 
 The host is `ubuntu@54.39.243.98`, the key `~/.ssh/kevaso-testbed_ed25519`. Override with
 `LAB_HOST` (`[user@]address[:port]`), `LAB_SSH_KEY`, and `LAB_HOSTKEY` (the `SHA256:` fingerprint
@@ -39,8 +44,8 @@ of the host's ED25519 key). Without `LAB_HOSTKEY`, kvlab uses the ed25519 key al
    `testbed/lab/.labs/NAME/`, which is gitignored).
 5. Forwards ports on the host's public address with nftables table `inet kvl` only:
    `21000 + slot*100 + {22 sys SSH, 23 w1, 24 w2, 43 API}`. Slot 1 is 21122, 21123, 21124, 21143.
-6. Builds `kevasod`, `kvoadm` and `kvo` from this worktree (`GOPROXY=off`) and runs `kvoadm init`
-   on the system node, then `kvoadm host add` for each worker (`cloud-hypervisor` and `docker`,
+6. Builds `kevasod`, `kvoadm` and `kvo` from this worktree (`GOPROXY=off`) and runs `kvoadm init` (the cluster folder, with the lab key), then `kvoadm system install`
+   on the system node, then `kvoadm worker install` for each worker (`cloud-hypervisor` and `docker`,
    20G loop storage). Workers dial the API at `10.77.N.10:6443`. kvo on the Mac uses the forwarded
    API port.
 
@@ -55,7 +60,7 @@ go test -tags metal -run X ./test/e2e/
 `KEVASO_METAL_HOST` is `ubuntu@<lab host>:<sys ssh port>`, `KEVASO_METAL_KEY` is the lab key,
 `KEVASO_METAL_HOSTKEY` is the system node's fingerprint, `KEVASO_METAL_EXTERNAL_IP` is the lab
 host's public address (where the forwarded ports land) and `KEVASO_METAL_INTERNAL_IP` is the
-system node's `10.77.N.10`. `KVO_CONFIG` points at the context `kvoadm init` wrote.
+system node's `10.77.N.10`. `KVO_CONFIG` points at the context `kvoadm system install` wrote.
 The metal suite's check that the external IP is configured on the machine it SSHs to does not
 hold for a nested node: that address is DNATed on the lab host, not assigned inside the VM.
 
@@ -106,7 +111,7 @@ to m1's external address port 6443. The guest still listens on 6443. The packet 
 on the external NIC with destination `10.88.N.11`, which is the address Kevaso's
 hostPort rules match. `env.sh` sets `KEVASO_METAL_API_PORT` to that slot port. The Mac's
 `kvoadm --api-server` is `https://<lab host>:<slot port>` (the lab host DNATs it). The
-one-machine suite passes that same URL to `kvoadm init`, so the kvo config it writes
+one-machine suite passes that same URL to `kvoadm system install`, so the kvo config it writes
 names the lab host and the slot port. m2 is given `--server https://10.88.N.11:6443`
 and dials m1 on the external bridge. Unset, the URL stays `https://<external>:6443`
 and the two-machine worker is not given `--server`, which is what a real machine does.

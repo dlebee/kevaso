@@ -110,7 +110,7 @@ func roundTrip(t *testing.T, src string, st store.Store, snapshot func(context.C
 	if _, err := vault.Put(ctx, sec, map[string][]byte{"password": []byte("hunter2-hunter2")}, false); err != nil {
 		t.Fatal(err)
 	}
-	// What kvoadm init does: the recovery key, escrowed. Then a rotation re-escrows.
+	// What kvoadm system install does: the recovery key, escrowed. Then a rotation re-escrows.
 	rk := kms.NewRecoveryKey()
 	pub, _ := rk.Public()
 	escrow := func() {

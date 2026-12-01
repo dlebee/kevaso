@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -145,7 +146,7 @@ func LayoutFor(n Names, vols []kri.Volume, diskHostPath string) Layout {
 		k := volKey(n, v.Name)
 		if v.HostPath == "" {
 			l.Disks = append(l.Disks, VolumeDisk{Name: v.Name, MountPath: v.MountPath, SizeBytes: v.SizeBytes,
-				LV: n.LV + "-" + k, Serial: "kv" + k})
+				LV: LocalVolumeLV(v.ID), Serial: "kv" + k})
 			continue
 		}
 		l.Shares = append(l.Shares, Share{Name: v.Name, MountPath: v.MountPath, HostPath: v.HostPath, Tag: "kv" + k,
@@ -399,6 +400,12 @@ systemctl daemon-reload
 		q := shellQuote([]string{p})
 		fmt.Fprintf(&b, "mkdir -p %s; mountpoint -q %s || mount %s\n", q, q, q)
 	}
+	// A local volume's disk may have grown (its claim did) since its filesystem was made: grown
+	// online to the disk's size, mounted (nothing to do when it already is).
+	for _, d := range l.Disks {
+		dev := shellQuote([]string{"/dev/disk/by-id/virtio-" + d.Serial})
+		fmt.Fprintf(&b, "resize2fs %s >/dev/null 2>&1 || echo \"growing the filesystem of volume %s failed\" >&2\n", dev, d.Name)
+	}
 	return b.String()
 }
 
@@ -408,11 +415,76 @@ func sedQuote(s string) string {
 	return r.Replace(s)
 }
 
+// LocalVolumePrefix starts every local Volume's LV: kvl-VOLUME. A silo's own LVs are kv-SHORT.
+const LocalVolumePrefix = "kvl-"
+
+// LocalVolumeLV is a local Volume's LV in VG: named after the Volume, not a silo, so it outlives
+// every silo that uses it (kri.LocalVolumes).
+func LocalVolumeLV(id string) string { return LocalVolumePrefix + id }
+
+// validVolumeID: a Volume's name, as an LV's name takes it (lower-case letters, digits, -).
+func validVolumeID(id string) bool {
+	if id == "" || len(id) > 100 {
+		return false
+	}
+	for _, c := range id {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// ListLocalVolumes implements kri.LocalVolumes: the local Volumes whose LV is in VG.
+func (r *Runtime) ListLocalVolumes(ctx context.Context) ([]string, error) {
+	out, err := r.Host.Run(ctx, "lvs", "--noheadings", "-o", "lv_name", VG)
+	if err != nil { // a failed list is never "none held"
+		return nil, fmt.Errorf("logical volumes in %s could not be listed: %w", VG, err)
+	}
+	var ids []string
+	for _, f := range strings.Fields(string(out)) {
+		if id, ok := strings.CutPrefix(f, LocalVolumePrefix); ok && validVolumeID(id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+// DeleteLocalVolume implements kri.LocalVolumes: its LV goes, unless a silo of this runtime still
+// has it among its volumes.
+func (r *Runtime) DeleteLocalVolume(ctx context.Context, id string) error {
+	if !validVolumeID(id) {
+		return fmt.Errorf("local volume %q: not a Volume's name", id)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if bad := r.Unreadable(ctx); len(bad) > 0 { // a silo it can't read may use it
+		return fmt.Errorf("local volume %s: not deleted while a silo's state is unreadable (%s)", id, strings.Join(bad, ", "))
+	}
+	sts, err := r.states()
+	if err != nil {
+		return err
+	}
+	for _, st := range sts {
+		for _, v := range st.Volumes {
+			if v.HostPath == "" && v.ID == id {
+				return fmt.Errorf("local volume %s: silo %s still has it", id, st.ID)
+			}
+		}
+	}
+	lv := LocalVolumeLV(id)
+	present, err := r.lvExists(ctx, lv)
+	if err != nil || !present {
+		return err
+	}
+	return r.runPool(ctx, "lvremove", "-q", "-y", VG+"/"+lv)
+}
+
 // volumesKey is what a silo's volumes are as the VM sees them (sizes aside: a local disk keeps its size).
 func volumesKey(vols []kri.Volume) string {
 	parts := make([]string, 0, len(vols))
 	for _, v := range vols {
-		parts = append(parts, v.Name+"\x00"+v.MountPath+"\x00"+v.HostPath)
+		parts = append(parts, v.Name+"\x00"+v.MountPath+"\x00"+v.HostPath+"\x00"+v.ID)
 	}
 	slices.Sort(parts)
 	return strings.Join(parts, "\x01")
@@ -449,6 +521,9 @@ func (r *Runtime) lvExists(ctx context.Context, lv string) (bool, error) {
 func (r *Runtime) applyLayout(ctx context.Context, st State, old, l Layout) error {
 	n := NamesFor(st.ID)
 	for _, d := range l.Disks {
+		if id, _ := strings.CutPrefix(d.LV, LocalVolumePrefix); !validVolumeID(id) {
+			return fmt.Errorf("volume %s: no local Volume named for it (%q)", d.Name, id)
+		}
 		present, err := r.lvExists(ctx, d.LV)
 		if err != nil { // a failed lvs is not "no volume"
 			return fmt.Errorf("volume %s: %w", d.Name, err)
@@ -543,7 +618,86 @@ func (r *Runtime) MountGuestVolumes(ctx context.Context, id kri.ID) error {
 	if code != 0 {
 		return fmt.Errorf("exit %d: %s", code, strings.TrimSpace(out.String()))
 	}
-	return nil
+	return r.noteGuestSizes(ctx, id, st)
+}
+
+// noteGuestSizes records the sizes of the VM's local Volumes' LVs its guest just mounted, and grew
+// its filesystems to: what it can use until its next boot (GrowLocalVolume's usable).
+func (r *Runtime) noteGuestSizes(ctx context.Context, id kri.ID, st State) error {
+	sizes := map[string]int64{}
+	for _, v := range st.Volumes {
+		if v.HostPath == "" && validVolumeID(v.ID) {
+			if n, err := r.lvBytes(ctx, LocalVolumeLV(v.ID)); err == nil {
+				sizes[v.ID] = n
+			}
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cur, ok := r.state(id)
+	if !ok || maps.Equal(cur.GuestSizes, sizes) {
+		return nil
+	}
+	cur.GuestSizes = sizes
+	return r.saveState(cur)
+}
+
+// lvBytes is an LV's size in bytes.
+func (r *Runtime) lvBytes(ctx context.Context, lv string) (int64, error) {
+	out, err := r.Host.Run(ctx, "lvs", "--noheadings", "--units", "b", "--nosuffix", "-o", "lv_size", VG+"/"+lv)
+	if err != nil {
+		return 0, fmt.Errorf("lvs %s/%s: %w", VG, lv, err)
+	}
+	return strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+}
+
+// GrowLocalVolume implements kri.LocalVolumeGrower: lvextend to sizeBytes (rounded up to MiB),
+// never shrinking it. A VM using it, running, sees the new size at its next boot (its guest grows
+// the filesystem then, GuestMountScript): until then usable is the size its guest last mounted.
+func (r *Runtime) GrowLocalVolume(ctx context.Context, id string, sizeBytes int64) (int64, error) {
+	if !validVolumeID(id) {
+		return 0, fmt.Errorf("local volume %q: not a Volume's name", id)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	lv := LocalVolumeLV(id)
+	present, err := r.lvExists(ctx, lv)
+	if err != nil {
+		return 0, err
+	}
+	if !present {
+		return 0, fmt.Errorf("local volume %s: %w", id, kri.ErrNotFound)
+	}
+	cur, err := r.lvBytes(ctx, lv)
+	if err != nil {
+		return 0, err
+	}
+	if cur < sizeBytes {
+		if err := r.fits(ctx, "volume "+id, sizeBytes-cur); err != nil {
+			return 0, err
+		}
+		if err := r.runPool(ctx, "lvextend", "-q", "-L", strconv.FormatInt((sizeBytes+(1<<20)-1)>>20, 10)+"m", VG+"/"+lv); err != nil {
+			return 0, err
+		}
+		if cur, err = r.lvBytes(ctx, lv); err != nil {
+			return 0, err
+		}
+	}
+	sts, err := r.states()
+	if err != nil {
+		return 0, err
+	}
+	for _, st := range sts {
+		for _, v := range st.Volumes {
+			if v.HostPath != "" || v.ID != id {
+				continue
+			}
+			if _, up := r.vmm(ctx, NamesFor(st.ID)); up {
+				return st.GuestSizes[id], nil // its filesystem grows at the VM's next boot
+			}
+		}
+	}
+	return cur, nil // no VM runs on it: the next one to mount it grows its filesystem first
 }
 
 var (

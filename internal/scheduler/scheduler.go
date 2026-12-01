@@ -14,6 +14,7 @@
 //     of them at once;
 //  8. for a plugin's storage class: be one of that plugin's machines, in the region the silo's
 //     volumes already are.
+//  9. for a local claim's Volume whose data is made: be the host it is on (it never moves).
 //
 // Some reasons hold for every host and clear by themselves (an IP not held yet, no free IPSet
 // member, a Provider IP without its address yet, no worker with the address a host port asks
@@ -67,8 +68,9 @@ func (d Decision) Message() string {
 	return "no host fits (" + strings.Join(parts, "; ") + ")"
 }
 
+// usage is what the silos placed on a host request (v1.Resources.Requested): CPU in thousandths.
 type usage struct {
-	cpu int
+	cpu int64
 	mem int64
 }
 
@@ -80,9 +82,9 @@ type Class struct {
 	Reserve      bool   // load balancers: it holds an address apart from a load balancer
 	Follows      string // load balancers: where an address goes with its silo (host | region | global)
 	SendsFrom    bool   // load balancers: the address is on the silo's host, so it can send from it
-	Exclusive    bool   // load balancers: one host has the address at a time: never shared
 	Topology     string // storage: host (default) | zone | region | global
-	Mount        bool   // storage: the plugin's node side mounts it, so only hosts running that can take it
+	Mount        bool   // storage: the provider's node side mounts it, so only hosts running that can take it
+	Driver       string // storage: PROVIDER/DRIVER, as hosts list it in status.mountDrivers
 }
 
 // Env is the rest of the cluster a decision depends on.
@@ -108,14 +110,42 @@ type Env struct {
 	// carries now (controllers/host.Contacts; K-015), on its own clock: 0 for one not seen yet.
 	// Nil: unknown, so a start claim of the silo's host always stands.
 	StartClaimAge func(s *v1.Silo) time.Duration
-	// Restore is the open restored history, when there is one. An unsettled silo is not placed.
-	Restore *v1.RestoreGate
 	// Networking says where each provider's IPs and balancers reach (plugins.Registry). Nil: only
 	// the provider's own machines, in the region.
 	Networking Reacher
 	// IPSets and SiloSets are for own (a SiloSet instance's IPSet member, by ordinal).
 	IPSets   []*v1.IPSet
 	SiloSets []*v1.SiloSet
+	// LocalVolume says where the data of a local claim's Volume is (namespace, claim): host is
+	// "" while none is made yet; wait says why the silo can't be placed yet (the claim isn't
+	// bound). Nil: no local claims are looked up (tests).
+	LocalVolume func(namespace, claim string) (host, wait string)
+}
+
+// localPin is the host a silo's local claims' data is on ("": none made yet), or why it can't be
+// placed yet: a local Volume's data never moves, so every silo using it runs where it is.
+func localPin(silo *v1.Silo, env Env) (pin, wait string) {
+	if env.LocalVolume == nil {
+		return "", ""
+	}
+	pinnedBy := ""
+	for _, v := range silo.Spec.Volumes {
+		if v.Class != v1.VolumeLocal {
+			continue
+		}
+		host, why := env.LocalVolume(silo.Namespace, v.Claim)
+		if why != "" {
+			return "", "volume " + v.Name + ": " + why
+		}
+		if host == "" {
+			continue
+		}
+		if pin != "" && host != pin {
+			return "", fmt.Sprintf("its local volumes' data is on two hosts (volume %s on %s, volume %s on %s): a silo runs on one", pinnedBy, pin, v.Name, host)
+		}
+		pin, pinnedBy = host, v.Name
+	}
+	return pin, ""
 }
 
 // Claimed are values held on one host.
@@ -135,24 +165,25 @@ func ScheduleIn(silo *v1.Silo, hosts []*v1.Host, placed []*v1.Silo, env Env) (De
 	if env.Hosts == nil {
 		env.Hosts = hosts
 	}
-	needMem, err := v1.ParseBytes(silo.Spec.Resources.Memory)
-	if err != nil {
+	if _, err := silo.Spec.Resources.Requests.Read(); err != nil {
 		return Decision{}, err
 	}
+	if _, err := silo.Spec.Resources.Limits.Read(); err != nil {
+		return Decision{}, err
+	}
+	need := silo.Spec.Resources.Requested() // requests are what is reserved (a limit alone is one)
+	needMem := need.Memory
 	used := map[string]usage{}
 	runtimeCount := map[string]int{} // host\x00runtime → silos placed there
 	for _, s := range placed {
 		if s.Status.Host == "" || (s.Namespace == silo.Namespace && s.Name == silo.Name) {
 			continue
 		}
-		m, err := v1.ParseBytes(s.Spec.Resources.Memory)
-		if err != nil {
-			continue // already admitted; a bad value can't happen, and must not block scheduling
-		}
+		r := s.Spec.Resources.Requested() // already admitted: a bad value counts as 0, never blocks
 		runtimeCount[s.Status.Host+"\x00"+s.Spec.Runtime]++
 		u := used[s.Status.Host]
-		u.cpu += s.Spec.Resources.CPU
-		u.mem += m
+		u.cpu += r.CPU
+		u.mem += r.Memory
 		used[s.Status.Host] = u
 	}
 
@@ -164,6 +195,15 @@ func ScheduleIn(silo *v1.Silo, hosts []*v1.Host, placed []*v1.Silo, env Env) (De
 	}
 	spread := spreadCounts(silo, hosts, placed)
 	d := Decision{Excluded: map[string]string{}}
+	pin, wait := localPin(silo, env)
+	if wait != "" {
+		d.Reason = wait
+		return d, nil
+	}
+	if pin != "" && !slices.ContainsFunc(hosts, func(h *v1.Host) bool { return h.Name == pin }) {
+		d.Reason = "its local volumes' data is on " + pin + ", which isn't a host now: it runs only there (if " + pin + " joins again, it starts there)"
+		return d, nil
+	}
 	limits, wait := addressLimits(silo, env)
 	if wait != "" {
 		d.Reason = wait
@@ -181,6 +221,9 @@ func ScheduleIn(silo *v1.Silo, hosts []*v1.Host, placed []*v1.Silo, env Env) (De
 			continue // not a worker: not even a candidate
 		}
 		reason := filter(silo, h, w, used[h.Name], needMem, runtimeCount[h.Name+"\x00"+silo.Spec.Runtime])
+		if pin != "" && h.Name != pin {
+			reason = "its local volumes' data is on " + pin
+		}
 		if reason == "" {
 			reason = netFilter(silo, h, placed, env)
 			if w, ok := missingAddress(silo, h); ok && reason != "" {
@@ -255,7 +298,7 @@ func filter(silo *v1.Silo, h *v1.Host, w *v1.WorkerSpec, u usage, needMem int64,
 	if z := silo.Spec.Placement.Zone; z != "" && h.Spec.Zone != z {
 		return fmt.Sprintf("in zone %s, not %s", dashed(h.Spec.Zone), z)
 	}
-	if miss, _ := selectorMiss(silo.Spec.Placement.HostSelector, w.Labels); miss != "" {
+	if miss, _ := selectorMiss(silo.Spec.Placement.HostSelector, v1.HostLabels(h)); miss != "" {
 		return selectorPrefix + miss
 	}
 	if untoleratedTaint(silo, w.Taints, v1.NoSchedule) {
@@ -265,11 +308,12 @@ func filter(silo *v1.Silo, h *v1.Host, w *v1.WorkerSpec, u usage, needMem int64,
 	if err != nil {
 		return "allocatable memory unreadable"
 	}
-	if h.Status.Allocatable.CPU > 0 && u.cpu+silo.Spec.Resources.CPU > h.Status.Allocatable.CPU {
-		return fmt.Sprintf("not enough CPU (%d of %d in use, needs %d)", u.cpu, h.Status.Allocatable.CPU, silo.Spec.Resources.CPU)
+	needCPU, allocCPU := silo.Spec.Resources.Requested().CPU, int64(h.Status.Allocatable.CPU)*1000
+	if allocCPU > 0 && u.cpu+needCPU > allocCPU {
+		return fmt.Sprintf("not enough CPU (needs %s; %s of %s free)", v1.FormatCPU(needCPU), v1.FormatCPU(max(allocCPU-u.cpu, 0)), v1.FormatCPU(allocCPU))
 	}
 	if allocMem > 0 && u.mem+needMem > allocMem {
-		return fmt.Sprintf("not enough memory (needs %s)", silo.Spec.Resources.Memory)
+		return fmt.Sprintf("not enough memory (needs %s; %s of %s free)", v1.FormatBytes(needMem), v1.FormatBytes(max(allocMem-u.mem, 0)), v1.FormatBytes(allocMem))
 	}
 	return ""
 }
@@ -330,8 +374,30 @@ func noWorkerLabelled(silo *v1.Silo, excluded map[string]string) string {
 	}
 	sel := silo.Spec.Placement.HostSelector
 	_, all := selectorMiss(sel, nil)
-	return fmt.Sprintf("no worker has the labels its hostSelector asks for (%s): %s. Label a worker (kvoadm host label HOST %s) or change spec.placement.hostSelector: it goes ahead once one matches",
-		SelectorLabels(sel), strings.Join(each, "; "), strings.Join(all, " "))
+	return fmt.Sprintf("no worker has the labels its hostSelector asks for (%s): %s. %s or change spec.placement.hostSelector: it goes ahead once one matches",
+		SelectorLabels(sel), strings.Join(each, "; "), LabelFix("HOST", all, "Label a worker"))
+}
+
+// LabelFix says how a worker gets the labels fix (KEY=VALUE each): kvo label for people's
+// labels; a kevaso.com/ one follows the host itself (its region or zone, set by kvoadm), so it
+// says that instead. verb starts the kvo label part ("Label a worker", "label it").
+func LabelFix(host string, fix []string, verb string) string {
+	var own, system []string
+	for _, kv := range fix {
+		if v1.IsSystemLabel(kv) {
+			system = append(system, kv)
+		} else {
+			own = append(own, kv)
+		}
+	}
+	var parts []string
+	if len(own) > 0 {
+		parts = append(parts, fmt.Sprintf("%s (kvo label host %s %s)", verb, host, strings.Join(own, " ")))
+	}
+	if len(system) > 0 {
+		parts = append(parts, fmt.Sprintf("%s follow the host itself (kvoadm sets its region and zone: kvoadm worker install --region, --zone)", strings.Join(system, ", ")))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // noWorkerWith is the reason when every one of the excluded hosts lacked the address a host port
@@ -366,13 +432,13 @@ func classFilter(silo *v1.Silo, h *v1.Host, classes map[string]Class) string {
 	for _, name := range used {
 		c, ok := classes[name]
 		if !ok {
-			return "class " + name + ": no plugin serves it (is its plugin installed and running?)"
+			return "class " + name + ": no provider serves it (is there a StorageClass of that name, and has its Provider registered? kvo get provider)"
 		}
 		if c.OwnHostsOnly && (h.Status.Provider == nil || h.Status.Provider.Name != c.Plugin) {
 			return "class " + name + " needs a " + c.Plugin + " machine"
 		}
-		if c.Mount && !slices.Contains(h.Status.MountClasses, name) {
-			return "class " + name + " needs the " + c.Plugin + " plugin's node side on the host"
+		if c.Mount && !slices.Contains(h.Status.MountDrivers, c.Driver) {
+			return "class " + name + " needs the " + c.Plugin + " provider's node side on the host"
 		}
 	}
 	for _, v := range silo.Status.Volumes {

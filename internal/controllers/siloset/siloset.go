@@ -4,7 +4,7 @@
 //
 // Nothing is replaced to "heal": an instance that breaks is restarted in place by its host's
 // agent. Scale-in follows the set's policy (NewestFirst or OldestFirst, the ones not Ready first)
-// and never removes a protected instance (kevaso.com/protected=true). A template with volumes
+// and never removes a protected instance (spec.protected, kvo protect). A template with volumes
 // keeps the data on a not-Ready instance: the surge instances, the newest beyond the desired
 // count, are removed first. Standby instances are booted
 // and idle; when the set needs more instances it takes a standby one first (a warm pool), then
@@ -61,7 +61,7 @@ func Owned(set *v1.SiloSet, s *v1.Silo) bool {
 	return false
 }
 
-func protected(s *v1.Silo) bool { return s.Labels[v1.LabelProtected] == "true" }
+func protected(s *v1.Silo) bool { return s.Spec.Protected }
 func standby(s *v1.Silo) bool   { return s.Labels[v1.LabelStandby] == "true" }
 
 // Decide plans the set's next step from its instances (the silos it owns). Pure.
@@ -107,11 +107,8 @@ func Decide(set *v1.SiloSet, instances []*v1.Silo) Plan {
 		n := *s
 		want := set.Instance(v1.InstanceIndex(set.Name, s.Name), standby)
 		n.Spec = want.Spec
-		labels := want.Labels
-		if protected(s) {
-			labels[v1.LabelProtected] = "true"
-		}
-		n.Labels = labels
+		n.Spec.Protected = s.Spec.Protected // kvo protect's, on the instance: a roll keeps it
+		n.Labels = want.Labels
 		return &n
 	}
 
@@ -270,6 +267,41 @@ func Decide(set *v1.SiloSet, instances []*v1.Silo) Plan {
 		}
 	}
 
+	// kvo restart siloset --rolling: each instance restarted where it is (its spec.restart set to
+	// the set's), one at a time under the same limit as a rollout: not while one rolls out (that
+	// makes instances afresh anyway). One asked and not yet done counts as not Ready.
+	restarting := 0
+	if set.Spec.Restart != "" && !rolling {
+		ready := 0
+		for _, s := range active {
+			if Ready(s) && !s.RestartDue() && !isNew(p, s) {
+				ready++
+			}
+		}
+		for _, s := range append(append([]*v1.Silo{}, active...), spare...) {
+			if s.Spec.Restart == set.Spec.Restart {
+				if s.RestartDue() {
+					restarting++
+				}
+				continue
+			}
+			restarting++
+			if isNew(p, s) || updated[s.Name] {
+				continue
+			}
+			if !standby(s) && Ready(s) {
+				if ready-1 < minReady {
+					continue
+				}
+				ready--
+			}
+			n := *s
+			n.Spec.Restart = set.Spec.Restart
+			p.Update = append(p.Update, &n)
+			updated[s.Name] = true
+		}
+	}
+
 	// Status, as of now (what's being created isn't there yet).
 	st := &p.Status
 	for _, s := range instances {
@@ -301,6 +333,9 @@ func Decide(set *v1.SiloSet, instances []*v1.Silo) Plan {
 		cond.Reason = "UpdateAvailable"
 		cond.Message = fmt.Sprintf("%d/%d ready; %d on an older revision (upgradePolicy Manual: kvo reset silo NAME, or kvo reset siloset %s --rolling)",
 			st.Ready, set.Spec.Instances, st.Instances-st.Standby-st.Updated, set.Name)
+	case restarting > 0 && !rolling:
+		cond.Status, cond.Reason = meta.ConditionFalse, "Restarting"
+		cond.Message = fmt.Sprintf("%d/%d ready, %d to restart (kvo restart siloset --rolling)", st.Ready, set.Spec.Instances, restarting)
 	case rolling || st.Updated < st.Instances-st.Standby:
 		cond.Status, cond.Reason = meta.ConditionFalse, "RollingOut"
 		cond.Message = fmt.Sprintf("%d/%d ready, %d on revision %s", st.Ready, set.Spec.Instances, st.Updated, rev)
@@ -390,6 +425,18 @@ func (c *Controller) Reconcile(ctx context.Context, k engine.Key) (engine.Result
 		}
 	}
 	var errs []error
+	for _, s := range append(append([]*v1.Silo(nil), p.Create...), p.Update...) {
+		for _, cl := range set.InstanceClaims(s.Name) { // made first: the silo names them
+			if err := c.Client.Create(ctx, cl); err != nil && !client.IsAlreadyExists(err) {
+				errs = append(errs, fmt.Errorf("claim %s for %s: %w", cl.Name, s.Name, err))
+			}
+		}
+	}
+	for _, s := range insts {
+		if s.DeletionTimestamp == nil {
+			errs = append(errs, c.growClaims(ctx, set, s.Name)...)
+		}
+	}
 	for _, s := range p.Create {
 		if err := c.Client.Create(ctx, s); err != nil && !client.IsAlreadyExists(err) {
 			errs = append(errs, fmt.Errorf("create %s: %w", s.Name, err))
@@ -551,4 +598,30 @@ func (c *Controller) deleteInstance(ctx context.Context, set *v1.SiloSet, s *v1.
 		return nil
 	}
 	return client.IgnoreNotFound(err)
+}
+
+// growClaims raises instance silo's claims to their template's size when the template asks for
+// more (the owner: a set's claims follow its templates, unlike a StatefulSet's; the API allowed it
+// only where the class lets claims grow, and never less). A claim made bigger by hand is left so.
+func (c *Controller) growClaims(ctx context.Context, set *v1.SiloSet, silo string) []error {
+	var errs []error
+	for _, want := range set.InstanceClaims(silo) {
+		var cl v1.VolumeClaim
+		if err := c.Client.Get(ctx, "VolumeClaim", want.Namespace, want.Name, &cl); err != nil {
+			if !client.IsNotFound(err) {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		have, err1 := v1.ParseBytes(cl.Spec.Size)
+		asked, err2 := v1.ParseBytes(want.Spec.Size)
+		if err1 != nil || err2 != nil || asked <= have || cl.Spec.Class != want.Spec.Class {
+			continue
+		}
+		cl.Spec.Size = want.Spec.Size
+		if err := c.Client.Update(ctx, &cl); err != nil {
+			errs = append(errs, fmt.Errorf("growing claim %s to %s: %w", cl.Name, want.Spec.Size, err))
+		}
+	}
+	return errs
 }

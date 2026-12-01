@@ -352,7 +352,7 @@ func TestDecideRefusesLabelledEngineVolumesWithNoSilo(t *testing.T) {
 	}
 }
 
-// K-114: volumes on Kevaso's own storage with no silo on the host (a kept copy's, a deleted
+// K-114: volumes on Kevaso's own storage with no silo on the host (left under Retain, a deleted
 // silo's disk, or a volume group that couldn't be read) go only with --wipe-storage.
 func TestDecideRefusesStrayVolumesWithoutWipeStorage(t *testing.T) {
 	rec := Record{State: fresh}
@@ -376,5 +376,26 @@ func TestDecideRefusesStrayVolumesWithoutWipeStorage(t *testing.T) {
 	withSilo := Inspection{Record: &rec, Silos: []string{"vm kevaso-silo-01.service"}, PVs: []PV{{"/dev/loop3", StorageImage}}, Volumes: []string{"kv-01 20.00g"}, Now: afterInstall}
 	if d, err := Decide(withSilo, Flags{Force: true}); err != nil || d.Plan.Storage != StorageLoop {
 		t.Errorf("volumes with their silo, --force: %+v %v", d.Plan, err)
+	}
+}
+
+// Seen on the Intel after a docker silo and a microVM were deleted: the refusal named only the
+// docker volume and called it "a kept copy's" (kept copies are gone). It names both, on the engine
+// and on the storage file, as local Volumes' data.
+func TestStrayVolumesAreAllNamed(t *testing.T) {
+	rec := Record{State: fresh}
+	in := Inspection{Record: &rec, PVs: []PV{{"/dev/loop3", StorageImage}}, Volumes: []string{"kvl-vol-8d 1.00g"},
+		EngineVolumes: []string{"kvl-vol-09"}, StorageFile: StorageImage + " 20G", Now: afterInstall}
+	_, err := Decide(in, Flags{})
+	if !errors.Is(err, ErrStrayVolumes) {
+		t.Fatalf("%v, want ErrStrayVolumes", err)
+	}
+	for _, want := range []string{"kvl-vol-09 (docker or podman)", "kvl-vol-8d 1.00g (on Kevaso's storage file", "local Volumes' data", "--wipe-storage"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal says no %q:\n%v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "kept copy") {
+		t.Errorf("the refusal speaks of kept copies:\n%v", err)
 	}
 }

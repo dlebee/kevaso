@@ -27,7 +27,7 @@ func metalAPIServer(ip, port string) string {
 }
 
 // metalAPIServerFor is the URL this Mac uses for machine 1's API, and the one
-// kvoadm init records in kvo's config. A real machine (port 6443) is
+// kvoadm system install records in kvo's config. A real machine (port 6443) is
 // https://external:6443. A pair lab publishes 6443 on the lab host at the slot
 // port; the machine's external address is on the lab's external bridge, which
 // this Mac does not route. The worker does not use this URL: a second machine

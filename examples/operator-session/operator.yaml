@@ -1,0 +1,59 @@
+# The operator, applied with kvo by a cluster admin (brainstorm §6, rule 2): its kinds
+# (kinds.yaml, policies.yaml), a namespace for its controller, the controller's service account and
+# what it may do, and the SiloSet running the controller. Two copies: one acts at a time (its
+# LeaderLease), the other takes over.
+#
+#   kvo apply -f examples/operator-session/kinds.yaml
+#   kvo apply -f examples/operator-session/policies.yaml
+#   kvo apply -f examples/operator-session/operator.yaml
+#
+# IMAGE is the controller's image: build it (Dockerfile), push it where the workers pull from, and
+# name it here, pinned by its digest (REGISTRY/kevaso-operator-session@sha256:…).
+apiVersion: kevaso/v1
+kind: Namespace
+metadata: { name: sessions-system }
+---
+apiVersion: kevaso/v1
+kind: ServiceAccount
+metadata: { name: sessions-controller, namespace: sessions-system }
+---
+# What the controller may do in every namespace: its kinds, and the silos it makes. Never RBAC.
+apiVersion: kevaso/v1
+kind: ClusterRole
+metadata: { name: sessions-controller }
+rules:
+  - { verbs: [get, list, watch, update], resources: [sessions.example.dev] }   # update: its finalizer
+  - { verbs: [update], resources: [sessions.example.dev/status] }
+  - { verbs: [get, list, watch], resources: [sessiontemplates.example.dev] }
+  - { verbs: [get, list, watch, create, delete], resources: [silos] }
+---
+apiVersion: kevaso/v1
+kind: ClusterRoleBinding
+metadata: { name: sessions-controller }
+roleRef: { kind: ClusterRole, name: sessions-controller }
+subjects: [{ kind: ServiceAccount, name: sessions-controller, namespace: sessions-system }]
+---
+# Its LeaderLease, in its own namespace only.
+apiVersion: kevaso/v1
+kind: Role
+metadata: { name: sessions-controller-lease, namespace: sessions-system }
+rules:
+  - { verbs: [get, create, update], resources: [leaderleases] }
+---
+apiVersion: kevaso/v1
+kind: RoleBinding
+metadata: { name: sessions-controller-lease, namespace: sessions-system }
+roleRef: { kind: Role, name: sessions-controller-lease }
+subjects: [{ kind: ServiceAccount, name: sessions-controller }]
+---
+apiVersion: kevaso/v1
+kind: SiloSet
+metadata: { name: sessions-controller, namespace: sessions-system }
+spec:
+  instances: 2
+  template:
+    runtime: docker
+    serviceAccount: sessions-controller
+    container:
+      image: IMAGE
+    resources: { requests: { cpu: 1, memory: 128Mi } }

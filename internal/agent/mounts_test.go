@@ -18,10 +18,10 @@ import (
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/drivertest"
 	"kevaso.com/core/sdk/kri"
 	"kevaso.com/core/sdk/kri/fake"
+	"kevaso.com/core/sdk/ksi"
 )
 
 // A mount-reach volume: the node side on this host mounts it once the control plane says it's
@@ -34,12 +34,12 @@ func TestNodeSideMountsAVolume(t *testing.T) {
 		ts := httptest.NewServer(srv)
 		c := client.New(ts.URL)
 		_ = c.Create(ctx, &v1.Namespace{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Namespace"}, ObjectMeta: meta.ObjectMeta{Name: "dev"}})
-		share := kplugintest.New()
+		share := drivertest.New()
 		rt := fake.New()
 		a := &agent.Agent{Client: c, HostName: "hv1", Runtimes: map[string]kri.Runtime{"docker": rt}, Clock: clock.Real{}}
 		if withNode {
 			a.Nodes = &plugins.Registry{}
-			if err := a.Nodes.Add(ctx, share.Node("hv1")); err != nil {
+			if err := a.Nodes.Add(ctx, plugins.Local("fake", "0.0.0", share.Node("hv1"))); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -47,14 +47,15 @@ func TestNodeSideMountsAVolume(t *testing.T) {
 
 		vs, _ := share.EnsureVolume(ctx, kplugintestVolume())
 		s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "pad", Namespace: "dev"},
-			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "busybox"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
-				Volumes: []v1.Volume{{Name: "home", Class: kplugintest.ClassShare, Size: "5Gi", MountPath: "/home"}}}}
+			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "busybox"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
+				Volumes: []v1.Volume{{Name: "home", Class: drivertest.ClassShare, Size: "5Gi", MountPath: "/home"}}}}
+		claimVolumes(t, ctx, c, s)
 		if err := c.Create(ctx, s); err != nil {
 			t.Fatal(err)
 		}
 		// What the volumes controller writes: created, this host's to mount.
 		s.Status.Host, s.Status.Phase = "hv1", "Scheduled"
-		s.Status.Volumes = []v1.VolumeStatus{{Name: "home", Class: kplugintest.ClassShare, Handle: vs.Handle, AttachedTo: "hv1"}}
+		s.Status.Volumes = []v1.VolumeStatus{{Name: "home", Class: drivertest.ClassShare, Handle: vs.Handle, AttachedTo: "hv1"}}
 		if err := c.UpdateStatus(ctx, s); err != nil {
 			t.Fatal(err)
 		}
@@ -100,8 +101,8 @@ func TestNodeSideMountsAVolume(t *testing.T) {
 	}
 }
 
-func kplugintestVolume() kplugin.Volume {
-	return kplugin.Volume{Class: kplugintest.ClassShare, ID: "u/home"}
+func kplugintestVolume() ksi.Volume {
+	return ksi.Volume{Class: drivertest.ClassShare, ID: "u/home"}
 }
 
 // A mount-reach volume that stops answering (a JuiceFS mount whose metadata database is down:
@@ -116,7 +117,7 @@ func TestVolumeNotAnsweringIsSaid(t *testing.T) {
 	defer cancel() // before the server closes: the agent's watches end first
 	c := client.New(ts.URL)
 	_ = c.Create(ctx, &v1.Namespace{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Namespace"}, ObjectMeta: meta.ObjectMeta{Name: "dev"}})
-	share := kplugintest.New()
+	share := drivertest.New()
 	var mu sync.Mutex
 	mode := "ok"                // ok | hang | fail
 	back := make(chan struct{}) // closed: hanging calls return
@@ -142,19 +143,20 @@ func TestVolumeNotAnsweringIsSaid(t *testing.T) {
 		mode = m
 		mu.Unlock()
 	}
-	if err := a.Nodes.Add(ctx, share.Node("hv1")); err != nil {
+	if err := a.Nodes.Add(ctx, plugins.Local("fake", "0.0.0", share.Node("hv1"))); err != nil {
 		t.Fatal(err)
 	}
 	agent.RunForTest(t, ctx, a)
 	vs, _ := share.EnsureVolume(ctx, kplugintestVolume())
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "pad", Namespace: "dev"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "busybox"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
-			Volumes: []v1.Volume{{Name: "home", Class: kplugintest.ClassShare, Size: "1Gi", MountPath: "/home"}}}}
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "busybox"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
+			Volumes: []v1.Volume{{Name: "home", Class: drivertest.ClassShare, Size: "1Gi", MountPath: "/home"}}}}
+	claimVolumes(t, ctx, c, s)
 	if err := c.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}
 	s.Status.Host, s.Status.Phase = "hv1", "Scheduled"
-	s.Status.Volumes = []v1.VolumeStatus{{Name: "home", Class: kplugintest.ClassShare, Handle: vs.Handle, AttachedTo: "hv1"}}
+	s.Status.Volumes = []v1.VolumeStatus{{Name: "home", Class: drivertest.ClassShare, Handle: vs.Handle, AttachedTo: "hv1"}}
 	if err := c.UpdateStatus(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +177,7 @@ func TestVolumeNotAnsweringIsSaid(t *testing.T) {
 	set("hang")
 	wait("said not answering, still Running", func(x *v1.Silo, c *meta.Condition) bool {
 		return c != nil && c.Status == meta.ConditionFalse && c.Reason == "NotAnswering" &&
-			strings.Contains(c.Message, "home ("+kplugintest.ClassShare+") hasn't answered") && x.Status.Phase == agent.PhaseRunning
+			strings.Contains(c.Message, "home ("+drivertest.ClassShare+") hasn't answered") && x.Status.Phase == agent.PhaseRunning
 	})
 	set("fail")
 	close(back) // the hung call returns an error, and so does every later one

@@ -8,7 +8,7 @@ import (
 )
 
 // K-107: a hold within one history (the store rolled back, then writing again) ends only on a new
-// history (kvoadm init --restore) or a person's command (kvoadm host trust-control-plane): never
+// history (kvoadm system install --restore) or a person's command (kvoadm host trust-control-plane): never
 // by the rolled-back store's revision catching up with what this worker kept, which two workers
 // reach at different times (a moved silo then runs on both). The hold is kept across a restart.
 func TestASameHistoryHoldEndsOnlyOnANewHistory(t *testing.T) {

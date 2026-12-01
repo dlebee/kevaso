@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,7 +16,7 @@ func host(name string, opts ...hostOpt) *v1.Host {
 	h.Spec.Components.Worker = &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "cloud-hypervisor"}}}
 	h.Status.Conditions = []meta.Condition{{Type: "Ready", Status: meta.ConditionTrue}}
 	h.Status.Runtimes = map[string]v1.RuntimeStatus{"cloud-hypervisor": {State: "Ready"}}
-	h.Status.Allocatable = v1.Resources{CPU: 8, Memory: "16Gi"}
+	h.Status.Allocatable = v1.HostResources{CPU: 8, Memory: "16Gi"}
 	for _, o := range opts {
 		o(h)
 	}
@@ -24,9 +25,9 @@ func host(name string, opts ...hostOpt) *v1.Host {
 
 func labels(kv ...string) hostOpt {
 	return func(h *v1.Host) {
-		h.Spec.Components.Worker.Labels = map[string]string{}
+		h.Labels = map[string]string{}
 		for i := 0; i < len(kv); i += 2 {
-			h.Spec.Components.Worker.Labels[kv[i]] = kv[i+1]
+			h.Labels[kv[i]] = kv[i+1]
 		}
 	}
 }
@@ -59,7 +60,7 @@ type siloOpt func(*v1.Silo)
 
 func silo(name string, opts ...siloOpt) *v1.Silo {
 	s := &v1.Silo{ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
-		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{CPU: 2, Memory: "4Gi"}}}
+		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "2", Memory: "4Gi"}}}}
 	for _, o := range opts {
 		o(s)
 	}
@@ -75,7 +76,9 @@ func tolerate(k, v string, e v1.TaintEffect) siloOpt {
 }
 func on(h string) siloOpt { return func(s *v1.Silo) { s.Status.Host = h } }
 func size(cpu int, m string) siloOpt {
-	return func(s *v1.Silo) { s.Spec.Resources = v1.Resources{CPU: cpu, Memory: m} }
+	return func(s *v1.Silo) {
+		s.Spec.Resources = v1.Resources{Requests: v1.ResourceList{CPU: v1.Quantity(strconv.Itoa(cpu)), Memory: v1.Quantity(m)}}
+	}
 }
 func withRuntime(r string) siloOpt     { return func(s *v1.Silo) { s.Spec.Runtime = r } }
 func hosts(hs ...*v1.Host) []*v1.Host  { return hs }

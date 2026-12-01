@@ -2,7 +2,7 @@ package kvoadm
 
 import "testing"
 
-// kvoadm init printed "kvoadm users resign root@ADDRESS … --kvo" for renewing kvo's certificate:
+// kvoadm system install printed "kvoadm users resign root@ADDRESS … --kvo" for renewing kvo's certificate:
 // wrong where root can't log in over SSH (found installing from the docs on a machine reached as
 // ubuntu). kvoadm knows the system node's name; the admin hint already used it.
 func TestKvoRenewHintUsesTheSystemNodesName(t *testing.T) {

@@ -66,6 +66,9 @@ type State struct {
 	// class's folder holding its root disk image (spec.disk.class).
 	Volumes []kri.Volume `json:"volumes,omitempty"`
 	RootDir string       `json:"rootDir,omitempty"`
+	// GuestSizes are the sizes of its local Volumes' LVs when its guest last mounted them (and
+	// grew their filesystems to them), by Volume: what it can use until its next boot.
+	GuestSizes map[string]int64 `json:"guestSizes,omitempty"`
 	// KeyFromDisk is set when this copy was created onto a root image that was already
 	// there, so the guest already has its host key. A key generated for a new image stays:
 	// adopting the reported one would pin a key the guest does not have.
@@ -321,16 +324,17 @@ func (r *Runtime) Create(ctx context.Context, spec kri.Spec) error {
 			}
 		}
 	}
-	// The same for its local volumes (K-111): one there with no state is an earlier copy's data.
-	// Made over, it was taken into the new silo, and a failed step's clean-up removed it.
+	// The same for a root LV when the root is on a mount class (K-111). Local Volumes' LVs are
+	// the Volumes' (kvl-VOLUME): one already there is the Volume's data, used as it is, and never
+	// removed by a failed step's clean-up (deleteLockedRoot removes only the root).
 	if _, ok, _ := r.readState(spec.ID); !ok {
 		out, lerr := r.Host.Run(ctx, "lvs", "--noheadings", "-o", "lv_name", VG)
 		if lerr != nil {
 			return fmt.Errorf("%s: logical volumes in %s could not be listed (%w): not making the silo until they can", spec.ID, VG, lerr)
 		}
 		for _, f := range strings.Fields(string(out)) {
-			if f == n.LV || strings.HasPrefix(f, n.LV+"-") { // the root LV's own name, not only its local volumes
-				return fmt.Errorf("%s: local volume %s/%s is there with no state of this host's (%s/silo.json): not making the silo over it; "+
+			if f == n.LV { // the root LV's own name
+				return fmt.Errorf("%s: root volume %s/%s is there with no state of this host's (%s/silo.json): not making the silo over it; "+
 					"keep it (restore silo.json) or remove it yourself (lvremove %s/%s) to start afresh", spec.ID, VG, f, n.Dir, VG, f)
 			}
 		}
@@ -357,7 +361,7 @@ func (r *Runtime) Create(ctx context.Context, spec kri.Spec) error {
 	if mem <= 0 {
 		mem = 1 << 30
 	}
-	cpus := spec.CPU
+	cpus := kri.VCPUs(spec.CPUMilli) // its request, rounded up to whole vCPUs
 	if cpus <= 0 {
 		cpus = 1
 	}
@@ -813,9 +817,10 @@ func (r *Runtime) Delete(ctx context.Context, id kri.ID) error {
 }
 
 // deleteLocked removes what the silo owns on this host: its units (VMM first, then virtiofsd),
-// TAP, LVs (root and local volumes) and directory. A root disk image on a mount class's folder is
-// the volume's, not this host's: it stays (the silo may have moved; deleting the silo deletes the
-// volume through its plugin).
+// TAP, root LV and directory. Its local Volumes' LVs are the Volumes', not the silo's: they stay
+// (kri.LocalVolumes). A root disk image on a mount class's folder is the volume's, not this
+// host's: it stays (the silo may have moved; deleting the silo deletes the volume through its
+// plugin).
 func (r *Runtime) deleteLocked(ctx context.Context, id kri.ID) error {
 	return r.deleteLockedRoot(ctx, id, true)
 }
@@ -843,14 +848,6 @@ func (r *Runtime) deleteLockedRoot(ctx context.Context, id kri.ID, dropRoot bool
 	if l.RootFile == "" && dropRoot { // a step-failure removes the root LV only if this Create made it
 		lvs = append(lvs, n.LV)
 	}
-	// Every local volume it ever had (one dropped from the spec is kept until the silo goes).
-	if out, err := r.Host.Run(ctx, "lvs", "--noheadings", "-o", "lv_name", VG); err == nil {
-		for _, f := range strings.Fields(string(out)) {
-			if strings.HasPrefix(f, n.LV+"-") {
-				lvs = append(lvs, f)
-			}
-		}
-	}
 	for _, lv := range lvs {
 		if out, err := r.Host.Run(ctx, "lvs", "--noheadings", VG+"/"+lv); err == nil && len(bytes.TrimSpace(out)) > 0 {
 			if err := r.runPool(ctx, "lvremove", "-q", "-y", VG+"/"+lv); err != nil {
@@ -861,9 +858,8 @@ func (r *Runtime) deleteLockedRoot(ctx context.Context, id kri.ID, dropRoot bool
 	return r.Host.RemoveAll(n.Dir)
 }
 
-// HasHostStorage implements kri.HostStorage. True when this host holds a root LV or any volume
-// LV for id (a name kv-…-). applyLayout never removes a volume LV, so one taken out of the spec
-// is still here until a delete of the silo removes it.
+// HasHostStorage implements kri.HostStorage. True when this host holds id's root LV (its local
+// Volumes' LVs are not the copy's).
 func (r *Runtime) HasHostStorage(ctx context.Context, id kri.ID) (bool, error) {
 	n := NamesFor(id)
 	out, err := r.Host.Run(ctx, "lvs", "--noheadings", "-o", "lv_name", VG)
@@ -871,24 +867,7 @@ func (r *Runtime) HasHostStorage(ctx context.Context, id kri.ID) (bool, error) {
 		return false, fmt.Errorf("%s: logical volumes in %s could not be listed (%w): not treating this copy as without a disk", id, VG, err)
 	}
 	for _, f := range strings.Fields(string(out)) {
-		if f == n.LV || strings.HasPrefix(f, n.LV+"-") { // root LV, or a volume LV kept after it left the spec
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// HasHostVolume implements kri.HostVolume. True when this host holds a volume LV for id
-// (a name kv-…-). The root LV is not one: a handoff of a host-local root removes that disk.
-// applyLayout never removes a volume LV, so one taken out of the spec is still here.
-func (r *Runtime) HasHostVolume(ctx context.Context, id kri.ID) (bool, error) {
-	n := NamesFor(id)
-	out, err := r.Host.Run(ctx, "lvs", "--noheadings", "-o", "lv_name", VG)
-	if err != nil { // a failed list is not "no volume"
-		return false, fmt.Errorf("%s: logical volumes in %s could not be listed (%w): not treating this copy as without a volume", id, VG, err)
-	}
-	for _, f := range strings.Fields(string(out)) {
-		if strings.HasPrefix(f, n.LV+"-") { // a volume LV, not the root disk
+		if f == n.LV { // its root LV
 			return true, nil
 		}
 	}
@@ -1408,7 +1387,7 @@ func (r *Runtime) ResetGated(ctx context.Context, spec kri.Spec, gate func(conte
 	if mem <= 0 {
 		mem = 1 << 30
 	}
-	cpus := spec.CPU
+	cpus := kri.VCPUs(spec.CPUMilli) // its request, rounded up to whole vCPUs
 	if cpus <= 0 {
 		cpus = 1
 	}
@@ -1642,5 +1621,6 @@ var (
 	_ kri.GuestHostKeySource = (*Runtime)(nil)
 	_ kri.GuestHostKeySetter = (*Runtime)(nil)
 	_ kri.HostStorage        = (*Runtime)(nil)
-	_ kri.HostVolume         = (*Runtime)(nil)
+	_ kri.LocalVolumes       = (*Runtime)(nil)
+	_ kri.LocalVolumeGrower  = (*Runtime)(nil)
 )

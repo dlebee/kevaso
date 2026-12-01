@@ -75,8 +75,12 @@ func cascadeRig(t *testing.T) (*cluster, *deleteLog) {
 	if err := c.admin.Create(c.ctx, ns("web3")); err != nil {
 		t.Fatal(err)
 	}
+	if err := c.admin.Create(c.ctx, &v1.VolumeClaim{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "VolumeClaim"}, ObjectMeta: meta.ObjectMeta{Name: "db-data", Namespace: "web3"},
+		Spec: v1.VolumeClaimSpec{Class: v1.VolumeLocal, Size: "1Gi"}}); err != nil {
+		t.Fatal(err)
+	}
 	withDisk := silo("db", "web3")
-	withDisk.Spec.Volumes = []v1.Volume{{Name: "data", MountPath: "/data", Size: "1Gi"}}
+	withDisk.Spec.Volumes = []v1.Volume{{Name: "data", Claim: "db-data", MountPath: "/data"}}
 	for _, o := range []meta.Object{
 		withDisk, silo("rpc", "web3"),
 		&v1.Service{TypeMeta: tm("Service"), ObjectMeta: meta.ObjectMeta{Name: "rpc", Namespace: "web3"},
@@ -120,7 +124,7 @@ func TestNamespaceCascadeStopsSilosFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Summary != "2 silos (1 with disks), 1 service, 1 secret, 1 role" {
+	if p.Summary != "2 silos (1 with disks), 1 service, 1 volumeclaim, 1 secret, 1 role" {
 		t.Fatalf("plan: %q", p.Summary)
 	}
 	if err := c.admin.DeleteNamespace(c.ctx, "web3", client.DeleteOptions{Cascade: true, Plan: p.ID}); err != nil {
@@ -143,7 +147,7 @@ func TestNamespaceCascadeStopsSilosFirst(t *testing.T) {
 		}
 		last = stage
 	}
-	want := []string{"Silo", "Silo", "Service", "Secret", "Role", "Namespace"}
+	want := []string{"Silo", "Silo", "Service", "VolumeClaim", "Secret", "Role", "Namespace"}
 	if strings.Join(kinds, " ") != strings.Join(want, " ") {
 		t.Fatalf("deleted %v, want %v", kinds, want)
 	}
@@ -171,7 +175,7 @@ func TestNamespaceCascadeStopsOnAFailedStepAndResumes(t *testing.T) {
 	}
 	failed := n.Annotations[client.AnnotationCascadeFailed]
 	if n.Status.Phase != "Terminating" || !strings.Contains(failed, "step 2/5, remove load balancers: service rpc:") ||
-		!strings.Contains(failed, "Left: 1 service (rpc), 1 secret (db-password), 1 role (ops)") {
+		!strings.Contains(failed, "Left: 1 service (rpc), 1 volumeclaim (db-data), 1 secret (db-password), 1 role (ops)") {
 		t.Fatalf("phase %q, failure %q", n.Status.Phase, failed)
 	}
 	for _, k := range st.log() {
@@ -216,7 +220,7 @@ func TestNamespaceCascadeRBAC(t *testing.T) {
 	_, err := ana.PlanNamespaceDelete(c.ctx, "web3")
 	var ce *client.Error
 	if !errors.As(err, &ce) || ce.Code != http.StatusForbidden ||
-		!strings.HasPrefix(ce.Message, "user:ana may not delete 1 secret (db-password), 1 role binding (ana), 2 roles (ops, silo-deleter) in namespace web3 (no role lets ana delete") {
+		!strings.HasPrefix(ce.Message, "user:ana may not delete 1 volumeclaim (db-data), 1 secret (db-password), 1 role binding (ana), 2 roles (ops, silo-deleter) in namespace web3 (no role lets ana delete") {
 		t.Fatalf("plan as ana: %v", err)
 	}
 	if !strings.Contains(ce.Message, "nothing was deleted") {
@@ -235,7 +239,7 @@ func TestNamespaceCascadeRBAC(t *testing.T) {
 	}
 	// Given the rest, she may.
 	if err := c.admin.Create(c.ctx, &v1.Role{TypeMeta: tm("Role"), ObjectMeta: meta.ObjectMeta{Name: "rest", Namespace: "web3"},
-		Rules: []v1.PolicyRule{{Verbs: []string{"delete"}, Resources: []string{"secrets", "roles", "rolebindings"}}}}); err != nil {
+		Rules: []v1.PolicyRule{{Verbs: []string{"delete"}, Resources: []string{"secrets", "roles", "rolebindings", "volumeclaims"}}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.admin.Create(c.ctx, &v1.RoleBinding{TypeMeta: tm("RoleBinding"), ObjectMeta: meta.ObjectMeta{Name: "ana-rest", Namespace: "web3"},
@@ -246,4 +250,9 @@ func TestNamespaceCascadeRBAC(t *testing.T) {
 		t.Fatalf("cascade as ana, allowed: %v", err)
 	}
 	gone(t, c, "web3")
+}
+
+func clusterBind(name, role string, subs ...v1.Subject) *v1.ClusterRoleBinding {
+	return &v1.ClusterRoleBinding{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "ClusterRoleBinding"},
+		ObjectMeta: meta.ObjectMeta{Name: name}, RoleRef: v1.RoleRef{Kind: "ClusterRole", Name: role}, Subjects: subs}
 }

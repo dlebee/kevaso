@@ -181,11 +181,28 @@ type SiloSetSpec struct {
 	// Reset, when it changes, resets every instance onto the current image, rolling
 	// (`kvo reset siloset --rolling`), whatever the upgrade policy.
 	Reset string `json:"reset,omitempty"`
+	// Restart, when it changes, restarts every instance where it is, one at a time under the
+	// set's limits (`kvo restart siloset --rolling`): each instance's spec.restart is set to it in
+	// turn. It is not part of the revision: nothing is made afresh.
+	Restart string `json:"restart,omitempty"`
 	// IPs names the IPSet whose members the instances take by ordinal (instance N, member N),
 	// where the template says own (hostPort: { own: true }, egress.source: { own: true }). Only
 	// when the template uses own.
 	IPs string `json:"ips,omitempty"`
+	// VolumeClaimTemplates make one VolumeClaim per instance (Kubernetes' volumeClaimTemplates):
+	// template NAME gives instance SILO the claim NAME-SILO, made before it starts, and a template
+	// volume whose claim is NAME uses it. Claims stay when instances or the set go.
+	VolumeClaimTemplates []VolumeClaimTemplate `json:"volumeClaimTemplates,omitempty"`
 }
+
+// VolumeClaimTemplate is a claim each instance gets its own copy of.
+type VolumeClaimTemplate struct {
+	Name string          `json:"name"`
+	Spec VolumeClaimSpec `json:"spec"`
+}
+
+// InstanceClaim is the claim template name gives instance silo: NAME-SILO.
+func InstanceClaim(template, silo string) string { return template + "-" + silo }
 
 // SiloTemplate is each instance's Silo spec, plus its labels.
 type SiloTemplate struct {
@@ -214,10 +231,9 @@ const (
 
 // Labels a set puts on its instances.
 const (
-	LabelSiloSet   = "kevaso.com/siloset"
-	LabelRevision  = "kevaso.com/revision"
-	LabelStandby   = "kevaso.com/standby"
-	LabelProtected = "kevaso.com/protected" // "true": never removed by scale-in (kvo protect)
+	LabelSiloSet  = "kevaso.com/siloset"
+	LabelRevision = "kevaso.com/revision"
+	LabelStandby  = "kevaso.com/standby"
 )
 
 // SiloSetStatus is the set as its controller sees it.
@@ -404,6 +420,7 @@ func (s *SiloSet) InstanceSpec() SiloSpec {
 		cc.Command = append([]string(nil), c.Command...)
 		if c.Pull != nil {
 			p := *c.Pull
+			p.Secrets = append([]string(nil), c.Pull.Secrets...)
 			cc.Pull = &p
 		}
 		spec.Container = &cc
@@ -490,8 +507,46 @@ func (s *SiloSet) Instance(i int, standby bool) *Silo {
 		TypeMeta: meta.TypeMeta{APIVersion: APIVersion, Kind: "Silo"},
 		ObjectMeta: meta.ObjectMeta{Name: InstanceName(s.Name, i), Namespace: s.Namespace, Labels: labels,
 			OwnerReferences: []meta.OwnerReference{{APIVersion: APIVersion, Kind: "SiloSet", Name: s.Name, UID: s.UID, Controller: true}}},
-		Spec: instanceSpec(s.InstanceSpec(), InstanceName(s.Name, i)),
+		Spec: s.withRestart(s.instanceVolumes(instanceSpec(s.InstanceSpec(), InstanceName(s.Name, i)), InstanceName(s.Name, i))),
 	}
+}
+
+// withRestart gives an instance the set's restart stamp, outside the revision: one made now
+// starts afresh, so it has nothing to restart.
+func (s *SiloSet) withRestart(spec SiloSpec) SiloSpec {
+	spec.Restart = s.Spec.Restart
+	return spec
+}
+
+// instanceVolumes points instance silo's volumes made from a claim template at its own claim
+// (TEMPLATE-SILO), on its own copy of the list.
+func (s *SiloSet) instanceVolumes(spec SiloSpec, silo string) SiloSpec {
+	if len(s.Spec.VolumeClaimTemplates) == 0 {
+		return spec
+	}
+	tpl := map[string]bool{}
+	for _, ct := range s.Spec.VolumeClaimTemplates {
+		tpl[ct.Name] = true
+	}
+	spec.Volumes = append([]Volume(nil), spec.Volumes...)
+	for i, v := range spec.Volumes {
+		if tpl[v.Claim] {
+			spec.Volumes[i].Claim = InstanceClaim(v.Claim, silo)
+		}
+	}
+	return spec
+}
+
+// InstanceClaims are the claims instance silo gets from the set's templates, as they should be
+// made: they belong to nobody (they stay when the instance or the set goes, as in Kubernetes).
+func (s *SiloSet) InstanceClaims(silo string) []*VolumeClaim {
+	var out []*VolumeClaim
+	for _, ct := range s.Spec.VolumeClaimTemplates {
+		out = append(out, &VolumeClaim{TypeMeta: meta.TypeMeta{APIVersion: APIVersion, Kind: "VolumeClaim"},
+			ObjectMeta: meta.ObjectMeta{Name: InstanceClaim(ct.Name, silo), Namespace: s.Namespace, Labels: map[string]string{LabelSiloSet: s.Name}},
+			Spec:       ct.Spec})
+	}
+	return out
 }
 
 func instanceSpec(spec SiloSpec, name string) SiloSpec {

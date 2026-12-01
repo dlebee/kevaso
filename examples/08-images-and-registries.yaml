@@ -14,10 +14,11 @@
 #
 # A private registry's credential is a Secret of type registry: write-only, never delivered to a
 # silo. Only the agent of the host a silo is placed on gets it, for that silo's pull; it hands it to
-# docker or podman in a throwaway file on tmpfs and removes it after. Naming it (container.pull) needs
-# use on the secret. Labelled kevaso.com/default-pull: "true", it's the namespace's default for its
-# server (`--default-pull` on kvo create secret). OpenShell runtimes pull by themselves and take no
-# credential: container.pull is refused there.
+# docker or podman in a throwaway file on tmpfs and removes it after. Naming it (container.pull.secrets)
+# needs use on the secret. A silo may also name a ServiceAccount (spec.serviceAccount) whose
+# imagePullSecrets come after its own; the first for the image's registry is used, none: no
+# credentials. OpenShell runtimes pull by themselves and take no credential: container.pull is
+# refused there.
 
 apiVersion: kevaso/v1
 kind: Namespace
@@ -38,8 +39,8 @@ spec:
   runtime: docker
   container:
     image: ghcr.io/acme/api:v12   # better: ghcr.io/acme/api@sha256:… (a tag can move)
-    pull: { secretRef: ghcr-pull }
-  resources: { cpu: 1, memory: 1Gi }
+    pull: { secrets: [ghcr-pull] }
+  resources: { requests: { cpu: 1, memory: 1Gi } }
 ---
 apiVersion: kevaso/v1
 kind: VMImage
@@ -57,5 +58,5 @@ metadata: { name: ledger, namespace: payments }
 spec:
   runtime: cloud-hypervisor
   vm: { image: payments-os:v1 }   # a VMImage's version (or a built-in OS image: ubuntu-24.04)
-  resources: { cpu: 2, memory: 4Gi }
+  resources: { requests: { cpu: 2, memory: 4Gi } }
   disk: { size: 20Gi }

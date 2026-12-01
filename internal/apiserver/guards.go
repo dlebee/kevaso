@@ -31,6 +31,9 @@ func (s *Server) guard(ctx context.Context, t target, old, obj meta.Object) erro
 			return errf(http.StatusUnprocessableEntity, "Invalid", "%s %s: %s", t.kind.Kind, obj.GetObjectMeta().Name, joinMessages(errs))
 		}
 	}
+	if err := checkRestartMidMove(old, obj); err != nil {
+		return err
+	}
 	if d, ok := obj.(*v1.KindDefinition); ok {
 		prev, _ := old.(*v1.KindDefinition)
 		if err := s.checkDefinition(ctx, d, prev); err != nil {
@@ -81,21 +84,19 @@ func privileges(obj meta.Object) string {
 		slices.Sort(g)
 		op := slices.Clone(o.Spec.OpenShellPolicies)
 		slices.Sort(op)
-		p += fmt.Sprint("|grants:", g, "|openshellPolicies:", op) + pullOf(o.Spec.Pull())
+		p += fmt.Sprint("|grants:", g, "|openshellPolicies:", op) + pullOf(o.Spec)
 	case *v1.SiloSet:
 		g := slices.Clone(o.Spec.Template.Grants)
 		slices.Sort(g)
 		op := slices.Clone(o.Spec.Template.OpenShellPolicies)
 		slices.Sort(op)
-		p += fmt.Sprint("|grants:", g, "|openshellPolicies:", op) + pullOf(o.Spec.Template.Pull())
+		p += fmt.Sprint("|grants:", g, "|openshellPolicies:", op) + pullOf(o.InstanceSpec())
 	case *v1.Grant:
 		p += "|uses:" + fmt.Sprint(grantUses(o))
 	case *v1.Ingress:
 		p += "|class:" + o.Spec.IngressClass
-	case *v1.Secret:
-		if o.DefaultPull() {
-			p += "|default-pull:" + o.Spec.Server
-		}
+	case *v1.ServiceAccount:
+		p += fmt.Sprint("|imagePullSecrets:", o.ImagePullSecrets)
 	}
 	return p + namedIPs(obj)
 }
@@ -124,9 +125,6 @@ func checkMutatedSecretValue(obj meta.Object) error {
 	if sec, ok := obj.(*v1.Secret); ok && (sec.Spec.Data != nil || sec.Spec.SetData != nil || sec.Spec.RemoveKeys != nil) {
 		return errf(http.StatusUnprocessableEntity, "Invalid", "Secret %s: a mutation policy set spec.data, spec.setData or spec.removeKeys: values are never set by policies", sec.Name)
 	}
-	if cs, ok := obj.(*v1.ClusterSecret); ok && (cs.Spec.Data != nil || cs.Spec.SetData != nil || cs.Spec.RemoveKeys != nil) {
-		return errf(http.StatusUnprocessableEntity, "Invalid", "ClusterSecret %s: a mutation policy set spec.data, spec.setData or spec.removeKeys: values are never set by policies", cs.Name)
-	}
 	return nil
 }
 
@@ -147,4 +145,24 @@ func namedIPs(obj meta.Object) string {
 		}
 	}
 	return ""
+}
+
+// checkRestartMidMove refuses a new spec.restart while the silo moves (kvo move, a drain's
+// handoff): its copy is between hosts, and the host it lands on starts it afresh anyway. A stamp
+// set before the move is applied where it lands (a fresh copy counts as a restart).
+func checkRestartMidMove(old, obj meta.Object) error {
+	o, ok := old.(*v1.Silo)
+	if !ok || isNil(old) {
+		return nil
+	}
+	n := obj.(*v1.Silo)
+	if n.Spec.Restart == o.Spec.Restart || o.Status.MovingFrom == "" {
+		return nil
+	}
+	onto := o.Status.Host
+	if onto == "" {
+		onto = "a host not chosen yet"
+	}
+	return errf(http.StatusConflict, "Moving", "silo %s/%s is moving (from %s, onto %s): a restart waits until it has landed; ask again then (it starts afresh where it lands anyway)",
+		n.Namespace, n.Name, o.Status.MovingFrom, onto)
 }

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	kicdrivers "kevaso.com/core/builtin/kic"
+	kicdrivers "kevaso.com/core/builtin/kii"
 	"kevaso.com/core/internal/ingress"
-	"kevaso.com/core/sdk/kic"
+	"kevaso.com/core/sdk/kii"
 )
 
 // K-089: the invariant, for every built-in driver through the driver interface: the absence,
@@ -44,7 +44,7 @@ func watch(r *rig) (changes func() int, stop func()) {
 		return code, out, err
 	}
 	if call != nil {
-		r.call = func(ctx context.Context, c kic.Call) (int, string, error) {
+		r.call = func(ctx context.Context, c kii.Call) (int, string, error) {
 			st, body, err := call(ctx, c)
 			if r.served() != before {
 				n++
@@ -269,7 +269,7 @@ func TestK089AChangedIngressWithNoLastGoodVersionHolds(t *testing.T) {
 
 func configPath(t *testing.T, r *rig) string {
 	t.Helper()
-	p, err := r.driver.Render(kic.State{Class: "public"})
+	p, err := r.driver.Render(kii.State{Class: "public"})
 	if err != nil || p.Config.Path == "" {
 		t.Fatalf("no config file: %v", err)
 	}

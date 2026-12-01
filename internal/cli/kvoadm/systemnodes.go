@@ -1,15 +1,13 @@
 package kvoadm
 
-// More than one system node (design §3, ADR 0006):
+// More than one system node (design §3, ADR 0006). kvoadm system install and system add
+// (system.go) set machines up as system nodes; here are the pieces they share with:
 //
-//	kvoadm store migrate [USER@]ADDRESS --ssh-key PATH            the first control plane onto etcd, peers on
-//	kvoadm host add [USER@]ADDRESS --install control-plane [--state-only] …   a second, third system node
-//	kvoadm host install HOST control-plane [--state-only] --ssh-key PATH      an existing host becomes one
+//	kvoadm system add --host WORKER                             an existing host (a worker) becomes one
 //	kvoadm host uninstall HOST control-plane | remove HOST      membership first, never below a majority
 //
-// A cluster on SQLite isn't switched by host add: switching restarts the only API server (every
-// watch re-lists) and needs SSH to that machine, which host add doesn't have. It's one visible
-// step, `kvoadm store migrate`, and host add says so.
+// A cluster on SQLite is moved to etcd before a system node joins (ensureEtcd): its only API
+// server restarts once, and watches re-list.
 
 import (
 	"bufio"
@@ -17,15 +15,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"kevaso.com/core/api/client"
-	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/admconfig"
 	"kevaso.com/core/internal/etcd"
@@ -59,10 +54,10 @@ func JoinReady(hosts []v1.Host) error {
 		}
 		n++
 		if cp.Store != "etcd" {
-			return fmt.Errorf("the cluster keeps its state in SQLite on %s: switch it to etcd first, once:\n    kvoadm store migrate %s --ssh-key PATH\n(the API restarts once; silos keep running)", h.Name, sshAddress(&h))
+			return fmt.Errorf("the cluster keeps its state in SQLite on %s: kvoadm system add moves it to etcd before it joins a host (the API restarts once; silos keep running)", h.Name)
 		}
 		if cp.PeerURL == "" {
-			return fmt.Errorf("%s's etcd member listens for no peers: run kvoadm store migrate %s --ssh-key PATH (it adds the peer listener)", h.Name, sshAddress(&h))
+			return fmt.Errorf("%s's etcd member listens for no peers: kvoadm system add gives it a peer listener before it joins a host", h.Name)
 		}
 		if cp.Member == "learner" {
 			return fmt.Errorf("%s is still joining (a learner): one system node joins at a time", h.Name)
@@ -145,7 +140,7 @@ func SystemNodeUnit(o HostAddOptions, servers []string, stateOnly, worker bool) 
 	}
 	desc := "Kevaso control plane (kevasod)"
 	if stateOnly {
-		desc = "Kevaso light system node: store member only (kevasod)"
+		desc = "Kevaso db-only system node: store member only (kevasod)"
 	}
 	return `[Unit]
 Description=` + desc + `
@@ -202,7 +197,7 @@ func WithEtcd(unit, peerListen, advertisePeer string) (string, bool, error) {
 		lines[i] = next
 		return strings.Join(lines, "\n"), changed, nil
 	}
-	return "", false, errors.New("no kevasod ExecStart in the unit: is the control plane installed here (kvoadm init)?")
+	return "", false, errors.New("no kevasod ExecStart in the unit: is the control plane installed here (kvoadm system install)?")
 }
 
 func listHosts(ctx context.Context, c *client.Client) ([]v1.Host, error) {
@@ -232,71 +227,6 @@ func apiServers(hosts []v1.Host) []string {
 	return out
 }
 
-// hostAddSystemNode sets a fresh machine up as a system node: declared, a one-time token, the
-// signed kevasod, and `kevasod control-plane --join …`, which joins the store as a learner, is
-// promoted once caught up, and then serves the API (or, state-only, just votes).
-func hostAddSystemNode(ctx context.Context, o HostAddOptions, stdin io.Reader, out io.Writer) error {
-	say := func(f string, a ...any) { _, _ = fmt.Fprintf(out, "→ "+f+"\n", a...) }
-	c, kc, err := adminClient(o.AdminCluster)
-	if err != nil {
-		return err
-	}
-	o.Cluster = kc.Cluster() // the cluster the new system node's kevasod belongs to
-	prepareTarget(kc, &o.InitOptions)
-	if err := needCredential(o.InitOptions); err != nil {
-		return err
-	}
-	hosts, err := listHosts(ctx, c)
-	if err != nil {
-		return err
-	}
-	if err := JoinReady(hosts); err != nil {
-		return err
-	}
-	facts, err := lookFirst(ctx, o.InitOptions, stdin, out)
-	if err != nil {
-		return err
-	}
-	if facts["os_id"] == "macos" {
-		return errors.New("a Mac is a worker, not a system node: control planes run on Linux")
-	}
-	o.looked = true
-	ca := kc.CAPEM()
-	home := kc.Folder() // the cluster's keys: the signing key and kvoadm's SSH key hosts pin
-	o.keys = home
-	h := &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"}, ObjectMeta: meta.ObjectMeta{Name: o.Name},
-		Spec: v1.HostSpec{InternalIP: o.InternalIP, ExternalIP: o.ExternalIP, Region: o.Region, Zone: o.Zone,
-			Components: v1.HostComponents{ControlPlane: &v1.ControlPlaneSpec{StateOnly: o.StateOnly}}}}
-	if err := c.Create(ctx, h); err != nil && !client.IsAlreadyExists(err) {
-		return fmt.Errorf("register host %s: %w", o.Name, err)
-	}
-	kind := "system node"
-	if o.StateOnly {
-		kind = "light system node (state only)"
-	}
-	say("host %s registered (%s)", o.Name, kind)
-	var tok client.JoinTokenResponse
-	if err := c.Call(ctx, http.MethodPost, "/admin/join-tokens", client.JoinTokenRequest{Host: o.Name, Roles: []string{roleSystemNode}}, &tok); err != nil {
-		return err
-	}
-	conn, err := bootstrap(ctx, o.InitOptions, home, stdin, out, say)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close() }()
-	if err := installSystemNode(ctx, conn, o, ca, tok.Token, apiServers(hosts), false); err != nil {
-		return err
-	}
-	say("kevasod started: joining the store as a learner (it's promoted once it has caught up)")
-	target := fmt.Sprintf("%s@%s", o.User, net.JoinHostPort(o.Address, strconv.Itoa(o.SSHPort)))
-	if err := annotateSSH(ctx, c, o.Name, target, conn.Fingerprint); err != nil {
-		say("couldn't record how to reach %s (%v)", o.Name, err)
-	}
-	recordHostAddress(kc, o.Name, target, conn.Fingerprint, say)
-	syncAdminsTo(ctx, kc, conn, o.InitOptions, say)
-	return finishSystemNode(ctx, c, conn, o, kc, say)
-}
-
 // installSystemNode puts the CA, the token and the unit on the machine and starts it.
 func installSystemNode(ctx context.Context, conn *sshboot.Conn, o HostAddOptions, ca []byte, token string, servers []string, worker bool) error {
 	if len(servers) == 0 {
@@ -312,31 +242,6 @@ func installSystemNode(ctx context.Context, conn *sshboot.Conn, o HostAddOptions
 		return err
 	}
 	return installUnits(ctx, conn, UnitsFor(SystemNodeUnit(o, servers, o.StateOnly, worker), worker && !o.StateOnly, o.InitOptions.Runtimes))
-}
-
-// finishSystemNode waits for the new node to vote, and adds its API to the cluster folder and kvo.
-func finishSystemNode(ctx context.Context, c *client.Client, conn *sshboot.Conn, o HostAddOptions, kc *admconfig.Config, say func(string, ...any)) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	for {
-		var h v1.Host
-		err := c.Get(ctx, "Host", "", o.Name, &h)
-		if err == nil && meta.IsTrue(h.Status.Conditions, "Ready") && h.Status.ControlPlane != nil && h.Status.ControlPlane.Member == "voter" {
-			if o.StateOnly {
-				say("host %s votes in the store (light node: no API, no controllers)", o.Name)
-				return nil
-			}
-			say("host %s votes in the store and serves the API at %s", o.Name, h.Status.ControlPlane.APIURL)
-			addServer(kc, h.Status.ControlPlane.APIURL, say)
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			journal, _ := conn.Run(context.Background(), "journalctl -u kevasod -n 20 --no-pager", nil)
-			return fmt.Errorf("host %s didn't become a voting member in 5 minutes\nkevasod on the host:\n%s", o.Name, journal)
-		case <-time.After(2 * time.Second):
-		}
-	}
 }
 
 // addServer adds a new system node's API URL to the cluster folder's server list, and to kvo's
@@ -371,70 +276,6 @@ func addServer(kc *admconfig.Config, url string, say func(string, ...any)) {
 	}
 }
 
-// hostInstallControlPlane makes an existing host (a worker) a system node too: SSH with the key
-// kvoadm used before, the unit rewritten to join the store, its worker part kept.
-func hostInstallControlPlane(ctx context.Context, name string, o HostAddOptions, stdin io.Reader, out io.Writer) error {
-	say := func(f string, a ...any) { _, _ = fmt.Fprintf(out, "→ "+f+"\n", a...) }
-	c, kc, err := adminClient(o.AdminCluster)
-	if err != nil {
-		return err
-	}
-	hosts, err := listHosts(ctx, c)
-	if err != nil {
-		return err
-	}
-	if err := JoinReady(hosts); err != nil {
-		return err
-	}
-	var h *v1.Host
-	for i := range hosts {
-		if hosts[i].Name == name {
-			h = &hosts[i]
-		}
-	}
-	if h == nil {
-		return fmt.Errorf("no host %s", name)
-	}
-	if h.Spec.Components.ControlPlane != nil {
-		return fmt.Errorf("%s already has the control-plane component", name)
-	}
-	ca := kc.CAPEM()
-	conn, io2, err := dialHostAt(ctx, kc, h, o.InitOptions, stdin, out)
-	if err != nil {
-		return err
-	}
-	io2.Name, io2.Cluster = name, kc.Cluster()
-	defer func() { _ = conn.Close() }()
-	for attempt := 0; ; attempt++ {
-		var cur v1.Host
-		if err := c.Get(ctx, "Host", "", name, &cur); err != nil {
-			return err
-		}
-		cur.Spec.Components.ControlPlane = &v1.ControlPlaneSpec{StateOnly: o.StateOnly}
-		err := c.Update(ctx, &cur)
-		if err == nil {
-			break
-		}
-		if !client.IsConflict(err) || attempt > 5 {
-			return err
-		}
-	}
-	var tok client.JoinTokenResponse
-	if err := c.Call(ctx, http.MethodPost, "/admin/join-tokens", client.JoinTokenRequest{Host: name, Roles: []string{roleSystemNode}}, &tok); err != nil {
-		return err
-	}
-	o.InitOptions = io2
-	o.InternalIP, o.ExternalIP = h.Spec.InternalIP, h.Spec.ExternalIP
-	o.Runtimes = append(o.Runtimes, runtimesOf(h)...)
-	o.InitOptions.Runtimes = o.Runtimes
-	worker := h.Spec.Components.Worker != nil && !o.StateOnly
-	if err := installSystemNode(ctx, conn, o, ca, tok.Token, apiServers(hosts), worker); err != nil {
-		return err
-	}
-	say("%s restarted as a system node: joining the store as a learner", name)
-	return finishSystemNode(ctx, c, conn, o, kc, say)
-}
-
 func runtimesOf(h *v1.Host) []string {
 	if h.Spec.Components.Worker == nil {
 		return nil
@@ -450,16 +291,22 @@ func runtimesOf(h *v1.Host) []string {
 // first (the leader's member controller removes it, keeping the majority), refused when it
 // would lose the majority. remove also deletes the Host when nothing else is installed.
 func hostRemoveSystemNode(ctx context.Context, name, kctx string, deleteHost, confirmOff bool, stdin io.Reader, out io.Writer) error {
-	c, kc, err := adminClient(kctx)
+	c, kc, err := adminClient(ctx, kctx)
 	if err != nil {
 		return err
 	}
 	if err := removeSystemNode(ctx, c, name, deleteHost, confirmOff, stdin, out); err != nil {
 		return err
 	}
+	// The inventory follows: a removed host leaves it, and one that only stopped being a system
+	// node is the worker it still is.
 	var h v1.Host
-	if deleteHost && client.IsNotFound(c.Get(ctx, "Host", "", name, &h)) {
-		_ = kc.Update(func(c *admconfig.Config) error { c.ForgetHost(name); return nil }) // its addresses go with it
+	switch err := c.Get(ctx, "Host", "", name, &h); {
+	case deleteHost && client.IsNotFound(err):
+		_ = kc.Update(func(c *admconfig.Config) error { c.ForgetHost(name); return nil })
+	case err == nil && !deleteHost:
+		role, silos := hostRole(&h)
+		_ = kc.Update(func(c *admconfig.Config) error { c.SetRole(name, role, silos); return nil })
 	}
 	return nil
 }
@@ -679,76 +526,4 @@ func hostDeleteFates(silos []*v1.Silo, name string) (moving, staying []string) {
 		}
 	}
 	return moving, staying
-}
-
-// storeMigrate switches the control plane at [USER@]ADDRESS to etcd with a peer listener: once,
-// before a second system node joins. Its kevasod restarts (the API is away a moment, watches
-// re-list); store.db moves into etcd on that start.
-func storeMigrate(ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
-	say := func(f string, a ...any) { _, _ = fmt.Fprintf(out, "→ "+f+"\n", a...) }
-	var kctx string
-	var rest []string
-	for i := 0; i < len(args); i++ {
-		if args[i] == "--cluster" && i+1 < len(args) {
-			kctx = args[i+1]
-			i++
-			continue
-		}
-		rest = append(rest, args[i])
-	}
-	o, err := parseTarget(rest)
-	if err != nil {
-		return err
-	}
-	c, kc, err := adminClient(kctx)
-	if err != nil {
-		return err
-	}
-	prepareTarget(kc, &o) // a host's name, and the folder's SSH key
-	if err := needCredential(o); err != nil {
-		return err
-	}
-	conn, _, err := dialHost(ctx, o, bufio.NewReader(stdin), stdin, out)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close() }()
-	unit, err := conn.Run(ctx, "cat /etc/systemd/system/kevasod.service", nil)
-	if err != nil {
-		return err
-	}
-	name := unitFlag(string(unit), "--name")
-	peerO := InitOptions{
-		InternalIP: unitFlag(string(unit), "--internal-ip"),
-		ExternalIP: unitFlag(string(unit), "--external-ip"),
-		Address:    o.Address,
-	}
-	listen, advertise := etcdPeers(peerO)
-	updated, changed, err := WithEtcd(string(unit), listen, advertise)
-	if err != nil {
-		return err
-	}
-	if !changed {
-		say("%s already keeps its state in etcd with a peer listener", name)
-		return nil
-	}
-	if err := conn.InstallUnit(ctx, "kevasod.service", []byte(updated)); err != nil {
-		return err
-	}
-	say("%s restarted with --store etcd (store.db moves into etcd on this start; watchers re-list)", name)
-	wctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	defer cancel()
-	for {
-		var h v1.Host
-		if err := c.Get(wctx, "Host", "", name, &h); err == nil && h.Status.ControlPlane != nil && h.Status.ControlPlane.Store == "etcd" && h.Status.ControlPlane.PeerURL != "" {
-			say("%s keeps its state in etcd, peers at %s: kvoadm host add … --install control-plane can join more", name, h.Status.ControlPlane.PeerURL)
-			return nil
-		}
-		select {
-		case <-wctx.Done():
-			journal, _ := conn.Run(context.Background(), "journalctl -u kevasod -n 20 --no-pager", nil)
-			return fmt.Errorf("%s didn't report an etcd store in 3 minutes\nkevasod on the host:\n%s", name, journal)
-		case <-time.After(2 * time.Second):
-		}
-	}
 }

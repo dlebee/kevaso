@@ -42,7 +42,7 @@ func TestSecretsPlan(t *testing.T) {
 		return pending
 	}
 	tls := func(v string, ver int64) kri.SecretFile {
-		return kri.SecretFile{Secret: "tls-key", Path: "/run/secrets/tls.pem", Mode: 0o400, Value: []byte(v), Version: ver}
+		return kri.SecretFile{Secret: "tls-key", Path: "/run/secrets/tls.pem", Mode: 0o444, Value: []byte(v), Version: ver}
 	}
 	token := func(v string, ver int64) kri.SecretEnv {
 		return kri.SecretEnv{Secret: "legacy-token", Name: "LEGACY_TOKEN", Value: []byte(v), Version: ver}
@@ -54,8 +54,11 @@ func TestSecretsPlan(t *testing.T) {
 	if got := f.last("mount "); got != "mount -t tmpfs -o size=16m,mode=0700,uid=0,gid=0,nosuid,nodev,noexec kevaso-secrets "+tmpfs {
 		t.Fatalf("mount: %q", got)
 	}
-	if string(f.files[files+"/run/secrets/tls.pem"]) != "KEY-1" || f.modes[files+"/run/secrets/tls.pem"] != 0o400 {
+	if string(f.files[files+"/run/secrets/tls.pem"]) != "KEY-1" || f.modes[files+"/run/secrets/tls.pem"] != 0o444 {
 		t.Fatalf("file %q mode %v", f.files[files+"/run/secrets/tls.pem"], f.modes[files+"/run/secrets/tls.pem"])
+	}
+	if got := f.last("chmod 0755 "); got != "chmod 0755 "+files+" "+files+"/run "+files+"/run/secrets" {
+		t.Fatalf("the files' folders opened: %q", got)
 	}
 	if string(f.files[envFile]) != "LEGACY_TOKEN=tok en=1\n" || f.modes[envFile] != 0o600 {
 		t.Fatalf("env file %q mode %v", f.files[envFile], f.modes[envFile])
@@ -111,7 +114,7 @@ func TestSecretsPlan(t *testing.T) {
 	if p != "environment variables and files in a folder not mounted yet take effect at the next start" {
 		t.Fatalf("pending %q", p)
 	}
-	if string(f.files[files+"/run/app/key"]) != "KEY-app" || f.modes[files+"/run/app/key"] != 0o400 {
+	if string(f.files[files+"/run/app/key"]) != "KEY-app" || f.modes[files+"/run/app/key"] != 0o444 { // no mode given: 0444
 		t.Fatal("app key")
 	}
 	// Stopped: no value left on the host.
@@ -267,5 +270,16 @@ func TestEngineArgsRefuseInjection(t *testing.T) {
 				t.Errorf("%s: the engine was run: %s", tc.name, c)
 			}
 		}
+	}
+}
+
+// Every folder from the files' root down to each secret's is made and opened 0755, parents first,
+// once each, so a user other than root in the container reaches its files; the tmpfs above stays
+// 0700, root's.
+func TestSecretFoldersAreOpen(t *testing.T) {
+	got := folderTree([]string{"/run/kevaso/serviceaccount/token", "/run/kevaso/serviceaccount/ca.crt", "/run/app/key"}, []string{"/run/secrets"})
+	want := []string{"", "/run", "/run/kevaso", "/run/kevaso/serviceaccount", "/run/app", "/run/secrets"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("folderTree = %q, want %q", got, want)
 	}
 }

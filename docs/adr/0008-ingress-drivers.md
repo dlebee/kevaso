@@ -8,8 +8,8 @@
 1. **Kevaso ships no ingress controller.** An ingress controller is a silo running a proxy image
    exactly as its vendor ships it (`nginx:1.27`, `caddy:2.8`, `kong:3.7`…). Nothing of Kevaso's is
    added to it: no binary, token, socket or CA, and it never calls Kevaso. It is an ordinary silo
-   behind a `loadBalancer` service (`kvoadm ingress install` makes one with its class).
-2. **One small, pure interface: `sdk/kic`.** A driver has `Info()` (its name, which is also its
+   behind a `loadBalancer` service (`kvo ingress install` makes one with its class).
+2. **One small, pure interface: `sdk/kii`.** A driver has `Info()` (its name, which is also its
    annotation prefix; its vendor image and ports; the options and annotations it knows, each with a
    check) and `Render(State) (Plan, error)`.
    - `State` is proxy-neutral, for one class: routes (host, path prefix, backend address and port,
@@ -50,7 +50,7 @@
    `applied`, `rejected`, `blamed`; condition `Applied`). The Ingress concerned gets `Ready=False`
    (`Refused`: its annotations; `Rejected`: the proxy blamed it). A worker host may write only its own
    silos' entries in a class's status. Values are checked before they reach a config: host names,
-   paths, addresses and ACME tokens to their character sets (`kic.CheckState`), knobs by their
+   paths, addresses and ACME tokens to their character sets (`kii.CheckState`), knobs by their
    checks; nothing is quoted or escaped, so nothing can be pasted in.
 8. **API.** `IngressClass.spec.controller` is `{driver, options, namespace, silo | siloSet}`; every
    silo of a SiloSet applies the same config (HA). `Ingress` stays proxy-neutral; driver knobs are
@@ -74,12 +74,12 @@ Caddy and Kong fit the same shape; anything proxy-specific stays in annotations 
   automatic HTTPS). Two Ingresses claiming the same host and path: the first by name keeps it, the
   other's route is left out without a condition.
 - The admin-API path (`kong`) reaches the silo's private address from the host; the default silo
-  `kvoadm ingress install` makes is for nginx and Caddy (Kong's image listens on 8000/8443 as a
+  `kvo ingress install` makes is for nginx and Caddy (Kong's image listens on 8000/8443 as a
   non-root user and needs `KONG_DATABASE=off` and an admin listener: bring your own silo).
 
 ## Tested by
 
-`builtin/kic/{nginx,caddy,kong}` (golden files, `kictest.Conformance`: determinism, keys only in
+`builtin/kii/{nginx,caddy,kong}` (golden files, `kiitest.Conformance`: determinism, keys only in
 secret files, unknown and bad knobs refused, injection refused; blame; the proxy's own check on the
 rendered output when its binary is on the machine, skipped otherwise), `internal/ingress` (the
 desired state, the apply plan: check before reload, keep the last good, nothing touched when

@@ -24,7 +24,7 @@ import (
 //
 //	kvo create secret NAME (--from-file KEY=F|KEY=-… | --generate KEY) [--type opaque|ed25519|ecdsa-p256]
 //	        [--write-only] [--allow broker,inject,…] [-l KEY=VALUE]…
-//	kvo create secret NAME --type registry --server HOST --username U --from-file password=- [--default-pull]
+//	kvo create secret NAME --type registry --server HOST --username U --from-file password=-
 //	kvo secret set NAME --from-file KEY=F|KEY=-…  set these keys, keep the others (rotation): every silo using it gets them
 //	kvo secret set NAME --remove-key KEY…         remove keys
 //	kvo get secret NAME --reveal --key KEY|"*"    print one key, or every key (needs read-value; never write-only)
@@ -39,7 +39,6 @@ type secretOpts struct {
 	reveal                  bool
 	allow, labels           []string
 	server, username        string // type registry
-	defaultPull             bool   // type registry: the namespace's default for its server
 }
 
 // literalSet reports whether any value is to come from the command line.
@@ -222,7 +221,7 @@ func secretCommand(ctx context.Context, c *client.Client, o opts, stdin io.Reade
 	return nil
 }
 
-// revealValue prints a secret's (or a cluster secret's) value: one key's bytes (--key KEY), or
+// revealValue prints a secret's value: one key's bytes (--key KEY), or
 // every key as KEY: VALUE lines (--key "*").
 func revealValue(ctx context.Context, c *client.Client, kind, ns, name, key string, stdout io.Writer) error {
 	if key == "" {

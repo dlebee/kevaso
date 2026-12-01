@@ -115,13 +115,19 @@ type HostComponents struct {
 // ControlPlaneSpec configures the control-plane component.
 type ControlPlaneSpec struct {
 	StateOnly bool `json:"stateOnly,omitempty"` // a light system node: store member only
+	// HoldAsLearner keeps the host's store member a learner (no vote): the member controller
+	// doesn't promote it while this is true. kvoadm system install and system add set it on
+	// every host they join, and clear it on one host after the other once all have joined, so a
+	// cluster that grows by two hosts is at an even number of voters for as short a time as it
+	// can be. A command that stops half-way leaves its hosts learners until it's run again.
+	HoldAsLearner bool `json:"holdAsLearner,omitempty"`
 }
 
-// WorkerSpec is what a worker offers and what it repels.
+// WorkerSpec is what a worker offers and what it repels. Its labels are the Host's own
+// (metadata.labels).
 type WorkerSpec struct {
-	Labels   map[string]string `json:"labels,omitempty"`
-	Runtimes []RuntimeSpec     `json:"runtimes,omitempty"`
-	Taints   []Taint           `json:"taints,omitempty"`
+	Runtimes []RuntimeSpec `json:"runtimes,omitempty"`
+	Taints   []Taint       `json:"taints,omitempty"`
 }
 
 // RuntimeSpec is one runtime installed on a worker, with its options.
@@ -153,16 +159,17 @@ type HostStatus struct {
 	LastHeartbeat *time.Time               `json:"lastHeartbeat,omitempty"`
 	Runtimes      map[string]RuntimeStatus `json:"runtimes,omitempty"`
 	// Allocatable is what the worker offers to silos (after what the host itself needs).
-	Allocatable Resources `json:"allocatable,omitempty"`
+	Allocatable HostResources `json:"allocatable,omitempty"`
 	// Network is the host's place on the mesh: its index and addresses (assigned by the control
 	// plane) and its WireGuard public keys (published by the host; private keys never leave it).
 	Network NetworkStatus `json:"network,omitempty"`
-	// Provider is what a provider plugin knows about this machine, if it's one of its own (a
-	// Linode): the plugin's classes (volumes, load balancers) only reach such hosts.
+	// Provider is what a provider knows about this machine, if it's one of its own (a Linode,
+	// KHI): the provider's classes (volumes, load balancers) only reach such hosts.
 	Provider *HostProvider `json:"provider,omitempty"`
-	// MountClasses are the storage classes whose plugin's node side runs on this host (reach
-	// mount, e.g. juicefs): only such hosts can take a silo with a volume on one.
-	MountClasses []string `json:"mountClasses,omitempty"`
+	// MountDrivers are the storage drivers whose provider's node side runs on this host, as
+	// PROVIDER/DRIVER (reach mount, e.g. juicefs/juicefs): only such hosts can take a silo with a
+	// volume of a StorageClass that names one.
+	MountDrivers []string `json:"mountDrivers,omitempty"`
 	// Version is the kevasod version reporting (kvoadm upgrade reads it; ADR 0006 has the skew rule).
 	Version string `json:"version,omitempty"`
 	// ControlPlane is what a system node reports about its control-plane component.
@@ -170,6 +177,10 @@ type HostStatus struct {
 	// Copies is this host's inventory of the silos it holds, for the history it names. The
 	// control plane settles a restored history only from inventories that name that history.
 	Copies *HostCopies `json:"copies,omitempty"`
+	// LocalVolumes are the local Volumes whose data this host holds, as its agent last said (nil:
+	// not said yet): a Volume being deleted goes once its host no longer lists it, and a restored
+	// one is confirmed, or found lost, by its host's list in the restored history.
+	LocalVolumes *HostLocalVolumes `json:"localVolumes,omitempty"`
 }
 
 // ControlPlaneStatus is a system node's control-plane component as it reports itself (APIURL,
@@ -314,6 +325,11 @@ type SiloSpec struct {
 	// Grants are the Grant objects (in this namespace) the silo uses: what it may reach outside
 	// the cluster and which secrets it gets, and how (design §8).
 	Grants []string `json:"grants,omitempty"`
+	// Protected: a SiloSet's scale-in never removes this instance (kvo protect silo NAME).
+	Protected bool `json:"protected,omitempty"`
+	// ServiceAccount is the ServiceAccount (in this namespace) the silo runs as: its identity,
+	// and its imagePullSecrets. None named: none (there is no implicit default).
+	ServiceAccount string `json:"serviceAccount,omitempty"`
 	// OpenShellPolicies are the OpenShellPolicy objects (in this namespace) added to an openshell
 	// or openshell-container silo's policy, in order. Any other runtime naming one is refused.
 	OpenShellPolicies []string `json:"openshellPolicies,omitempty"`
@@ -333,6 +349,11 @@ type SiloSpec struct {
 	// (or container) from the image, the same name, address and volumes. Any new value will do;
 	// kvo sets the time.
 	Reset string `json:"reset,omitempty"`
+	// Restart, when it changes, restarts the silo where it is (`kvo restart silo`): the same disk
+	// or container and its volumes, stopped and started through its host's start path (its
+	// guest's volumes mounted again, a grown local claim finished). Any new value will do; kvo
+	// sets the time. A fresh copy (its first start, a reset, landing after a move) counts as one.
+	Restart string `json:"restart,omitempty"`
 }
 
 // Update strategies (design §0.4).
@@ -352,10 +373,15 @@ type UpdatePolicy struct {
 // §0.3): onHostLoss: Recreate (and kvo move --recreate) is refused while the silo has a host-local
 // volume, since a fresh copy elsewhere would leave it behind. Disposable data (a cache, scratch
 // space) lives on the silo's own disk instead; volumes on a class that travels follow the silo.
+//
+// Every volume is a claim's (Claim: a VolumeClaim in the silo's namespace, made first): its data
+// is the claim's Volume's, and outlives the silo. The API server fills Class and Size from the
+// claim on every write, so whatever reads a silo sees them.
 type Volume struct {
 	Name      string `json:"name"`
-	Class     string `json:"class,omitempty"` // default: local
-	Size      string `json:"size,omitempty"`  // e.g. 10Gi (on container runtimes: not enforced yet)
+	Claim     string `json:"claim"`           // a VolumeClaim in the silo's namespace
+	Class     string `json:"class,omitempty"` // from the claim
+	Size      string `json:"size,omitempty"`  // from the claim (on container runtimes: not enforced yet)
 	MountPath string `json:"mountPath"`
 }
 
@@ -369,9 +395,11 @@ type Availability struct {
 	// reach the control plane changes nothing) or Stop (the worker stops this silo once it has
 	// been cut off from the control plane for After). This is the ONLY thing that makes a worker
 	// stop a silo on its own: not onHostLoss, not exclusive, not a storage class. With Stop, the
-	// control plane starts the silo elsewhere (per onHostLoss) only once its host has reported that
-	// it stopped this copy; while the host stays cut off it waits for that report, or for a
-	// person's kvo move --confirm-fenced.
+	// control plane never starts the silo elsewhere by itself; a person moves it (kvo move
+	// --confirm-fenced, per onHostLoss). Plan for the host not coming back: a silo's own disk is lost
+	// with its host, and what must survive belongs on a volume of a class that travels. If the host
+	// does come back, it starts the silo there again when nobody moved it, and deletes its copy when
+	// someone did.
 	OnControlPlaneLoss string `json:"onControlPlaneLoss,omitempty"`
 	// After is how long the worker waits (cut off) before stopping the silo: a duration, only
 	// with onControlPlaneLoss: Stop; default 2m, at least 30s, at most 24h.
@@ -445,6 +473,9 @@ func (s *Silo) Policy() string {
 	return s.Spec.Availability.OnHostLoss
 }
 
+// RestartDue reports whether spec.restart asks for a restart not yet applied (status.restarted).
+func (s *Silo) RestartDue() bool { return s.Spec.Restart != "" && s.Spec.Restart != s.Status.Restarted }
+
 // Disk is the silo's own disk.
 type Disk struct {
 	Class string `json:"class,omitempty"` // default: local
@@ -473,20 +504,47 @@ type StepStatus struct {
 	Duration string `json:"duration,omitempty"`
 }
 
-// Resources a silo asks for.
-type Resources struct {
+// HostResources is what a worker offers silos: whole CPUs and memory (e.g. 63858Mi).
+type HostResources struct {
 	CPU    int    `json:"cpu,omitempty"`
-	Memory string `json:"memory,omitempty"` // e.g. 4Gi
+	Memory string `json:"memory,omitempty"`
+}
+
+// Resources is what a silo asks for, as Kubernetes does: requests are what the scheduler reserves
+// on a host, limits what the runtime holds the silo to.
+//
+// On a container runtime (docker, podman, openshell-container) both are optional: a limit alone is
+// also the request, a request alone sets no limit, and neither is best effort (nothing reserved,
+// nothing capped). A limit is never under its request. openshell-container's sandbox is made the
+// size of its limits, its CPU limit rounded up to whole CPUs (OpenShell takes no fraction).
+//
+// A virtual machine (cloud-hypervisor, openshell, tart) takes requests only: it is made that size
+// (CPU rounded up to whole vCPUs), and it uses what it was given, so there is nothing to cap. A
+// limit is refused, and so is a VM with no CPU or memory request: a VM needs a size.
+type Resources struct {
+	Requests ResourceList `json:"requests,omitempty"`
+	Limits   ResourceList `json:"limits,omitempty"`
+}
+
+// ResourceList is an amount of each resource. CPU is in CPUs, as Kubernetes writes it: 500m (half
+// a CPU), 1, 2.5. Memory is in bytes: 512Mi, 4Gi. Empty: none said.
+type ResourceList struct {
+	CPU    Quantity `json:"cpu,omitempty"`
+	Memory Quantity `json:"memory,omitempty"`
 }
 
 // Placement narrows where a silo may run.
 type Placement struct {
-	// HostSelector: only workers that carry every one of these labels, with these values
-	// (kvoadm host add --label, kvoadm host label). A worker's labels changing later never moves
-	// a silo that is placed: they count the next time it is placed (a move, a failover, a drain).
+	// HostSelector: only workers whose Host carries every one of these labels, with these
+	// values: its metadata.labels (kvo label host, kvoadm worker install --label) and the kevaso.com/
+	// ones Kevaso keeps from the host (kevaso.com/hostname, region, zone, provider). A host's
+	// labels changing later never moves a silo that is placed: they count the next time it is
+	// placed (a move, a failover, a drain).
 	HostSelector map[string]string `json:"hostSelector,omitempty"`
-	Region       string            `json:"region,omitempty"` // only hosts in this region
-	Zone         string            `json:"zone,omitempty"`   // only hosts in this zone
+	// Region and Zone: only hosts in this region or zone (the Host's spec.region, spec.zone).
+	// The same as hostSelector kevaso.com/region or kevaso.com/zone, kept as fields of their own.
+	Region string `json:"region,omitempty"`
+	Zone   string `json:"zone,omitempty"`
 	// Spread prefers hosts (or zones, regions) with fewer of the silos it selects: a SiloSet's
 	// instances, kept apart where possible. A preference, never a reason to stay Pending.
 	Spread *Spread `json:"spread,omitempty"`
@@ -494,7 +552,7 @@ type Placement struct {
 
 var hostLabelPart = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$`)
 
-// HostLabelProblems is what's wrong with a worker's labels or a hostSelector (field says which),
+// HostLabelProblems is what's wrong with labels (kvo label, a Host's) or a hostSelector (field says which),
 // sorted by key: each key and each value is 1 to 63 letters, digits, and - _ . / between them.
 func HostLabelProblems(field string, labels map[string]string) []string {
 	keys := make([]string, 0, len(labels))
@@ -568,17 +626,14 @@ type SiloStatus struct {
 	Probes    []ProbeStatus     `json:"probes,omitempty"`
 	StartedAt *time.Time        `json:"startedAt,omitempty"`
 	Restarts  *LivenessRestarts `json:"restarts,omitempty"`
+	// Restarted is the spec.restart last applied here: a restart is due while they differ.
+	Restarted string `json:"restarted,omitempty"`
 	// Routing is whether its own service gets traffic now (routeWhen), and why not.
 	Routing *Routing `json:"routing,omitempty"`
 	// GuestHostKey is the guest SSH host key (an authorized_keys line) pinned by the host
 	// that runs the silo. A disk that travels keeps that key; the next host trusts this
 	// one instead of a key it saved the last time the silo was there.
 	GuestHostKey string `json:"guestHostKey,omitempty"`
-	// Restore is the control plane's mark for a restored history: pending until every host has
-	// reported, settled once the placement is known, frozen when two or more hosts report a
-	// copy (or one does, and the stored host is live and holds nothing). A worker's write of
-	// it is ignored. The operator settles a frozen silo with kvoadm restore settle.
-	Restore *SiloRestore `json:"restore,omitempty"`
 }
 
 // SiloImage is a silo's image: resolved by the control plane (a VMImage's version, an inline
@@ -597,20 +652,23 @@ type SiloImage struct {
 // VolumeStatus is one provider volume of a silo. The control plane creates and attaches it (Handle,
 // Region, AttachedTo, Device); the host's agent formats it once and mounts it (Mounted).
 type VolumeStatus struct {
-	Name       string `json:"name"`
-	Class      string `json:"class"`
+	Name  string `json:"name"`
+	Class string `json:"class"`
+	// Claim is the VolumeClaim whose Volume this is (empty: the silo's own root disk on a plugin
+	// class). Its data is the Volume's: the silo only attaches and mounts it.
+	Claim      string `json:"claim,omitempty"`
 	Handle     string `json:"handle,omitempty"`     // the provider's ID
 	Region     string `json:"region,omitempty"`     // where it is: the silo stays in this region
 	AttachedTo string `json:"attachedTo,omitempty"` // the host it's attached to
 	Device     string `json:"device,omitempty"`     // its path on that host
 	Mounted    bool   `json:"mounted,omitempty"`
-	Message    string `json:"message,omitempty"` // what's going on, or what went wrong
+	// FilesystemSize is the size the host grew this volume's filesystem to (its claim grown, its
+	// Volume's status.nodeExpansion): the agent says, once resize2fs is done.
+	FilesystemSize string `json:"filesystemSize,omitempty"`
+	Message        string `json:"message,omitempty"` // what's going on, or what went wrong
 	// SizeBytes is the size the plugin was last given (asked again when spec's size grows).
 	SizeBytes int64 `json:"sizeBytes,omitempty"`
 	// SizeNotEnforced: the class can't hold the volume to its size (a folder with no quota): it can
 	// fill whatever backs it.
 	SizeNotEnforced bool `json:"sizeNotEnforced,omitempty"`
-	// Kept: the volume was taken out of the spec. It is detached and stays, with this handle,
-	// until the silo is deleted. The same name and class in the spec attaches it again.
-	Kept bool `json:"kept,omitempty"`
 }

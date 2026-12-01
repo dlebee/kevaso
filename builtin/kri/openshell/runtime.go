@@ -610,7 +610,7 @@ func (r *Runtime) Create(ctx context.Context, spec kri.Spec) error {
 	if err := r.run(ctx, "install", "-d", "-m", "0700", StateDir+"/silos", StateDir+"/policies"); err != nil {
 		return err
 	}
-	s := state{ID: spec.ID, Gateway: g, Image: spec.Image, CPU: spec.CPU, Memory: spec.Memory, Providers: map[string]int64{}}
+	s := state{ID: spec.ID, Gateway: g, Image: spec.Image, CPU: kri.VCPUs(spec.CPUMilli), Memory: spec.Memory, Providers: map[string]int64{}}
 	if old, ok := r.loadAny(spec.ID); ok && old.Deleted && old.Gateway.Key == g.Key {
 		// Made again over a delete whose gateway part isn't done (K-116): the old sandbox, if its
 		// gateway still has it, is removed at the first start (never started with its data),
@@ -1198,7 +1198,7 @@ func (r *Runtime) ResetGated(ctx context.Context, spec kri.Spec, gate func(conte
 		}
 	}
 	s.ResetPending = s.Created && !reach
-	s.Image, s.CPU, s.Memory, s.Created, s.PolicyHash = spec.Image, spec.CPU, spec.Memory, false, ""
+	s.Image, s.CPU, s.Memory, s.Created, s.PolicyHash = spec.Image, kri.VCPUs(spec.CPUMilli), spec.Memory, false, ""
 	return r.save(s)
 }
 

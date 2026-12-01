@@ -22,9 +22,9 @@ back to the silo.
   - `Notifier`: `NeedsYouNotifier`, `SystemNotifications`.
   - `SealedPaneView`: an HTML pane in a sealed WKWebView (rules below).
   - `StatusPaneView`: a status pane, drawn natively: no web view, no JavaScript, plain text only.
-  - `PaneFrame`, `RimView`: the identity the client draws (rim colour, striped when untrusted, silo,
+  - `PaneFrame`, `RimView`: the identity the client draws (rim colour, silo,
     namespace, host, stale and needs-you marks).
-  - `PaneAPI`: lists and watches panes, lists namespaces, reads a silo's host and trust, downloads a
+  - `PaneAPI`: lists and watches panes, lists namespaces, reads a silo's host, downloads a
     bundle and checks its digest.
   - `PaneBundle`: digest check and unpacking into a fresh folder per opened pane.
   - `PaneStore`: the app's state (panes, switches per cluster, silo info, one controller per open
@@ -206,30 +206,15 @@ most once a minute. A pane's content can't raise one: the sealed view refuses th
 (t07, t17). macOS notifications need the app to run as a bundle; with `swift run` it bounces the
 Dock icon instead.
 
-## Untrusted silos: the striped rim
+## Every pane is untrusted
 
-Design §7: untrusted silos get a striped rim. Where "untrusted" comes from:
-
-- **A label on the Silo object**, `kevaso.com/trust: untrusted`, read by the client with the same
-  token (`GET …/silos/NAME`, the read that already gives the host). Never from the pane's report or
-  content.
-- **Unknown is striped too**: until the client has read the Silo object, or when it can't (no
-  permission, an error), the rim is striped and the header says "trust unknown". Only a silo the
-  client read and found unmarked gets the solid rim.
-- Not from the runtime: container versus microVM is about isolation strength, not about whether the
-  silo runs code or content you shouldn't trust (a microVM crawler is still untrusted).
-
-**Proposal for the orchestrator (no Go API change made):**
-
-1. Make `kevaso.com/trust` a reserved label: settable only by someone who may update the Silo (it is
-   today), never by credentials the silo itself holds (the panes its host fetches write Pane objects
-   only; keep it that way), and documented next to `kevaso.com/protected`.
-2. Optionally, have the control plane copy it into the Pane object's server-set fields (say
-   `status.siloTrust: untrusted`) when it stores a report, so a client that may read panes but not
-   silos still draws the right rim, and with one read less. The client would prefer that field when
-   present and keep reading the Silo otherwise.
-3. Optionally, `kvo create silo --untrusted` (or a `sandbox-untrusted` template) sets the label, and
-   a silo with an empty keyring could be marked by default.
+A pane's content comes from the silo, and no silo's content is trusted: every pane is drawn the
+same way. Its HTML runs only in the sealed view, and the client draws the rim and the header
+itself, with the silo's name, namespace and host (read from the Silo object with the same token,
+never from the pane's report or content). A pane can't draw over them. The marks the header adds
+are the client's own too: "stale" when the report is older than its ttl, "needs you" (and a
+glowing rim) when its state asks for the person. There is no trusted or untrusted silo to tell
+apart, and no label or field for it.
 
 ## The regression suite: rerun on every macOS / WebKit update
 

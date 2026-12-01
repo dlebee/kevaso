@@ -16,7 +16,7 @@ func forbidden(err error) bool {
 	return errors.As(err, &e) && e.Code == http.StatusForbidden
 }
 
-// kvoadm init's kvo user: a certificate with role user has no power of its own. Bound to editor it
+// kvoadm system install's kvo user: a certificate with role user has no power of its own. Bound to editor it
 // does daily work in namespaces, and nothing an admin does: no admin endpoints, no certificates,
 // no binding itself higher, no hosts. Renewing keeps it a user. The admin socket issues no other
 // role to a user.
@@ -42,7 +42,7 @@ func TestUserRoleCertificateIsOnlyWhatRBACBinds(t *testing.T) {
 		t.Fatalf("an unbound user created a silo: %v", err)
 	}
 
-	// Bound to editor, as kvoadm init does.
+	// Bound to editor, as kvoadm system install does.
 	b := &v1.ClusterRoleBinding{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "ClusterRoleBinding"},
 		ObjectMeta: meta.ObjectMeta{Name: "kvo-user-dana"}, RoleRef: v1.RoleRef{Kind: "ClusterRole", Name: "editor"},
 		Subjects: []v1.Subject{{Kind: "User", Name: "dana"}}}

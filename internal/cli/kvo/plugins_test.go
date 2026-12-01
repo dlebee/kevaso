@@ -27,6 +27,7 @@ func TestBuiltinsCoverRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	found := 0
+	run := map[string]bool{"ingress": true, "plugin": true} // Run hands these on before its switch
 	ast.Inspect(f, func(n ast.Node) bool {
 		fn, ok := n.(*ast.FuncDecl)
 		if !ok || fn.Name.Name != "Run" {
@@ -48,6 +49,7 @@ func TestBuiltinsCoverRun(t *testing.T) {
 					}
 					name, _ := strconv.Unquote(lit.Value)
 					found++
+					run[name] = true
 					if !Builtin(name) {
 						t.Errorf("kvo %s is a command but not in builtinCommands (plugins.go): a plugin could shadow it", name)
 					}
@@ -59,6 +61,19 @@ func TestBuiltinsCoverRun(t *testing.T) {
 	})
 	if found < 20 {
 		t.Fatalf("found only %d commands in Run: has it changed shape?", found)
+	}
+	// The usage lists exactly what Run knows (it once listed set, which answered "unknown command").
+	usage := map[string]bool{}
+	for _, c := range Commands {
+		usage[c] = true
+		if !run[c] {
+			t.Errorf("kvo's usage lists %s, which Run doesn't know", c)
+		}
+	}
+	for c := range run {
+		if !usage[c] {
+			t.Errorf("kvo %s is a command its usage doesn't list (Commands)", c)
+		}
 	}
 }
 

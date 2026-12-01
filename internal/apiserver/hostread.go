@@ -26,13 +26,17 @@ const (
 // workerReadScope is the read scope of one kind for a worker certificate.
 func workerReadScope(kind string) workerScope {
 	switch kind {
-	case "Host", "Silo", "Service", "IngressClass", "IP":
+	case "Host", "Silo", "Service", "IngressClass", "IP", "StorageClass", "Provider", "Volume":
 		// Silo is cluster-wide on purpose: allowFrom, DNS and the egress denylist need every
 		// silo's addresses, and mayRemove reads a silo that has moved to another host. The API
 		// returns the whole object. IP too (networking v2): a HostPort on an IP opens on its
 		// address where its holder runs, and DNS answers a service on an IP with its address.
+		// StorageClass and Provider: kevasod runs the providers' sides and mounts their classes.
+		// Volume: a local Volume's data is on one host, whose agent makes, mounts and deletes it.
 		return workerCluster
 	case "Grant", "Secret", "Lease", "Ingress", "OpenShellPolicy": // a worker reads an OpenShellPolicy only when a silo on it names it
+		return workerRelated
+	case "HostDaemon": // its own host's only
 		return workerRelated
 	default:
 		return workerNone
@@ -43,7 +47,7 @@ func workerReadableKind(kind string) bool { return workerReadScope(kind) != work
 
 // workerObjectRead is a GET of an object (or its status), not a subresource.
 func workerObjectRead(t target) bool {
-	return !t.value && !t.exec && !t.token && !t.move && !t.restoreSettle && t.stream == "" && t.lease == "" && t.answer == "" && !t.bundle && !t.scale && !t.usage
+	return !t.value && !t.exec && !t.token && !t.move && t.stream == "" && t.lease == "" && t.answer == "" && !t.bundle && !t.scale && !t.usage
 }
 
 // workerRuns reports whether host is running silo: it is placed there, or a move is taking it
@@ -118,6 +122,8 @@ func (s *Server) relations(ctx context.Context, host, kind, namespace string) (m
 		return s.leaseRelations(ctx, host, namespace)
 	case "Ingress":
 		return s.ingressRelations(ctx, host, namespace)
+	case "HostDaemon":
+		return s.daemonRelations(ctx, host)
 	default:
 		return nil, fmt.Errorf("a worker has no related read of %s", kind)
 	}
@@ -192,10 +198,10 @@ func (s *Server) secretRelations(ctx context.Context, host, namespace string) (m
 				bump(out, objKey(p.silo.Namespace, sn), rev)
 			}
 		}
-		// The pull secret the silo names. A namespace default pull secret is resolved by the
-		// broker at pull time; the worker does not read that object.
-		if p.silo.Spec.Container != nil && p.silo.Spec.Container.Pull != nil && p.silo.Spec.Container.Pull.SecretRef != "" {
-			bump(out, objKey(p.silo.Namespace, p.silo.Spec.Container.Pull.SecretRef), p.rev)
+		// The pull secrets it may use: its own, then its service account's (the broker picks one
+		// at pull time).
+		for _, n := range v1.PullSecrets(p.silo.Spec, s.serviceAccountNamed(ctx, p.silo.Namespace, p.silo.Spec.ServiceAccount)) {
+			bump(out, objKey(p.silo.Namespace, n), p.rev)
 		}
 	}
 	return out, nil

@@ -174,15 +174,15 @@ func TestSecretsInASilo(t *testing.T) {
 		t.Fatal(err)
 	}
 	hk, _ := d.Exec(ctx, machines["metal"], "ssh-keygen", "-lf", "/etc/ssh/ssh_host_ed25519_key.pub")
-	initOut := must(kvoadm.Run, "", "init", info.User+"@"+info.Host, "--ssh-port", strconv.Itoa(info.Port), "--ssh-key", info.KeyFile,
+	initOut := must(kvoadm.Run, "", systemInstall(info.User+"@"+info.Host, "--ssh-port", strconv.Itoa(info.Port), "--ssh-key", info.KeyFile,
 		"--host-key", strings.Fields(hk)[1], "--kevasod", bin, "--name", "metal-1", "--cluster", "e2e",
 		"--api-server", "https://127.0.0.1:6443", "--internal-ip", metalIP, "--worker", "--loop-storage", "30G",
-		"--egress-extra-ca", "/etc/kevaso/test-internet-ca.pem")
+		"--egress-extra-ca", "/etc/kevaso/test-internet-ca.pem")...)
 	useAdminKvo(t, "e2e") // kvo's own context is a plain user; these steps are an admin's
 	if !strings.Contains(initOut, "Recovery key for secrets") || !strings.Contains(initOut, "KVR1-") {
-		t.Fatal("kvoadm init didn't print the recovery key")
+		t.Fatal("kvoadm system install didn't print the recovery key")
 	}
-	t.Log("kvoadm init printed the recovery key once")
+	t.Log("kvoadm system install printed the recovery key once")
 
 	// Secrets, from stdin: never on a command line.
 	apiKey, dbPassword, tlsValue := randomToken(t), randomToken(t), "-----TLS "+randomToken(t)+"-----"
@@ -220,7 +220,7 @@ metadata: { name: agent, namespace: dev }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 768Mi }
+  resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
   grants: [api, app]
   init:
@@ -236,7 +236,7 @@ metadata: { name: plain, namespace: dev }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 768Mi }
+  resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
 `
 	must(kvo.Run, manifest, "apply", "-f", "-")
@@ -315,7 +315,7 @@ spec:
 	}
 	const local = "-H 'Kevaso-Local: 1'"
 	expect("broker: db-password", ep("agent", "/v1/secrets/db-password/password", local), dbPassword+" 200")
-	expect("file delivery in tmpfs", in("agent", "cat /run/secrets/tls.pem; echo; stat -c '%a %U' /run/secrets/tls.pem; df --output=fstype /run/secrets | tail -1"), tlsValue+"\n400 root\ntmpfs")
+	expect("file delivery in tmpfs", in("agent", "cat /run/secrets/tls.pem; echo; stat -c '%a %U' /run/secrets/tls.pem; df --output=fstype /run/secrets | tail -1"), tlsValue+"\n444 root\ntmpfs") // 0444, as Kubernetes (249f8b15)
 	expect("broker: an inject-only key", ep("agent", "/v1/secrets/api-key/token", local), "no secret")
 	expect("broker: the signing key itself", ep("agent", "/v1/secrets/validator-key/private-key", local), "no secret")
 	expect("broker: a file secret isn't the endpoint's", ep("agent", "/v1/secrets/tls-key/tls.pem", local), " 404")

@@ -9,21 +9,20 @@ import (
 	"kevaso.com/core/sdk/kri"
 )
 
-// K-111: a local volume's LV that is there with no state of this host's (silo.json lost) is an
-// earlier copy's data, whose owner can't be proven from here, as its root volume would be: the
-// silo isn't made over it, and nothing of it is removed, by a Create or by the clean-up of one
-// that fails. The root on a mount class's folder or on an LV alike.
+// K-111, with local Volumes: a local Volume's LV already there is its data (an earlier silo's): a
+// Create uses it as it is, and the clean-up of one that fails never removes it. The root on a
+// mount class's folder or on an LV alike.
 func TestACreateNeverRemovesALocalVolumeItDidNotMake(t *testing.T) {
 	for _, rootOnMount := range []bool{false, true} {
 		h := newFakeHost()
 		r := newRuntime(t, h)
 		sp := spec("db")
-		sp.Volumes = []kri.Volume{{Name: "data", MountPath: "/data", SizeBytes: 1 << 30}}
+		sp.Volumes = []kri.Volume{{Name: "data", MountPath: "/data", SizeBytes: 1 << 30, ID: "vol-db"}}
 		if rootOnMount {
 			sp.DiskHostPath = "/var/lib/kevaso/volumes/uid-db/root"
 		}
-		dataLV := LayoutFor(NamesFor(sp.ID), sp.Volumes, sp.DiskHostPath).Disks[0].LV
-		h.lvs[dataLV] = true // an earlier copy's data volume; its state is gone
+		dataLV := LocalVolumeLV("vol-db")
+		h.lvs[dataLV] = true // the Volume's data, from an earlier silo
 		h.answer = func(cmd string) (string, error) {
 			if strings.HasPrefix(cmd, "cloud-localds") {
 				return "", errors.New("cut") // a step of the Create fails: its clean-up runs
@@ -36,15 +35,18 @@ func TestACreateNeverRemovesALocalVolumeItDidNotMake(t *testing.T) {
 			return string(out), err
 		}
 		err := r.Create(context.Background(), sp)
-		if !h.lvs[dataLV] {
-			t.Fatalf("root on a mount class %v: the data volume %s of an earlier copy was removed (Create: %v)", rootOnMount, dataLV, err)
+		if err == nil {
+			t.Fatalf("root on a mount class %v: the failing step didn't fail the Create", rootOnMount)
 		}
-		if err == nil || !strings.Contains(err.Error(), dataLV) {
-			t.Fatalf("root on a mount class %v: Create over an earlier copy's data volume: %v, want a refusal naming %s", rootOnMount, err, dataLV)
+		if !h.lvs[dataLV] {
+			t.Fatalf("root on a mount class %v: the local Volume's data %s was removed (Create: %v)", rootOnMount, dataLV, err)
 		}
 		for _, c := range h.commands() {
-			if strings.HasPrefix(hostCmd(c), "lvremove") {
+			if strings.HasPrefix(hostCmd(c), "lvremove") && strings.Contains(c, dataLV) {
 				t.Fatalf("root on a mount class %v: %s", rootOnMount, c)
+			}
+			if strings.HasPrefix(hostCmd(c), "lvcreate") && strings.Contains(c, dataLV) {
+				t.Fatalf("root on a mount class %v: made over the Volume's data: %s", rootOnMount, c)
 			}
 		}
 	}
@@ -56,7 +58,7 @@ func TestACreateRefusesWhenLogicalVolumesCannotBeListed(t *testing.T) {
 	h := newFakeHost()
 	r := newRuntime(t, h)
 	sp := spec("db")
-	sp.Volumes = []kri.Volume{{Name: "data", MountPath: "/data", SizeBytes: 1 << 30}}
+	sp.Volumes = []kri.Volume{{Name: "data", MountPath: "/data", SizeBytes: 1 << 30, ID: "vol-db"}}
 	h.answer = func(cmd string) (string, error) {
 		if cmd == "lvs --noheadings -o lv_name "+VG {
 			return "", errors.New("lvs: failed")

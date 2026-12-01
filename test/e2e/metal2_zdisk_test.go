@@ -3,7 +3,7 @@
 package e2e
 
 // Machine 2's spare disk (KEVASO_METAL2_SPARE_DISK): its worker's volume group is made there
-// (kvoadm host add --storage-device). This file sorts last of the two-machine tests: the reset
+// (kvoadm worker install --storage-device). This file sorts last of the two-machine tests: the reset
 // test takes machine 2 out of the cluster.
 
 import (
@@ -40,7 +40,7 @@ func TestMetal2Disk(t *testing.T) {
 	if p.m1Worker {
 		place = on(metalHost2)
 	}
-	c.apply(vmEcho(ns, "db", 8080) + place + "  volumes: [{ name: data, size: 10Gi, mountPath: /data }]\n")
+	c.apply(localClaim(ns, "db-data", "10Gi") + vmEcho(ns, "db", 8080) + place + "  volumes: [{ name: data, claim: db-data, mountPath: /data }]\n")
 	c.waitRunning(ns, 20*time.Minute, "db")
 	sum := strings.TrimSpace(func() string {
 		o, _ := c.in(ns, "db", "head -c 64M /dev/urandom > /data/blob && sync && sha256sum /data/blob | cut -d' ' -f1")
@@ -55,7 +55,7 @@ func TestMetal2Disk(t *testing.T) {
 	c.expect("the volume's data, read back", func() string { o, _ := c.in(ns, "db", "sha256sum /data/blob | cut -d' ' -f1"); return o }(), sum)
 
 	size := strings.TrimSpace(p.c2.mustSh("lsblk -bdn -o SIZE " + disk))
-	c.apply(vmEcho(ns, "huge", 8080) + place + "  volumes: [{ name: data, size: 4000Gi, mountPath: /data }]\n")
+	c.apply(localClaim(ns, "huge-data", "4000Gi") + vmEcho(ns, "huge", 8080) + place + "  volumes: [{ name: data, claim: huge-data, mountPath: /data }]\n")
 	c.eventually("a volume larger than the disk ("+size+" bytes) is refused, saying why", 5*time.Minute, func() (bool, string) {
 		s := c.silo(ns, "huge")
 		d, _ := c.kvo("", "describe", "silo", "huge", "-n", ns)
@@ -81,7 +81,7 @@ func TestMetal2DiskReset(t *testing.T) {
 	if p.m1Worker {
 		place = on(metalHost2)
 	}
-	c.apply(vmEcho(ns, "db", 8080) + place + "  volumes: [{ name: data, size: 2Gi, mountPath: /data }]\n")
+	c.apply(localClaim(ns, "db-data", "2Gi") + vmEcho(ns, "db", 8080) + place + "  volumes: [{ name: data, claim: db-data, mountPath: /data }]\n")
 	c.waitRunning(ns, 20*time.Minute, "db")
 	lvs := strings.TrimSpace(p.c2.mustSh("lvs --noheadings -o lv_name kevaso | tr -d ' ' | grep '^kv-' | sort"))
 	reset := func(extra ...string) string {

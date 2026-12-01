@@ -84,7 +84,7 @@ func TestK027ControllersWaitForEveryCacheBeforeActing(t *testing.T) {
 		t.Fatal(err)
 	}
 	silo := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "d"},
-		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 2, Memory: "4Gi"},
+		Spec: v1.SiloSpec{Runtime: "cloud-hypervisor", VM: &v1.VMSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "2", Memory: "4Gi"}},
 			Ports:    []v1.SiloPort{{Name: "http", Port: 80}},
 			Services: []v1.SiloService{{Type: v1.ServiceHostPort, HostPort: &v1.HostPortSource{IP: "web-ip"}, Ports: []v1.ServicePort{{Port: "http"}}}}}}
 	if err := c.Create(ctx, silo); err != nil {

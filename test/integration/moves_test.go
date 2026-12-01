@@ -35,7 +35,7 @@ func TestMoves(t *testing.T) {
 		h.Status.Runtimes = rts
 		h.Status.Conditions = []meta.Condition{{Type: "Ready", Status: meta.ConditionTrue, Reason: "Heartbeat", LastTransitionTime: now}}
 		h.Status.LastHeartbeat = &now
-		h.Status.Allocatable = v1.Resources{CPU: 8, Memory: "16Gi"}
+		h.Status.Allocatable = v1.HostResources{CPU: 8, Memory: "16Gi"}
 		if err := c.admin.UpdateStatus(c.ctx, h); err != nil {
 			t.Fatal(err)
 		}
@@ -53,7 +53,11 @@ func TestMoves(t *testing.T) {
 	// …and a Recreate silo with a host-local volume (a volume is kept data), naming it.
 	rec := containerSilo("rec", "web3", "docker")
 	rec.Spec.Availability.OnHostLoss = v1.OnHostLossRecreate
-	rec.Spec.Volumes = []v1.Volume{{Name: "keys", MountPath: "/keys"}}
+	if err := c.admin.Create(c.ctx, &v1.VolumeClaim{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "VolumeClaim"}, ObjectMeta: meta.ObjectMeta{Name: "rec-keys", Namespace: "web3"},
+		Spec: v1.VolumeClaimSpec{Class: v1.VolumeLocal, Size: "1Gi"}}); err != nil {
+		t.Fatal(err)
+	}
+	rec.Spec.Volumes = []v1.Volume{{Name: "keys", Claim: "rec-keys", MountPath: "/keys"}}
 	if err := c.admin.Create(c.ctx, rec); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "leave volume keys behind") {
 		t.Fatalf("Recreate leaving a local volume: %v", err)
 	}
@@ -109,7 +113,7 @@ func TestMoves(t *testing.T) {
 	}
 	var r2 v1.Silo
 	_ = c.admin.Get(c.ctx, "Silo", "web3", "rec", &r2)
-	r2.Spec.Volumes = append(r2.Spec.Volumes, v1.Volume{Name: "keys", MountPath: "/keys"})
+	r2.Spec.Volumes = append(r2.Spec.Volumes, v1.Volume{Name: "keys", Claim: "rec-keys", MountPath: "/keys"})
 	if err := c.admin.Update(c.ctx, &r2); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "leave volume keys behind") {
 		t.Fatalf("adding a local volume to a Recreate silo: %v", err)
 	}

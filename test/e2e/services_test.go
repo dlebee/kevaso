@@ -145,9 +145,9 @@ func TestServicesAndExposure(t *testing.T) {
 		t.Fatal(err)
 	}
 	hk, _ := d.Exec(ctx, machines["metal"], "ssh-keygen", "-lf", "/etc/ssh/ssh_host_ed25519_key.pub")
-	must(kvoadm.Run, "", "init", info.User+"@"+info.Host, "--ssh-port", strconv.Itoa(info.Port), "--ssh-key", info.KeyFile,
+	must(kvoadm.Run, "", systemInstall(info.User+"@"+info.Host, "--ssh-port", strconv.Itoa(info.Port), "--ssh-key", info.KeyFile,
 		"--host-key", strings.Fields(hk)[1], "--kevasod", bin, "--name", "metal-1", "--cluster", "e2e",
-		"--api-server", "https://127.0.0.1:6443", "--internal-ip", metalIP, "--worker", "--loop-storage", "40G")
+		"--api-server", "https://127.0.0.1:6443", "--internal-ip", metalIP, "--worker", "--loop-storage", "40G")...)
 	useAdminKvo(t, "e2e") // kvo's own context is a plain user; these steps are an admin's
 
 	silo := func(ns, name, spec string) string {
@@ -158,7 +158,7 @@ metadata: { name: %s, namespace: %s }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 768Mi }
+  resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
 %s
 `, name, ns, spec)
@@ -285,5 +285,9 @@ spec:
 	} else {
 		t.Log("silo without a grant → the client: refused")
 	}
-	expect("names still resolve without a grant (DNS on the gateway)", inside("ops", "metrics", "getent hosts ubuntu.com && echo sees"), "sees")
+	// Names outside the cluster's zone are forwarded only for a silo with a grant (ADR 0010 §5): a
+	// silo without one is refused the forward, so DNS isn't a way out (private names still resolve:
+	// "private name" above).
+	refused("a public name from a silo without a grant (not forwarded)", inside("ops", "metrics", "getent hosts ubuntu.com && echo sees"))
+	expect("a public name from a silo with a grant (forwarded)", inside("web3", "eth-node", "getent hosts ubuntu.com && echo sees"), "sees")
 }

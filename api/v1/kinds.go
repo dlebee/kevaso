@@ -34,7 +34,6 @@ func init() {
 	register(KindInfo{Kind: "IP", Plural: "ips", Scope: Namespaced, HasSpec: true, New: func() meta.Object { return &IP{} }})
 	register(KindInfo{Kind: "IPSet", Plural: "ipsets", Scope: Namespaced, HasSpec: true, New: func() meta.Object { return &IPSet{} }})
 	register(KindInfo{Kind: "Secret", Plural: "secrets", Scope: Namespaced, HasSpec: true, New: func() meta.Object { return &Secret{} }})
-	register(KindInfo{Kind: "ClusterSecret", Plural: "clustersecrets", Scope: Cluster, HasSpec: true, New: func() meta.Object { return &ClusterSecret{} }})
 	register(KindInfo{Kind: "Grant", Plural: "grants", Scope: Namespaced, HasSpec: true, New: func() meta.Object { return &Grant{} }})
 	register(KindInfo{Kind: "OpenShellPolicy", Plural: "openshellpolicies", Scope: Namespaced, HasSpec: true, New: func() meta.Object { return &OpenShellPolicy{} }})
 	register(KindInfo{Kind: "IngressClass", Plural: "ingressclasses", Scope: Cluster, HasSpec: true, New: func() meta.Object { return &IngressClass{} }})
@@ -50,8 +49,13 @@ func init() {
 	register(KindInfo{Kind: "KindDefinition", Plural: "kinddefinitions", ShortNames: []string{"kd"}, Scope: Cluster, HasSpec: true, New: func() meta.Object { return &KindDefinition{} }})
 	register(KindInfo{Kind: "ValidationPolicy", Plural: "validationpolicies", Scope: Cluster, HasSpec: true, New: func() meta.Object { return &ValidationPolicy{} }})
 	register(KindInfo{Kind: "MutationPolicy", Plural: "mutationpolicies", Scope: Cluster, HasSpec: true, New: func() meta.Object { return &MutationPolicy{} }})
-	register(KindInfo{Kind: "Plugin", Plural: "plugins", Scope: Cluster, HasSpec: true, New: func() meta.Object { return &Plugin{} }})
 	register(KindInfo{Kind: "ServiceAccount", Plural: "serviceaccounts", ShortNames: []string{"sa"}, Scope: Namespaced, New: func() meta.Object { return &ServiceAccount{} }})
+	register(KindInfo{Kind: "LeaderLease", Plural: "leaderleases", Scope: Namespaced, HasSpec: true, New: func() meta.Object { return &LeaderLease{} }})
+	register(KindInfo{Kind: "Provider", Plural: "providers", Scope: Cluster, HasSpec: true, New: func() meta.Object { return &Provider{} }})
+	register(KindInfo{Kind: "HostDaemon", Plural: "hostdaemons", ShortNames: []string{"hd"}, Scope: Cluster, HasSpec: true, New: func() meta.Object { return &HostDaemon{} }})
+	register(KindInfo{Kind: "StorageClass", Plural: "storageclasses", ShortNames: []string{"sc"}, Scope: Cluster, HasSpec: true, New: func() meta.Object { return &StorageClass{} }})
+	register(KindInfo{Kind: "VolumeClaim", Plural: "volumeclaims", ShortNames: []string{"vc"}, Scope: Namespaced, HasSpec: true, New: func() meta.Object { return &VolumeClaim{} }})
+	register(KindInfo{Kind: "Volume", Plural: "volumes", ShortNames: []string{"vol"}, Scope: Cluster, HasSpec: true, New: func() meta.Object { return &StorageVolume{} }})
 	register(KindInfo{Kind: "RestoreGate", Plural: "restoregates", Scope: Cluster, HasSpec: true, New: func() meta.Object { return &RestoreGate{} }})
 }
 

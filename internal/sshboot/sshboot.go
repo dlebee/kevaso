@@ -16,8 +16,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -45,6 +48,85 @@ type Auth struct {
 type Target struct {
 	Addr string // host:port
 	User string // default root
+	// Wait is how long a connection is tried again while it fails before authentication (refused,
+	// reset, dropped mid-handshake, no answer: a fresh machine's sshd restarting during
+	// cloud-init): 0 is DefaultWait, negative is one attempt. A failed login or an untrusted host
+	// key is final at once.
+	Wait time.Duration
+	// Waiting, when set, hears why it waits (once, then about every WaitingEvery).
+	Waiting func(reason string)
+}
+
+// DefaultWait is how long Connect keeps trying a machine whose SSH isn't answering yet.
+const DefaultWait = 60 * time.Second
+
+// WaitingEvery is how often Waiting hears that it still waits.
+var WaitingEvery = 15 * time.Second
+
+// backoff is the pause before each retry: 1, 2, 4, 8, then 10 s.
+var backoff = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 10 * time.Second}
+
+// transient says why err is worth another try (the machine's SSH isn't answering yet), "" when
+// it isn't: only failures of the connection itself, before any authentication, are; a refused
+// login, an untrusted host key, or anything else is final.
+func transient(err error) string {
+	var ne net.Error
+	switch {
+	case err == nil, errors.Is(err, ErrHostKey), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return ""
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection refused"
+	case errors.Is(err, syscall.ECONNRESET):
+		return "connection reset"
+	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH):
+		return "no route to it"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "connection closed during the handshake"
+	case errors.As(err, &ne) && ne.Timeout():
+		return "no answer in time"
+	}
+	// Elsewhere (Windows) the socket's own codes differ: any failure of the connection itself.
+	var op *net.OpError
+	if errors.As(err, &op) {
+		switch op.Op {
+		case "dial":
+			return "not accepting connections"
+		case "read", "write":
+			return "connection cut during the handshake"
+		}
+	}
+	return ""
+}
+
+// retry runs attempt until it succeeds, fails for good, or t.Wait is spent: between attempts it
+// pauses (backoff) and tells t.Waiting why, once, then about every WaitingEvery.
+func retry(ctx context.Context, t Target, attempt func() error) error {
+	wait := t.Wait
+	if wait == 0 {
+		wait = DefaultWait
+	}
+	start := time.Now()
+	var said time.Time
+	for n := 0; ; n++ {
+		err := attempt()
+		why := transient(err)
+		if why == "" || ctx.Err() != nil {
+			return err
+		}
+		pause := backoff[min(n, len(backoff)-1)]
+		if wait < 0 || time.Since(start)+pause > wait {
+			return err
+		}
+		if t.Waiting != nil && (said.IsZero() || time.Since(said) >= WaitingEvery) {
+			t.Waiting(why)
+			said = time.Now()
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(pause):
+		}
+	}
 }
 
 // Conn is an SSH connection to the machine being set up.
@@ -54,6 +136,9 @@ type Conn struct {
 	// Sudo runs every command through `sudo -n` (logged in as a user with passwordless sudo, e.g.
 	// a cloud image's default user, instead of root).
 	Sudo bool
+	// Progress, when set, hears how InstallBinary's upload of the program is going (a 60 MB
+	// kevasod takes minutes on a slow uplink): bytes sent of total, every tenth and at the end.
+	Progress func(name string, sent, total int64)
 }
 
 // ErrHostKey: the host key wasn't the pinned one, or wasn't confirmed.
@@ -115,22 +200,17 @@ func Connect(ctx context.Context, t Target, policy HostKeyPolicy, auth Auth) (*C
 				return errors.New("probe only")
 			},
 		}
-		// A freshly booted machine's sshd may drop the first connections: try a few times.
-		var lastErr error
-		for attempt := 0; attempt < 4 && seen == nil; attempt++ {
-			if attempt > 0 {
-				select {
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				case <-time.After(3 * time.Second):
-				}
-			}
+		// A freshly booted machine's sshd may drop the first connections: tried again (retry).
+		lastErr := retry(ctx, t, func() error {
 			c, err := dial(ctx, t.Addr, probe)
 			if err == nil {
 				_ = c.Close()
 			}
-			lastErr = err
-		}
+			if seen != nil {
+				return nil
+			}
+			return err
+		})
 		if seen == nil {
 			return nil, fmt.Errorf("couldn't read the host key of %s: %v", t.Addr, lastErr)
 		}
@@ -144,17 +224,29 @@ func Connect(ctx context.Context, t Target, policy HostKeyPolicy, auth Auth) (*C
 	case auth.Signer != nil:
 		methods = append(methods, ssh.PublicKeys(auth.Signer))
 	case auth.Password != nil:
-		// Read lazily: only after the host key passed the callback for THIS connection.
-		methods = append(methods, ssh.PasswordCallback(auth.Password))
+		// Read lazily: only after the host key passed the callback for THIS connection; and once,
+		// so a connection tried again (retry) never asks again.
+		var once sync.Once
+		var pw string
+		var pwErr error
+		methods = append(methods, ssh.PasswordCallback(func() (string, error) {
+			once.Do(func() { pw, pwErr = auth.Password() })
+			return pw, pwErr
+		}))
 	default:
 		return nil, errors.New("no SSH key and no password")
 	}
-	c, err := dial(ctx, t.Addr, &ssh.ClientConfig{
+	cfg := &ssh.ClientConfig{
 		User:              t.User,
 		Auth:              methods,
 		HostKeyCallback:   pinned(fp),
 		HostKeyAlgorithms: []string{policy.algorithm()},
 		Timeout:           15 * time.Second,
+	}
+	var c *ssh.Client
+	err := retry(ctx, t, func() (err error) {
+		c, err = dial(ctx, t.Addr, cfg)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -165,15 +257,27 @@ func Connect(ctx context.Context, t Target, policy HostKeyPolicy, auth Auth) (*C
 // Close closes the connection.
 func (c *Conn) Close() error { return c.c.Close() }
 
+// Listen listens on the host (a remote forward): a connection to addr there reaches the returned
+// listener here.
+func (c *Conn) Listen(network, addr string) (net.Listener, error) { return c.c.Listen(network, addr) }
+
 // Run runs a shell command on the host, with stdin, and returns its combined output.
 func (c *Conn) Run(ctx context.Context, cmd string, stdin []byte) ([]byte, error) {
+	var r io.Reader
+	if stdin != nil {
+		r = bytes.NewReader(stdin)
+	}
+	return c.run(ctx, cmd, r)
+}
+
+func (c *Conn) run(ctx context.Context, cmd string, stdin io.Reader) ([]byte, error) {
 	s, err := c.c.NewSession()
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = s.Close() }()
 	if stdin != nil {
-		s.Stdin = bytes.NewReader(stdin)
+		s.Stdin = stdin
 	}
 	type result struct {
 		out []byte
@@ -212,10 +316,43 @@ func Quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + 
 
 // Upload writes data to path on the host (atomically, via a temp file), with mode.
 func (c *Conn) Upload(ctx context.Context, path string, data []byte, mode uint32) error {
+	return c.upload(ctx, path, bytes.NewReader(data), mode)
+}
+
+func (c *Conn) upload(ctx context.Context, path string, data io.Reader, mode uint32) error {
 	tmp := path + ".kvo-tmp"
 	cmd := fmt.Sprintf("umask 077 && cat > %s && chmod %04o %s && mv -f %s %s", Quote(tmp), mode, Quote(tmp), Quote(tmp), Quote(path))
-	_, err := c.Run(ctx, cmd, data)
+	_, err := c.run(ctx, cmd, data)
 	return err
+}
+
+// ProgressReader reads data and tells progress how much of it has been read: about every tenth of
+// it, and once at the end.
+type ProgressReader struct {
+	r                 io.Reader
+	sent, next, total int64
+	progress          func(sent, total int64)
+}
+
+// NewProgressReader reads data, telling progress as it goes.
+func NewProgressReader(data []byte, progress func(sent, total int64)) *ProgressReader {
+	t := int64(len(data))
+	return &ProgressReader{r: bytes.NewReader(data), total: t, next: min(max(t/10, 1), t), progress: progress}
+}
+
+func (p *ProgressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 {
+		p.sent += int64(n)
+		if p.sent >= p.next {
+			p.progress(p.sent, p.total)
+			p.next = p.sent + max(p.total/10, 1)
+			if p.sent < p.total {
+				p.next = min(p.next, p.total)
+			}
+		}
+	}
+	return n, err
 }
 
 // SSHDDropIn makes root key-only (E016).
@@ -287,7 +424,11 @@ func (c *Conn) InstallBinaryChecked(ctx context.Context, name string, data, sig 
 	if _, err := c.Run(ctx, "mkdir -p "+StagingDir+" && chmod 0700 "+StagingDir, nil); err != nil {
 		return "", err
 	}
-	if err := c.Upload(ctx, staged, data, 0o600); err != nil {
+	var prog io.Reader = bytes.NewReader(data)
+	if c.Progress != nil {
+		prog = NewProgressReader(data, func(sent, total int64) { c.Progress(name, sent, total) })
+	}
+	if err := c.upload(ctx, staged, prog, 0o600); err != nil {
 		return "", err
 	}
 	if err := c.Upload(ctx, staged+".sig", sig, 0o600); err != nil {

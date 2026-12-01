@@ -48,72 +48,24 @@ func decideSilent(t *testing.T, s *v1.Silo, silent time.Duration) v1.SiloStatus 
 	return st
 }
 
-// Rule 1, the owner's "wait for confirmation": silence alone, however long, never starts another
-// copy; the condition says it waits for the host to confirm the stop, and names the person's
-// command meanwhile.
-func TestAStopSiloWaitsForItsHostToConfirmTheStop(t *testing.T) {
-	s := stopSiloOn()
-	st := decideSilent(t, s, 1000*time.Hour)
-	if st.Host != "hv1" {
-		t.Fatalf("restarted on %q with no report from hv1 that its copy stopped", st.Host)
-	}
-	u := meta.FindCondition(st.Conditions, silo.CondHostUnreachable)
-	if u == nil || u.Status != meta.ConditionTrue || !strings.Contains(u.Message, "waits for hv1 to confirm") ||
-		!strings.Contains(u.Message, "kvo move silo one -n dev --to HOST --confirm-fenced --recreate") {
-		t.Fatalf("the condition doesn't say it waits for hv1, nor the person's command: %+v", u)
-	}
-}
-
-// Once hv1 reported that its fence stopped this very start, the restart elsewhere proceeds
-// (after the silence and margin, as before).
-func TestAConfirmedStopLetsTheSiloRestartElsewhere(t *testing.T) {
-	s := stopSiloOn()
-	confirmStopped(s, "hv1")
-	if st := decideSilent(t, s, 45*time.Second); st.Host != "hv1" {
-		t.Fatalf("restarted on %q before the silence plus margin", st.Host)
-	}
-	st := decideSilent(t, s, 45*time.Second+silo.StopMargin(45*time.Second))
-	if st.Host != "hv2" {
-		t.Fatalf("confirmed stopped by hv1 and silent long enough: still on %q", st.Host)
-	}
-	if c := meta.FindCondition(st.Conditions, silo.CondFenceStopped); c != nil {
-		t.Fatalf("hv1's report stays on the silo placed on hv2: %+v", c)
-	}
-}
-
-// A report of an earlier placement or start never authorizes a restart: one for an older start
-// claim (hv1 started it again since), one by another host, one for an older spec with no claim,
-// one that isn't True.
-func TestAStaleStopConfirmationDoesNotLetTheSiloRestart(t *testing.T) {
-	long := 1000 * time.Hour
-	for name, stale := range map[string]func(*v1.Silo){
-		"an older start claim": func(s *v1.Silo) {
-			old := stopSiloOn()
-			old.Status.Conditions = []meta.Condition{claim("hv1", now.Add(-2*time.Hour))}
-			meta.SetCondition(&s.Status.Conditions, stoppedBy(old, "hv1"), now)
-		},
-		"another host's": func(s *v1.Silo) { confirmStopped(s, "hv0") },
-		"an older spec, no claim": func(s *v1.Silo) {
-			s.Generation = 2 // armed for generation 2, no claim; the report is of generation 1
-			s.Status.Conditions = []meta.Condition{fence.ArmedCondition("hv1", 45*time.Second, 2), fence.StoppedCondition("hv1", nil, 1)}
-		},
-		"not True": func(s *v1.Silo) {
-			c := stoppedBy(s, "hv1")
-			c.Status = meta.ConditionFalse
-			meta.SetCondition(&s.Status.Conditions, c, now)
-		},
-	} {
+// Rule 1 and the owner's "restart if the silo hasn't moved": a silo that stops itself without the
+// control plane is never started elsewhere by the control plane, with or without its host's
+// report that the fence stopped it (the report can only come once the host is back, and then
+// it starts there again). The condition says so, and names the person's command meanwhile.
+func TestAStopSiloOnASilentHostIsNeverStartedElsewhere(t *testing.T) {
+	for name, report := range map[string]bool{"no report": false, "its host reported the stop": true} {
 		s := stopSiloOn()
-		stale(s)
-		if st := decideSilent(t, s, long); st.Host != "hv1" {
-			t.Errorf("%s: restarted on %q on a stale report", name, st.Host)
+		if report {
+			confirmStopped(s, "hv1")
 		}
-	}
-	// The same silo with a report of its standing claim does restart: the cases above fail on
-	// the report alone.
-	s := stopSiloOn()
-	confirmStopped(s, "hv1")
-	if st := decideSilent(t, s, long); st.Host != "hv2" {
-		t.Fatalf("a current report: still on %q", st.Host)
+		st := decideSilent(t, s, 1000*time.Hour)
+		if st.Host != "hv1" {
+			t.Fatalf("%s: restarted on %q by the control plane", name, st.Host)
+		}
+		u := meta.FindCondition(st.Conditions, silo.CondHostUnreachable)
+		if u == nil || u.Status != meta.ConditionTrue || !strings.Contains(u.Message, "when hv1 is back it starts there again, unless it was moved meanwhile") ||
+			!strings.Contains(u.Message, "kvo move silo one -n dev --to HOST --confirm-fenced --recreate") {
+			t.Fatalf("%s: the condition doesn't say it starts on hv1 again, nor the person's command: %+v", name, u)
+		}
 	}
 }

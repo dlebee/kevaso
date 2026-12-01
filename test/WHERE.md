@@ -11,7 +11,7 @@ for linux and darwin (`make vet-tags`), so tagged code cannot rot, but compiling
 | Tag | Where it can run | Tests | Run in CI |
 |---|---|---|---|
 | `e2e` | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | 20 | 1 |
-| `metal` | bare metal (test/e2e/METAL.md) | 10 | 0 |
+| `metal` | bare metal (test/e2e/METAL.md) | 11 | 0 |
 | `metal` | two bare-metal machines (test/e2e/METAL.md) | 48 | 0 |
 | `metal` | one bare-metal machine (test/e2e/METAL.md) | 32 | 0 |
 
@@ -23,10 +23,12 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | Test | File | Where | CI |
 |---|---|---|---|
 | TestApprovals | test/e2e/approvals_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
+| TestVolumeClaimsOnAProvider | test/e2e/claims_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestContainerSilos | test/e2e/containers_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestIngressHTTPS | test/e2e/ingress_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestDaemonsAndUpkeep | test/e2e/keep_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestKvoadmInitMakesAReadyHost | test/e2e/kvoadm_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
+| TestLocalVolumeClaims | test/e2e/localclaims_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestLoopMachineRunsMicroVMs | test/e2e/loop_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | **runs** |
 | TestManyHosts | test/e2e/mesh_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestMoves | test/e2e/moves_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
@@ -40,8 +42,6 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestTerminalsAndUI | test/e2e/terminals_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestASecondUserOnlySeesTheirNamespace | test/e2e/users_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestVMLeases | test/e2e/vmleases_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
-| TestVMMoves | test/e2e/vmmoves_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
-| TestVMVolumes | test/e2e/vmvolumes_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 
 ### `metal`
 
@@ -50,7 +50,6 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestLabAPIHardening | test/e2e/lab_audit_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabEgressGateClosedRanges | test/e2e/lab_audit_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabEgressGateWideCIDR | test/e2e/lab_audit_test.go | bare metal (test/e2e/METAL.md) | skips |
-| TestLabClusterSecret | test/e2e/lab_clustersecret_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabContainerDropsNetRaw | test/e2e/lab_forks_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabNoGrantSiloIsNotForwarded | test/e2e/lab_forks_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabOversizedDiskIsRefused | test/e2e/lab_forks_test.go | bare metal (test/e2e/METAL.md) | skips |
@@ -58,6 +57,8 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestLabHostDelete | test/e2e/lab_hostdelete_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestLabKvoadmClusterFolder | test/e2e/lab_kvoadmcfg_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabOpenShellPolicy | test/e2e/lab_openshell_policy_test.go | one bare-metal machine (test/e2e/METAL.md) | skips |
+| TestLabJuiceFSProvider | test/e2e/lab_providers_test.go | bare metal (test/e2e/METAL.md) | skips |
+| TestLabRegistryPull | test/e2e/lab_registry_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestMetal2DrainDuringAMove | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2IngressRecordDeleted | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2InitStepUnderACut | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
@@ -100,8 +101,8 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestMetal2Worker | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2HeldServesLastState | test/e2e/metal2_yheld_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2ResetBackupRestoreWipesOnce | test/e2e/metal2_yrestore2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
-| TestMetal2RestoreDuringStart | test/e2e/metal2_yrestore2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
-| TestMetal2RestoreKeepsWhatItDoesntKnow | test/e2e/metal2_yrestore_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
+| TestMetal2RestoreDeletesACopyPlacedElsewhere | test/e2e/metal2_yrestore2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
+| TestMetal2RestoreDeletesWhatItDoesntKnow | test/e2e/metal2_yrestore_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2Disk | test/e2e/metal2_zdisk_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2DiskReset | test/e2e/metal2_zdisk_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetalRestartDuringRootDiskCreate | test/e2e/metal_b4_test.go | one bare-metal machine (test/e2e/METAL.md) | skips |
@@ -148,7 +149,7 @@ for a minute (`make fuzz`).
 - FuzzEndpointRequest (internal/agent)
 - FuzzParseImageRef (api/v1)
 - FuzzRedeem (internal/jointoken)
-- FuzzRenderNoInjection (builtin/kic)
+- FuzzRenderNoInjection (builtin/kii)
 - FuzzRulesTakeAnyEntry (builtin/kni)
 - FuzzUnpackTarGz (internal/kvoplugin)
 - FuzzVerifyIndex (internal/kvoplugin)
@@ -157,6 +158,7 @@ for a minute (`make fuzz`).
 
 CI does not pass `-short`, so these run in full on every push; `make test-short` is the quick local loop.
 
+- TestHeldLearnersJoinTogetherAndArePromotedOneAfterTheOther (internal/controlplane)
 - TestJoinedNodesTakeTheClusterTheyJoin (internal/controlplane)
 - TestLeaseRenewalRacesTheSweep (internal/apiserver)
 - TestLightNodeIsTheThirdVoteOfTwo (internal/controlplane)
@@ -171,6 +173,7 @@ CI does not pass `-short`, so these run in full on every push; `make test-short`
 - TestPropertySiloToSiloOnlyByAllowFrom (builtin/kni)
 - TestPropertySimulatedElectionNeverTwoActing (internal/leader)
 - TestPropertyWhoAsksDecides (internal/names)
+- TestPushGoProgram (testbed/registry)
 - TestRemoveASystemNodeThatIsOnlyThat (internal/controlplane)
 - TestThreeControlPlanesJoinAndSurviveLosingOne (internal/controlplane)
 - TestUpgradeTakesOneBuildPerOSAndCPU (internal/cli/kvoadm)
@@ -183,4 +186,3 @@ The variable gates the test: without it, it skips.
 - KEVASO_DOCKER_TEST: TestEnvRuntimeOnRealDocker (builtin/kri/container)
 - KEVASO_DOCKER_TEST: TestSecretArgsOnARealEngine (builtin/kri/container)
 - KEVASO_K010: TestSubresourceWildcardsNeverReachPowerfulSubresources (internal/rbac)
-- KEVASO_K045: TestOperatorInstallTakesAllowStatus (internal/cli/kvoadm)

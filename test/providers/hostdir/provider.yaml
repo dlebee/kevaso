@@ -1,0 +1,39 @@
+# The hostdir test provider (tests only): a folder on a root shared between hosts, as a mount class.
+# The sha256s are of the binaries the test builds (make hostdir prints them).
+apiVersion: kevaso/v1
+kind: Provider
+metadata:
+  name: hostdir
+spec:
+  version: 0.0.0-test
+  drivers: [ksi]
+  config:
+    root: /srv/hostdir
+  nodeSide:
+    runtime: process
+    needs:
+      root: true
+      capabilities: [CAP_SYS_ADMIN]
+      hostMounts: true
+    sources:
+    - {os: linux, arch: amd64, url: "http://SOURCE/hostdir-linux-amd64", sha256: "SHA256"}
+  controllerSide:
+    runtime: process
+    placement: {on: workers}
+    needs:
+      root: true
+      capabilities: [CAP_DAC_OVERRIDE, CAP_FOWNER]
+      writePaths: [/srv/hostdir]
+    sources:
+    - {os: linux, arch: amd64, url: "http://SOURCE/hostdir-linux-amd64", sha256: "SHA256"}
+---
+apiVersion: kevaso/v1
+kind: StorageClass
+metadata:
+  name: hostdir
+spec:
+  provider: hostdir
+  driver: hostdir
+  reclaimPolicy: Delete     # a test provider: a deleted silo's volumes go (the default, Retain, keeps them)
+  secretRef:
+    name: hostdir-token   # a Secret in kevaso-system with the key token

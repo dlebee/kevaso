@@ -123,8 +123,12 @@ func TestSiloSourceFromTheUplinkIsDroppedWhateverTheOutput(t *testing.T) {
 	}
 }
 
+// agentCgroup is the test host's own agent (Host.Self).
+const agentCgroup = "system.slice/kevasod.service"
+
 func host(local ...Silo) Host {
-	return Host{Bridge: "kvbr0", Subnet: netip.MustParsePrefix("10.64.2.0/24"), Gateway: a("10.64.2.1"), InternalIP: a("10.0.0.5"), ExternalIP: a("198.51.100.10"), Local: local}
+	return Host{Bridge: "kvbr0", Subnet: netip.MustParsePrefix("10.64.2.0/24"), Gateway: a("10.64.2.1"), InternalIP: a("10.0.0.5"), ExternalIP: a("198.51.100.10"), Local: local,
+		Self: agentCgroup}
 }
 
 func has(t *testing.T, rules string, want ...string) {

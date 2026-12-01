@@ -1,4 +1,4 @@
-# A plugin's policies apply to its own kinds only.
+# A ValidationPolicy on the operator's own kind.
 apiVersion: kevaso/v1
 kind: ValidationPolicy
 metadata: { name: sessions-not-in-system }

@@ -130,8 +130,9 @@ func TestAVolumeDroppedFromARunningSilosSpecIsLetGo(t *testing.T) {
 				VolumesDir: "/var/lib/kevaso/volumes"}
 			RunForTest(t, ctx, a)
 			s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "dev"},
-				Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "postgres:17"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+				Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "postgres:17"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 					Volumes: []v1.Volume{{Name: "data", MountPath: "/data", Class: "linode-block", Size: "10Gi"}, {Name: "wal", MountPath: "/wal", Class: "linode-block", Size: "10Gi"}}}}
+			claimVolumes(t, ctx, c, s)
 			if err := c.Create(ctx, s); err != nil {
 				t.Fatal(err)
 			}

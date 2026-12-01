@@ -5,7 +5,7 @@ import "testing"
 // K-107: a same-history hold is a store rolled back under the worker (a healthy member never
 // answers lower in one history), so it never ends by itself: not when that store's revision
 // passes what was kept, not on any later answer of that history. Only a new history (a
-// deliberate restore, kvoadm init --restore) ends it, or a person (kvoadm host
+// deliberate restore, kvoadm system install --restore) ends it, or a person (kvoadm host
 // trust-control-plane, the host lane's), who replaces what the worker kept.
 func TestK107ASameHistoryHoldNeverEndsByItself(t *testing.T) {
 	kept := Watermark{ClusterID: "c", History: "h", Epoch: 1, Revision: 1500}

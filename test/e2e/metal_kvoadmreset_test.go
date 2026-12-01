@@ -40,7 +40,7 @@ func TestMetalKvoadmResetLeavesForeign(t *testing.T) {
 	foreign := func() string {
 		return strings.TrimSpace(c.mustSh("docker inspect -f '{{.State.Status}} exit={{.State.ExitCode}} started={{.State.StartedAt}} finished={{.State.FinishedAt}} restarts={{.RestartCount}}' kvt-foreign 2>&1"))
 	}
-	t.Logf("the foreign container after kvoadm init: %s", foreign())
+	t.Logf("the foreign container after kvoadm system install: %s", foreign())
 	ns := "resetforeign"
 	c.namespace(ns)
 	c.apply(`apiVersion: kevaso/v1
@@ -49,7 +49,7 @@ metadata: { name: named, namespace: ` + ns + ` }
 spec:
   runtime: docker
   container: { image: docker.io/library/python:3.12-slim, command: ["sh", "-c", "cp /bin/sleep /tmp/kevasod && exec /tmp/kevasod infinity"] }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
 `)
 	c.waitRunning(ns, 15*time.Minute, "named")
 	if n, _ := strconv.Atoi(strings.TrimSpace(c.mustSh("pgrep -xc kevasod || true"))); n < 2 {

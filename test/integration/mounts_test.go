@@ -18,7 +18,7 @@ import (
 	"kevaso.com/core/internal/controlplane"
 	"kevaso.com/core/internal/moves"
 	"kevaso.com/core/internal/plugins"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/drivertest"
 	"kevaso.com/core/sdk/kri"
 	"kevaso.com/core/sdk/kri/fake"
 )
@@ -33,9 +33,9 @@ func TestMountClassFollowsTheSilo(t *testing.T) {
 	defer cancel()
 	dir, _ := os.MkdirTemp("/tmp", "kvm")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	share := kplugintest.New() // the plugin: its controller side on the control plane…
+	share := drivertest.New() // the plugin: its controller side on the control plane…
 	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
-	if err := reg.Add(ctx, share); err != nil {
+	if err := reg.Add(ctx, plugins.Local("fake", "0.0.0", share)); err != nil {
 		t.Fatal(err)
 	}
 	cp, err := controlplane.Start(ctx, controlplane.Config{Create: true, ClusterName: "it", HostName: "cp-1", InternalIP: "127.0.0.1",
@@ -45,6 +45,7 @@ func TestMountClassFollowsTheSilo(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin := client.NewUnix(filepath.Join(dir, "a.sock"))
+	fakeStorageClasses(ctx, t, admin)
 	eventually := func(what string, cond func() (bool, string)) {
 		t.Helper()
 		last := ""
@@ -66,10 +67,10 @@ func TestMountClassFollowsTheSilo(t *testing.T) {
 		meta.SetCondition(&h.Status.Conditions, meta.Condition{Type: "Ready", Status: meta.ConditionTrue, Reason: "WorkerUp"}, now)
 		h.Status.LastHeartbeat = &now
 		h.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}
-		h.Status.Allocatable = v1.Resources{CPU: 8, Memory: "16Gi"}
-		h.Status.MountClasses = nil
+		h.Status.Allocatable = v1.HostResources{CPU: 8, Memory: "16Gi"}
+		h.Status.MountDrivers = nil
 		if name != "hv3" {
-			h.Status.MountClasses = []string{kplugintest.ClassShare} // what the worker reports from its node sides
+			h.Status.MountDrivers = []string{"fake/" + drivertest.ClassShare} // what the worker reports from its node sides
 		}
 	}
 	for _, name := range []string{"hv1", "hv2", "hv3"} {
@@ -96,7 +97,7 @@ func TestMountClassFollowsTheSilo(t *testing.T) {
 		a := &agent.Agent{Client: hostClient(t, ctx, admin, cp, name), HostName: name, Runtimes: map[string]kri.Runtime{"docker": rt}, Clock: clock.Real{}}
 		if name != "hv3" {
 			a.Nodes = &plugins.Registry{}
-			if err := a.Nodes.Add(ctx, share.Node(name)); err != nil {
+			if err := a.Nodes.Add(ctx, plugins.Local("fake", "0.0.0", share.Node(name))); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -118,11 +119,12 @@ func TestMountClassFollowsTheSilo(t *testing.T) {
 	if err := admin.Create(ctx, ns("notes")); err != nil {
 		t.Fatal(err)
 	}
+	makeClaim(ctx, t, admin, "notes", "pad-home", drivertest.ClassShare, "5Gi")
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "pad", Namespace: "notes"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "busybox"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "busybox"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 			Placement:    v1.Placement{HostSelector: map[string]string{}},
 			Availability: v1.Availability{OnHostLoss: v1.OnHostLossRecreate}, // a container moves only as a fresh copy; its volume goes with it
-			Volumes:      []v1.Volume{{Name: "home", Class: kplugintest.ClassShare, Size: "5Gi", MountPath: "/home"}}}}
+			Volumes:      []v1.Volume{{Name: "home", Claim: "pad-home", MountPath: "/home"}}}}
 	if err := admin.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +206,11 @@ func TestMountClassFollowsTheSilo(t *testing.T) {
 	if err := admin.Delete(ctx, "Silo", "notes", "pad"); err != nil {
 		t.Fatal(err)
 	}
-	eventually("deleting it unmounts and deletes the volume", func() (bool, string) {
+	// The claim outlives the silo; deleting it (its class: Delete) deletes the data.
+	if err := admin.Delete(ctx, "VolumeClaim", "notes", "pad-home"); err != nil {
+		t.Fatal(err)
+	}
+	eventually("deleting it, then its claim, unmounts and deletes the volume", func() (bool, string) {
 		_, vols, _ := share.Snapshot()
 		var x v1.Silo
 		err := admin.Get(ctx, "Silo", "notes", "pad", &x)

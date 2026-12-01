@@ -9,7 +9,7 @@ happened) in a research experiment, never here.
 
 **Status (2026-11-13, Lima on an M-series Mac, Ubuntu 24.04, virtiofsd 1.10, Cloud Hypervisor
 v54.1):** §2 and §3 ran end to end as `test/e2e` `TestVMVolumes` and `TestVMMoves`, with the test
-plugin `test/plugins/hostdir` (a folder as a mount class, bind-mounted by its node side; shared
+provider `test/providers/hostdir` (a folder as a mount class, bind-mounted by its node side; shared
 between two hosts over NFS 4.2 for §2d and §3) in place of JuiceFS. Each line below is marked
 **✓** (passed as written), **corrected** (what real hosts did instead, and the fix), or
 **not run here** (JuiceFS itself, proven on Linode by another branch). What the runs did is in
@@ -107,15 +107,25 @@ Apply a microVM with a JuiceFS volume and a local one:
 
 ```yaml
 apiVersion: kevaso/v1
+kind: VolumeClaim
+metadata: { name: vm-home, namespace: notes }
+spec: { class: juicefs, size: 5Gi }
+---
+apiVersion: kevaso/v1
+kind: VolumeClaim
+metadata: { name: vm-scratch, namespace: notes }
+spec: { class: local, size: 2Gi }
+---
+apiVersion: kevaso/v1
 kind: Silo
 metadata: { name: vm, namespace: notes }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 2, memory: 2Gi }
+  resources: { requests: { cpu: 2, memory: 2Gi } }
   volumes:
-    - { name: home, class: juicefs, size: 5Gi, mountPath: /home/data }
-    - { name: scratch, size: 2Gi, mountPath: /scratch }
+    - { name: home, claim: vm-home, mountPath: /home/data }
+    - { name: scratch, claim: vm-scratch, mountPath: /scratch }
 ```
 
 ### 2a. The host side
@@ -222,8 +232,9 @@ guest's `/proc/sys/kernel/random/boot_id` that it really rebooted.
 Then add a volume to the spec and apply: the silo restarts (`Ready=False VolumesChanged`), comes
 back with the new mount, and `/scratch` still holds what it held. **✓**, and its file system is
 the same (`blkid` UUID), also after `kvo reset silo vm` (a fresh root disk, both volumes and their
-data kept). Deleting the silo leaves no LV, unit, virtiofsd, mount or silo folder on the host,
-and the plugin deletes the volume's folder.
+data kept). Deleting the silo leaves no LV of its own, unit, virtiofsd, mount or silo folder on
+the host; the claims' data stays (the local one's LV is its Volume's, `kvl-VOLUME`), and deleting
+a claim follows its class's reclaimPolicy (Delete: the plugin deletes the volume's folder).
 
 ### 2d. Stop order and the move handoff
 

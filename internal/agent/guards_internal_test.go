@@ -74,7 +74,7 @@ func newGuardRig(t *testing.T, rt kri.Runtime, tweak func(*Agent)) *guardRig {
 
 func guardSilo(name string, mutate func(*v1.Silo)) *v1.Silo {
 	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 1, Memory: "256Mi"}}}
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}}}}
 	if mutate != nil {
 		mutate(s)
 	}
@@ -306,7 +306,7 @@ func TestTheStartClaimAndTheStartCheckRefuseAnySiloThatChanged(t *testing.T) {
 		{"handed over from another host", func(g *guardRig, s *v1.Silo) { g.setPlacement(s, "hv1", "hv0") }},
 		{"its spec changed (another generation)", func(g *guardRig, s *v1.Silo) {
 			cur := g.stored(s.Name)
-			cur.Spec.Resources.Memory = "512Mi"
+			cur.Spec.Resources.Requests.Memory = "512Mi"
 			if err := g.c.Update(g.ctx, cur); err != nil {
 				g.t.Fatal(err)
 			}
@@ -623,10 +623,10 @@ func TestACopyOfASiloHandedOverToAnotherHostIsRemovedFromThisHost(t *testing.T) 
 	}
 }
 
-// Placed elsewhere with no handoff from this host: nothing here says the other host has it
-// legitimately, so the copy is kept, stopped, never deleted (nothing is removed without a delete
-// or a handoff from here). A copy that is still running is stopped, and its disk stays.
-func TestARunningCopyPlacedElsewhereWithNoHandoffIsStoppedAndItsDiskKept(t *testing.T) {
+// Placed elsewhere with no handoff from this host (a person's kvo move --confirm-fenced while it
+// was cut off): the copy here is stopped and deleted, its own disk with it, as a kubelet would (the
+// owner: what a worker ran is assumed lost once the store has it elsewhere).
+func TestARunningCopyPlacedElsewhereWithNoHandoffIsStoppedAndDeleted(t *testing.T) {
 	g := newGuardRig(t, nil, nil)
 	s := g.create(guardSilo("web", nil), "hv1", "")
 	g.runtimeCopy(s, "")
@@ -639,36 +639,14 @@ func TestARunningCopyPlacedElsewhereWithNoHandoffIsStoppedAndItsDiskKept(t *test
 	if _, err := g.reconcile("web"); err != nil {
 		t.Fatal(err)
 	}
-	if got := g.calls("delete"); len(got) != 0 {
-		t.Fatalf("a copy placed elsewhere with no handoff was deleted: %v", g.rt.Calls)
+	if got := g.calls("stop"); len(got) == 0 {
+		t.Fatalf("the running copy was not stopped first: %v", g.rt.Calls)
 	}
-	if got := g.calls("stop"); len(got) != 1 {
-		t.Fatalf("the running copy was not stopped: %v", g.rt.Calls)
+	if got := g.calls("delete"); len(got) != 1 {
+		t.Fatalf("a copy placed elsewhere was not deleted: %v", g.rt.Calls)
 	}
-	st, err := g.rt.Status(g.ctx, idOf(s))
-	if err != nil || st.State != kri.Stopped {
-		t.Fatalf("kept copy: %+v %v", st, err)
-	}
-	if ids, _ := g.rt.List(g.ctx); len(ids) != 1 {
-		t.Fatalf("the disk is gone: %v", ids)
-	}
-}
-
-func TestACopyOfASiloPlacedElsewhereWithoutAHandoffIsKept(t *testing.T) {
-	g := newGuardRig(t, nil, nil)
-	s := g.create(guardSilo("web", nil), "hv1", "")
-	g.runtimeCopy(s, kri.Stopped)
-	g.setPlacement(s, "hv2", "")
-	g.cacheIs(g.stored("web"))
-	g.rt.Calls = nil
-	if _, err := g.reconcile("web"); err != nil {
-		t.Fatal(err)
-	}
-	if got := g.calls("delete"); len(got) != 0 {
-		t.Fatalf("a copy was deleted without a delete or a handoff from this host: %v", g.rt.Calls)
-	}
-	if ids, _ := g.rt.List(g.ctx); len(ids) != 1 {
-		t.Fatalf("the copy is gone: %v", ids)
+	if ids, _ := g.rt.List(g.ctx); len(ids) != 0 {
+		t.Fatalf("the copy is still here: %v", ids)
 	}
 }
 
@@ -808,23 +786,29 @@ func TestTheArmedConditionIsWrittenOnlyOnceTheFenceRecordHoldsTheSilo(t *testing
 	}
 }
 
-// A silo handed over to another host whose copy here holds host-local volumes is stopped and kept,
-// never deleted: deleting the copy deletes the volumes (kept data).
-func TestAHandedOverCopyWithLocalVolumesIsStoppedNotDeleted(t *testing.T) {
+// A silo handed over to another host: its copy here goes (its own disk with it), and the local
+// Volume it used stays on this host (the Volume's data, not the copy's).
+func TestAHandedOverCopyGoesAndItsLocalVolumeStays(t *testing.T) {
 	g := newGuardRig(t, nil, nil)
-	s := g.create(guardSilo("web", func(s *v1.Silo) { s.Spec.Volumes = []v1.Volume{{Name: "db", MountPath: "/var/lib/db"}} }), "hv1", "")
-	g.runtimeCopy(s, kri.Stopped)
+	if err := g.c.Create(g.ctx, &v1.VolumeClaim{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "VolumeClaim"}, ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "dev"},
+		Spec: v1.VolumeClaimSpec{Class: v1.VolumeLocal, Size: "1Gi"}}); err != nil {
+		t.Fatal(err)
+	}
+	s := g.create(guardSilo("web", func(s *v1.Silo) { s.Spec.Volumes = []v1.Volume{{Name: "db", Claim: "db", MountPath: "/var/lib/db"}} }), "hv1", "")
+	if err := g.rt.Create(g.ctx, kri.Spec{ID: idOf(s), Image: "ubuntu-24.04", Volumes: []kri.Volume{{Name: "db", MountPath: "/var/lib/db", ID: "vol-db"}}}); err != nil {
+		t.Fatal(err)
+	}
 	g.setPlacement(s, "hv2", "hv1")
 	g.cacheIs(g.stored("web"))
 	g.rt.Calls = nil
 	if _, err := g.reconcile("web"); err != nil {
 		t.Fatal(err)
 	}
-	if got := g.calls("delete"); len(got) != 0 {
-		t.Fatalf("a copy with host-local volumes was deleted (its volumes with it): %v", g.rt.Calls)
+	if ids, _ := g.rt.List(g.ctx); len(ids) != 0 {
+		t.Fatalf("the handed-off copy stayed: %v (calls %v)", ids, g.rt.Calls)
 	}
-	if ids, _ := g.rt.List(g.ctx); len(ids) != 1 {
-		t.Fatalf("the copy is gone: %v", ids)
+	if held, _ := g.rt.ListLocalVolumes(g.ctx); !slices.Equal(held, []string{"vol-db"}) {
+		t.Fatalf("local Volumes held %v: its data went with the copy", held)
 	}
 }
 

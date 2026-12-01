@@ -13,8 +13,9 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/builtin/kri/hostexec"
 	"kevaso.com/core/internal/moves"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/driver"
 	"kevaso.com/core/sdk/kri"
+	"kevaso.com/core/sdk/ksi"
 )
 
 // DefaultVolumesDir is where provider volumes are mounted: DIR/SILO-UID/VOLUME.
@@ -43,7 +44,7 @@ func (a *Agent) run(ctx context.Context, name string, args ...string) (string, i
 }
 
 // nodeFor is the plugin node side on this host that mounts a storage class (reach mount).
-func (a *Agent) nodeFor(class string) (kplugin.Node, bool) {
+func (a *Agent) nodeFor(class string) (ksi.Node, bool) {
 	if a.Nodes == nil {
 		return nil, false
 	}
@@ -55,8 +56,8 @@ func (a *Agent) nodeFor(class string) (kplugin.Node, bool) {
 }
 
 // nodeMount is what the node side is asked to mount, or unmount, for a silo's volume.
-func (a *Agent) nodeMount(uid string, vs v1.VolumeStatus) kplugin.NodeMount {
-	return kplugin.NodeMount{Class: vs.Class, Handle: vs.Handle, ID: uid + "/" + vs.Name, Path: a.VolumePath(uid, vs.Name)}
+func (a *Agent) nodeMount(uid string, vs v1.VolumeStatus) ksi.NodeMount {
+	return ksi.NodeMount{Class: vs.Class, Handle: vs.Handle, ID: uid + "/" + vs.Name, Path: a.VolumePath(uid, vs.Name)}
 }
 
 // mountVolumes makes the silo's provider volumes ready on this host: attached (the control plane
@@ -70,7 +71,17 @@ func (a *Agent) mountVolumes(ctx context.Context, s *v1.Silo) (vols []kri.Volume
 	for _, v := range s.Spec.Volumes {
 		size, _ := v1.ParseBytes(v.Size)
 		kv := kri.Volume{Name: v.Name, MountPath: v.MountPath, SizeBytes: size}
-		if v.Class == "" || v.Class == v1.VolumeLocal {
+		if v.Class == v1.VolumeLocal {
+			// The claim's Volume, its data on this host: the runtime keeps it under the Volume's
+			// name (made on first use), never the silo's.
+			vol, why := a.localVolume(s, v)
+			if vol == nil {
+				return nil, false, why, nil
+			}
+			kv.ID = vol.Name
+			if n, err := v1.ParseBytes(vol.Spec.Size); err == nil && n > 0 {
+				kv.SizeBytes = n // the Volume's: a claim grown since the silo was written asks for more
+			}
 			vols = append(vols, kv)
 			continue
 		}
@@ -111,6 +122,9 @@ func (a *Agent) mountVolumes(ctx context.Context, s *v1.Silo) (vols []kri.Volume
 		}
 		kv.HostPath = dir
 		vols = append(vols, kv)
+		if err := a.growFilesystem(ctx, s, v, vs); err != nil {
+			a.log("silo %s/%s: volume %s: growing its filesystem: %v (tried again on the next look)", s.Namespace, s.Name, v.Name, err)
+		}
 		if !vs.Mounted {
 			name := v.Name
 			if err := a.setStatus(ctx, s, func(st *v1.SiloStatus) {
@@ -129,7 +143,7 @@ func (a *Agent) mountVolumes(ctx context.Context, s *v1.Silo) (vols []kri.Volume
 
 // mountByNode has the plugin's node side mount a mount-reach volume at the silo's volume path,
 // once the control plane says it's this host's (the old host let go), and records it's mounted.
-func (a *Agent) mountByNode(ctx context.Context, s *v1.Silo, n kplugin.Node, vs v1.VolumeStatus, known bool) (string, bool, string, error) {
+func (a *Agent) mountByNode(ctx context.Context, s *v1.Silo, n ksi.Node, vs v1.VolumeStatus, known bool) (string, bool, string, error) {
 	if !known || vs.Handle == "" || vs.AttachedTo != a.HostName {
 		m := "waiting for volume " + vs.Name + " to be ready for " + a.HostName
 		if !known {
@@ -140,12 +154,12 @@ func (a *Agent) mountByNode(ctx context.Context, s *v1.Silo, n kplugin.Node, vs 
 		return "", false, m, nil
 	}
 	m := a.nodeMount(s.UID, vs)
-	if done, _ := a.nodeMounts.Load(m.Path); done != m.Handle || !vs.Mounted || !a.mountedAt(ctx, m.Path) {
+	if done, _ := a.nodeMounts.Load(m.Path); done != m.Handle || !vs.Mounted || !a.nodeMounted(ctx, m.Path) {
 		if ok, why, err := a.mayMountHere(ctx, s, vs); err != nil || !ok {
 			return "", false, why, err
 		}
 		err := n.MountVolume(ctx, m)
-		if errors.Is(err, kplugin.ErrInProgress) {
+		if errors.Is(err, driver.ErrInProgress) {
 			return "", false, "mounting volume " + vs.Name + ": " + err.Error(), nil
 		}
 		if err != nil {
@@ -199,13 +213,13 @@ func (a *Agent) mayMountHere(ctx context.Context, s *v1.Silo, vs v1.VolumeStatus
 func (a *Agent) mount(ctx context.Context, class, dev, dir string) error {
 	// K-038: checked where it is used, as root: a device can reach a silo's status other than
 	// through the registry's check (K-037, K-045). Nothing runs for one that fails.
-	if err := kplugin.DevicePathProblem(dev); err != nil {
+	if err := ksi.DevicePathProblem(dev); err != nil {
 		return fmt.Errorf("not mounting it: %w", err)
 	}
 	// K-038: only a device under /dev/disk/by-id/ (where every plugin's declared prefix is, and
 	// a name that stays with its disk): never the host's own disk by its kernel name.
-	if !strings.HasPrefix(dev, kplugin.ByID) || len(dev) == len(kplugin.ByID) {
-		return fmt.Errorf("not mounting %s: a volume's device is under %s", dev, kplugin.ByID)
+	if !strings.HasPrefix(dev, ksi.ByID) || len(dev) == len(ksi.ByID) {
+		return fmt.Errorf("not mounting %s: a volume's device is under %s", dev, ksi.ByID)
 	}
 	if err := a.deviceUnderPlugin(class, dev); err != nil {
 		return err
@@ -269,7 +283,7 @@ func (a *Agent) deviceUnderPlugin(class, dev string) error {
 	if !checked {
 		return nil
 	}
-	if err := kplugin.DeviceUnder(dev, prefixes); err != nil {
+	if err := ksi.DeviceUnder(dev, prefixes); err != nil {
 		return fmt.Errorf("not mounting %s: %w", dev, err)
 	}
 	return nil
@@ -327,6 +341,52 @@ func (a *Agent) unmountVolumes(ctx context.Context, uid string, s *v1.Silo) erro
 // mountedAt reports whether something is mounted at dir (true when this host can't say): what this
 // run mounted can go behind its back (a node side or its FUSE daemon restarted), and a silo started
 // on the plain folder writes onto the host's root disk.
+// nodeMounted says whether a node side's mount is still at dir, from the mount table: never by
+// looking at dir. A mount-reach volume whose backend is down (a JuiceFS mount without its metadata
+// database) makes every look at it wait as long as the backend does, mountpoint's stat too, and
+// with it the reconcile that says so on the silo (VolumesResponding). A host whose table can't be
+// read is asked with mountpoint.
+func (a *Agent) nodeMounted(ctx context.Context, dir string) bool {
+	if a.Host == nil {
+		return true
+	}
+	if table, err := a.Host.ReadFile("/proc/self/mountinfo"); err == nil {
+		return inMountTable(table, dir)
+	}
+	return a.mountedAt(ctx, dir)
+}
+
+// inMountTable reports whether dir is a mount point in a /proc/PID/mountinfo table (its fifth
+// field, with spaces, tabs, newlines and backslashes written as octal escapes).
+func inMountTable(table []byte, dir string) bool {
+	dir = path.Clean(dir)
+	for _, line := range strings.Split(string(table), "\n") {
+		f := strings.Fields(line)
+		if len(f) > 4 && unescapeMount(f[4]) == dir {
+			return true
+		}
+	}
+	return false
+}
+
+func unescapeMount(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) {
+			if n, err := strconv.ParseUint(s[i+1:i+4], 8, 8); err == nil {
+				b.WriteByte(byte(n))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
 func (a *Agent) mountedAt(ctx context.Context, dir string) bool {
 	if a.Host == nil {
 		return true

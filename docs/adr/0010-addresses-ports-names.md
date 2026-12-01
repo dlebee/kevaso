@@ -49,7 +49,7 @@ ServicePort      {port, allowFrom, hostPort, as, sources, lease, loadBalancer}
   load balancer); a leased port's sources are the port's own (the narrowing `lease.allowFrom` did
   is now just `sources` on that port).
 - **The `worker-ip` class is gone.** It was "the host's own address, the service's ports": that is
-  `hostPort` now, with the address named (`[external]`, `[internal]`). `kvoadm ingress install`
+  `hostPort` now, with the address named (`[external]`, `[internal]`). `kvo ingress install`
   opens the proxy's ports with `--host-port external` (the default) or `--lb-class CLASS`.
 - `loadBalancer: true` puts one port on the service's load-balancer address, at its `as` number;
   the class, `ip` and `dedicated` stay on `service.loadBalancer`, which is refused when no port has
@@ -107,9 +107,13 @@ The resolver is `internal/names.Resolve` (pure, table-tested); `internal/worker/
 - Answers: mesh, the silo IP (a `Service`: its cluster IP); internal/external, the host's address
   of that kind where a port opens on it (a `Service`: its endpoints' hosts). A silo held by
   `routeWhen`, or not running, answers with no address (NODATA, TTL 5 s). The plain name is the
-  mesh answer for a silo or a host, internal for a machine on a host's network, external for anyone
-  else. **Choice:** a machine on a host's network that gets no internal answer gets the external
-  one, if any ("the best of the three"): it may resolve external names anyway. Load-balancer
+  mesh answer for a silo, internal for a host or a machine on a host's network, external for
+  anyone else. A host never reaches a silo by its mesh address (the mesh is silo-to-silo; a host's
+  process reaches a silo only through a HostPort on the internal address whose sources list the
+  host), so for a host a service with no internal way in has no plain name (NXDOMAIN), and one that
+  has one but is held or not running answers with no address (NODATA); `SERVICE.NAMESPACE.mesh` is
+  still answered by name. **Choice:** a machine on a host's network that gets no internal answer
+  gets the external one, if any ("the best of the three"): it may resolve external names anyway. Load-balancer
   addresses aren't in the answers (the design names hostPort only); public names for them are a
   DNS plugin's job.
 - Who may resolve what (refused names get REFUSED, saying nothing about existence): a silo, plain

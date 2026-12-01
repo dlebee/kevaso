@@ -19,8 +19,8 @@ import (
 	"kevaso.com/core/internal/names"
 	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/worker"
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/drivertest"
+	"kevaso.com/core/sdk/khi"
 )
 
 // modelRig is a control plane with three workers, the design's mixed cluster (§7.0, "three ways
@@ -38,10 +38,10 @@ func newModelRig(t *testing.T) *modelRig {
 	t.Cleanup(cancel)
 	dir, _ := os.MkdirTemp("/tmp", "kvmd")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	fake := kplugintest.New()
-	fake.Machines["192.168.130.5"] = kplugin.HostInfo{ID: "7", Region: "ca-central", PrivateAddress: "192.168.130.5"}
+	fake := drivertest.New()
+	fake.Machines["192.168.130.5"] = khi.HostInfo{ID: "7", Region: "ca-central", PrivateAddress: "192.168.130.5"}
 	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
-	if err := reg.Add(ctx, fake); err != nil {
+	if err := reg.Add(ctx, plugins.Local("fake", "0.0.0", fake)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := controlplane.Start(ctx, controlplane.Config{Create: true, ClusterName: "it", HostName: "cp-1", InternalIP: "127.0.0.1",
@@ -55,9 +55,9 @@ func newModelRig(t *testing.T) *modelRig {
 		{"lb-1", "192.168.130.5", "", "lb"},
 		{"lan-1", "192.168.1.20", "", "lan"},
 	} {
-		if err := r.admin.Create(ctx, &v1.Host{TypeMeta: tm("Host"), ObjectMeta: meta.ObjectMeta{Name: h.name},
+		if err := r.admin.Create(ctx, &v1.Host{TypeMeta: tm("Host"), ObjectMeta: meta.ObjectMeta{Name: h.name, Labels: map[string]string{"site": h.site}},
 			Spec: v1.HostSpec{InternalIP: h.internal, ExternalIP: h.external,
-				Components: v1.HostComponents{Worker: &v1.WorkerSpec{Labels: map[string]string{"site": h.site}, Runtimes: []v1.RuntimeSpec{{Name: "docker"}}}}}}); err != nil {
+				Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "docker"}}}}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -70,7 +70,7 @@ func newModelRig(t *testing.T) *modelRig {
 					meta.SetCondition(&h.Status.Conditions, meta.Condition{Type: "Ready", Status: meta.ConditionTrue, Reason: "WorkerUp"}, now)
 					h.Status.LastHeartbeat = &now
 					h.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}
-					h.Status.Allocatable = v1.Resources{CPU: 16, Memory: "32Gi"}
+					h.Status.Allocatable = v1.HostResources{CPU: 16, Memory: "32Gi"}
 					_ = r.admin.UpdateStatus(ctx, &h)
 				}
 			}
@@ -170,7 +170,7 @@ func (r *modelRig) rules(host string) string {
 func set(name, port string, number int, net, site string) *v1.SiloSet {
 	return &v1.SiloSet{TypeMeta: tm("SiloSet"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "shop"},
 		Spec: v1.SiloSetSpec{Instances: 1, Template: v1.SiloTemplate{Labels: map[string]string{"app": name},
-			SiloSpec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "docker.io/library/nginx:1.27"}, Resources: v1.Resources{CPU: 1, Memory: "256Mi"},
+			SiloSpec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "docker.io/library/nginx:1.27"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}},
 				Placement: v1.Placement{HostSelector: map[string]string{"site": site}},
 				Ports:     []v1.SiloPort{{Name: port, Port: number}},
 				Services:  []v1.SiloService{{Type: v1.ServiceHostPort, HostPort: &v1.HostPortSource{Worker: net}, Ports: []v1.ServicePort{{Port: port, As: 443}}}}}}}}
@@ -185,7 +185,7 @@ func set(name, port string, number int, net, site string) *v1.SiloSet {
 func TestThreeWaysIn(t *testing.T) {
 	r := newModelRig(t)
 	api := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "api-blue", Namespace: "shop"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "docker.io/library/nginx:1.27"}, Resources: v1.Resources{CPU: 1, Memory: "256Mi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "docker.io/library/nginx:1.27"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}},
 			Placement: v1.Placement{HostSelector: map[string]string{"site": "lan"}},
 			Ports:     []v1.SiloPort{{Name: "http", Port: 8080}},
 			Services: []v1.SiloService{{Name: "api", Ports: []v1.ServicePort{
@@ -285,7 +285,7 @@ func TestModelRefusals(t *testing.T) {
 	r := newModelRig(t)
 	mk := func(name, service, net, site string) *v1.Silo {
 		return &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "shop"},
-			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "docker.io/library/nginx:1.27"}, Resources: v1.Resources{CPU: 1, Memory: "256Mi"},
+			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "docker.io/library/nginx:1.27"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}},
 				Placement: v1.Placement{HostSelector: map[string]string{"site": site}},
 				Ports:     []v1.SiloPort{{Name: "https", Port: 8443}},
 				Services:  []v1.SiloService{{Name: service, Type: v1.ServiceHostPort, HostPort: &v1.HostPortSource{Worker: net}, Ports: []v1.ServicePort{{Port: "https", As: 443}}}}}}

@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"net"
 	"net/netip"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -211,6 +212,9 @@ type NetworkOptions struct {
 	// StateFile, if set, keeps the last state seen (laststate.go): a start while the control
 	// plane is away comes up from it (K-062).
 	StateFile string
+	// Announce, if set, hears the shared addresses on lo after each sync (the providers' node
+	// sides that announce them: KAI's Announcer).
+	Announce func(ctx context.Context, lo []string)
 }
 
 // RunNetworkWith is RunNetwork with options.
@@ -292,6 +296,7 @@ func RunNetworkWith(ctx context.Context, c *client.Client, hostName string, ca *
 	fw := &firewall{apply: func(ctx context.Context, text string) error { return applyRules(ctx, text) }}
 	var opened kni.Host
 	var haveOpened bool
+	self := SelfCgroup()
 	for {
 		synced := informer.AllSynced(kept...) // before the lists: once listed, never a seed again
 		st := sv.state()
@@ -300,6 +305,7 @@ func RunNetworkWith(ctx context.Context, c *client.Client, hostName string, ca *
 		view := WithBindings(NetworkView(hostName, me, all, st.grants, WithIngressPaths(all, svcs, st.ings, st.classes)), readBindings())
 		view.GatePort = gatePort
 		view.Endpoint = endpointAddr
+		view.Self = self // the agent: the one host process that reaches its silos directly
 		view.Services = ServiceView(hostName, svcs)
 		now := time.Now()
 		view = WithLeases(view, all, st.leases, now)
@@ -364,7 +370,10 @@ func RunNetworkWith(ctx context.Context, c *client.Client, hostName string, ca *
 				}}
 		})
 		if !isHeld { // no address added or removed either
-			syncHostAddresses(ctx, hostName, me, all, st.ips, log)
+			lo := syncHostAddresses(ctx, hostName, me, all, st.ips, log)
+			if o.Announce != nil {
+				o.Announce(ctx, lo)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -382,7 +391,7 @@ func RunNetworkWith(ctx context.Context, c *client.Client, hostName string, ca *
 }
 
 // syncHostAddresses keeps the host's pool, announced and local endpoint addresses as the silos say.
-func syncHostAddresses(ctx context.Context, hostName string, me *v1.Host, all []*v1.Silo, ips []*v1.IP, log func(string, ...any)) {
+func syncHostAddresses(ctx context.Context, hostName string, me *v1.Host, all []*v1.Silo, ips []*v1.IP, log func(string, ...any)) (lo []string) {
 	allowed := map[string][]string{} // interface → the Provider IPs' addresses this host holds there
 	if me != nil {
 		want := PoolAddresses(hostName, all)
@@ -414,7 +423,7 @@ func syncHostAddresses(ctx context.Context, hostName string, me *v1.Host, all []
 			log("the silos' IPv6 gateway: %v", err)
 		}
 	}
-	lo := AnnouncedAddresses(hostName, all)
+	lo = AnnouncedAddresses(hostName, all)
 	for _, a := range AnnouncedIPAddresses(hostName, all, ips) {
 		if !slices.Contains(lo, a) {
 			lo = append(lo, a)
@@ -434,6 +443,7 @@ func syncHostAddresses(ctx context.Context, hostName string, me *v1.Host, all []
 	if err := syncAddresses(ctx, cloudhypervisor.Bridge, cloudhypervisor.Bridge+":kv", []string{v1.EndpointAddress}); err != nil {
 		log("the local endpoint's address: %v", err)
 	}
+	return lo
 }
 
 // runDNS and runGate start a DNS listener and the egress gate (tests replace them: they can't
@@ -640,4 +650,25 @@ func (l *dnsListeners) stop() {
 	for _, stop := range l.run {
 		stop()
 	}
+}
+
+// SelfCgroup is this process's cgroup v2 path below the root (system.slice/kevasod.service), from
+// /proc/self/cgroup; "" where there is none (cgroup v1 only, or not Linux).
+func SelfCgroup() string {
+	raw, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return ""
+	}
+	return cgroupV2Path(raw)
+}
+
+// cgroupV2Path is the unified hierarchy's path in a /proc/PID/cgroup file (its "0::/PATH" line),
+// without the leading slash; "" when there is no such line, or it is the root.
+func cgroupV2Path(raw []byte) string {
+	for _, l := range strings.Split(string(raw), "\n") {
+		if p, ok := strings.CutPrefix(strings.TrimSpace(l), "0::"); ok {
+			return strings.Trim(p, "/")
+		}
+	}
+	return ""
 }

@@ -72,7 +72,7 @@ func TestAgentWritesTheFenceRecord(t *testing.T) {
 	// web asked to stop; db is onHostLoss: Recreate, which says nothing about control-plane loss.
 	for name, av := range map[string]v1.Availability{"web": {OnControlPlaneLoss: v1.OnControlPlaneLossStop}, "db": {OnHostLoss: v1.OnHostLossRecreate}} {
 		s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
-			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 1, Memory: "256Mi"},
+			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}},
 				Availability: av}}
 		if err := c.Create(ctx, s); err != nil {
 			t.Fatal(err)
@@ -133,7 +133,7 @@ func TestTheFenceIsInertWithoutAStopSilo(t *testing.T) {
 	_ = c.Create(ctx, &v1.Namespace{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Namespace"}, ObjectMeta: meta.ObjectMeta{Name: "dev"}})
 	place := func(name string, av v1.Availability) kri.ID {
 		s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
-			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 1, Memory: "256Mi"},
+			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}},
 				Availability: av}}
 		if err := c.Create(ctx, s); err != nil {
 			t.Fatal(err)

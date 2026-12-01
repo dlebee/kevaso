@@ -125,9 +125,10 @@ func TestVMLeases(t *testing.T) {
 		"client": {Role: "client", CPUs: 1, Memory: "1GiB", Disk: "10GiB", Shared: true},
 	})
 	metalIP := r.ip("metal")
-	r.must(kvoadm.Run, "", append(append([]string{"init"}, r.sshArgs("metal")...),
+	r.must(kvoadm.Run, "", systemInstall(append(r.sshArgs("metal"),
 		"--name", "metal-1", "--cluster", "e2e", "--api-server", "https://127.0.0.1:6443", "--internal-ip", metalIP, "--worker",
-		"--runtime", "cloud-hypervisor", "--loop-storage", "20G")...)
+		"--runtime", "cloud-hypervisor", "--loop-storage", "20G")...)...)
+	useAdminKvo(t, "e2e") // kvo's own context is a plain user; these steps are an admin's
 	b64 := base64.StdEncoding.EncodeToString([]byte(bannerPy))
 	silo := func(name, lease string, web, debug int) string {
 		return fmt.Sprintf(`---
@@ -137,7 +138,7 @@ metadata: { name: %s, namespace: lz }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 768Mi }
+  resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
   init:
     steps:
@@ -249,9 +250,12 @@ spec:
 	})
 	staysClosed("api", "after its end", 6*time.Second)
 	webUp("after the lease ended")
-	if l := r.leaseOf("lz", "api", "debug"); l.Status.Phase != v1.LeaseClosed {
-		t.Errorf("after its end: %+v", l.Status)
-	}
+	// The lease controller closes it at its end; the port may already be shut by the worker's own
+	// timer, so the status is waited for (a single read raced it on a loaded machine).
+	r.eventually("after its end, api's lease Closed", 30*time.Second, func() (bool, string) {
+		l := r.leaseOf("lz", "api", "debug")
+		return l.Status.Phase == v1.LeaseClosed, fmt.Sprintf("%+v", l.Status)
+	})
 
 	// The guest closes its own lease early.
 	if out, code := r.in("lz", "api", portScript("debug", "open", "?for=2m")); code != 0 {

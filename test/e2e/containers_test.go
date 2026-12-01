@@ -134,10 +134,10 @@ func TestContainerSilos(t *testing.T) {
 		t.Fatal(err)
 	}
 	hk, _ := d.Exec(ctx, machines["metal"], "ssh-keygen", "-lf", "/etc/ssh/ssh_host_ed25519_key.pub")
-	must(kvoadm.Run, "", "init", info.User+"@"+info.Host, "--ssh-port", strconv.Itoa(info.Port), "--ssh-key", info.KeyFile,
+	must(kvoadm.Run, "", systemInstall(info.User+"@"+info.Host, "--ssh-port", strconv.Itoa(info.Port), "--ssh-key", info.KeyFile,
 		"--host-key", strings.Fields(hk)[1], "--kevasod", bin, "--name", "metal-1", "--cluster", "e2e",
 		"--api-server", "https://127.0.0.1:6443", "--internal-ip", metalIP, "--worker",
-		"--runtime", "docker", "--runtime", "podman", "--egress-extra-ca", "/etc/kevaso/test-internet-ca.pem")
+		"--runtime", "docker", "--runtime", "podman", "--egress-extra-ca", "/etc/kevaso/test-internet-ca.pem")...)
 	useAdminKvo(t, "e2e") // kvo's own context is a plain user; these steps are an admin's
 
 	apiKey, dbPassword := randomToken(t), randomToken(t)
@@ -145,15 +145,14 @@ func TestContainerSilos(t *testing.T) {
 	must(kvo.Run, apiKey, "create", "secret", "api-key", "-n", "shop", "--from-file", "token=-", "--allow", "inject", "--write-only")
 	must(kvo.Run, dbPassword, "create", "secret", "db-password", "-n", "shop", "--from-file", "password=-")
 	box := func(name, runtime string) string {
-		return fmt.Sprintf(`---
-apiVersion: kevaso/v1
+		return "---\n" + localClaim("shop", name+"-data", "1Gi") + fmt.Sprintf(`apiVersion: kevaso/v1
 kind: Silo
 metadata: { name: %[1]s, namespace: shop }
 spec:
   runtime: %[2]s
   container: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 512Mi }
-  volumes: [{ name: data, mountPath: /data }]
+  resources: { requests: { cpu: 1, memory: 512Mi } }
+  volumes: [{ name: data, claim: %[1]s-data, mountPath: /data }]
   grants: [app]
   init:
     steps:

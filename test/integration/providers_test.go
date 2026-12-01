@@ -14,8 +14,9 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/controlplane"
 	"kevaso.com/core/internal/plugins"
-	"kevaso.com/core/sdk/kplugin"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/drivertest"
+	"kevaso.com/core/sdk/kdi"
+	"kevaso.com/core/sdk/khi"
 )
 
 // A provider plugin in a real control plane (M11): its machines are recognised among the hosts; a
@@ -29,11 +30,11 @@ func TestProviderPlugin(t *testing.T) {
 	defer cancel()
 	dir, _ := os.MkdirTemp("/tmp", "kvp")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	fake := kplugintest.New()
-	fake.Machines["203.0.113.5"] = kplugin.HostInfo{ID: "42", Region: "ca-central", PrivateAddress: "192.168.130.5"}
+	fake := drivertest.New()
+	fake.Machines["203.0.113.5"] = khi.HostInfo{ID: "42", Region: "ca-central", PrivateAddress: "192.168.130.5"}
 	fake.DetachSlow = 2
 	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
-	if err := reg.Add(ctx, fake); err != nil {
+	if err := reg.Add(ctx, plugins.Local("fake", "0.0.0", fake)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := controlplane.Start(ctx, controlplane.Config{Create: true, ClusterName: "it", HostName: "cp-1", InternalIP: "127.0.0.1",
@@ -42,6 +43,7 @@ func TestProviderPlugin(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin := client.NewUnix(filepath.Join(dir, "a.sock"))
+	fakeStorageClasses(ctx, t, admin)
 	tm := func(k string) meta.TypeMeta { return meta.TypeMeta{APIVersion: v1.APIVersion, Kind: k} }
 	eventually := func(what string, cond func() (bool, string)) {
 		t.Helper()
@@ -58,9 +60,8 @@ func TestProviderPlugin(t *testing.T) {
 	}
 	// Two workers: w1 is one of the plugin's machines, home isn't.
 	for name, addr := range map[string]string{"w1": "203.0.113.5", "home": "198.51.100.9"} {
-		h := &v1.Host{TypeMeta: tm("Host"), ObjectMeta: meta.ObjectMeta{Name: name},
-			Spec: v1.HostSpec{ExternalIP: addr, Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "docker"}},
-				Labels: map[string]string{"site": name}}}}}
+		h := &v1.Host{TypeMeta: tm("Host"), ObjectMeta: meta.ObjectMeta{Name: name, Labels: map[string]string{"site": name}},
+			Spec: v1.HostSpec{ExternalIP: addr, Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "docker"}}}}}}
 		if err := admin.Create(ctx, h); err != nil {
 			t.Fatal(err)
 		}
@@ -69,7 +70,7 @@ func TestProviderPlugin(t *testing.T) {
 			meta.SetCondition(&h.Status.Conditions, meta.Condition{Type: "Ready", Status: meta.ConditionTrue, Reason: "WorkerUp"}, now)
 			h.Status.LastHeartbeat = &now
 			h.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}
-			h.Status.Allocatable = v1.Resources{CPU: 8, Memory: "16Gi"}
+			h.Status.Allocatable = v1.HostResources{CPU: 8, Memory: "16Gi"}
 		})
 	}
 	go func() { // the workers' heartbeats
@@ -91,22 +92,31 @@ func TestProviderPlugin(t *testing.T) {
 		_ = admin.Get(ctx, "Host", "", "w1", &h)
 		return h.Status.Provider != nil && h.Status.Provider.ID == "42" && h.Status.Provider.Region == "ca-central", ""
 	})
+	var w1 v1.Host
+	_ = admin.Get(ctx, "Host", "", "w1", &w1)
+	if w1.Labels[v1.LabelProvider] != w1.Status.Provider.Name || w1.Labels["site"] != "w1" { // kept by the API from status.provider
+		t.Fatalf("w1's labels: %v (provider %s)", w1.Labels, w1.Status.Provider.Name)
+	}
 	var home v1.Host
 	_ = admin.Get(ctx, "Host", "", "home", &home)
 	if home.Status.Provider != nil {
 		t.Fatalf("home isn't the plugin's: %+v", home.Status.Provider)
 	}
+	if _, ok := home.Labels[v1.LabelProvider]; ok {
+		t.Fatalf("home has a provider label: %v", home.Labels)
+	}
 
-	for _, n := range []string{"kevaso-system", "payments"} {
+	for _, n := range []string{"payments"} { // kevaso-system: every cluster has it
 		if err := admin.Create(ctx, ns(n)); err != nil {
 			t.Fatal(err)
 		}
 	}
+	makeClaim(ctx, t, admin, "payments", "db-data", "fake-block", "10Gi")
 	db := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "payments"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "postgres:17"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "postgres:17"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 			Ports:    []v1.SiloPort{{Name: "pg", Port: 5432}},
 			Services: []v1.SiloService{{Type: v1.ServiceLoadBalancer, LoadBalancer: &v1.LoadBalancerSpec{Provider: "fake"}, Ports: []v1.ServicePort{{Port: "pg"}}}},
-			Volumes:  []v1.Volume{{Name: "data", Class: "fake-block", Size: "10Gi", MountPath: "/var/lib/postgresql/data"}}}}
+			Volumes:  []v1.Volume{{Name: "data", Claim: "db-data", MountPath: "/var/lib/postgresql/data"}}}}
 	if err := admin.Create(ctx, db); err != nil {
 		t.Fatal(err)
 	}
@@ -164,10 +174,11 @@ func TestProviderPlugin(t *testing.T) {
 	}
 
 	// A silo on a class only the plugin's machines serve, held to home by a label: no host fits.
+	makeClaim(ctx, t, admin, "payments", "stray-x", "fake-block", "1Gi")
 	stray := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "stray", Namespace: "payments"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "busybox"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "busybox"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 			Placement: v1.Placement{HostSelector: map[string]string{"site": "home"}},
-			Volumes:   []v1.Volume{{Name: "x", Class: "fake-block", Size: "1Gi", MountPath: "/x"}}}}
+			Volumes:   []v1.Volume{{Name: "x", Claim: "stray-x", MountPath: "/x"}}}}
 	if err := admin.Create(ctx, stray); err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +191,7 @@ func TestProviderPlugin(t *testing.T) {
 
 	// Ingress host names published through the class's DNS provider, at the controller's address.
 	ingress := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "ingress", Namespace: "kevaso-system"},
-		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "caddy"}, Resources: v1.Resources{CPU: 1, Memory: "512Mi"},
+		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "caddy"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "512Mi"}},
 			Ports: []v1.SiloPort{{Name: "https", Port: 443}},
 			Services: []v1.SiloService{{Type: v1.ServiceLoadBalancer, LoadBalancer: &v1.LoadBalancerSpec{Provider: "fake"},
 				Ports: []v1.ServicePort{{Port: "https"}}}}}}
@@ -247,7 +258,10 @@ func TestProviderPlugin(t *testing.T) {
 	if !strings.Contains(volMsgs(held.Status.Volumes), "waiting for w1 to unmount it") {
 		t.Fatalf("while mounted: %s", volMsgs(held.Status.Volumes))
 	}
-	setMounted(false) // the agent removed the container and unmounted
+	setMounted(false)                                                               // the agent removed the container and unmounted
+	if err := admin.Delete(ctx, "VolumeClaim", "payments", "db-data"); err != nil { // its data goes with its claim (class: Delete)
+		t.Fatal(err)
+	}
 	eventually("volume detached (slowly) and deleted, silo gone, and its balancer", func() (bool, string) {
 		_, vols, _ := fake.Snapshot()
 		var x v1.Silo
@@ -266,7 +280,7 @@ func TestProviderPlugin(t *testing.T) {
 	}
 }
 
-func ctrlOK(ip string, r kplugin.Record) bool {
+func ctrlOK(ip string, r kdi.Record) bool {
 	return ip != "" && len(r.Values) == 1 && r.Values[0] == ip
 }
 

@@ -19,7 +19,7 @@ import (
 
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/builtin/kic/nginx"
+	"kevaso.com/core/builtin/kii/nginx"
 	"kevaso.com/core/internal/agent"
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/controllers/certificate"

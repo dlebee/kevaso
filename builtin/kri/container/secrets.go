@@ -21,8 +21,10 @@ import (
 // them with nothing of Kevaso's in the container and nothing written into it.
 //
 // Files. Each silo has a tmpfs of the host's own at SecretsDir/SHORT (0700, root's, memory only:
-// never the host's disk, the container's writable layer or an image), mounted by the runtime. A
-// file at /run/a/b in the silo is FILES/run/a/b in it, written by the host (0400, root's;
+// never the host's disk, the container's writable layer or an image), mounted by the runtime: only
+// that silo's containers, through their mounts, reach what is in it. A file at /run/a/b in the
+// silo is FILES/run/a/b in it, written by the host (0444 in folders 0755, as Kubernetes does, so an
+// image that runs as a user other than root reads its token and its secrets; root's;
 // atomically: a new file renamed over the old), and the folder /run/a is bind-mounted read-only
 // into the container (`--mount type=bind,…,readonly`: the container can't write there, so it can't
 // plant a link the host would follow). The main container and its init containers get those
@@ -275,6 +277,9 @@ func (r *Runtime) SetSecrets(ctx context.Context, id kri.ID, sec kri.Secrets) (s
 			}
 		}
 	}
+	if err := r.secretFolders(ctx, files, folderTree(paths, nil)); err != nil {
+		return "", err
+	}
 	for _, f := range sec.Files {
 		if err := r.Host.WriteFile(files+f.Path, f.Value, fileMode(f.Mode)); err != nil {
 			return "", fmt.Errorf("secret %s: %w", f.Secret, err)
@@ -355,7 +360,7 @@ func (s *secretState) started() {
 
 func fileMode(m uint32) os.FileMode {
 	if m == 0 {
-		return 0o400
+		return 0o444
 	}
 	return os.FileMode(m & 0o777)
 }
@@ -421,12 +426,52 @@ func (r *Runtime) ensureSecretDirs(ctx context.Context, id kri.ID, s secretState
 	if len(dirs) == 0 {
 		return nil
 	}
-	args := []string{"-p", "-m", "0700"}
-	for _, d := range dirs {
-		args = append(args, files+d)
+	return r.secretFolders(ctx, files, folderTree(nil, dirs))
+}
+
+// secretFolders makes each folder (relative to files, "" being files itself) and sets it 0755:
+// one made before by an older kevasod, or by WriteFile's 0700, is opened too. The tmpfs above
+// files stays 0700, root's.
+func (r *Runtime) secretFolders(ctx context.Context, files string, dirs []string) error {
+	if len(dirs) == 0 {
+		return nil
 	}
-	_, err := r.cmd(ctx, nil, "mkdir", args...)
+	var abs []string
+	for _, d := range dirs {
+		abs = append(abs, files+d)
+	}
+	if _, err := r.cmd(ctx, nil, "mkdir", append([]string{"-p"}, abs...)...); err != nil {
+		return err
+	}
+	_, err := r.cmd(ctx, nil, "chmod", append([]string{"0755"}, abs...)...)
 	return err
+}
+
+// folderTree is every folder from the files' root ("") down to each file's folder and each dir,
+// parents first, once each. Pure.
+func folderTree(files, dirs []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(d string) {
+		var chain []string
+		for d = path.Clean(d); d != "/" && d != "." && d != ""; d = path.Dir(d) {
+			chain = append(chain, d)
+		}
+		chain = append(chain, "")
+		for i := len(chain) - 1; i >= 0; i-- {
+			if !seen[chain[i]] {
+				seen[chain[i]] = true
+				out = append(out, chain[i])
+			}
+		}
+	}
+	for _, f := range files {
+		add(path.Dir(f))
+	}
+	for _, d := range dirs {
+		add(d)
+	}
+	return out
 }
 
 // wipeSecrets takes every value out of the tmpfs (a stopped silo has none there); folders stay.

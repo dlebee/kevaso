@@ -9,10 +9,10 @@ import (
 )
 
 // ConditionArmed is the silo condition a host's agent writes when its fence will stop that silo
-// after `after` without the control plane (onControlPlaneLoss: Stop, record version 2). The
-// control plane restarts an opted-in silo elsewhere only while Armed holds for it (brainstorm
-// §0.7): for the host it is on, the after its spec says, and its current generation; and only
-// once that host also reported the stop itself (ConditionStopped).
+// after `after` without the control plane (onControlPlaneLoss: Stop, record version 2). A
+// handoff from that host ends by itself only while Armed holds for it (K-119): for the host, the
+// after its spec says, and its current generation; and only once that host also reported the stop
+// itself (ConditionStopped). The control plane never starts the silo elsewhere by itself.
 const ConditionArmed = "FenceArmed"
 
 // ReasonArmed is ArmedCondition's reason.

@@ -107,8 +107,8 @@
   "id": "G-009",
   "guard": "create: mayStartHere before Create",
   "file": "internal/agent/agent.go",
-  "find": "if wait, err := a.mayStartHere(ctx, s); wait || err != nil {\n\t\t\treturn engine.Result{RequeueAfter: 2 * time.Second}, nil\n\t\t}\n\t\tmem, err",
-  "replace": "if false {\n\t\t\treturn engine.Result{RequeueAfter: 2 * time.Second}, nil\n\t\t}\n\t\tmem, err",
+  "find": "if wait, err := a.mayStartHere(ctx, s); wait || err != nil {\n\t\t\treturn engine.Result{RequeueAfter: 2 * time.Second}, nil\n\t\t}\n\t\tsize := s.Spec.Resources.Size",
+  "replace": "if false {\n\t\t\treturn engine.Result{RequeueAfter: 2 * time.Second}, nil\n\t\t}\n\t\tsize := s.Spec.Resources.Size",
   "mutation": "check removed",
   "packages": [
    "./internal/agent",
@@ -194,32 +194,6 @@
    "./test/integration"
   ],
   "protects": "a cut-off silo that asked to stop is stopped"
- },
- {
-  "id": "G-016",
-  "guard": "mayRemove removes a copy the API does not know only if its delete was seen on the delete watch (K-004)",
-  "file": "internal/agent/agent.go",
-  "find": "\t\tif seen {\n\t\t\treturn true, \"its delete was seen here\", nil",
-  "replace": "\t\tif seen || true {\n\t\t\treturn true, \"its delete was seen here\", nil",
-  "mutation": "unknown silo removed",
-  "packages": [
-   "./internal/agent",
-   "./test/integration"
-  ],
-  "protects": "no delete of disk or volume without an explicit delete"
- },
- {
-  "id": "G-017",
-  "guard": "removeEverywhere stops, never removes, a moved silo that keeps local volumes",
-  "file": "internal/agent/agent.go",
-  "find": "if own { // a disk on this host stays until the silo is deleted",
-  "replace": "if false && own { // a disk on this host stays until the silo is deleted",
-  "mutation": "copy and its volumes deleted",
-  "packages": [
-   "./internal/agent",
-   "./test/integration"
-  ],
-  "protects": "no delete of disk or volume without an explicit delete"
  },
  {
   "id": "G-018",
@@ -433,8 +407,8 @@
   "id": "G-035",
   "guard": "HostWrite: only the attached host says a volume is mounted",
   "file": "internal/moves/moves.go",
-  "find": "case n.Mounted != o.Mounted && o.AttachedTo != host:",
-  "replace": "case false:",
+  "find": "case (n.Mounted != o.Mounted || n.FilesystemSize != o.FilesystemSize) && o.AttachedTo != host:",
+  "replace": "case n.FilesystemSize != o.FilesystemSize && o.AttachedTo != host:",
   "mutation": "check removed",
   "packages": [
    "./internal/moves",
@@ -523,7 +497,7 @@
   "id": "G-041",
   "guard": "Of: a host-local disk pins the silo",
   "file": "internal/moves/moves.go",
-  "find": "if t == kplugin.TopologyHost && m.Pinned == \"\" {",
+  "find": "if t == ksi.TopologyHost && m.Pinned == \"\" {",
   "replace": "if false {",
   "mutation": "check removed",
   "packages": [
@@ -622,77 +596,6 @@
    "./test/integration"
   ],
   "protects": "a silo never runs on two hosts"
- },
- {
-  "id": "G-051",
-  "guard": "silo controller: onHostLoss Wait never restarts elsewhere",
-  "file": "internal/controllers/silo/silo.go",
-  "find": "case s.Policy() == v1.OnHostLossWait:",
-  "replace": "case false:",
-  "mutation": "check removed",
-  "packages": [
-   "./internal/controllers/silo",
-   "./internal/controlplane",
-   "./test/integration"
-  ],
-  "protects": "a silo never runs on two hosts"
- },
- {
-  "id": "G-052",
-  "guard": "silo controller: waits out the host's silence plus margin",
-  "file": "internal/controllers/silo/silo.go",
-  "find": "if silent < wait {",
-  "replace": "if false {",
-  "mutation": "check removed",
-  "packages": [
-   "./internal/controllers/silo",
-   "./internal/controlplane",
-   "./test/integration"
-  ],
-  "protects": "a silo never runs on two hosts"
- },
- {
-  "id": "G-053",
-  "guard": "silo controller: a fresh start claim stops a restart elsewhere (K-015)",
-  "file": "internal/controllers/silo/silo.go",
-  "find": "if fresh, age, left := freshClaim(s, env); fresh {",
-  "replace": "if fresh, age, left := freshClaim(s, env); false && fresh {",
-  "mutation": "claim ignored",
-  "packages": [
-   "./internal/controllers/silo",
-   "./internal/controlplane",
-   "./test/integration"
-  ],
-  "protects": "a silo never runs on two hosts"
- },
- {
-  "id": "G-054",
-  "guard": "silo controller: only an opted-in silo restarts itself",
-  "file": "internal/controllers/silo/silo.go",
-  "find": "if !stops {\n\t\treturn false, \"\"\n\t}\n\thost := s.Status.Host",
-  "replace": "if !stops && false {\n\t\treturn false, \"\"\n\t}\n\thost := s.Status.Host",
-  "mutation": "check removed",
-  "packages": [
-   "./internal/controllers/silo",
-   "./internal/controlplane",
-   "./test/integration"
-  ],
-  "protects": "a silo never runs on two hosts",
-  "known": "fence.Armed requires the opt-in too: same behaviour"
- },
- {
-  "id": "G-055",
-  "guard": "silo controller: Move only when it can move with its data",
-  "file": "internal/controllers/silo/silo.go",
-  "find": "case s.Policy() == v1.OnHostLossMove && !moves.Of(s, env.Classes).WithData:",
-  "replace": "case false:",
-  "mutation": "check removed",
-  "packages": [
-   "./internal/controllers/silo",
-   "./internal/controlplane",
-   "./test/integration"
-  ],
-  "protects": "no delete of disk or volume without an explicit delete"
  },
  {
   "id": "G-056",
@@ -1032,8 +935,8 @@
   "id": "G-104",
   "guard": "kni: default deny of silos to the host",
   "file": "builtin/kni/rules.go",
-  "find": "w(\"    iifname %q drop\", h.Bridge)\n\tw(\"  }\")\n\tw(\"}\")\n",
-  "replace": "w(\"  }\")\n\tw(\"}\")\n",
+  "find": "w(\"    iifname %q drop\", h.Bridge)\n\tw(\"  }\")\n\t// What this host's own processes send",
+  "replace": "w(\"  }\")\n\t// What this host's own processes send",
   "mutation": "rule removed",
   "packages": [
    "./builtin/kni",
@@ -1684,8 +1587,8 @@
   "id": "G-181",
   "guard": "worker: the network loop is given the shared bindings (K-079)",
   "file": "internal/worker/worker.go",
-  "find": "StateFile: stateFile, Bindings: bindings})",
-  "replace": "StateFile: stateFile})",
+  "find": "StateFile: stateFile, Bindings: bindings,",
+  "replace": "StateFile: stateFile,",
   "mutation": "bindings not shared",
   "packages": [
    "./internal/worker",
@@ -1718,33 +1621,6 @@
    "./test/integration"
   ],
   "protects": "a recreated silo of the same name is not killed for its predecessor"
- },
- {
-  "id": "G-184",
-  "guard": "removeEverywhere keeps, running, a copy the cache and the store don't know whose delete wasn't seen (K-004)",
-  "file": "internal/agent/agent.go",
-  "find": "\t\t\t\tif !a.seenHere(id.UID) && !a.removalConfirmed(id.UID) {\n\t\t\t\t\tif _, again := a.abandoned.Load(id.UID); again {",
-  "replace": "\t\t\t\tif false {\n\t\t\t\t\tif _, again := a.abandoned.Load(id.UID); again {",
-  "mutation": "unknown copy not kept",
-  "packages": [
-   "./internal/agent",
-   "./test/integration"
-  ],
-  "protects": "no delete of disk or volume without an explicit delete"
- },
- {
-  "id": "G-185",
-  "guard": "silo controller: restarts elsewhere only once its host reported the stop (Rule 1)",
-  "file": "internal/controllers/silo/silo.go",
-  "find": "if !stopConfirmedBy(s, host) {",
-  "replace": "if false {",
-  "mutation": "silence alone restarts",
-  "packages": [
-   "./internal/controllers/silo",
-   "./internal/controlplane",
-   "./test/integration"
-  ],
-  "protects": "a silo never runs on two hosts"
  },
  {
   "id": "G-186",
@@ -1893,19 +1769,6 @@
   "protects": "a created object starts with empty status"
  },
  {
-  "id": "G-198",
-  "guard": "a handoff uses the history the copy was placed here under, kept across a restart (K-126)",
-  "file": "internal/agent/agent.go",
-  "find": "if v, ok := a.placedUnder.Load(uid); ok {\n\t\treturn v.(string)\n\t}",
-  "replace": "if _, ok := a.placedUnder.Load(uid); ok {\n\t\treturn a.historyAtStart\n\t}",
-  "mutation": "recorded history ignored",
-  "packages": [
-   "./internal/agent",
-   "./test/integration"
-  ],
-  "protects": "no delete of disk or volume without an explicit delete"
- },
- {
   "id": "G-199",
   "guard": "a reset or image a create satisfied is recorded as applied here (K-127)",
   "file": "internal/agent/agent.go",
@@ -2004,30 +1867,6 @@
   "protects": "a silo never runs on two hosts"
  },
  {
-  "id": "G-320",
-  "guard": "a confirmed removal is forgotten once the store places that copy here again",
-  "file": "internal/agent/keptcmd.go",
-  "find": "if _, ok := a.removeConfirmed.LoadAndDelete(uid); !ok {\n\t\treturn\n\t}",
-  "replace": "if _, ok := a.removeConfirmed.Load(uid); !ok {\n\t\treturn\n\t}",
-  "mutation": "confirmation kept",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "no delete of disk or volume without an explicit delete"
- },
- {
-  "id": "G-321",
-  "guard": "a confirmed removal does not remove a copy the store places here",
-  "file": "internal/agent/agent.go",
-  "find": "if err == nil && cur.UID == id.UID && cur.Status.Host == a.HostName && cur.DeletionTimestamp == nil {\n\t\t\ta.dropRemovalConfirmation(id.UID)\n\t\t\treturn false, \"\", nil\n\t\t}",
-  "replace": "if false {\n\t\t\ta.dropRemovalConfirmation(id.UID)\n\t\t\treturn false, \"\", nil\n\t\t}",
-  "mutation": "placed-here exception removed",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "no delete of disk or volume without an explicit delete"
- },
- {
   "id": "G-322",
   "guard": "the delete watch stops when a new history is accepted",
   "file": "internal/agent/agent.go",
@@ -2055,7 +1894,7 @@
   "id": "G-324",
   "guard": "labelled docker and podman volumes with no silo are not reset away",
   "file": "internal/hostreset/inspect.go",
-  "find": "if len(in.Silos) == 0 && !f.WipeStorage && (len(in.EngineVolumes) > 0 || in.EngineVolumesUnknown) {",
+  "find": "if len(in.EngineVolumes) > 0 || in.EngineVolumesUnknown {",
   "replace": "if false {",
   "mutation": "labelled volumes removed without --wipe-storage",
   "packages": [
@@ -2103,7 +1942,7 @@
   "id": "G-341",
   "guard": "a secret deleted by its last finalizer drops the sealed value",
   "file": "internal/apiserver/apiserver.go",
-  "find": "if err == nil && !dryRun(ctx) && s.vault != nil && (t.kind.Kind == \"Secret\" || t.kind.Kind == \"ClusterSecret\") {\n\t\t\t\t\ts.vault.Forget(ctx, t.namespace, t.name) // the sealed value goes with the object\n\t\t\t\t}",
+  "find": "if err == nil && !dryRun(ctx) && s.vault != nil && t.kind.Kind == \"Secret\" {\n\t\t\t\t\ts.vault.Forget(ctx, t.namespace, t.name) // the sealed value goes with the object\n\t\t\t\t}",
   "replace": "if false {\n\t\t\t\t\ts.vault.Forget(ctx, t.namespace, t.name) // the sealed value goes with the object\n\t\t\t\t}",
   "mutation": "sealed value kept",
   "packages": [
@@ -2113,11 +1952,11 @@
  },
  {
   "id": "G-342",
-  "guard": "a volume is mounted only under its plugin's device prefix",
+  "guard": "a volume is mounted only under its Provider's device prefixes",
   "file": "internal/agent/volumes.go",
-  "find": "if err := kplugin.DeviceUnder(dev, prefixes); err != nil {\n\t\treturn fmt.Errorf(\"not mounting %s: %w\", dev, err)\n\t}",
-  "replace": "if false {\n\t\treturn fmt.Errorf(\"not mounting %s: %w\", dev, err)\n\t}",
-  "mutation": "plugin prefix not checked",
+  "find": "if err := ksi.DeviceUnder(dev, prefixes); err != nil {\n\t\treturn fmt.Errorf(\"not mounting %s: %w\", dev, err)\n\t}",
+  "replace": "if err := ksi.DeviceUnder(dev, prefixes); false {\n\t\treturn fmt.Errorf(\"not mounting %s: %w\", dev, err)\n\t}",
+  "mutation": "provider prefix not checked",
   "packages": [
    "./internal/agent"
   ],
@@ -2487,30 +2326,6 @@
   "protects": "silo traffic to this host's own addresses is dropped before a grant's accept"
  },
  {
-  "id": "G-458",
-  "guard": "a plugin renews only its own token",
-  "file": "internal/apiserver/auth.go",
-  "find": "return id.Type == \"serviceaccount\" && r.Method == http.MethodPost && t.token &&\n\t\tt.namespace == v1.PluginNamespace && id.Name == rbac.ServiceAccountUser(t.namespace, t.name) // a plugin renews only its own token",
-  "replace": "return true // a plugin renews only its own token",
-  "mutation": "any write in kevaso-system by a plugin's service account is allowed",
-  "packages": [
-   "./test/integration"
-  ],
-  "protects": "a plugin's service account renews only its own token in kevaso-system"
- },
- {
-  "id": "G-459",
-  "guard": "a plugin package never grants a cluster secret's value",
-  "file": "internal/operators/package.go",
-  "find": "\"clustersecrets/value\"",
-  "replace": "\"invites\"",
-  "mutation": "a plugin package grants a cluster secret's value",
-  "packages": [
-   "./internal/operators"
-  ],
-  "protects": "a plugin package cannot grant a cluster secret's value"
- },
- {
   "id": "G-460",
   "guard": "a refused host delete undoes only the removal record it wrote",
   "file": "internal/apiserver/hostremoval.go",
@@ -2521,80 +2336,6 @@
    "./internal/apiserver"
   ],
   "protects": "a host deleted with confirmation keeps its removal record when an overlapping delete is refused"
- },
- {
-  "id": "G-470",
-  "guard": "a worker certificate asks only for a plugin's node side",
-  "file": "internal/apiserver/clustersecret.go",
-  "find": "if id.Role == \"worker\" && side != \"node\" { // a worker certificate asks only for the node side",
-  "replace": "if false { // a worker certificate asks only for the node side",
-  "mutation": "a worker certificate reads a controller-side cluster secret",
-  "packages": [
-   "./test/integration",
-   "./internal/apiserver"
-  ],
-  "protects": "a worker certificate reads a cluster secret only for a plugin's node side"
- },
- {
-  "id": "G-471",
-  "guard": "a host value read names side=node or side=controller",
-  "file": "internal/apiserver/clustersecret.go",
-  "find": "return false, \"a host reads a clustersecret's value with side=node or side=controller\", nil",
-  "replace": "return true, \"a host reads a clustersecret's value with side=node or side=controller\", nil",
-  "mutation": "a host reads a cluster secret value with no side",
-  "packages": [
-   "./test/integration"
-  ],
-  "protects": "a host reads a cluster secret value only with side=node or side=controller"
- },
- {
-  "id": "G-472",
-  "guard": "the node side's service account is plugin-NAME-node",
-  "file": "internal/operators/package.go",
-  "find": "return \"plugin-\" + plugin + \"-node\"",
-  "replace": "return \"plugin-\" + plugin",
-  "mutation": "the node side is checked as the controller account",
-  "packages": [
-   "./test/integration"
-  ],
-  "protects": "a node-side read is the service account plugin-NAME-node"
- },
- {
-  "id": "G-473",
-  "guard": "a host may read clustersecret metadata and status",
-  "file": "internal/apiserver/auth.go",
-  "find": "if hostCertificate(id) && !t.value && r.Method == http.MethodGet { // metadata and status, never a value",
-  "replace": "if false { // metadata and status, never a value",
-  "mutation": "a host is refused the clustersecret object",
-  "packages": [
-   "./test/integration",
-   "./internal/apiserver"
-  ],
-  "protects": "a host certificate gets, lists and watches a clustersecret's metadata and status"
- },
- {
-  "id": "G-474",
-  "guard": "a delivered cluster secret is remembered by uid and version",
-  "file": "internal/agent/clustersecret.go",
-  "find": "if !d.restarted || d.version != version || d.uid != uid || uid == \"\" { // uid plus version: a re-create is delivered again",
-  "replace": "if !d.restarted || d.version != version { // uid plus version: a re-create is delivered again",
-  "mutation": "a re-created cluster secret with the same version is not delivered",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "a deleted and re-created cluster secret is delivered again"
- },
- {
-  "id": "G-475",
-  "guard": "a side refusal keeps the cached cluster secret",
-  "file": "internal/agent/clustersecret.go",
-  "find": "if sideRefused(err) {",
-  "replace": "if false && sideRefused(err) {",
-  "mutation": "a worker refused the controller side deletes the cached file",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "a side refusal leaves the credential file for the certificate that may read it"
  },
  {
   "id": "G-476",
@@ -2672,7 +2413,7 @@
   "id": "G-482",
   "guard": "a removed host without a token is told how to join again",
   "file": "internal/worker/join.go",
-  "find": "return nil, fmt.Errorf(\"host %s was removed from the cluster; its certificate in %s is refused. Move %s aside and join again with kvoadm host add\", cfg.HostName, dir, dir)",
+  "find": "return nil, fmt.Errorf(\"host %s was removed from the cluster; its certificate in %s is refused. Move %s aside and join again with kvoadm worker install\", cfg.HostName, dir, dir)",
   "replace": "return c, nil",
   "mutation": "a removed certificate with no token is reused",
   "packages": [
@@ -2720,8 +2461,8 @@
   "id": "G-486",
   "guard": "the group listing refuses the root LV's own name",
   "file": "builtin/kri/cloudhypervisor/runtime.go",
-  "find": "if f == n.LV || strings.HasPrefix(f, n.LV+\"-\") { // the root LV's own name, not only its local volumes",
-  "replace": "if strings.HasPrefix(f, n.LV+\"-\") { // the root LV's own name, not only its local volumes",
+  "find": "if f == n.LV { // the root LV's own name",
+  "replace": "if false { // the root LV's own name",
   "mutation": "a root LV listed under its own name is made over",
   "packages": [
    "./builtin/kri/cloudhypervisor"
@@ -2775,18 +2516,6 @@
    "./internal/apiserver"
   ],
   "protects": "only a readable, dated removal makes a host stop its silos"
- },
- {
-  "id": "G-493",
-  "guard": "a delivered cluster secret is fetched again now and then",
-  "file": "internal/agent/clustersecret.go",
-  "find": "if a.csNow().Sub(d.checked) >= recheck { // fetched again now and then: access can change with no object change",
-  "replace": "if false && a.csNow().Sub(d.checked) >= recheck { // fetched again now and then: access can change with no object change",
-  "mutation": "a binding taken away never removes the host's copy",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "a plugin loses a secret's value on every host once its binding is taken away"
  },
  {
   "id": "G-494",
@@ -2883,18 +2612,6 @@
    "./builtin/kri/cloudhypervisor"
   ],
   "protects": "a root disk is not written beside its volume"
- },
- {
-  "id": "G-505",
-  "guard": "a volume taken out of the spec is kept",
-  "file": "internal/controllers/provider/volumes.go",
-  "find": "case !wanted && s.DeletionTimestamp == nil: // taken out of the spec: kept until the silo is deleted",
-  "replace": "case false && s.DeletionTimestamp == nil: // taken out of the spec: kept until the silo is deleted",
-  "mutation": "a volume taken out of the spec is deleted while the silo lives",
-  "packages": [
-   "./internal/controllers/provider"
-  ],
-  "protects": "a provider volume stays until the silo is deleted"
  },
  {
   "id": "G-506",
@@ -3473,129 +3190,9 @@
   "protects": "a worker presents its renewed certificate on the next handshake"
  },
  {
-  "id": "G-560",
-  "guard": "a restored history starts nothing this worker is not already running",
-  "file": "internal/agent/agent.go",
-  "find": "if a.restoreBlocksStart(&cur) { // a restored history starts nothing this worker is not already running",
-  "replace": "if false { // a restored history starts nothing this worker is not already running",
-  "mutation": "a restored history starts a silo before it is settled",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "a silo is not started on a restored history until the control plane settles it"
- },
- {
-  "id": "G-561",
-  "guard": "only a silo settled for this history may start",
-  "file": "internal/agent/agent.go",
-  "find": "if r := s.Status.Restore; r != nil && r.History == history && r.Phase == v1.RestoreSettled { // settled for this history: it may start",
-  "replace": "if true || history == \"\" { // settled for this history: it may start",
-  "mutation": "any mark, or none, counts as settled",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "a silo starts on a restored history only once it is settled for that history"
- },
- {
-  "id": "G-562",
-  "guard": "an unsettled silo is not placed or moved",
-  "file": "internal/controllers/silo/silo.go",
-  "find": "if restore.BlocksPlacement(s, env.Restore) { // an unsettled silo is not placed or moved",
-  "replace": "if false && restore.BlocksPlacement(s, env.Restore) { // an unsettled silo is not placed or moved",
-  "mutation": "an unsettled silo is scheduled",
-  "packages": [
-   "./internal/controllers/silo"
-  ],
-  "protects": "a restored history does not place a silo until it is settled"
- },
- {
-  "id": "G-563",
-  "guard": "an unsettled silo does not attach a volume",
-  "file": "internal/controllers/provider/volumes.go",
-  "find": "if s.DeletionTimestamp == nil && restore.BlocksPlacement(s, c.restoreGate()) { // restored history: do not attach until the silo is settled",
-  "replace": "if false && restore.BlocksPlacement(s, c.restoreGate()) { // restored history: do not attach until the silo is settled",
-  "mutation": "an unsettled silo attaches a volume",
-  "packages": [
-   "./internal/controllers/provider"
-  ],
-  "protects": "a restored history does not attach a volume until the silo is settled"
- },
- {
-  "id": "G-564",
-  "guard": "a worker cannot mark a silo settled",
-  "file": "internal/apiserver/apiserver.go",
-  "find": "obj.(*v1.Silo).Status.Restore = old.(*v1.Silo).Status.Restore // a worker cannot mark a silo settled",
-  "replace": "_ = old.(*v1.Silo).Status.Restore // a worker cannot mark a silo settled",
-  "mutation": "a worker's restore mark is stored",
-  "packages": [
-   "./internal/apiserver"
-  ],
-  "protects": "only the control plane marks a silo settled"
- },
- {
-  "id": "G-565",
-  "guard": "more than one copy freezes the silo",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if len(reporters) >= 2 { // two or more hosts reported a copy of this silo, the stored host included",
-  "replace": "if false && len(reporters) >= 2 { // two or more hosts reported a copy of this silo, the stored host included",
-  "mutation": "two copies are treated as none",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a silo held on more than one host stays frozen and keeps its placement"
- },
- {
-  "id": "G-566",
-  "guard": "no copy leaves the stored placement",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "st.Restore = marked(g.Spec.History, v1.RestoreSettled, nil) // no counted copy: the stored placement stands",
-  "replace": "st.Restore = marked(g.Spec.History, v1.RestoreSettled, nil); st.Host = \"\" // no counted copy: the stored placement stands",
-  "mutation": "no copy clears the stored placement",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a silo nobody holds keeps the placement the backup stored"
- },
- {
-  "id": "G-567",
-  "guard": "the one copy is the placement",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "st.Host, st.SiloIP, st.SiloIPv6, st.Phase = holders[0], \"\", \"\", \"Scheduled\" // the one copy is the placement",
-  "replace": "st.Host, st.SiloIP, st.SiloIPv6, st.Phase = st.Host, st.SiloIP, st.SiloIPv6, st.Phase // the one copy is the placement",
-  "mutation": "the one host that holds the copy is not where it is placed",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a silo held on one host is placed on that host"
- },
- {
-  "id": "G-568",
-  "guard": "a host that has not reported still decides nothing",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if len(waiting) > 0 { // a host that has not reported still decides nothing",
-  "replace": "if false && len(waiting) > 0 { // a host that has not reported still decides nothing",
-  "mutation": "a missing report is treated as no copy",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a silo stays pending until every host in the account has reported"
- },
- {
-  "id": "G-569",
-  "guard": "a confirmed-off host holds nothing",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if ConfirmedOff(g, name) { // confirmed off: it holds nothing this history will start",
-  "replace": "if false { // confirmed off: it holds nothing this history will start",
-  "mutation": "a confirmed-off host is still waited on",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a host confirmed off is not waited on and contributes no copy"
- },
- {
   "id": "G-570",
   "guard": "a host joined since the backup is part of the account",
-  "file": "internal/controllers/restore/settle.go",
+  "file": "internal/controllers/restore/gate.go",
   "find": "for _, n := range g.Spec.HostsAdded { // a host joined since the backup is part of the account",
   "replace": "for _, n := range []string(nil) { // a host joined since the backup is part of the account",
   "mutation": "a host added since the backup is not waited on",
@@ -3603,18 +3200,6 @@
    "./internal/controllers/restore"
   ],
   "protects": "every host the operator says joined since the backup reports before a silo settles"
- },
- {
-  "id": "G-571",
-  "guard": "a required host during an open restore is deleted only when confirmed off",
-  "file": "internal/apiserver/restorehost.go",
-  "find": "if !confirmOff { // a required host during an open restore is deleted only when confirmed off",
-  "replace": "if false { // a required host during an open restore is deleted only when confirmed off",
-  "mutation": "a required host is deleted with no confirmation",
-  "packages": [
-   "./internal/apiserver"
-  ],
-  "protects": "a host the restored history is waiting on is deleted only when confirmed off"
  },
  {
   "id": "G-572",
@@ -3629,66 +3214,6 @@
   "protects": "deleting a host with confirmation records that it is off"
  },
  {
-  "id": "G-573",
-  "guard": "no statement settles nothing",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if !HasStatement(g) { // no statement: nothing this history can settle",
-  "replace": "if false { // no statement: nothing this history can settle",
-  "mutation": "a restore with no statement settles silos",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "without the operator's statement about hosts, no silo from before the history settles"
- },
- {
-  "id": "G-574",
-  "guard": "a silo made in this history is settled at once",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if createdSince(s, g) { // made in this history: no earlier copy to find",
-  "replace": "if false { // made in this history: no earlier copy to find",
-  "mutation": "a new silo waits on hosts that cannot hold its copy",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a silo created after the history began is settled without waiting for older hosts"
- },
- {
-  "id": "G-575",
-  "guard": "a handoff in the backup is not cleared",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if st.Host != holders[0] && !moves.HandingOff(st) { // a handoff in the backup is not cleared here",
-  "replace": "if st.Host != holders[0] { // a handoff in the backup is not cleared here",
-  "mutation": "settlement rewrites a handoff",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a handoff recorded in the backup is left for the host that still has to let go"
- },
- {
-  "id": "G-576",
-  "guard": "a settled or frozen silo is not decided again",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "return st, false // decided once: a later report does not move it or unfreeze it",
-  "replace": "st.Phase = st.Phase // decided once: a later report does not move it or unfreeze it",
-  "mutation": "a later report moves or unfreezes a silo",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "once a silo is settled or frozen, a later report does not move it or unfreeze it"
- },
- {
-  "id": "G-577",
-  "guard": "the scheduler reads the open restore",
-  "file": "internal/controllers/silo/silo.go",
-  "find": "env.Restore = c.openGate() // an unsettled silo is not scheduled",
-  "replace": "env.Restore = nil // an unsettled silo is not scheduled",
-  "mutation": "the scheduler ignores the open restore",
-  "packages": [
-   "./internal/controllers/silo"
-  ],
-  "protects": "the silo controller does not schedule an unsettled silo"
- },
- {
   "id": "G-578",
   "guard": "a restore names the hosts the backup cannot know",
   "file": "internal/cli/kvoadm/kvoadm.go",
@@ -3698,7 +3223,7 @@
   "packages": [
    "./internal/cli/kvoadm"
   ],
-  "protects": "kvoadm init --restore requires a statement about hosts joined since the backup"
+  "protects": "kvoadm system install --restore requires a statement about hosts joined since the backup"
  },
  {
   "id": "G-579",
@@ -3710,12 +3235,12 @@
   "packages": [
    "./internal/cli/kvoadm"
   ],
-  "protects": "kvoadm init --restore takes one statement about hosts, not both"
+  "protects": "kvoadm system install --restore takes one statement about hosts, not both"
  },
  {
   "id": "G-580",
   "guard": "a host with no worker holds no copies",
-  "file": "internal/controllers/restore/settle.go",
+  "file": "internal/controllers/restore/gate.go",
   "find": "return h != nil && h.Spec.Components.Worker == nil // a host with no worker holds no copies",
   "replace": "return false // a host with no worker holds no copies",
   "mutation": "a control-plane host with no worker is still waited on",
@@ -3723,78 +3248,6 @@
    "./internal/controllers/restore"
   ],
   "protects": "a host with no worker component counts as reported and holds no copies"
- },
- {
-  "id": "G-581",
-  "guard": "a report counts only where the restored records allow the host",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if possibleHolder(name, st, g) { // a report counts only where the restored records allow this host",
-  "replace": "if true { // a report counts only where the restored records allow this host",
-  "mutation": "any reported copy takes the placement",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "during an unsettled restore a copy counts only from a host the restored records allow"
- },
- {
-  "id": "G-582",
-  "guard": "a live stored host is not moved by a report alone",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if st.Host != holder && storedLive(g, byName, st.Host) && !recordsName(holder, st) { // a live stored host is not moved by a report alone",
-  "replace": "if false { // a live stored host is not moved by a report alone",
-  "mutation": "a report moves a live stored host",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a single report does not move a silo off a live stored host unless the records already name that holder"
- },
- {
-  "id": "G-583",
-  "guard": "a stranger's claim does not start a second copy",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if len(strangers) > 0 && !listed(reporters, st.Host) && storedLive(g, byName, st.Host) { // one stranger, while the stored host is live and holds nothing",
-  "replace": "if false { // one stranger, while the stored host is live and holds nothing",
-  "mutation": "a stranger's claim settles the stored host",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a claim from a host the records do not allow does not start a second copy on a live stored host"
- },
- {
-  "id": "G-584",
-  "guard": "the only copy is neither end of the handoff",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if moves.HandingOff(st) && holder != st.Host && holder != st.MovingFrom { // the only copy is neither end of the handoff",
-  "replace": "if false { // the only copy is neither end of the handoff",
-  "mutation": "a handoff settles when the only copy is a third host",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a stored handoff whose only copy is neither end stays frozen, so two copies are not started"
- },
- {
-  "id": "G-585",
-  "guard": "a stale mount is cleared and the handle stays",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "st.Volumes[i].Mounted = false // stale mount: the handle stays, the controller detaches and attaches",
-  "replace": "st.Volumes[i].Mounted = true // stale mount: the handle stays, the controller detaches and attaches",
-  "mutation": "a stale mount is left mounted",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "when placement moves off a host that will not report, the mount is cleared and the volume handle is kept"
- },
- {
-  "id": "G-586",
-  "guard": "a live old host is left a handoff so it can let go",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "st.MovingFrom = from // the old host unmounts and lets go; the volumes controller then detaches and attaches",
-  "replace": "st.MovingFrom = \"\" // the old host unmounts and lets go; the volumes controller then detaches and attaches",
-  "mutation": "placement moves and the old host is not asked to let go",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "when placement moves off a live host, that host is left a handoff so it unmounts before the volume is detached"
  },
  {
   "id": "G-587",
@@ -3818,7 +3271,7 @@
   "packages": [
    "./internal/cli/kvoadm"
   ],
-  "protects": "kvoadm init --restore refuses a host name the backup does not have before anything is written"
+  "protects": "kvoadm system install --restore refuses a host name the backup does not have before anything is written"
  },
  {
   "id": "G-589",
@@ -3830,7 +3283,7 @@
   "packages": [
    "./internal/cli/kvoadm"
   ],
-  "protects": "kvoadm init refuses a host name, address, peer listen or join that differs from the installed unit unless --replace-unit"
+  "protects": "kvoadm system install refuses a host name, address, peer listen or join that differs from the installed unit unless --replace-unit"
  },
  {
   "id": "G-590",
@@ -3842,7 +3295,7 @@
   "packages": [
    "./internal/cli/kvoadm"
   ],
-  "protects": "kvoadm init without --name keeps the installed host name"
+  "protects": "kvoadm system install without --name keeps the installed host name"
  },
  {
   "id": "G-591",
@@ -3854,7 +3307,7 @@
   "packages": [
    "./internal/cli/kvoadm"
   ],
-  "protects": "kvoadm init without --internal-ip keeps the installed internal address"
+  "protects": "kvoadm system install without --internal-ip keeps the installed internal address"
  },
  {
   "id": "G-592",
@@ -3866,7 +3319,7 @@
   "packages": [
    "./internal/cli/kvoadm"
   ],
-  "protects": "kvoadm init without --external-ip keeps the installed external address"
+  "protects": "kvoadm system install without --external-ip keeps the installed external address"
  },
  {
   "id": "G-593",
@@ -3878,7 +3331,7 @@
   "packages": [
    "./internal/cli/kvoadm"
   ],
-  "protects": "kvoadm init keeps the installed etcd peer listen unless that flag is given"
+  "protects": "kvoadm system install keeps the installed etcd peer listen unless that flag is given"
  },
  {
   "id": "G-594",
@@ -3890,7 +3343,7 @@
   "packages": [
    "./internal/cli/kvoadm"
   ],
-  "protects": "kvoadm init keeps a joined unit's --join, --join-token-file and --ca-file"
+  "protects": "kvoadm system install keeps a joined unit's --join, --join-token-file and --ca-file"
  },
  {
   "id": "G-595",
@@ -3926,379 +3379,19 @@
   "packages": [
    "kevaso.com/core/api/v1"
   ],
-  "protects": "a refused ingress host names IngressClass.spec.hosts and kvoadm ingress assign"
+  "protects": "a refused ingress host names IngressClass.spec.hosts and kvo ingress assign"
  },
  {
   "id": "G-598",
   "guard": "ingress install writes the hosts it was given",
-  "file": "internal/cli/kvoadm/ingress.go",
+  "file": "internal/cli/kvo/ingress.go",
   "find": "Public: o.Public, Hosts: o.Hosts, Controller:",
   "replace": "Public: o.Public, Controller:",
   "mutation": "ingress install drops the hosts it was given",
   "packages": [
-   "./internal/cli/kvoadm"
+   "./internal/cli/kvo"
   ],
-  "protects": "kvoadm ingress install records --host on the class it creates"
- },
- {
-  "id": "G-600",
-  "guard": "two reported copies freeze the silo",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if len(reporters) >= 2 { // two or more hosts reported a copy of this silo, the stored host included",
-  "replace": "if len(reporters) >= 3 { // two or more hosts reported a copy of this silo, the stored host included",
-  "mutation": "two hosts reporting a copy do not freeze the silo",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a silo two hosts report a copy of stays frozen"
- },
- {
-  "id": "G-601",
-  "guard": "the freeze names every host that reported a copy",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "return frozen(s, g, st, reporters)",
-  "replace": "return frozen(s, g, st, strangers)",
-  "mutation": "the stored host is left out of the freeze",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a freeze names every reporting holder, the stored host included"
- },
- {
-  "id": "G-602",
-  "guard": "one stranger freezes only while the stored host is live",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if len(strangers) > 0 && !listed(reporters, st.Host) && storedLive(g, byName, st.Host) { // one stranger, while the stored host is live and holds nothing",
-  "replace": "if len(strangers) > 0 && !listed(reporters, st.Host) && true { // one stranger, while the stored host is live and holds nothing",
-  "mutation": "a confirmed-off stored host also freezes on one copy elsewhere",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a confirmed-off stored host with exactly one copy elsewhere still settles"
- },
- {
-  "id": "G-603",
-  "guard": "one stranger freezes a live stored host that holds nothing",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if len(strangers) > 0 && !listed(reporters, st.Host) && storedLive(g, byName, st.Host) { // one stranger, while the stored host is live and holds nothing",
-  "replace": "if false { // one stranger, while the stored host is live and holds nothing",
-  "mutation": "a live stored host that holds nothing does not freeze on one copy elsewhere",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "one copy the records do not name freezes a live stored host that holds nothing"
- },
- {
-  "id": "G-604",
-  "guard": "one reported copy does not freeze",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if len(reporters) >= 2 { // two or more hosts reported a copy of this silo, the stored host included",
-  "replace": "if len(reporters) >= 1 { // two or more hosts reported a copy of this silo, the stored host included",
-  "mutation": "one copy elsewhere freezes the silo",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a confirmed-off stored host with exactly one copy elsewhere still settles"
- },
- {
-  "id": "G-605",
-  "guard": "the freeze condition reason is RestoreConflict",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "Reason: v1.ReasonRestoreConflict, // Frozen=True, RestoreConflict",
-  "replace": "Reason: \"Conflict\", // Frozen=True, RestoreConflict",
-  "mutation": "the Frozen condition reason is not RestoreConflict",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a frozen silo is Frozen=True with reason RestoreConflict"
- },
- {
-  "id": "G-606",
-  "guard": "the freeze names the settle command",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "return fmt.Sprintf(\"kvoadm restore settle %s -n %s --to %s\", name, namespace, host)",
-  "replace": "return fmt.Sprintf(\"kvoadm restore keep %s -n %s --to %s\", name, namespace, host)",
-  "mutation": "the command a freeze names is not restore settle",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a freeze tells the operator kvoadm restore settle SILO -n NS --to HOST"
- },
- {
-  "id": "G-607",
-  "guard": "settle refuses a host that reported no copy",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "if !reportedThisCopy(found, g, s) { // a host that reported no copy of this silo is refused",
-  "replace": "if false { // a host that reported no copy of this silo is refused",
-  "mutation": "a host that reported no copy of this silo is accepted",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle refuses a host that has not reported a copy under this history"
- },
- {
-  "id": "G-608",
-  "guard": "settle refuses a silo that is not frozen",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "if r == nil || r.Phase != v1.RestoreFrozen { // a silo that is not frozen is refused",
-  "replace": "if false { // a silo that is not frozen is refused",
-  "mutation": "a silo that is not frozen is settled",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle refuses a silo that is not frozen"
- },
- {
-  "id": "G-609",
-  "guard": "settle refuses a freeze from another history",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "if r.History != g.Spec.History { // a freeze from another history is refused",
-  "replace": "if false && r.History != g.Spec.History { // a freeze from another history is refused",
-  "mutation": "a freeze from another history is settled",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle refuses a silo frozen under another history"
- },
- {
-  "id": "G-610",
-  "guard": "only a cluster-admin settles a frozen silo",
-  "file": "internal/apiserver/auth.go",
-  "find": "if t.restoreSettle { // only a cluster-admin settles a frozen silo",
-  "replace": "if false { // only a cluster-admin settles a frozen silo",
-  "mutation": "a role that is not cluster-admin settles a frozen silo",
-  "packages": [
-   "./internal/apiserver"
-  ],
-  "protects": "restore settle refuses a caller who is not a cluster-admin"
- },
- {
-  "id": "G-611",
-  "guard": "settle leaves no handoff",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "st.MovingFrom = \"\" // no handoff: the other copies stay stopped with their disks",
-  "replace": "st.MovingFrom = \"kept\" // no handoff: the other copies stay stopped with their disks",
-  "mutation": "settle leaves a handoff, which is what deletes the other disk",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle clears movingFrom so the other copies stay stopped with their disks"
- },
- {
-  "id": "G-612",
-  "guard": "settle is a planned write so a stored handoff can be cleared",
-  "file": "internal/apiserver/restoresettle.go",
-  "find": "status: true, planned: true}, silo) // restore settle clears a stored handoff",
-  "replace": "status: true, planned: false}, silo) // restore settle clears a stored handoff",
-  "mutation": "settle is an ordinary status write and cannot clear a stored handoff",
-  "packages": [
-   "./internal/apiserver"
-  ],
-  "protects": "restore settle clears a handoff the store already holds"
- },
- {
-  "id": "G-613",
-  "guard": "settle clears the old address",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "st.SiloIP, st.SiloIPv6 = \"\", \"\" // the old addresses are not the placement's",
-  "replace": "_, _ = st.SiloIP, st.SiloIPv6 // the old addresses are not the placement's",
-  "mutation": "settle keeps the old address",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle clears siloIP"
- },
- {
-  "id": "G-614",
-  "guard": "settle schedules the placement",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "st.Phase = \"Scheduled\"",
-  "replace": "st.Phase = \"Running\"",
-  "mutation": "settle marks the silo Running before it is placed",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle sets the phase to Scheduled"
- },
- {
-  "id": "G-615",
-  "guard": "settle marks this history settled",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "st.Restore = &v1.SiloRestore{History: history, Phase: v1.RestoreSettled, Holders: []string{host}}",
-  "replace": "st.Restore = &v1.SiloRestore{History: history, Phase: v1.RestoreFrozen, Holders: []string{host}}",
-  "mutation": "settle leaves the silo frozen",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle marks the silo settled for this history"
- },
- {
-  "id": "G-616",
-  "guard": "settle clears Frozen in the same write",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "st.Conditions = dropCondition(st.Conditions, v1.CondFrozen) // Frozen ends in the same write",
-  "replace": "_ = st.Conditions // Frozen ends in the same write",
-  "mutation": "settle leaves Frozen set",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle clears Frozen in the same write as the placement"
- },
- {
-  "id": "G-617",
-  "guard": "a copy placed elsewhere with no handoff is kept",
-  "file": "internal/agent/agent.go",
-  "find": "return false, fmt.Sprintf(\"placed on %q with no handoff from this host\", cur.Status.Host), nil",
-  "replace": "return true, \"placed elsewhere\", nil",
-  "mutation": "a copy placed elsewhere with no handoff is deleted",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "a copy placed on another host with no handoff from this one is stopped and its disk kept"
- },
- {
-  "id": "G-618",
-  "guard": "the account prints one settle command per holder",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "for _, cmd := range f.cmds { // one settle command per holder",
-  "replace": "for _, cmd := range []string{} { // one settle command per holder",
-  "mutation": "the account prints no settle command",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "the restore account prints one kvoadm restore settle line per holder"
- },
- {
-  "id": "G-619",
-  "guard": "settle waits until every other copy is stopped",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "if len(waiting) == 0 { // every other holder's report says that copy is stopped",
-  "replace": "waiting = nil\n\t\tif len(waiting) == 0 { // every other holder's report says that copy is stopped",
-  "mutation": "settle returns while another holder's copy is still running",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle waits until every other holder's report says that copy is stopped"
- },
- {
-  "id": "G-620",
-  "guard": "restore settle stays frozen until the other copies stop",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "st.Restore = &v1.SiloRestore{History: history, Phase: v1.RestoreFrozen, Holders: holdersOf(st, host), SettlingTo: host} // stays frozen: the chosen host starts nothing until the other copies stop",
-  "replace": "st.Restore = &v1.SiloRestore{History: history, Phase: v1.RestoreSettled, Holders: holdersOf(st, host), SettlingTo: host} // stays frozen: the chosen host starts nothing until the other copies stop",
-  "mutation": "restore settle marks the silo settled while another copy may still be running",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore settle does not mark the silo settled while another copy may still be running"
- },
- {
-  "id": "G-621",
-  "guard": "a report from before the placement does not count as stopped",
-  "file": "internal/apiserver/restoresettle.go",
-  "find": "silo.Status.Restore.Since = strconv.FormatInt(cur.Revision, 10) // a report at or before this write has not been made since",
-  "replace": "silo.Status.Restore.Since = \"0\" // a report at or before this write has not been made since",
-  "mutation": "the placement's revision is zero, so a report from before it counts as stopped",
-  "packages": [
-   "./internal/apiserver"
-  ],
-  "protects": "a holder's report counts only when it was written after the placement"
- },
- {
-  "id": "G-622",
-  "guard": "a holder that has not reported since the placement has not stopped",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "if err1 != nil || err2 != nil || rv <= bound { // a holder that has not reported since write 1 has not stopped",
-  "replace": "if err1 != nil || err2 != nil || rv <= bound-bound { // a holder that has not reported since write 1 has not stopped",
-  "mutation": "a report from before the placement counts as stopped",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a holder that has not reported since the placement is still running"
- },
- {
-  "id": "G-623",
-  "guard": "a copy still running has not stopped",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "return !c.Running // the report's Running flag: a copy still running has not stopped",
-  "replace": "return true // the report's Running flag: a copy still running has not stopped",
-  "mutation": "a copy the report says is running counts as stopped",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a holder whose report says the copy is running blocks settlement"
- },
- {
-  "id": "G-624",
-  "guard": "a confirmed-off holder does not have to report",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "if ConfirmedOff(g, h) { // a confirmed-off holder starts nothing and will not report",
-  "replace": "if false { // a confirmed-off holder starts nothing and will not report",
-  "mutation": "a confirmed-off holder still has to report its copy stopped",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "a holder confirmed off does not block settlement"
- },
- {
-  "id": "G-625",
-  "guard": "a settling silo becomes settled only after the other copies stop",
-  "file": "internal/controllers/restore/settle.go",
-  "find": "if r.Phase == v1.RestoreFrozen && r.SettlingTo != \"\" { // write 1 placed it; settled only once every other copy has stopped",
-  "replace": "if false { // write 1 placed it; settled only once every other copy has stopped",
-  "mutation": "a silo placed by restore settle never becomes settled",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "the controller marks a settling silo settled once every other copy has stopped"
- },
- {
-  "id": "G-626",
-  "guard": "the chosen host's own copy does not have to be stopped",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "if h == chosen { // the chosen host is the one that will start; its copy is not required to be stopped",
-  "replace": "if false { // the chosen host is the one that will start; its copy is not required to be stopped",
-  "mutation": "the chosen host has to report its own copy stopped before it may start",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "settlement does not wait for the chosen host to stop the copy it is about to run"
- },
- {
-  "id": "G-627",
-  "guard": "settling never hands the disk off",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "st.MovingFrom = \"\" // settling never hands off: a handoff is what deletes the other disk",
-  "replace": "st.MovingFrom = host // settling never hands off: a handoff is what deletes the other disk",
-  "mutation": "settlement leaves a handoff, which is what deletes the other disk",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "settlement leaves no handoff, so the other disks stay"
- },
- {
-  "id": "G-628",
-  "guard": "status names the host whose copy has not stopped",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "return \"waiting for \" + host + \" to stop its copy\"",
-  "replace": "return \"pending \" + host",
-  "mutation": "status does not say which host it is waiting on",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "restore status says it is waiting for a host to stop its copy"
- },
- {
-  "id": "G-629",
-  "guard": "the settle wait tells the operator to confirm a cut-off host off",
-  "file": "internal/controllers/restore/operator.go",
-  "find": "return fmt.Errorf(\"%s/%s: %s: bring %s back, or run kvoadm host confirm-off %s\", namespace, name, strings.Join(lines, \"; \"), who, who)",
-  "replace": "return fmt.Errorf(\"%s/%s: %s: bring %s back\", namespace, name, strings.Join(lines, \"; \"), who)",
-  "mutation": "the settle wait does not say to confirm the host off",
-  "packages": [
-   "./internal/controllers/restore"
-  ],
-  "protects": "when the wait times out it says to bring that host back or confirm it off"
+  "protects": "kvo ingress install records --host on the class it creates"
  },
  {
   "id": "G-630",
@@ -5430,15 +4523,15 @@
  },
  {
   "id": "G-852",
-  "guard": "a travelling disk is dropped only when this host holds no volume of its own",
+  "guard": "a travelling disk's copy is dropped only when this host holds no root LV of it",
   "file": "internal/agent/agent.go",
-  "find": "return !own, nil // a host-local volume is a disk this host owns",
-  "replace": "return true || !own, nil // a host-local volume is a disk this host owns",
-  "mutation": "a kept copy is dropped even when it holds a host-local volume",
+  "find": "return !own, nil // a root LV here is a disk this host owns",
+  "replace": "return true || !own, nil // a root LV here is a disk this host owns",
+  "mutation": "a kept copy is dropped even when it holds a root LV here",
   "packages": [
    "./internal/agent"
   ],
-  "protects": "a host-local disk is kept until a delete the system saw"
+  "protects": "a disk of this host's is kept until a delete the system saw"
  },
  {
   "id": "G-853",
@@ -5549,18 +4642,6 @@
   "protects": "a host-local disk is not given a guest host key from a silo whose disk did not travel"
  },
  {
-  "id": "G-862",
-  "guard": "removing a kept copy of a travelling disk does not say those volumes go",
-  "file": "internal/agent/keptcmd.go",
-  "find": "case shared != \"\" && !onHost: // a travelling class is not this host's to delete",
-  "replace": "case shared != \"\" && false && !onHost: // a travelling class is not this host's to delete",
-  "mutation": "a kept-copy removal says a travelling volume is deleted",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "removing a kept copy leaves the volumes on a travelling class where they are"
- },
- {
   "id": "G-870",
   "guard": "whether a copy holds a disk is read from the host, not the spec",
   "file": "internal/agent/agent.go",
@@ -5574,15 +4655,15 @@
  },
  {
   "id": "G-871",
-  "guard": "a volume LV left out of the spec is still this host's disk",
+  "guard": "the root LV is this copy's own disk",
   "file": "builtin/kri/cloudhypervisor/runtime.go",
-  "find": "if f == n.LV || strings.HasPrefix(f, n.LV+\"-\") { // root LV, or a volume LV kept after it left the spec",
-  "replace": "if f == n.LV { // root LV, or a volume LV kept after it left the spec",
-  "mutation": "a volume LV is not counted as this host's disk",
+  "find": "if f == n.LV { // its root LV",
+  "replace": "if f == n.LV+\"-never\" { // its root LV",
+  "mutation": "a root LV is not counted as this host's disk",
   "packages": [
    "./builtin/kri/cloudhypervisor"
   ],
-  "protects": "a local volume that has left the spec is still storage this host holds"
+  "protects": "HasHostStorage sees the copy's root LV"
  },
  {
   "id": "G-872",
@@ -5657,66 +4738,6 @@
   "protects": "a reset's guest host key is the one installed onto the new image"
  },
  {
-  "id": "G-878",
-  "guard": "a kept-copy removal asks the host what the copy holds",
-  "file": "internal/agent/agent.go",
-  "find": "if d, ok := rt.(kri.HostStorage); ok { // the same question as a drop: what this host holds",
-  "replace": "if d, ok := rt.(kri.HostStorage); false && ok { // the same question as a drop: what this host holds",
-  "mutation": "a kept-copy removal ignores a disk this host still holds",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "a removal says a disk on this host goes when the copy still holds one"
- },
- {
-  "id": "G-879",
-  "guard": "a kept-copy removal says a disk on this host goes and a travelling volume stays",
-  "file": "internal/agent/keptcmd.go",
-  "find": "case shared != \"\" && onHost: // this host's disk goes; what is on the class stays",
-  "replace": "case shared != \"\" && false && onHost: // this host's disk goes; what is on the class stays",
-  "mutation": "a kept-copy removal does not say the disk on this host goes",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "removing a copy that holds a disk here says that disk goes and the travelling volumes stay"
- },
- {
-  "id": "G-880",
-  "guard": "kvoadm says a disk on this host goes and a travelling volume stays",
-  "file": "internal/cli/kvoadm/kept.go",
-  "find": "case e.Shared != \"\" && e.OnHost: // this host's disk goes; what is on the class stays",
-  "replace": "case e.Shared != \"\" && false && e.OnHost: // this host's disk goes; what is on the class stays",
-  "mutation": "kvoadm says a disk on this host is not deleted",
-  "packages": [
-   "./internal/cli/kvoadm"
-  ],
-  "protects": "the removal prompt says a disk on this host goes and the travelling volumes stay"
- },
- {
-  "id": "G-881",
-  "guard": "a root disk on this host is not described as only a travelling copy",
-  "file": "internal/agent/agent.go",
-  "find": "return true // the root disk is on this host",
-  "replace": "return false // the root disk is on this host",
-  "mutation": "a local root disk is said to stay on its class",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "removing a copy whose root disk is on this host says that disk goes"
- },
- {
-  "id": "G-882",
-  "guard": "a failed list of this host's disks is not read as nothing here",
-  "file": "internal/agent/agent.go",
-  "find": "if err != nil { // a failed list is not nothing on this host",
-  "replace": "if false && err != nil { // a failed list is not nothing on this host",
-  "mutation": "a kept-copy removal says a disk is not here when it could not be listed",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "a removal does not say only the copy goes when this host's disks could not be listed"
- },
- {
   "id": "G-883",
   "guard": "a replaced guest fstab is mode 0644",
   "file": "builtin/kri/cloudhypervisor/volumes.go",
@@ -5739,30 +4760,6 @@
    "./internal/moves"
   ],
   "protects": "recording a volume unmounted changes only the mounted flag"
- },
- {
-  "id": "G-890",
-  "guard": "a handoff holds a copy back for a volume LV and not the root disk",
-  "file": "internal/agent/agent.go",
-  "find": "own, err := a.hostVolume(ctx, rt, id, s) // a handoff holds back a volume LV, not the root disk",
-  "replace": "own, err := a.hostStorage(ctx, rt, id, s) // a handoff holds back a volume LV, not the root disk",
-  "mutation": "a handed-off root disk is kept on the old host",
-  "packages": [
-   "./internal/agent"
-  ],
-  "protects": "a recreate of a host-local root removes the old copy"
- },
- {
-  "id": "G-891",
-  "guard": "a volume LV is counted and the root LV is not",
-  "file": "builtin/kri/cloudhypervisor/runtime.go",
-  "find": "if strings.HasPrefix(f, n.LV+\"-\") { // a volume LV, not the root disk",
-  "replace": "if f == n.LV || strings.HasPrefix(f, n.LV+\"-\") { // a volume LV, not the root disk",
-  "mutation": "a root disk counts as a volume left on this host",
-  "packages": [
-   "./builtin/kri/cloudhypervisor"
-  ],
-  "protects": "a handoff removes a root disk and keeps a volume LV"
  },
  {
   "id": "G-892",
@@ -5816,8 +4813,8 @@
   "id": "G-896",
   "guard": "a drop asks about the listed copy",
   "file": "internal/agent/agent.go",
-  "find": "own, err := a.hostStorage(ctx, rt, id, s) // the listed copy",
-  "replace": "own, err := a.hostStorage(ctx, rt, idOf(s), s) // the listed copy",
+  "find": "own, err := a.hostStorage(ctx, rt, id) // the listed copy",
+  "replace": "own, err := a.hostStorage(ctx, rt, idOf(s)) // the listed copy",
   "mutation": "a drop asks about the silo instead of the listed copy",
   "packages": [
    "./internal/agent"
@@ -6207,5 +5204,473 @@
    "./builtin/kni"
   ],
   "protects": "removing a same-host allowFrom entry resets that flow on the bridge"
+ },
+ {
+  "id": "G-948",
+  "guard": "a kevaso.com/ label on a Host is the admin certificate's and Kevaso's controllers' only",
+  "file": "internal/apiserver/syslabels.go",
+  "find": "if was, had := stored[k]; (!had || was != v) && !writer {",
+  "replace": "if was, had := stored[k]; (!had || was != v) && false {",
+  "mutation": "anyone with update on hosts may add or change a kevaso.com/ label",
+  "packages": [
+   "./internal/cli/kvo"
+  ],
+  "protects": "kvo apply of a Host with kevaso.com/rack by a kvo cluster-admin is refused"
+ },
+ {
+  "id": "G-949",
+  "guard": "a Host carries kevaso.com/hostname, region, zone and provider, kept from it",
+  "file": "internal/apiserver/syslabels.go",
+  "find": "\tif isHost {\n\t\tv1.SetHostSystemLabels(h)\n\t}",
+  "replace": "\tif isHost {\n\t}",
+  "mutation": "the API stops keeping a host's kevaso.com/ labels",
+  "packages": [
+   "./internal/cli/kvo"
+  ],
+  "protects": "a host's kevaso.com/zone and kevaso.com/provider follow its zone and its provider"
+ },
+ {
+  "id": "G-950",
+  "guard": "kevasod refuses a provider side whose binary isn't the Provider's sha256",
+  "file": "internal/supervisor/supervisor.go",
+  "find": "if got := hex.EncodeToString(h.Sum(nil)); got != src.SHA256 {",
+  "replace": "if got := hex.EncodeToString(h.Sum(nil)); false {",
+  "mutation": "any binary is run, whatever its sha256",
+  "packages": [
+   "./internal/supervisor"
+  ],
+  "protects": "a Provider runs only the binary its sha256 names"
+ },
+ {
+  "id": "G-951",
+  "guard": "a provider's node side never gets the Provider's secret",
+  "file": "internal/supervisor/unit.go",
+  "find": "if side == v1.SideNode && len(secretKeys) > 0 {",
+  "replace": "if false {",
+  "mutation": "the node side's unit loads the Provider's secret",
+  "packages": [
+   "./internal/supervisor"
+  ],
+  "protects": "the Provider's secret reaches its controller side only"
+ },
+ {
+  "id": "G-952",
+  "guard": "a worker reads a kevaso-system secret only when a StorageClass or a Provider placed on it names it",
+  "file": "internal/apiserver/auth.go",
+  "find": "if s.providerSecret(ctx, id.Name, t.name) {",
+  "replace": "if true {",
+  "mutation": "a worker reads any secret of kevaso-system",
+  "packages": [
+   "./internal/apiserver"
+  ],
+  "protects": "workers never read kevaso-system's other secrets"
+ },
+ {
+  "id": "G-953",
+  "guard": "the leader's relay reaches a provider's controller socket only, by a provider's name",
+  "file": "internal/agent/driver_relay.go",
+  "find": "if !relayProvider.MatchString(provider) {",
+  "replace": "if false {",
+  "mutation": "the relay joins any path the stream names",
+  "packages": [
+   "./internal/agent"
+  ],
+  "protects": "a tunnel stream reaches nothing but a controller side's socket"
+ },
+ {
+  "id": "G-954",
+  "guard": "a Provider whose balancers, addresses or DNS are in use is not deleted",
+  "file": "internal/apiserver/providers.go",
+  "find": "if users := s.providerUsers(ctx, o); len(users) > 0 {",
+  "replace": "if users := s.providerUsers(ctx, o); false {",
+  "mutation": "a Provider in use is deleted, leaving its balancers, addresses and records at the provider",
+  "packages": [
+   "./internal/apiserver"
+  ],
+  "protects": "what a provider made is deleted through it before it goes"
+ },
+ {
+  "id": "G-958",
+  "guard": "volumes controller: a claim's volume is only detached by its silo, never deleted (its data is its claim's Volume's)",
+  "file": "internal/controllers/provider/volumes.go",
+  "find": "if vs.Claim != \"\" {\n\t\t// A claim's volume: its data is its Volume's",
+  "replace": "if false {\n\t\t// A claim's volume: its data is its Volume's",
+  "mutation": "a silo's delete deletes its claim's data",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a claim's data outlives its silo"
+ },
+ {
+  "id": "G-959",
+  "guard": "a host writes its own host's HostDaemons only",
+  "file": "internal/apiserver/hostdaemons.go",
+  "find": "if hd != nil && hd.Spec.Host != id.Name {",
+  "replace": "if false {",
+  "mutation": "a host writes another host's HostDaemons",
+  "packages": [
+   "./internal/apiserver"
+  ],
+  "protects": "one host can't misreport another's provider sides"
+ },
+ {
+  "id": "G-960",
+  "guard": "a host can't mark its own provider side active",
+  "file": "internal/apiserver/hostdaemons.go",
+  "find": "if next.Status.Active != was {",
+  "replace": "if next.Status.Active != was && false {",
+  "mutation": "a host marks its own side active",
+  "packages": [
+   "./internal/apiserver"
+  ],
+  "protects": "only the leader says which controller copy it uses"
+ },
+ {
+  "id": "G-961",
+  "guard": "nobody but Kevaso writes HostDaemons",
+  "file": "internal/apiserver/apiserver.go",
+  "find": "case t.kind.Kind == \"HostDaemon\" && r.Method != http.MethodGet && !internal(ctx) && !isHost(ctx):",
+  "replace": "case false:",
+  "mutation": "a person writes HostDaemons",
+  "packages": [
+   "./internal/apiserver"
+  ],
+  "protects": "a HostDaemon is only ever what a host really runs"
+ },
+ {
+  "id": "G-962",
+  "guard": "kni: a host process reaches a silo on its host only through a host port that lists it, or as its agent",
+  "file": "builtin/kni/rules.go",
+  "find": "w(\"    oifname %q ct state new drop\", h.Bridge)\n",
+  "replace": "",
+  "mutation": "rule removed",
+  "packages": [
+   "./builtin/kni"
+  ],
+  "protects": "no host process reaches a local silo unchecked"
+ },
+ {
+  "id": "G-963",
+  "guard": "kni: a host port reached from its own host keeps its sources",
+  "file": "builtin/kni/rules.go",
+  "find": "localDnat = append(localDnat, fmt.Sprintf(\"%s%s daddr %s %s dport %d dnat %s to %s\", src, fam,",
+  "replace": "localDnat = append(localDnat, fmt.Sprintf(\"%s%s daddr %s %s dport %d dnat %s to %s\", \"\", fam,",
+  "mutation": "sources dropped",
+  "packages": [
+   "./builtin/kni"
+  ],
+  "protects": "the host passes a host port only where its sources list it"
+ },
+ {
+  "id": "G-964",
+  "guard": "a runtime refuses to delete a local Volume a silo still has (cloud-hypervisor)",
+  "file": "builtin/kri/cloudhypervisor/volumes.go",
+  "find": "if v.HostPath == \"\" && v.ID == id {",
+  "replace": "if v.HostPath == \"never\" && v.ID == id {",
+  "mutation": "a local Volume's LV removed under a silo that has it",
+  "packages": [
+   "./builtin/kri/cloudhypervisor"
+  ],
+  "protects": "a local Volume's data goes only once no silo has it"
+ },
+ {
+  "id": "G-965",
+  "guard": "a runtime refuses to delete a local Volume a silo still has (container)",
+  "file": "builtin/kri/container/runtime.go",
+  "find": "if v.HostPath == \"\" && v.ID == id {",
+  "replace": "if v.HostPath == \"never\" && v.ID == id {",
+  "mutation": "a local Volume's engine volume removed under a silo that has it",
+  "packages": [
+   "./builtin/kri/container"
+  ],
+  "protects": "a local Volume's data goes only once no silo has it"
+ },
+ {
+  "id": "G-966",
+  "guard": "an agent deletes only the local Volumes whose data is on its own host",
+  "file": "internal/agent/localvolumes.go",
+  "find": "if vol.DeletionTimestamp != nil && vol.Spec.Class == v1.VolumeLocal && vol.Status.Host == a.HostName {",
+  "replace": "if vol.DeletionTimestamp != nil && vol.Spec.Class == v1.VolumeLocal {",
+  "mutation": "a host deletes data of another host's Volume of that name",
+  "packages": [
+   "./internal/agent"
+  ],
+  "protects": "a Volume being deleted deletes its data on its host only"
+ },
+ {
+  "id": "G-967",
+  "guard": "an agent mounts a local claim only where its Volume's data is",
+  "file": "internal/agent/localvolumes.go",
+  "find": "case vol.Status.Host != a.HostName:",
+  "replace": "case false:",
+  "mutation": "a silo gets a fresh empty volume on a host its data isn't on",
+  "packages": [
+   "./internal/agent"
+  ],
+  "protects": "a local Volume's data is used where it is, never made again elsewhere"
+ },
+ {
+  "id": "G-968",
+  "guard": "a local Volume goes once its host no longer lists it",
+  "file": "internal/controllers/provider/local.go",
+  "find": "if reported, holds := holdsLocal(&h, g, vol.Name); reported && !holds {",
+  "replace": "if reported, _ := holdsLocal(&h, g, vol.Name); reported {",
+  "mutation": "a local Volume removed while its host still holds its data",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a deleted local Volume's object stays until its data is gone"
+ },
+ {
+  "id": "G-969",
+  "guard": "a local Volume's host is set once",
+  "file": "internal/controllers/provider/local.go",
+  "find": "if st.Host == \"\" { // only ever set once: its latest copy decides",
+  "replace": "if true { // only ever set once: its latest copy decides",
+  "mutation": "a local Volume's data moves to a later silo's host",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a local Volume's data never moves"
+ },
+ {
+  "id": "G-970",
+  "guard": "the scheduler places a silo where its local Volume's data is",
+  "file": "internal/scheduler/scheduler.go",
+  "find": "if pin != \"\" && h.Name != pin {",
+  "replace": "if false {",
+  "mutation": "a silo placed on a host its local data isn't on",
+  "packages": [
+   "./internal/scheduler"
+  ],
+  "protects": "every silo using a local Volume runs on its host"
+ },
+ {
+  "id": "G-971",
+  "guard": "a restored local Volume is checked by its host's list in the restored history only",
+  "file": "internal/controllers/provider/local.go",
+  "find": "if r == nil || (g != nil && g.Spec.History != \"\" && r.History != g.Spec.History) {",
+  "replace": "if r == nil {",
+  "mutation": "the backup's list confirms a restored local Volume",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a restored local Volume isn't used before its host says it holds the data"
+ },
+ {
+  "id": "G-972",
+  "guard": "a restored local Volume with data placed is checked",
+  "file": "internal/controllers/provider/claims.go",
+  "find": "if made := vol.Status.Handle != \"\" || (vol.Spec.Class == v1.VolumeLocal && vol.Status.Host != \"\"); !made {",
+  "replace": "if made := vol.Status.Handle != \"\"; !made {",
+  "mutation": "restored local Volumes are never checked",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a restored local Volume isn't used before its host says it holds the data"
+ },
+ {
+  "id": "G-973",
+  "guard": "a local Volume on a removed host finishes its delete",
+  "file": "internal/controllers/provider/local.go",
+  "find": "case client.IsNotFound(err): // removed: its data is assumed gone with it",
+  "replace": "case false: // removed: its data is assumed gone with it",
+  "mutation": "a local Volume on a removed host never goes",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "the owner: a removed host's local data is assumed gone"
+ },
+ {
+  "id": "G-974",
+  "guard": "a returning host wipes only Volumes it held under the history it trusts now",
+  "file": "internal/agent/localvolumes.go",
+  "find": "if !known || seenUnder != hist {",
+  "replace": "if !known || (seenUnder != hist && false) {",
+  "mutation": "a restore older than a local Volume wipes its data",
+  "packages": [
+   "./internal/agent"
+  ],
+  "protects": "local data is never a restore's to delete"
+ },
+ {
+  "id": "G-975",
+  "guard": "a returning host wipes only a Volume the store says is gone",
+  "file": "internal/agent/localvolumes.go",
+  "find": "if !client.IsNotFound(err) || !a.watermark().acceptedSince(m) {",
+  "replace": "if (err != nil && !client.IsNotFound(err)) || !a.watermark().acceptedSince(m) {",
+  "mutation": "a cache behind wipes a Volume's data",
+  "packages": [
+   "./internal/agent"
+  ],
+  "protects": "data of a Volume that exists is never wiped"
+ },
+ {
+  "id": "G-976",
+  "guard": "names: a host's plain name is the internal answer, NXDOMAIN with no internal way in",
+  "file": "internal/names/resolve.go",
+  "find": "if a.Found && !internalWay(svc, ns, v) {",
+  "replace": "if false {",
+  "mutation": "a host gets a name it can't reach",
+  "packages": [
+   "./internal/names"
+  ],
+  "protects": "a host is never told a silo address it can't reach"
+ },
+ {
+  "id": "G-977",
+  "guard": "a claim grows only where its class allows it",
+  "file": "internal/apiserver/claims.go",
+  "find": "if sc == nil || !sc.Spec.AllowVolumeExpansion {",
+  "replace": "if sc == nil {",
+  "mutation": "a claim grows on a class that doesn't allow it",
+  "packages": [
+   "./internal/apiserver"
+  ],
+  "protects": "a class without allowVolumeExpansion keeps its claims' size"
+ },
+ {
+  "id": "G-978",
+  "guard": "a claim or a Volume never shrinks",
+  "file": "internal/apiserver/semantic.go",
+  "find": "return err1 == nil && err2 == nil && b > a",
+  "replace": "return err1 == nil && err2 == nil && (b > a || true)",
+  "mutation": "a claim's size goes down",
+  "packages": [
+   "./internal/apiserver"
+  ],
+  "protects": "a Volume's data is never asked to shrink"
+ },
+ {
+  "id": "G-979",
+  "guard": "a Volume grown at its provider waits for its filesystem where it is mounted",
+  "file": "internal/controllers/provider/expand.go",
+  "find": "if c.grownWhereMounted(vol, want) {",
+  "replace": "if true {",
+  "mutation": "the claim says grown before the filesystem is",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a claim's capacity is what its silo can use"
+ },
+ {
+  "id": "G-980",
+  "guard": "a local Volume is grown once its host lists it at the new size",
+  "file": "internal/controllers/provider/expand.go",
+  "find": "if r := h.Status.LocalVolumes; r != nil && bytesOf(r.Sizes[vol.Name]) >= bytesOf(want) {",
+  "replace": "if r := h.Status.LocalVolumes; r != nil {",
+  "mutation": "a local claim says grown before its host grew it",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a claim's capacity is what its silo can use"
+ },
+ {
+  "id": "G-981",
+  "guard": "a local Volume's LV never shrinks",
+  "file": "builtin/kri/cloudhypervisor/volumes.go",
+  "find": "\tif cur < sizeBytes {\n\t\tif err := r.fits(ctx, \"volume \"+id, sizeBytes-cur); err != nil {",
+  "replace": "\tif true {\n\t\tif err := r.fits(ctx, \"volume \"+id, sizeBytes-cur); err != nil {",
+  "mutation": "an LV is lvextended to less than it has",
+  "packages": [
+   "./builtin/kri/cloudhypervisor"
+  ],
+  "protects": "a local Volume's data is never cut"
+ },
+ {
+  "id": "G-982",
+  "guard": "only the host a volume is attached to says its filesystem grew",
+  "file": "internal/moves/moves.go",
+  "find": "case (n.Mounted != o.Mounted || n.FilesystemSize != o.FilesystemSize) && o.AttachedTo != host:",
+  "replace": "case n.Mounted != o.Mounted && o.AttachedTo != host:",
+  "mutation": "another host completes a volume's grow",
+  "packages": [
+   "./internal/moves"
+  ],
+  "protects": "a claim's capacity is what its silo's host grew"
+ },
+ {
+  "id": "G-983",
+  "guard": "a template asks for more only where its class lets claims grow",
+  "file": "internal/apiserver/claims.go",
+  "find": "if allows := sc != nil && sc.Spec.AllowVolumeExpansion; !allows {",
+  "replace": "if allows := sc != nil; !allows {",
+  "mutation": "a template grows on a class that doesn't allow it",
+  "packages": [
+   "./internal/controllers/siloset"
+  ],
+  "protects": "a class without allowVolumeExpansion keeps its claims' size"
+ },
+ {
+  "id": "G-984",
+  "guard": "a template's size never shrinks",
+  "file": "internal/apiserver/semantic.go",
+  "find": "} else if !grows(o.Size, ct.Spec.Size) {",
+  "replace": "} else if false {",
+  "mutation": "a template's size goes down",
+  "packages": [
+   "./internal/controllers/siloset"
+  ],
+  "protects": "a Volume's data is never asked to shrink"
+ },
+ {
+  "id": "G-985",
+  "guard": "a grown template grows every instance's claim",
+  "file": "internal/controllers/siloset/siloset.go",
+  "find": "if err1 != nil || err2 != nil || asked <= have || cl.Spec.Class != want.Spec.Class {",
+  "replace": "if err1 != nil || err2 != nil || asked <= have || cl.Spec.Class != want.Spec.Class || true {",
+  "mutation": "existing instances keep their old size",
+  "packages": [
+   "./internal/controllers/siloset"
+  ],
+  "protects": "the owner: a set's claims follow its templates"
+ },
+ {
+  "id": "G-986",
+  "guard": "a grow that applies on restart says so on the claim",
+  "file": "internal/controllers/provider/expand.go",
+  "find": "if r := h.Status.LocalVolumes; r != nil && slices.Contains(r.OnRestart, vol.Name) {",
+  "replace": "if r := h.Status.LocalVolumes; r != nil && slices.Contains(r.OnRestart, vol.Name) && false {",
+  "mutation": "a microVM's pending grow looks stuck",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a person sees the grow waits for a restart"
+ },
+ {
+  "id": "G-991",
+  "guard": "agent: a held local Volume is recorded under a history only once the store, answering under it, has it placed here",
+  "file": "internal/agent/localvolumes.go",
+  "find": "if err := a.Client.Get(ctx, \"Volume\", \"\", name, &vol); err == nil && vol.Status.Host == a.HostName {",
+  "replace": "if _ = a.Client.Get(ctx, \"Volume\", \"\", name, &vol); true {",
+  "mutation": "a Volume only a stale cache lists after a restore is recorded under the restored history",
+  "packages": [
+   "./internal/agent"
+  ],
+  "protects": "a deliberate restore keeps the data of local Volumes made after the backup"
+ },
+ {
+  "id": "G-996",
+  "guard": "sshboot: only a failure of the connection itself, before any login, is tried again",
+  "file": "internal/sshboot/sshboot.go",
+  "find": "\t\t\treturn \"connection cut during the handshake\"\n\t\t}\n\t}\n\treturn \"\"",
+  "replace": "\t\t\treturn \"connection cut during the handshake\"\n\t\t}\n\t}\n\treturn \"anything\"",
+  "mutation": "a refused login or an untrusted host key is tried again",
+  "packages": [
+   "./internal/sshboot"
+  ],
+  "protects": "a wrong password or host key is never sent again and again"
+ },
+ {
+  "id": "G-997",
+  "guard": "sshboot: the password is read once, even when the connection is tried again",
+  "file": "internal/sshboot/sshboot.go",
+  "find": "once.Do(func() { pw, pwErr = auth.Password() })",
+  "replace": "_ = &once; pw, pwErr = auth.Password()",
+  "mutation": "a retried connection asks for the password again",
+  "packages": [
+   "./internal/sshboot"
+  ],
+  "protects": "the password is asked for once"
  }
 ]

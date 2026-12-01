@@ -19,7 +19,7 @@ import (
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/plugins"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
+	"kevaso.com/core/sdk/drivertest"
 )
 
 // Review (check-then-act) item 7: the IP controller lets go of an IP when its cache shows no
@@ -45,13 +45,13 @@ func TestALetGoDecidedFromACacheSparesAHolderThatCameSince(t *testing.T) {
 	}
 	dir, _ := os.MkdirTemp("/tmp", "kvp")
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	fake := kplugintest.New()
+	fake := drivertest.New()
 	reg := &plugins.Registry{Dir: filepath.Join(dir, "plugins")}
-	must(reg.Add(ctx, fake))
+	must(reg.Add(ctx, plugins.Local("fake", "0.0.0", fake)))
 	must(c.Create(ctx, &v1.Namespace{TypeMeta: tm("Namespace"), ObjectMeta: meta.ObjectMeta{Name: "d"}}))
 	mk := func(name string) *v1.Silo {
 		s := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "d"},
-			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{CPU: 1, Memory: "1Gi"},
+			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "app"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 				Ports:    []v1.SiloPort{{Name: "http", Port: 80}},
 				Services: []v1.SiloService{{Type: v1.ServiceHostPort, HostPort: &v1.HostPortSource{IP: "shared"}, Ports: []v1.ServicePort{{Port: "http"}}}}}}
 		must(c.Create(ctx, s))

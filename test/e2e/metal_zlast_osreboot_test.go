@@ -29,7 +29,7 @@ func TestMetalOpenShellReboot(t *testing.T) {
 	c.runtimeReady("openshell-container", 25*time.Minute)
 	sil := func(name, rt string) string {
 		return "---\napiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: " + name + ", namespace: " + ns + " }\nspec:\n  runtime: " + rt +
-			"\n  container: { image: ubuntu-24.04 }\n  resources: { cpu: 1, memory: 1Gi }\n"
+			"\n  container: { image: ubuntu-24.04 }\n  resources: { requests: { cpu: 1, memory: 1Gi } }\n"
 	}
 	names := map[string]string{"vma": openshell.DriverVM, "vmb": openshell.DriverVM, "cta": openshell.DriverDocker, "ctb": openshell.DriverDocker}
 	c.apply(sil("vma", "openshell") + sil("vmb", "openshell") + sil("cta", "openshell-container") + sil("ctb", "openshell-container"))

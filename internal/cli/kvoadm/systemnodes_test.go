@@ -31,7 +31,7 @@ func TestJoinReady(t *testing.T) {
 	}
 	sqlite := []v1.Host{sys("cp1", "", false, 0)}
 	sqlite[0].Status.ControlPlane.Store, sqlite[0].Status.ControlPlane.PeerURL = "sqlite", ""
-	if err := kvoadm.JoinReady(sqlite); err == nil || !strings.Contains(err.Error(), "kvoadm store migrate") {
+	if err := kvoadm.JoinReady(sqlite); err == nil || !strings.Contains(err.Error(), "kvoadm system add moves it to etcd") {
 		t.Fatalf("SQLite: %v", err)
 	}
 	nopeers := []v1.Host{sys("cp1", "voter", false, 0)}

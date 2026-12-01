@@ -1,0 +1,10 @@
+NAMESPACE         NAME                        AGE
+sessions-system   sessions-controller-lease   -
+
+NAMESPACE         NAME                        AGE
+sessions-system   sessions-controller-lease   -
+
+Name:       sessions-controller-lease
+Namespace:  sessions-system
+Labels:     -
+---

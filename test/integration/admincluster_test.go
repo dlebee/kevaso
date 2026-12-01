@@ -6,7 +6,7 @@ import (
 	"kevaso.com/core/internal/admconfig"
 )
 
-// adminCluster writes kvoadm's cluster folder the way kvoadm init does (the cluster-admin
+// adminCluster writes kvoadm's cluster folder the way kvoadm system install does (the cluster-admin
 // certificate in KVOADM_HOME/clusters/NAME/) and points kvoadm at it.
 func adminCluster(t *testing.T, name, server string, ca, cert, key []byte) *admconfig.Config {
 	t.Helper()

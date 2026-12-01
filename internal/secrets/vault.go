@@ -139,19 +139,6 @@ func (v *Vault) WrittenWriteOnly(ctx context.Context, sec *v1.Secret) bool {
 	return err == nil && r.WriteOnly
 }
 
-// PutCluster seals data as the cluster secret's new version. The value is readable again (a
-// cluster-admin's --reveal, or a ClusterRole pinned to the name): it is not write-only in the vault.
-// The version is what the caller records; the clock that stamps changedAt is the server's.
-func (v *Vault) PutCluster(ctx context.Context, cs *v1.ClusterSecret, data map[string][]byte) (int64, error) {
-	pt := EncodeData(data)
-	defer clear(pt)
-	r, err := v.putRecord(ctx, "", cs.Name, cs.UID, "", pt, false)
-	if err != nil {
-		return 0, err
-	}
-	return r.Version, nil
-}
-
 // putRecord seals value under namespace/name, bound to uid. A new uid starts at version 1; the
 // same uid bumps the version. writeOnly sticks to the value (K-060).
 func (v *Vault) putRecord(ctx context.Context, ns, name, uid, registry string, value []byte, writeOnly bool) (record, error) {
@@ -225,16 +212,6 @@ func (v *Vault) open(ctx context.Context, r record, ad []byte) (map[string][]byt
 	}
 	defer clear(pt)
 	return DecodeData(pt)
-}
-
-// ClusterValue opens a cluster secret's current keys. Callers decide who may have them.
-func (v *Vault) ClusterValue(ctx context.Context, cs *v1.ClusterSecret) (map[string][]byte, int64, error) {
-	r, _, err := v.readAt(ctx, "", cs.Name, cs.UID)
-	if err != nil {
-		return nil, 0, err
-	}
-	d, err := v.open(ctx, r, aad("", cs.Name, cs.UID, ""))
-	return d, r.Version, err
 }
 
 // Value opens the secret's current keys. Callers decide who may have them; the vault doesn't.

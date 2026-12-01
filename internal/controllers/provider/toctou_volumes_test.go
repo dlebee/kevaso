@@ -13,7 +13,6 @@ import (
 	hostctl "kevaso.com/core/internal/controllers/host"
 	"kevaso.com/core/internal/controllers/provider"
 	"kevaso.com/core/internal/engine"
-	"kevaso.com/core/sdk/kplugin/kplugintest"
 )
 
 // afterRead is a transport that runs fn once, right after the first GET of path has been
@@ -48,7 +47,7 @@ func TestARemovalDecidedFromAReadDoesNotDeleteAVolumePutBackAndMounted(t *testin
 	hooked := &afterRead{base: http.DefaultTransport, path: "/apis/kevaso/v1/namespaces/d/silos/db", fn: func() {
 		// …and puts it back; the host (w1, attached) mounts it and says so.
 		cur := x.get("db")
-		cur.Spec.Volumes = []v1.Volume{{Name: "data", Class: kplugintest.ClassBlock, Size: "1Gi", MountPath: "/data"}}
+		cur.Spec.Volumes = []v1.Volume{blockVolume()}
 		x.must(x.c.Update(x.ctx, cur))
 		cur = x.get("db")
 		cur.Status.Volumes[0].Mounted = true

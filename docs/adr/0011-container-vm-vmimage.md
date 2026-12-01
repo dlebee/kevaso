@@ -9,7 +9,7 @@ top-level `spec.image`; the kind `Image` (ADR 0004 states the old shapes)
 ```yaml
 spec:
   runtime: docker                 # docker, podman, openshell, openshell-container
-  container: { image: ghcr.io/acme/api@sha256:…, pull: { secretRef: ghcr-pull }, command: [/app] }
+  container: { image: ghcr.io/acme/api@sha256:…, pull: { secrets: [ghcr-pull] }, command: [/app] }
 ---
 spec:
   runtime: cloud-hypervisor

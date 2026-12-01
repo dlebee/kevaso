@@ -23,7 +23,7 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/fence"
 	"kevaso.com/core/internal/scheduler"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/ksi"
 )
 
 // Movability is what a silo's storage allows.
@@ -41,29 +41,29 @@ func containerRuntime(rt string) bool {
 	return rt == "docker" || rt == "podman" || rt == "openshell-container"
 }
 
-var rank = map[string]int{kplugin.TopologyHost: 0, kplugin.TopologyZone: 1, kplugin.TopologyRegion: 2, kplugin.TopologyGlobal: 3}
+var rank = map[string]int{ksi.TopologyHost: 0, ksi.TopologyZone: 1, ksi.TopologyRegion: 2, ksi.TopologyGlobal: 3}
 
 func topologyOf(class string, classes map[string]scheduler.Class) (string, error) {
 	if class == "" || class == v1.VolumeLocal {
-		return kplugin.TopologyHost, nil
+		return ksi.TopologyHost, nil
 	}
 	c, ok := classes[class]
 	if !ok {
-		return "", fmt.Errorf("storage class %s: no plugin serves it", class)
+		return "", fmt.Errorf("storage class %s: no provider serves it", class)
 	}
 	if _, known := rank[c.Topology]; !known {
-		return kplugin.TopologyHost, nil // a class that doesn't say is treated as host-bound
+		return ksi.TopologyHost, nil // a class that doesn't say is treated as host-bound
 	}
 	return c.Topology, nil
 }
 
 // Of works out a silo's movability from its classes (the plugins' storage classes).
 func Of(s *v1.Silo, classes map[string]scheduler.Class) Movability {
-	m := Movability{WithData: true, Scope: kplugin.TopologyGlobal}
+	m := Movability{WithData: true, Scope: ksi.TopologyGlobal}
 	narrow := func(what, class string) {
 		t, err := topologyOf(class, classes)
 		if err != nil {
-			m.WithData, m.Scope = false, kplugin.TopologyHost
+			m.WithData, m.Scope = false, ksi.TopologyHost
 			if m.Pinned == "" {
 				m.Pinned = what + ": " + err.Error()
 			}
@@ -72,7 +72,7 @@ func Of(s *v1.Silo, classes map[string]scheduler.Class) Movability {
 		if rank[t] < rank[m.Scope] {
 			m.Scope = t
 		}
-		if t == kplugin.TopologyHost && m.Pinned == "" {
+		if t == ksi.TopologyHost && m.Pinned == "" {
 			cl := class
 			if cl == "" {
 				cl = v1.VolumeLocal
@@ -90,7 +90,7 @@ func Of(s *v1.Silo, classes map[string]scheduler.Class) Movability {
 	vols := append([]v1.Volume(nil), s.Spec.Volumes...)
 	sort.Slice(vols, func(i, j int) bool { return vols[i].Name < vols[j].Name })
 	for _, v := range vols {
-		if t, err := topologyOf(v.Class, classes); err == nil && t == kplugin.TopologyHost {
+		if t, err := topologyOf(v.Class, classes); err == nil && t == ksi.TopologyHost {
 			m.Local = append(m.Local, v.Name)
 		}
 		narrow("volume "+v.Name, v.Class)
@@ -107,7 +107,7 @@ func Summary(s *v1.Silo, m Movability) string {
 		}
 	}
 	switch {
-	case m.WithData && m.Scope == kplugin.TopologyGlobal:
+	case m.WithData && m.Scope == ksi.TopologyGlobal:
 		return "Anywhere"
 	case m.WithData && region != "":
 		return "Region (" + region + ")"
@@ -377,8 +377,8 @@ func HostWrite(old, next v1.SiloStatus, host string) error {
 			// K-037: the handle, class, region, device, size and message are the control plane's
 			// (its volumes controller acts on them: attach, detach, delete; the agent formats and
 			// mounts the device). A host that rewrote them would point those at another volume.
-			return fmt.Errorf("%w: volume %s: only whether it is mounted is the host's to write", ErrHostWrite, o.Name)
-		case n.Mounted != o.Mounted && o.AttachedTo != host:
+			return fmt.Errorf("%w: volume %s: only whether it is mounted, and the size its filesystem was grown to, are the host's to write", ErrHostWrite, o.Name)
+		case (n.Mounted != o.Mounted || n.FilesystemSize != o.FilesystemSize) && o.AttachedTo != host:
 			to := o.AttachedTo
 			if to == "" {
 				to = "no host"
@@ -534,7 +534,7 @@ func KeepHostConditions(old v1.SiloStatus, next *v1.SiloStatus) []string {
 
 // sameButMounted reports whether two volume statuses differ at most in mounted.
 func sameButMounted(a, b v1.VolumeStatus) bool {
-	a.Mounted = b.Mounted
+	a.Mounted, a.FilesystemSize = b.Mounted, b.FilesystemSize
 	return a == b
 }
 

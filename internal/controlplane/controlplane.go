@@ -1,7 +1,7 @@
 // Package controlplane is the control-plane component of kevasod: the API over TLS, the local admin
 // socket, the cluster CA, and this host's own Host object with a Ready heartbeat.
 //
-// `kvoadm init` installs it as a systemd service on the first host; it creates the CA on first start
+// `kvoadm system install` installs it as a systemd service on the first host; it creates the CA on first start
 // and keeps everything under DataDir (store.db, pki/).
 package controlplane
 
@@ -23,8 +23,8 @@ import (
 	"kevaso.com/core/api/informer"
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/builtin/kcc/acme"
-	kicdrivers "kevaso.com/core/builtin/kic"
+	"kevaso.com/core/builtin/kci/acme"
+	kicdrivers "kevaso.com/core/builtin/kii"
 	"kevaso.com/core/builtin/kri/openshell"
 	"kevaso.com/core/internal/agent"
 	"kevaso.com/core/internal/apiserver"
@@ -39,7 +39,6 @@ import (
 	ipcontroller "kevaso.com/core/internal/controllers/ip"
 	nscontroller "kevaso.com/core/internal/controllers/namespace"
 	"kevaso.com/core/internal/controllers/provider"
-	restorecontroller "kevaso.com/core/internal/controllers/restore"
 	servicecontroller "kevaso.com/core/internal/controllers/service"
 	silocontroller "kevaso.com/core/internal/controllers/silo"
 	"kevaso.com/core/internal/controllers/siloset"
@@ -57,8 +56,9 @@ import (
 	"kevaso.com/core/internal/scheduler"
 	"kevaso.com/core/internal/secrets"
 	"kevaso.com/core/internal/store"
+	"kevaso.com/core/internal/supervisor"
 	"kevaso.com/core/internal/worker"
-	"kevaso.com/core/sdk/kcc"
+	"kevaso.com/core/sdk/kci"
 )
 
 // Config is what the control plane needs.
@@ -82,22 +82,19 @@ type Config struct {
 	Clock       clock.Clock
 	// Worker, when set, also runs the worker component on this host (one-host clusters).
 	Worker *worker.Config
-	// PluginsEtc is where kvoadm records cluster-secret names for plugins installed on this
-	// host (DIR/PLUGIN/cluster-secrets.json, and cluster-secrets-node.json for a node side).
-	// kevasod sets plugins.DefaultManifests. Empty: this node delivers none (tests). A system
-	// node that also runs a worker delivers through that worker's agent, which reads the same
-	// directory; this field is what a system node with no worker delivers from.
-	PluginsEtc string
 	// CertControllers are cert-controllers registered on this host beyond the built-in ones
 	// (acme, internal-ca), and DNSProviders the DNS providers acme's dns01 solvers may name.
-	CertControllers kcc.Registry
+	CertControllers kci.Registry
 	DNSProviders    map[string]acme.DNSProvider
 	// DefaultIssuers are the Issuers of Ingresses that name none: Public for public classes
 	// (default letsencrypt), Private for private ones (default internal-ca).
 	DefaultIssuers certificate.Defaults
 	// Plugins are the provider plugins (load balancers, volumes, DNS); nil: none. kevasod watches
-	// kplugin.Dir for them.
+	// driver.Dir for them.
 	Plugins *plugins.Registry
+	// Supervise: run the providers' sides this host is picked for (internal/supervisor): through
+	// its worker when it has one, else here (controller sides placed on systemNodes).
+	Supervise bool
 	// Approvals: how long requests for a person's yes wait, and how long access may last (§8.7).
 	Approvals approvals.Limits
 	// Leases: the longest a port may be open on a lease, and the limit when a silo sets none (§7.2d).
@@ -117,7 +114,7 @@ type Config struct {
 	MemberEvery time.Duration
 	// Create is the explicit create mode (brainstorm §0.7): on a node with no cluster record, make a
 	// new cluster. Without it, a node with no record never creates one. kevasod itself never sets
-	// it: kvoadm init writes the record first (kevasod admin create-cluster, CreateCluster).
+	// it: kvoadm system install writes the record first (kevasod admin create-cluster, CreateCluster).
 	Create bool
 }
 
@@ -349,7 +346,7 @@ func Start(ctx context.Context, cfg Config) (*Running, error) {
 		if st.etcd != nil {
 			go runMembers(ctx, admin, st, cfg, cfg.MemberEvery)
 		}
-		runControllers(ctx, admin, cfg, certDeps{store: st, kms: localKMS, ca: ca, internal: internalCA})
+		runControllers(ctx, admin, cfg, certDeps{store: st, kms: localKMS, ca: ca, internal: internalCA, dialDriver: srv.DialDriver})
 	})
 	if cfg.Mesh {
 		m := &mesh.Agent{Client: admin, HostName: cfg.HostName, Dir: filepath.Join(cfg.DataDir, "mesh"), Log: cfg.Log}
@@ -362,6 +359,10 @@ func Start(ctx context.Context, cfg Config) (*Running, error) {
 	if cfg.Worker != nil {
 		wc := *cfg.Worker
 		wc.HostName, wc.Clock, wc.Log, wc.MeshSubnet, wc.Contact = cfg.HostName, cfg.Clock, cfg.Log, cfg.Mesh, contact
+		wc.System = true
+		if reg := cfg.Plugins; reg != nil {
+			wc.ControllerRegistered = reg.Interfaces
+		}
 		if len(wc.InternalCA) == 0 && internalCA != nil {
 			wc.InternalCA = internalCA.PEM
 		}
@@ -380,32 +381,33 @@ func Start(ctx context.Context, cfg Config) (*Running, error) {
 			wc.Watermark = wm // opened above, for the heartbeat too
 		}
 		wcl, closeWorker := workerClient(srv, st, wc.Watermark, cfg.HostName)
+		// Its silos' own requests (the endpoint's API route) go with their token alone: never
+		// through wcl, whose in-process connection is this host's identity.
+		siloAPI, closeSiloAPI := srv.InProcessAnonymous(func(h http.Handler) http.Handler { return withControlPlane(h, st, true) })
+		if wc.SiloAPI == nil {
+			wc.SiloAPI = siloAPI
+		}
 		go func() {
 			<-hbCtx.Done()
 			closeWorker()
+			closeSiloAPI()
 		}()
 		go worker.Run(hbCtx, wcl, wc, rts)
 	}
-	if cfg.PluginsEtc != "" {
-		// The controller side of a plugin is installed on the system node. With no worker,
-		// nothing else would write its credential file. With a worker, that worker's
-		// certificate may ask only for the node side, so this certificate delivers the
-		// controller side. This host talks to its own API: in contact while the process
-		// runs. Held is the watermark, the same rule as a worker.
-		only := ""
-		if cfg.Worker != nil {
-			only = "controller"
-		}
-		cswm := agent.OpenWatermark(filepath.Join(cfg.DataDir, "control-plane-watermark.json"), cfg.Log)
-		ccl, closeCS := inProcessHost(srv, st, cswm, cfg.HostName, "control-plane")
-		go func() {
-			<-hbCtx.Done()
-			closeCS()
-		}()
-		go (&agent.Agent{
-			Client: ccl, HostName: cfg.HostName, Clock: cfg.Clock, Log: cfg.Log,
-			PluginsEtc: cfg.PluginsEtc, Watermark: cswm, OnlyClusterSecretSide: only,
-		}).RunClusterSecrets(hbCtx)
+	if cfg.Supervise && cfg.Worker == nil {
+		// A system node without a worker runs only the controller sides placed on systemNodes; the
+		// leader's registry finds this one's socket like any local side.
+		providers, hostsInf := informer.New(admin, "Provider"), informer.New(admin, "Host")
+		go providers.Run(hbCtx)
+		go hostsInf.Run(hbCtx)
+		sup := &supervisor.Supervisor{Client: admin, Host: cfg.HostName, System: true, Providers: providers, Hosts: hostsInf, Log: cfg.Log,
+			Registered: func(name, _ string) map[string]string {
+				if cfg.Plugins == nil {
+					return nil
+				}
+				return cfg.Plugins.Interfaces(name)
+			}}
+		go sup.Run(hbCtx)
 	}
 
 	go func() {
@@ -457,7 +459,7 @@ func expireApprovals(ctx context.Context, srv *apiserver.Server, cfg Config) {
 // runControllers starts the built-in controllers on informers fed through the admin socket.
 // certControllers are the built-in cert-controllers plus the ones registered on this host (which
 // can't replace a built-in one).
-func certControllers(cfg Config, cd certDeps) kcc.Registry {
+func certControllers(cfg Config, cd certDeps) kci.Registry {
 	r := certificate.BuiltinCertControllers(cd.store, cd.kms, cd.ca, cd.internal, cfg.Clock.Now, cfg.DNSProviders)
 	if a, ok := r["acme"].(*acme.Controller); ok && cfg.Plugins != nil {
 		a.DNSLookup = func(name string) acme.DNSProvider {
@@ -487,6 +489,8 @@ type certDeps struct {
 	kms      kms.KMS
 	ca       *pki.CA
 	internal *pki.CA // what internal-ca signs with; not ca
+	// dialDriver reaches a provider's controller side on a worker, through its tunnel.
+	dialDriver func(ctx context.Context, host, provider string) (net.Conn, error)
 }
 
 func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDeps) {
@@ -515,10 +519,12 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 	// How long each host has been silent, on this leader's clock, from its own start (K-014).
 	contacts := hostcontroller.NewContacts(cfg.Clock.Now())
 	gates := newInf("RestoreGate")
+	storageClasses, providers, daemons := newInf("StorageClass"), newInf("Provider"), newInf("HostDaemon")
 	ipSets := newInf("IPSet")
-	sc := &silocontroller.Controller{Client: c, Silos: silos, Hosts: hosts, IPs: ipInf, Images: images, Gates: gates, Clock: cfg.Clock, Claims: uniq, Contacts: contacts,
-		IPSets: ipSets, SiloSets: sets}
-	e.Register(&restorecontroller.Controller{Client: c, Silos: silos, Hosts: hosts, Gates: gates}, engine.Options{Workers: 1})
+	// VolumeClaims and Volumes (the owner's P2): a local claim's data pins its silos to its host.
+	volumeClaims, volumeObjs := newInf("VolumeClaim"), newInf("Volume")
+	sc := &silocontroller.Controller{Client: c, Silos: silos, Hosts: hosts, IPs: ipInf, Images: images, Clock: cfg.Clock, Claims: uniq, Contacts: contacts,
+		IPSets: ipSets, SiloSets: sets, VolumeClaims: volumeClaims, Volumes: volumeObjs}
 	gates.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "RestoreGate", Name: k.Name}) })
 	if cfg.Plugins != nil {
 		reg := cfg.Plugins
@@ -582,8 +588,35 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 			}
 		}
 	})
+	// Binding, release, a Volume's data deleted, and where a local one's data is: with or without
+	// providers (class local needs none; a nil registry knows no provider class).
+	e.Register(&provider.Claims{Client: c, Claims: volumeClaims, Volumes: volumeObjs, Silos: silos, Plugins: cfg.Plugins}, engine.Options{Workers: 2})
+	e.Register(&provider.VolumeData{Client: c, Claims: volumeClaims, Volumes: volumeObjs, Silos: silos, Plugins: cfg.Plugins}, engine.Options{Workers: 1})
+	e.Register(&provider.LocalPlacement{Client: c, Silos: silos, Claims: volumeClaims, Volumes: volumeObjs}, engine.Options{Workers: 1})
+	volumeClaims.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "VolumeClaim", Namespace: k.Namespace, Name: k.Name}) })
+	volumeObjs.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "Volume", Name: k.Name}) })
+	go volumeClaims.Run(ctx)
+	go volumeObjs.Run(ctx)
 	if reg := cfg.Plugins; reg != nil {
-		// What the plugins said about each host, and the volumes controller's own records: what
+		reg.FromAPI(c, storageClasses, providers)
+		if cd.dialDriver != nil {
+			relays := &plugins.Relays{Dial: cd.dialDriver, Placed: func() map[string][]string {
+				var hs []*v1.Host
+				for _, o := range hosts.List() {
+					hs = append(hs, o.(*v1.Host))
+				}
+				out := map[string][]string{}
+				for _, o := range providers.List() {
+					p := o.(*v1.Provider)
+					if on := supervisor.ControllerHosts(p, hs); len(on) > 0 {
+						out[p.Name] = on
+					}
+				}
+				return out
+			}}
+			reg.Remote = relays.Remote
+		}
+		// What the providers said about each host, and the volumes controller's own records: what
 		// those controllers act on, never what a worker may have written in a status (K-037).
 		known := &provider.Providers{}
 		ipCtl.HostProvider = known.Of // before the engine runs: a Provider IP is shared with its holder's host
@@ -594,8 +627,33 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 		e.Register(&provider.Volumes{Client: c, Silos: silos, Hosts: hosts, Plugins: reg, Records: cd.store, Providers: known, Gates: gates}, engine.Options{Workers: 2})
 		e.Register(&provider.IngressDNS{Client: c, Ingresses: ingresses, Classes: classes, Plugins: reg, Cluster: cfg.ClusterName, Clock: cfg.Clock}, engine.Options{Workers: 1})
 		classes.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "IngressClass", Name: k.Name}) })
+		// Which controller side the registry uses, in each Provider's status (active).
+		e.Register(&provider.HostDaemons{Client: c, Providers: providers, Daemons: daemons, Hosts: hosts, Plugins: reg, Host: cfg.HostName}, engine.Options{Workers: 1})
+		providers.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "Provider", Name: k.Name}) })
+		daemons.AddHandler(func(k informer.Key) { // a HostDaemon's Provider looks again
+			name := k.Name
+			if o, ok := daemons.Get("", k.Name); ok {
+				name = o.(*v1.HostDaemon).Spec.Provider
+			} else if i := strings.IndexByte(name, '.'); i > 0 {
+				name = name[:i]
+			}
+			e.Changed(engine.Key{Kind: "Provider", Name: name})
+		})
 		// A plugin came or went: everything that may use it looks again.
+		dnsKick := make(chan struct{}, 1)
+		kickDNS := func() {
+			select {
+			case dnsKick <- struct{}{}:
+			default:
+			}
+		}
+		providers.AddHandler(func(informer.Key) { kickDNS() })
+		go (&provider.ProviderDNS{Client: c, Providers: providers, Plugins: reg, Log: cfg.Log}).Run(ctx, dnsKick)
 		reg.OnChange = func() {
+			kickDNS()
+			for _, o := range providers.List() {
+				e.Changed(engine.Key{Kind: "Provider", Name: o.(*v1.Provider).Name})
+			}
 			for _, o := range hosts.List() {
 				e.Changed(engine.Key{Kind: "Host", Name: o.(*v1.Host).Name})
 			}
@@ -626,6 +684,9 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 	go services.Run(ctx)
 	go namespaces.Run(ctx)
 	go ipSets.Run(ctx)
+	go storageClasses.Run(ctx)
+	go providers.Run(ctx)
+	go daemons.Run(ctx)
 	e.WaitFor(caches...)
 	e.OnWait = func(kinds []string) { cfg.Log("controllers wait for their caches: %s", strings.Join(kinds, ", ")) }
 	e.Run(ctx)
@@ -657,6 +718,9 @@ func heartbeat(ctx context.Context, c *client.Client, cfg Config, rep selfReport
 				Spec: v1.HostSpec{InternalIP: cfg.InternalIP, ExternalIP: cfg.ExternalIP,
 					Components: v1.HostComponents{ControlPlane: &v1.ControlPlaneSpec{}, Worker: systemWorkerSpec(cfg.Worker)}},
 			}
+			if cfg.Worker != nil {
+				worker.AddLabels(&h, cfg.Worker.Labels)
+			}
 			if err = c.Create(ctx, &h); err != nil {
 				cfg.Log("register host: %v", err)
 				return
@@ -666,6 +730,7 @@ func heartbeat(ctx context.Context, c *client.Client, cfg Config, rep selfReport
 			return
 		case cfg.Worker != nil && h.Spec.Components.Worker == nil: // a worker here, not declared yet
 			h.Spec.Components.Worker = systemWorkerSpec(cfg.Worker)
+			worker.AddLabels(&h, cfg.Worker.Labels)
 			if err := c.Update(ctx, &h); err != nil {
 				cfg.Log("declare the worker component: %v", err)
 				return
@@ -756,13 +821,14 @@ func sealedData(ctx context.Context, st store.Store) string {
 
 // systemWorkerSpec is the worker component a system node with a worker declares on its own Host
 // (nil: no worker). Its worker writes as its host, which may write only status (as a worker-only
-// host's does: there kvoadm host add declares the component), so this node's control plane
-// declares it, as worker.updateHost would: the same labels, runtimes, and gateway scope.
+// host's does: there kvoadm worker install declares the component), so this node's control plane
+// declares it, as worker.updateHost would: the same runtimes and gateway scope (its labels go on
+// the Host itself: worker.AddLabels).
 func systemWorkerSpec(w *worker.Config) *v1.WorkerSpec {
 	if w == nil {
 		return nil
 	}
-	spec := &v1.WorkerSpec{Labels: w.Labels}
+	spec := &v1.WorkerSpec{}
 	for _, name := range w.Runtimes {
 		rs := v1.RuntimeSpec{Name: name}
 		if strings.HasPrefix(name, "openshell") {

@@ -19,7 +19,7 @@ import (
 	"kevaso.com/core/internal/moves"
 	"kevaso.com/core/internal/scheduler"
 	"kevaso.com/core/internal/store"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/ksi"
 )
 
 var now = time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)
@@ -30,14 +30,14 @@ func readyHost(name string) *v1.Host {
 	h.Spec.Components.Worker = &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "cloud-hypervisor"}}}
 	h.Status.Conditions = []meta.Condition{{Type: "Ready", Status: meta.ConditionTrue}}
 	h.Status.Runtimes = map[string]v1.RuntimeStatus{"cloud-hypervisor": {State: "Ready"}}
-	h.Status.Allocatable = v1.Resources{CPU: 4, Memory: "8Gi"}
+	h.Status.Allocatable = v1.HostResources{CPU: 4, Memory: "8Gi"}
 	return h
 }
 
 func newSilo(name string) *v1.Silo {
 	return &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"},
 		ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev", Generation: 1},
-		Spec:       v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{CPU: 2, Memory: "4Gi"}}}
+		Spec:       v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "2", Memory: "4Gi"}}}}
 }
 
 // ── decide: pure, table-style ────────────────────────────────────────────────
@@ -271,7 +271,7 @@ func TestControllerSeesItsOwnPlacementsHostLost(t *testing.T) {
 // on to hv3 must keep the record that hv1 has not let go: hv3 may not start the silo until it has,
 // or two copies run on the same data. Recreate keeps it the same way.
 func TestK005LosingTheDestinationKeepsTheHandoff(t *testing.T) {
-	env := scheduler.Env{Classes: map[string]scheduler.Class{"juicefs": {Plugin: "juicefs", Topology: kplugin.TopologyGlobal}}}
+	env := scheduler.Env{Classes: map[string]scheduler.Class{"juicefs": {Plugin: "juicefs", Topology: ksi.TopologyGlobal}}}
 	docker := func(h *v1.Host) *v1.Host {
 		h.Spec.Components.Worker.Runtimes = []v1.RuntimeSpec{{Name: "docker"}}
 		h.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}

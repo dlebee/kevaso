@@ -22,14 +22,14 @@ A Lima VM with nested virtualization, 4 CPUs, 6 GiB, 60 GiB disk:
 limactl create --name=kevaso-demo --vm-type=vz --nested-virt --cpus=4 --memory=6 --disk=60 --mount-none --tty=false template:ubuntu-24.04 && limactl start kevaso-demo
 ```
 
-## 2. `kvoadm init`: control plane + worker
+## 2. `kvoadm init` and `kvoadm system install`: the folder, then control plane + worker
 
 `kvoadm` connects over SSH, checks the host key you pin, installs a signed `kevasod`, and writes your
 `kvo` credentials to `~/.kevaso/config.yaml`. With `--worker` the same host also runs silos; the
 silo disks come from a thin-LVM pool on a 40G loop file (real hosts use a disk).
 
 ```bash
-eval "$(awk '/^ *(Hostname|Port|User|IdentityFile) /{gsub(/"/,"",$2); print "SSH_"toupper($1)"="$2}' ~/.lima/kevaso-demo/ssh.config)" && PIN=$(limactl shell kevaso-demo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}') && bin/kvoadm init "$SSH_USER@$SSH_HOSTNAME" --ssh-port "$SSH_PORT" --ssh-key "$SSH_IDENTITYFILE" --host-key "$PIN" --kevasod bin/kevasod-linux-arm64 --name hv1 --cluster demo --api-server https://127.0.0.1:6443 --worker --loop-storage 40G
+eval "$(awk '/^ *(Hostname|Port|User|IdentityFile) /{gsub(/"/,"",$2); print "SSH_"toupper($1)"="$2}' ~/.lima/kevaso-demo/ssh.config)" && PIN=$(limactl shell kevaso-demo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}') && bin/kvoadm init --ssh-key "$SSH_IDENTITYFILE" --cluster demo && bin/kvoadm system install --host "$SSH_USER@$SSH_HOSTNAME" --ssh-port "$SSH_PORT" --host-key "$PIN" --kevasod bin/kevasod-linux-arm64 --name hv1 --api-server https://127.0.0.1:6443 --worker --loop-storage 40G
 ```
 
 (Lima forwards the VM's port 6443 to your Mac's 127.0.0.1:6443.)

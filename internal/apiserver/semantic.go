@@ -24,6 +24,7 @@ func semantic(obj meta.Object) []string {
 	var errs []string
 	switch o := obj.(type) {
 	case *v1.Silo:
+		errs = append(errs, o.Spec.Resources.Problems(o.Spec.Runtime, "resources")...)
 		errs = append(errs, checkPorts(o.Spec, o.Name, ownedBySet(o))...)
 		for _, u := range o.Spec.Upkeep {
 			if d, err := time.ParseDuration(u.Every); err != nil || d < time.Minute {
@@ -37,6 +38,7 @@ func semantic(obj meta.Object) []string {
 			errs = append(errs, fmt.Sprintf("openshellPolicies is only for runtime openshell or openshell-container; %s can't use one", o.Spec.Runtime))
 		}
 	case *v1.SiloSet:
+		errs = append(errs, o.Spec.Template.Resources.Problems(o.Spec.Template.Runtime, "template.resources")...)
 		errs = append(errs, checkTemplate(o)...)
 		errs = append(errs, v1.HostLabelProblems("template.placement.hostSelector", o.Spec.Template.Placement.HostSelector)...)
 	case *v1.Service:
@@ -86,6 +88,10 @@ func semantic(obj meta.Object) []string {
 				errs = append(errs, fmt.Sprintf("secret %s: path %q must be under /run/ (tmpfs: a secret file never reaches the silo's disk), a clean path of letters, digits, . _ - and /", sec.Name, sec.Path))
 			}
 		}
+	case *v1.Provider:
+		errs = append(errs, providerProblems(o)...)
+	case *v1.HostDaemon:
+		errs = append(errs, hostDaemonProblems(o)...)
 	case *v1.IngressClass:
 		seen := map[string]bool{}
 		for _, a := range o.Spec.Hosts {
@@ -132,9 +138,7 @@ func semantic(obj meta.Object) []string {
 	case *v1.OpenShellPolicy:
 		errs = append(errs, openShellPolicyProblems(o)...)
 	case *v1.Host:
-		if w := o.Spec.Components.Worker; w != nil {
-			errs = append(errs, v1.HostLabelProblems("spec.components.worker.labels", w.Labels)...)
-		}
+		errs = append(errs, v1.HostLabelProblems("metadata.labels", v1.UserLabels(o.Labels))...) // the kevaso.com/ ones are the host's own
 		for _, f := range []struct{ field, v string }{{"spec.internalIP", o.Spec.InternalIP}, {"spec.externalIP", o.Spec.ExternalIP}} {
 			a, err := netip.ParseAddr(f.v)
 			switch {
@@ -243,12 +247,71 @@ func openShellPolicyProblems(o *v1.OpenShellPolicy) []string {
 	return errs
 }
 
+// templateTransition: a volumeClaimTemplate kept under its name may only ask for more (every
+// instance's claim grows with it, where its class allows it: claimGrowth); its class and the rest
+// stay what its instances' claims were made with. Adding or dropping a template is the set's.
+func templateTransition(old, next *v1.SiloSet) []string {
+	was := map[string]v1.VolumeClaimSpec{}
+	for _, ct := range old.Spec.VolumeClaimTemplates {
+		was[ct.Name] = ct.Spec
+	}
+	var errs []string
+	for _, ct := range next.Spec.VolumeClaimTemplates {
+		o, ok := was[ct.Name]
+		if !ok {
+			continue
+		}
+		n := ct.Spec
+		n.Size = o.Size
+		if n != o {
+			errs = append(errs, fmt.Sprintf("volumeClaimTemplate %s: only its size can change (its instances' claims were made on class %s): add a template under another name", ct.Name, o.Class))
+		} else if !grows(o.Size, ct.Spec.Size) {
+			errs = append(errs, fmt.Sprintf("volumeClaimTemplate %s: its size can only grow (%s to %s): a Volume never shrinks", ct.Name, o.Size, ct.Spec.Size))
+		}
+	}
+	return errs
+}
+
+// grows says a size stays or grows (was to now, both as ParseBytes reads them).
+func grows(was, now string) bool {
+	if was == now {
+		return true
+	}
+	a, err1 := v1.ParseBytes(was)
+	b, err2 := v1.ParseBytes(now)
+	return err1 == nil && err2 == nil && b > a
+}
+
 // transition checks what may change on an update: a VMImage's versions are immutable once added
 // (an instance on v1 must always run the same thing), though old ones may be dropped.
 func transition(old, next meta.Object) []string {
 	var errs []string
 	if o, ok := old.(*v1.IP); ok {
 		errs = append(errs, ipTransition(o, next.(*v1.IP))...)
+	}
+	if o, ok := old.(*v1.StorageClass); ok {
+		errs = append(errs, storageClassTransition(o, next.(*v1.StorageClass))...)
+	}
+	if o, ok := old.(*v1.VolumeClaim); ok {
+		n := next.(*v1.VolumeClaim)
+		was, now := o.Spec, n.Spec
+		now.Size = was.Size
+		if was != now {
+			errs = append(errs, "a VolumeClaim's class and the Volume it names can't change: make another claim")
+		} else if !grows(o.Spec.Size, n.Spec.Size) {
+			errs = append(errs, fmt.Sprintf("a VolumeClaim's size can only grow (%s to %s): a Volume never shrinks", o.Spec.Size, n.Spec.Size))
+		}
+	}
+	if o, ok := old.(*v1.SiloSet); ok {
+		errs = append(errs, templateTransition(o, next.(*v1.SiloSet))...)
+	}
+	if o, ok := old.(*v1.StorageVolume); ok {
+		n := next.(*v1.StorageVolume)
+		if o.Spec.Class != n.Spec.Class {
+			errs = append(errs, "a Volume's class can't change: it is its data's")
+		} else if !grows(o.Spec.Size, n.Spec.Size) {
+			errs = append(errs, fmt.Sprintf("a Volume's size can only grow (%s to %s)", o.Spec.Size, n.Spec.Size))
+		}
 	}
 	if o, ok := old.(*v1.IPSet); ok {
 		errs = append(errs, ipSetTransition(o, next.(*v1.IPSet))...)

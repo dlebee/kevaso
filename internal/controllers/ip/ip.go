@@ -31,7 +31,10 @@ import (
 	"kevaso.com/core/internal/engine"
 	"kevaso.com/core/internal/ips"
 	"kevaso.com/core/internal/plugins"
-	"kevaso.com/core/sdk/kplugin"
+	"kevaso.com/core/sdk/driver"
+	"kevaso.com/core/sdk/kai"
+	"kevaso.com/core/sdk/khi"
+	"kevaso.com/core/sdk/klbi"
 )
 
 // Controller reconciles IP objects.
@@ -219,12 +222,12 @@ func (c *Controller) follow(ctx context.Context, x *v1.IP, st *v1.IPStatus) time
 	if !ok || class == "" {
 		return 0
 	}
-	st.Announce = slices.ContainsFunc(p.Info.LoadBalancers, func(cl kplugin.Class) bool { return cl.Name == class && cl.Announce })
+	st.Announce = slices.ContainsFunc(p.Info.LoadBalancers, func(cl klbi.Class) bool { return cl.Name == class && cl.Announce })
 	cond := meta.Condition{Type: "Shared", Status: meta.ConditionFalse, Reason: "Unshared", Message: "on no host (held by nobody placed)", ObservedGeneration: x.Generation}
 	defer func() { meta.SetCondition(&st.Conditions, cond, c.now()) }()
 	var target *v1.Host
-	var hosts []kplugin.HostInfo
-	var targetInfo kplugin.HostInfo
+	var hosts []khi.HostInfo
+	var targetInfo khi.HostInfo
 	for _, o := range c.Hosts.List() {
 		h := o.(*v1.Host)
 		hp, known := c.hostProvider(h)
@@ -235,13 +238,13 @@ func (c *Controller) follow(ctx context.Context, x *v1.IP, st *v1.IPStatus) time
 		if hp == nil || hp.Name != p.Info.Name {
 			continue
 		}
-		hi := kplugin.HostInfo{Name: h.Name, ID: hp.ID, Region: hp.Region, PrivateAddress: hp.PrivateAddress}
+		hi := khi.HostInfo{Name: h.Name, ID: hp.ID, Region: hp.Region, PrivateAddress: hp.PrivateAddress}
 		hosts = append(hosts, hi)
 		if st.Host != "" && h.Name == st.Host {
 			target, targetInfo = h, hi
 		}
 	}
-	slices.SortFunc(hosts, func(a, b kplugin.HostInfo) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(hosts, func(a, b khi.HostInfo) int { return strings.Compare(a.Name, b.Name) })
 	c.mu.Lock()
 	last, had := c.shared[x.UID]
 	c.mu.Unlock()
@@ -252,8 +255,8 @@ func (c *Controller) follow(ctx context.Context, x *v1.IP, st *v1.IPStatus) time
 			cond.Reason = "NotOnProvider"
 		}
 		if was || (had && last.host != "") {
-			err := p.Conn.DeleteLoadBalancer(ctx, kplugin.LoadBalancerRef{Class: class, ID: x.UID, Address: st.Address})
-			if err != nil && !errors.Is(err, kplugin.ErrNotFound) {
+			err := p.Conn.DeleteLoadBalancer(ctx, klbi.LoadBalancerRef{Class: class, ID: x.UID, Address: st.Address})
+			if err != nil && !errors.Is(err, driver.ErrNotFound) {
 				cond.Status, cond.Reason, cond.Message = meta.ConditionTrue, "Unsharing", err.Error()
 				return 10 * time.Second
 			}
@@ -265,16 +268,16 @@ func (c *Controller) follow(ctx context.Context, x *v1.IP, st *v1.IPStatus) time
 		cond.Status, cond.Reason, cond.Message = meta.ConditionTrue, "Shared", "on "+target.Name
 		return 0
 	}
-	_, err := p.Conn.EnsureLoadBalancer(ctx, kplugin.LoadBalancer{Class: class, ID: x.UID, Namespace: x.Namespace, Name: x.Name,
-		Address: st.Address, Backends: []kplugin.HostInfo{targetInfo}, Hosts: hosts, Annotations: annotations(x.Annotations, x.Spec.Provider)})
+	_, err := p.Conn.EnsureLoadBalancer(ctx, klbi.LoadBalancer{Class: class, ID: x.UID, Namespace: x.Namespace, Name: x.Name,
+		Address: st.Address, Backends: []khi.HostInfo{targetInfo}, Hosts: hosts, Annotations: annotations(x.Annotations, x.Spec.Provider)})
 	switch {
-	case errors.Is(err, kplugin.ErrInProgress):
+	case errors.Is(err, driver.ErrInProgress):
 		cond.Reason, cond.Message = "Sharing", "sharing with "+target.Name+": "+err.Error()
 		return 10 * time.Second
-	case errors.Is(err, kplugin.ErrConflict):
+	case errors.Is(err, driver.ErrConflict):
 		// The provider can't now, for a reason a person fixes (an account limit, say): it waits,
 		// saying what to do, and asks again now and then.
-		cond.Reason, cond.Message = "Waiting", "can't share with "+target.Name+" yet: "+strings.TrimSuffix(err.Error(), ": "+kplugin.ErrConflict.Error())
+		cond.Reason, cond.Message = "Waiting", "can't share with "+target.Name+" yet: "+strings.TrimSuffix(err.Error(), ": "+driver.ErrConflict.Error())
 		return time.Minute
 	case err != nil:
 		cond.Reason, cond.Message = "Failed", "sharing with "+target.Name+": "+err.Error()
@@ -358,7 +361,7 @@ func (c *Controller) reserve(ctx context.Context, x *v1.IP, st *v1.IPStatus) tim
 		}
 		p, class, ok := c.provider(x.Spec.Provider)
 		if !ok {
-			cond.Status, cond.Reason, cond.Message = meta.ConditionFalse, "PluginMissing", "no plugin named "+x.Spec.Provider+" reserves addresses"
+			cond.Status, cond.Reason, cond.Message = meta.ConditionFalse, "ProviderMissing", "no provider named "+x.Spec.Provider+" reserves addresses"
 			return 30 * time.Second
 		}
 		family := ""
@@ -374,9 +377,9 @@ func (c *Controller) reserve(ctx context.Context, x *v1.IP, st *v1.IPStatus) tim
 			}
 			family = v1.FamilyIPv6
 		}
-		as, err := p.Conn.ReserveAddress(ctx, kplugin.AddressReservation{Class: class, ID: x.UID, Namespace: x.Namespace, Name: x.Name, Region: x.Spec.Region,
+		as, err := p.Conn.ReserveAddress(ctx, kai.AddressReservation{Class: class, ID: x.UID, Namespace: x.Namespace, Name: x.Name, Region: x.Spec.Region,
 			Family: family, Annotations: annotations(x.Annotations, x.Spec.Provider)})
-		if errors.Is(err, kplugin.ErrInProgress) {
+		if errors.Is(err, driver.ErrInProgress) {
 			cond.Status, cond.Reason, cond.Message = meta.ConditionFalse, "Reserving", err.Error()
 			return 10 * time.Second
 		}
@@ -399,20 +402,20 @@ func (c *Controller) release(ctx context.Context, x *v1.IP) (engine.Result, erro
 		p, class, ok := c.provider(x.Spec.Provider)
 		if !ok {
 			return engine.Result{RequeueAfter: 30 * time.Second},
-				c.condition(ctx, x, "Reserved", meta.ConditionFalse, "PluginMissing", "releasing "+x.Status.Address+" needs the plugin named "+x.Spec.Provider)
+				c.condition(ctx, x, "Reserved", meta.ConditionFalse, "ProviderMissing", "releasing "+x.Status.Address+" needs the provider named "+x.Spec.Provider)
 		}
 		if class != "" && x.Status.Address != "" { // unshared from any host first
-			err := p.Conn.DeleteLoadBalancer(ctx, kplugin.LoadBalancerRef{Class: class, ID: x.UID, Address: x.Status.Address})
-			if err != nil && !errors.Is(err, kplugin.ErrNotFound) {
+			err := p.Conn.DeleteLoadBalancer(ctx, klbi.LoadBalancerRef{Class: class, ID: x.UID, Address: x.Status.Address})
+			if err != nil && !errors.Is(err, driver.ErrNotFound) {
 				_ = c.condition(ctx, x, "Shared", meta.ConditionFalse, "Unsharing", err.Error())
 				return engine.Result{}, fmt.Errorf("unshare %s: %w", x.Status.Address, err)
 			}
 		}
-		err := p.Conn.ReleaseAddress(ctx, kplugin.AddressRef{Class: class, ID: x.UID, Address: x.Status.Address, Handle: x.Status.Handle})
+		err := p.Conn.ReleaseAddress(ctx, kai.AddressRef{Class: class, ID: x.UID, Address: x.Status.Address, Handle: x.Status.Handle})
 		switch {
-		case errors.Is(err, kplugin.ErrInProgress):
+		case errors.Is(err, driver.ErrInProgress):
 			return engine.Result{RequeueAfter: 10 * time.Second}, nil
-		case err != nil && !errors.Is(err, kplugin.ErrNotFound):
+		case err != nil && !errors.Is(err, driver.ErrNotFound):
 			_ = c.condition(ctx, x, "Reserved", meta.ConditionFalse, "Releasing", err.Error())
 			return engine.Result{}, fmt.Errorf("release %s: %w", x.Status.Address, err)
 		}
@@ -444,7 +447,7 @@ func (c *Controller) holderHost(x *v1.IP, h *v1.IPHolder) string {
 func annotations(m map[string]string, provider string) map[string]string {
 	var out map[string]string
 	for k, v := range m {
-		if strings.HasPrefix(k, kplugin.Domain(provider)) {
+		if strings.HasPrefix(k, klbi.Domain(provider)) {
 			if out == nil {
 				out = map[string]string{}
 			}

@@ -48,9 +48,15 @@ const (
 
 // Agent runs this host's silos.
 type Agent struct {
-	Client   *client.Client
+	Client *client.Client
+	// SiloAPI carries the silos' own requests to the cluster API (Endpoint.API). Nil:
+	// Client.Anonymous(), which is right only where Client's identity is its TLS certificate.
+	SiloAPI  *client.Client
 	HostName string
 	Runtimes map[string]kri.Runtime // by name, e.g. "cloud-hypervisor"
+	// ProvidersDir is where the providers' sides put their sockets (default driver.Dir): the
+	// leader's streams to a controller side here are spliced to it.
+	ProvidersDir string
 	// RuntimeReady says whether a runtime has finished installing (nil: all are). Until it has, its
 	// silos are neither made nor started: a microVM started before its runtime's storage is up
 	// fails, and a failed one stays failed.
@@ -116,19 +122,6 @@ type Agent struct {
 	// Nodes are the plugins' node sides on this host (NAME/node.sock), which mount the volumes of
 	// mount-reach storage classes (juicefs) and hold their credentials; nil: none.
 	Nodes *plugins.Registry
-	// PluginsEtc is where kvoadm records cluster-secret names for plugins installed here
-	// (DIR/PLUGIN/cluster-secrets.json, and cluster-secrets-node.json for a node side).
-	// Empty: this agent delivers none.
-	PluginsEtc string
-	// RestartUnit restarts a plugin unit after its cluster secret was written or removed.
-	// Nil: systemctl restart, with a fixed environment and only the unit name on the command
-	// line. Tests set it.
-	RestartUnit func(ctx context.Context, unit string) error
-	// ClusterSecretEvery is how often a failed cluster-secret fetch is tried again (default 5s).
-	ClusterSecretEvery time.Duration
-	// ClusterSecretRecheck is how often a delivered value is fetched again although its
-	// object did not change (default 30s): a binding taken away shows only on a fetch.
-	ClusterSecretRecheck time.Duration
 	// Probe looks at a mount-reach volume's folder; it's not answering while it hasn't returned
 	// (default: a lookup in it). Tests replace it.
 	Probe func(dir string) error
@@ -157,6 +150,17 @@ type Agent struct {
 	secrets     *informer.Informer
 	grants      *informer.Informer
 	policies    *informer.Informer
+	// volumes are the Volumes (a silo's local claim volume is its Volume's data on this host);
+	// volumesKick has runLocalVolumes look sooner. volumeDeleteLogged: a refused data delete, logged once.
+	volumes            *informer.Informer
+	volumesKick        chan struct{}
+	volumeDeleteLogged sync.Map
+	// knownLocal: the local Volumes held for this host, and under which history (wipeGoneVolumes).
+	knownLocal knownLocal
+	// localSizes: Volume name → the bytes its silo can use, once a grow of it was asked (growLocalVolumes).
+	localSizes sync.Map
+	// onRestart: Volume name → true while its grow applies only at its silo's next boot.
+	onRestart   sync.Map
 	fenced      atomic.Bool
 	silosSynced atomic.Bool
 	fencePrev   fence.Record  // the fence record as an earlier run left it (FenceDir)
@@ -180,9 +184,6 @@ type Agent struct {
 	probes, probeSaid sync.Map
 	// guestMounted: silo uid → the volumes its guest last mounted (runtimes with kri.GuestVolumes).
 	guestMounted sync.Map
-	// heldBack: silo uid → struct{}: an old copy kept here, stopped, for its host-local volumes
-	// (removeEverywhere).
-	heldBack sync.Map
 	// seenDeleted: silo uid → struct{}: a delete of that silo this agent saw on its own watch.
 	// Only such a delete removes a silo's disk and volumes (design §0.7): a silo that is merely
 	// missing from the API (a control plane restored from an older backup, a re-made cluster) is
@@ -225,22 +226,9 @@ type Agent struct {
 	// map is empty (keepsKillFailed). killConfirmed: a kill this process has confirmed since.
 	fenceFaulted  sync.Map
 	killConfirmed sync.Map
-	// removeConfirmed: silo UID → kri.ID: a kept copy a person confirmed the removal of (K-068,
-	// keptcmd.go).
-	removeConfirmed sync.Map
-	keptWritten     atomic.Value // string: KeptFile as last written
-	applied         appliedLog   // the resets and images applied here (applied.go, K-110)
-	csInf           *informer.Informer
-	csWake          chan struct{}
-	csMu            sync.Mutex
-	csHave          map[string]csDelivered // plugin\x00name → the uid and version written and restarted for
-	csSeen          map[string]csSeenDel   // cluster-secret name → the delete seen, and of which revision
-	csRefuse        map[string]csSideRefusal
-	// OnlyClusterSecretSide, when set, is the only side this loop fetches ("node" or
-	// "controller"). Empty fetches every side installed here.
-	OnlyClusterSecretSide string
-	removed               atomic.Bool
-	removedOnce           sync.Once
+	applied       appliedLog // the resets and images applied here (applied.go, K-110)
+	removed       atomic.Bool
+	removedOnce   sync.Once
 }
 
 func (a *Agent) stopsOnLoss(s *v1.Silo) (bool, time.Duration) {
@@ -372,6 +360,15 @@ func (a *Agent) Name() string { return "silo-agent" }
 // Kind implements engine.Controller.
 func (a *Agent) Kind() string { return "Silo" }
 
+// siloAPI is the client the endpoint passes a silo's own requests through: SiloAPI, else Client
+// without its certificate.
+func (a *Agent) siloAPI() *client.Client {
+	if a.SiloAPI != nil {
+		return a.SiloAPI
+	}
+	return a.Client.Anonymous()
+}
+
 func idOf(s *v1.Silo) kri.ID { return kri.ID{Namespace: s.Namespace, Name: s.Name, UID: s.UID} }
 
 // Run runs the agent until ctx ends.
@@ -382,9 +379,11 @@ func (a *Agent) Run(ctx context.Context) {
 	a.silos = informer.New(a.Client, "Silo")
 	a.secrets, a.grants = informer.New(a.Client, "Secret"), informer.New(a.Client, "Grant")
 	a.policies = informer.New(a.Client, "OpenShellPolicy")
+	a.volumes, a.volumesKick = informer.New(a.Client, "Volume"), make(chan struct{}, 1)
 	a.runCtx = ctx
 	a.started, a.startedBoot = a.Clock.Now(), boottime.Now()
-	a.endpoint = &Endpoint{Client: a.Client, HostName: a.HostName, Log: a.Log, Bound: a.Bound, Held: a.ControlPlaneHeld}
+	a.endpoint = &Endpoint{Client: a.Client, HostName: a.HostName, Log: a.Log, Bound: a.Bound, Held: a.ControlPlaneHeld,
+		API: a.siloAPI(), APIFor: a.runsAsAccount}
 	if a.EndpointListen != "" {
 		go a.endpoint.ServeEndpoint(ctx, a.EndpointListen)
 	}
@@ -418,13 +417,42 @@ func (a *Agent) Run(ctx context.Context) {
 		a.watchDeletes(ctx, e)
 	}()
 	defer func() { <-watchEnded }()
-	go a.RunClusterSecrets(ctx)
 	// Rotation fan-out: a secret or grant changing looks again at every silo here that receives
 	// it (its files and env vars are written again, its endpoint and policy follow its grants).
 	for kind, inf := range map[string]*informer.Informer{"Secret": a.secrets, "Grant": a.grants, "OpenShellPolicy": a.policies} {
 		inf.AddHandler(func(k informer.Key) { a.fanOut(kind, k.Namespace, k.Name) })
 		go inf.Run(ctx)
 	}
+	// A Volume changing (placed on a host, bound, being deleted) looks again at the silos here that
+	// name its claim, and at the local Volumes held here.
+	a.volumes.AddHandler(func(k informer.Key) {
+		select {
+		case a.volumesKick <- struct{}{}:
+		default:
+		}
+		o, ok := a.volumes.Get("", k.Name)
+		if !ok {
+			return
+		}
+		r := o.(*v1.StorageVolume).Spec.ClaimRef
+		if r == nil {
+			return
+		}
+		for _, so := range a.silos.List() {
+			sl := so.(*v1.Silo)
+			if sl.Namespace != r.Namespace || sl.Status.Host != a.HostName {
+				continue
+			}
+			for _, v := range sl.Spec.Volumes {
+				if v.Claim == r.Name {
+					e.Changed(engine.Key{Kind: "Silo", Namespace: sl.Namespace, Name: sl.Name})
+					break
+				}
+			}
+		}
+	})
+	go a.volumes.Run(ctx)
+	go a.runLocalVolumes(ctx)
 	go a.RunTunnels(ctx)
 	go a.RunUsage(ctx)
 	go a.runIngress(ctx)
@@ -700,10 +728,7 @@ func (a *Agent) runHere(ctx context.Context, k engine.Key, s *v1.Silo) (engine.R
 		if wait, err := a.mayStartHere(ctx, s); wait || err != nil {
 			return engine.Result{RequeueAfter: 2 * time.Second}, nil
 		}
-		mem, err := v1.ParseBytes(s.Spec.Resources.Memory)
-		if err != nil {
-			return engine.Result{}, err
-		}
+		size := s.Spec.Resources.Size(s.Spec.Runtime) // a VM's requests, a container's limits
 		disk, err := v1.ParseBytes(s.Spec.Disk.Size)
 		if err != nil {
 			return engine.Result{}, err
@@ -720,7 +745,7 @@ func (a *Agent) runHere(ctx context.Context, k engine.Key, s *v1.Silo) (engine.R
 		digest, err := a.pull(ctx, rt, s, image)
 		sub6, gw6 := a.ipv6()
 		if err == nil {
-			err = rt.Create(ctx, kri.Spec{ID: id, Image: image, CPU: s.Spec.Resources.CPU, Memory: mem, DiskBytes: disk,
+			err = rt.Create(ctx, kri.Spec{ID: id, Image: image, CPUMilli: size.CPU, Memory: size.Memory, DiskBytes: disk,
 				Volumes: vols, Command: s.Spec.Command(), DiskHostPath: diskPath, GuestHostKey: guestHostKeyFor(s),
 				Subnet6: sub6, Gateway6: gw6})
 		}
@@ -738,6 +763,7 @@ func (a *Agent) runHere(ctx context.Context, k engine.Key, s *v1.Silo) (engine.R
 		return engine.Result{RequeueAfter: time.Millisecond}, a.setStatus(ctx, s, func(st *v1.SiloStatus) {
 			st.Image = running(st.Image, s, image)
 			st.Image.Digest = digest
+			st.Restarted = s.Spec.Restart // a fresh copy (a first start, landing after a move) is a restart
 		})
 	case kri.Created, kri.Stopped:
 		if wait, err := a.mayStartHere(ctx, s); wait || err != nil {
@@ -945,6 +971,28 @@ func (a *Agent) runHere(ctx context.Context, k engine.Key, s *v1.Silo) (engine.R
 	})
 }
 
+// restartAsked is kvo restart: the stamp is recorded as applied, then the silo is stopped, the
+// same copy (its disk or container, its volumes). The reconcile that follows starts it as any
+// stopped silo is started: a fresh claim, its secrets written again, its guest's volumes mounted
+// again (a grown local claim's filesystem grows then, and the host lists its new size).
+func (a *Agent) restartAsked(ctx context.Context, rt kri.Runtime, s *v1.Silo) error {
+	a.log("silo %s/%s: restarting it (kvo restart)", s.Namespace, s.Name)
+	if err := a.setStatus(ctx, s, func(st *v1.SiloStatus) {
+		st.Restarted, st.Phase, st.StartedAt, st.Probes = s.Spec.Restart, PhaseStarting, nil, nil
+		setCond(st, "Ready", meta.ConditionFalse, "Restarting", "restarted as asked (kvo restart): stopped, starting it again on "+a.HostName, s.Generation, a.now())
+	}); err != nil {
+		return err
+	}
+	a.probed.Delete(s.UID)
+	a.stoppedByUs(s.UID)
+	if err := rt.Stop(ctx, idOf(s)); err != nil && !errors.Is(err, kri.ErrNotFound) {
+		return fmt.Errorf("stop for a restart: %w", err)
+	}
+	a.guestMounted.Delete(s.UID) // its guest mounts its volumes again at this boot
+	a.delivered.Delete(s.UID)    // and gets its secrets again: a VM's /run is fresh
+	return nil
+}
+
 // reconcileRunning looks after a silo its runtime says runs. Everything it runs inside the silo
 // (through Exec: its guest's mounts, its deliveries, init steps, probes, daemons, upkeep) runs
 // under inside, which ends once the silo no longer runs, or is deleted or placed elsewhere
@@ -958,6 +1006,9 @@ func (a *Agent) reconcileRunning(ctx, inside context.Context, rt kri.Runtime, s 
 	// Until it is reported Running here, its start claim is kept fresh (a VM's and an OpenShell
 	// sandbox's init steps run now, through Exec). A start this run of the agent didn't make (kevasod
 	// restarted while it booted) is claimed again first.
+	if s.RestartDue() { // kvo restart: stopped here, started again through the start path
+		return engine.Result{RequeueAfter: time.Millisecond}, a.restartAsked(ctx, rt, s)
+	}
 	sctx, claimKept := inside, func() error { return nil }
 	if s.Status.Phase != PhaseRunning && !a.reportedRunning(s) { // (a cache behind our own Running write: not a new start)
 		kp := a.claimKept(s)
@@ -1170,10 +1221,7 @@ func (a *Agent) update(ctx context.Context, rt kri.Runtime, s *v1.Silo, image st
 	if err := rt.Stop(ctx, id); err != nil {
 		return true, fmt.Errorf("stop for %s: %w", what, err)
 	}
-	mem, err := v1.ParseBytes(s.Spec.Resources.Memory)
-	if err != nil {
-		return true, err
-	}
+	size := s.Spec.Resources.Size(s.Spec.Runtime) // a VM's requests, a container's limits
 	disk, err := v1.ParseBytes(s.Spec.Disk.Size)
 	if err != nil {
 		return true, err
@@ -1194,7 +1242,7 @@ func (a *Agent) update(ctx context.Context, rt kri.Runtime, s *v1.Silo, image st
 		}
 		return err
 	}
-	spec := kri.Spec{ID: id, Image: image, CPU: s.Spec.Resources.CPU, Memory: mem, DiskBytes: disk,
+	spec := kri.Spec{ID: id, Image: image, CPUMilli: size.CPU, Memory: size.Memory, DiskBytes: disk,
 		Volumes: vols, Command: s.Spec.Command(), DiskHostPath: diskPath, Reset: s.Spec.Reset}
 	spec.Subnet6, spec.Gateway6 = a.ipv6()
 	if g, ok := rr.(gatedResetter); ok {
@@ -1220,6 +1268,7 @@ func (a *Agent) update(ctx context.Context, rt kri.Runtime, s *v1.Silo, image st
 	return true, a.setStatus(ctx, s, func(st *v1.SiloStatus) {
 		st.Image, st.Init, st.SiloIP, st.SiloIPv6 = running(st.Image, s, image), nil, "", ""
 		st.Image.Digest = digest
+		st.Restarted = s.Spec.Restart // a reset starts it afresh: a restart asked meanwhile is done too
 		setCond(st, "Updated", meta.ConditionTrue, "Reset", "reset onto "+image+" (stop-first, volumes kept)", s.Generation, a.now())
 	})
 }
@@ -1655,30 +1704,8 @@ func (a *Agent) mayStartHere(ctx context.Context, s *v1.Silo) (wait bool, err er
 		}
 		return true, nil
 	}
-	if a.restoreBlocksStart(&cur) { // a restored history starts nothing this worker is not already running
-		if _, noted := a.staleNoted.LoadOrStore("restore:"+s.UID, struct{}{}); !noted {
-			a.log("not starting %s/%s: a restored history starts nothing this worker is not already running, until the control plane settles it",
-				s.Namespace, s.Name)
-		}
-		return true, nil
-	}
 	a.staleNoted.Delete(s.UID)
-	a.staleNoted.Delete("restore:" + s.UID)
 	return false, nil
-}
-
-// restoreBlocksStart reports whether a restored history forbids starting this silo here.
-// A copy this worker is already running does not come through here. Epoch 0 or 1 is a cluster's
-// creation, not a restore. A missing mark is not settled: the control plane has not decided yet.
-func (a *Agent) restoreBlocksStart(s *v1.Silo) bool {
-	epoch, history := a.watermark().trusted()
-	if epoch <= 1 { // a created cluster, not a restored history
-		return false
-	}
-	if r := s.Status.Restore; r != nil && r.History == history && r.Phase == v1.RestoreSettled { // settled for this history: it may start
-		return false
-	}
-	return true
 }
 
 // releaseMove tells the control plane this host has let go of a silo that moved away.
@@ -1711,7 +1738,7 @@ func (a *Agent) releaseMove(ctx context.Context, s *v1.Silo) error {
 func (a *Agent) HostRemoved(ctx context.Context) {
 	a.removedOnce.Do(func() {
 		a.removed.Store(true)
-		a.log("host %s was removed from the cluster: stopping every silo here. Disks and volumes are kept. Not reconciling until this machine joins again (kvoadm host add)", a.HostName)
+		a.log("host %s was removed from the cluster: stopping every silo here. Disks and volumes are kept. Not reconciling until this machine joins again (kvoadm worker install)", a.HostName)
 		a.stopSilosKept(ctx)
 	})
 }
@@ -1781,93 +1808,34 @@ func (a *Agent) removeEverywhere(ctx context.Context, k engine.Key, s *v1.Silo) 
 					}
 				}
 				a.keptNoted.Delete(id.UID) // known and placed here (again): no longer a kept copy
-				a.dropRemovalConfirmation(id.UID)
 				continue
 			}
-			// Not in the API (or replaced by another of the same name) and no delete of it seen
-			// here: keep it, running, its disk and volumes untouched (design §0.7, K-004).
-			if s == nil || id.UID != s.UID {
-				if !a.seenHere(id.UID) && !a.removalConfirmed(id.UID) {
-					if _, again := a.abandoned.Load(id.UID); again {
-						if err := rt.Stop(ctx, id); err != nil && !errors.Is(err, kri.ErrNotFound) {
-							return err
-						}
-						a.abandoned.Delete(id.UID)
-					}
-					if _, logged := a.keptNoted.LoadOrStore(id.UID, keptCopy{runtime: rtName, id: id, name: keptName(id, rt.Info().Name)}); !logged {
-						a.log("keeping %s on %s: the control plane doesn't know it and no delete of it was seen here; it keeps running with its disk and volumes (nothing is removed without a delete)",
-							id, rt.Info().Name)
-					}
-					continue
-				}
-				a.keptNoted.Delete(id.UID)
-			}
-			// The same silo, placed elsewhere or being deleted as this host's cache has it. The
-			// copy here holds its disk (a microVM's Delete removes its root volume), so it goes
-			// only on proof read now: a delete the store holds, a delete seen here, or a handoff
-			// from this host. Anything else (a restart elsewhere, a restored or older store, a
-			// person's --confirm-fenced move) stops it and keeps it.
+			// Not placed here: placed elsewhere, being deleted, or gone. This copy goes, as a
+			// kubelet's does (the owner: a worker that comes back is a bonus, never planned on; what
+			// it ran is assumed lost once the store has it elsewhere or not at all, a restore's
+			// answer included). Only an answer this host trusts decides (mayRemove: a system node
+			// behind never deletes a live copy). Its own root disk goes with it; its local Volumes
+			// are theirs, not the copy's, and stay (deleting a Volume deletes them: deleteVolumes).
 			remove, why, err := a.mayRemove(ctx, id)
 			if err != nil {
 				return err
 			}
 			if !remove {
 				if why == "" {
-					a.keptNoted.Delete(id.UID) // placed here again: no longer a kept copy
-					continue                   // the reconcile goes on with it
-				}
-				drop, err := a.travelsWithoutLocalDisk(ctx, rt, id, s)
-				if err != nil {
-					return err
-				}
-				if drop {
-					a.log("dropping %s on %s: its disk travels on %s, so this host holds no disk of its own (%s)", id, rt.Info().Name, sharedClasses(s), why)
-					if err := a.forgetCopy(ctx, rt, id, s); err != nil {
-						return err
-					}
+					a.keptNoted.Delete(id.UID) // placed here again: the reconcile goes on with it
 					continue
 				}
+				// Not decided yet (a restore's freeze): stopped, kept as it is.
 				if err := rt.Stop(ctx, id); err != nil && !errors.Is(err, kri.ErrNotFound) {
 					return err
 				}
 				if _, logged := a.keptNoted.LoadOrStore(id.UID, keptCopy{runtime: rtName, id: id, name: keptName(id, rt.Info().Name+", stopped: "+why)}); !logged {
-					a.log("keeping %s on %s, stopped, with its disk and volumes: %s (nothing is removed without a delete or a handoff from here)", id, rt.Info().Name, why)
+					a.log("keeping %s on %s, stopped: %s", id, rt.Info().Name, why)
 				}
 				continue
 			}
 			a.keptNoted.Delete(id.UID)
-			// A handoff of a silo with volumes on this host's disks: deleting the copy would delete
-			// them (every runtime removes a silo's local volumes on Delete). A volume is kept data
-			// (design §0.3): admission never lets such a silo be recreated elsewhere, so this
-			// shouldn't happen; if it does, stop the copy and keep it.
-			if why == whyHandoff {
-				own, err := a.hostVolume(ctx, rt, id, s) // a handoff holds back a volume LV, not the root disk
-				if err != nil {
-					return err
-				}
-				if own { // a disk on this host stays until the silo is deleted
-					names := hostLocalVolumes(s)
-					what := "a disk of its own"
-					if len(names) > 0 {
-						what = "local volume(s) " + strings.Join(names, ", ")
-					}
-					placed := ""
-					if s != nil {
-						placed = s.Status.Host
-					}
-					if _, seen := a.heldBack.LoadOrStore(id.UID, struct{}{}); !seen {
-						a.log("%s isn't placed here any more (host %q), but keeps %s here: stopped, not removed (delete the silo to remove them)",
-							id, placed, what)
-						if err := rt.Stop(ctx, id); err != nil && !errors.Is(err, kri.ErrNotFound) {
-							a.heldBack.Delete(id.UID)
-							return err
-						}
-					}
-					continue
-				}
-			}
-			a.heldBack.Delete(id.UID)
-			a.log("removing %s from %s", id, rt.Info().Name)
+			a.log("removing %s from %s: %s", id, rt.Info().Name, why)
 			if err := a.forgetCopy(ctx, rt, id, s); err != nil {
 				return err
 			}
@@ -1877,7 +1845,8 @@ func (a *Agent) removeEverywhere(ctx context.Context, k engine.Key, s *v1.Silo) 
 }
 
 // forgetCopy removes this host's runtime state for id and unmounts what this host mounted.
-// A root image on a travelling class is not this host's file: the runtime leaves it.
+// A root image on a travelling class is not this host's file: the runtime leaves it. Its own root
+// disk goes; its local Volumes stay (kri.LocalVolumes: they are the Volumes').
 func (a *Agent) forgetCopy(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1.Silo) error {
 	if err := rt.Stop(ctx, id); err != nil && !errors.Is(err, kri.ErrNotFound) {
 		return err
@@ -1886,7 +1855,6 @@ func (a *Agent) forgetCopy(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1
 		return err
 	}
 	a.keptNoted.Delete(id.UID)
-	a.heldBack.Delete(id.UID)
 	if a.endpoint != nil {
 		a.endpoint.Unregister(id.UID)
 	}
@@ -1900,11 +1868,18 @@ func (a *Agent) forgetCopy(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1
 	a.forgetDelete(id.UID) // nothing of it left here
 	a.forgetApplied(id.UID)
 	a.forgetPlaced(id.UID)
-	a.removalDone(id.UID)
 	return nil
 }
 
 const whyHandoff = "handed off from here"
+
+// mayRemove's whys for a silo that was deleted, and for one the store doesn't have, with no
+// delete of it seen here (assumed lost). Its local Volumes stay either way: they are the Volumes'.
+const (
+	whyDeleting   = "being deleted"
+	whyDeleteSeen = "its delete was seen here"
+	whyGone       = "the control plane doesn't have it"
+)
 
 // keptCopy is a copy kept here that the control plane doesn't know (keptNoted): the runtime that
 // holds it (its key in Runtimes), and how it is listed.
@@ -1925,80 +1900,43 @@ func keptName(id kri.ID, what string) string {
 	return id.String() + " uid " + uid + " (" + what + ")"
 }
 
-// mayRemove decides, on the stored silo read now, whether this host may remove its copy id (its
-// disk with it): yes for a delete the store holds or this host saw, or a handoff from this host
-// (why says which); no, with why, for anything else; no with why "" when the store places it here
-// again (the cache was behind).
+// mayRemove decides, on the stored silo read now, whether this host's copy id goes: yes, saying
+// why, when the store has it placed elsewhere, being deleted, or not at all (whyDeleteSeen when
+// this host saw its delete); no when the store places it here (the cache was behind). Only an
+// answer this host accepts decides (the watermark): a system node behind, whose stale answer
+// could say a live silo is gone, removes nothing. That is the one check: a restored or other
+// history's answer is acted on like any other (the copy is assumed lost), and what it holds of
+// local volumes stays (forgetCopy).
 func (a *Agent) mayRemove(ctx context.Context, id kri.ID) (remove bool, why string, err error) {
 	var cur v1.Silo
 	m := a.watermark().mark()
 	err = a.Client.Get(ctx, "Silo", id.Namespace, id.Name, &cur)
 	if err == nil || client.IsNotFound(err) {
-		// Only an answer this worker accepts, of the history it trusts now, is proof of anything
-		// here: a held answer (a system node behind), or one across a restore, removes nothing.
 		if !a.watermark().acceptedSince(m) {
-			return false, "", errors.New("the control plane's answer about " + id.String() + " can't be acted on (held, or another history): nothing removed")
+			return false, "", errors.New("the control plane's answer about " + id.String() + " can't be acted on (a system node behind it): nothing removed")
 		}
 	}
-	if a.removalConfirmed(id.UID) {
-		// K-068: a person confirmed its removal (kvoadm host kept --remove): that is the proof,
-		// unless the store places this very silo here (it isn't a kept copy then).
-		if err == nil && cur.UID == id.UID && cur.Status.Host == a.HostName && cur.DeletionTimestamp == nil {
-			a.dropRemovalConfirmation(id.UID)
-			return false, "", nil
-		}
-		if err != nil && !client.IsNotFound(err) {
-			return false, "", err
-		}
-		return true, "its removal was confirmed by a person (kvoadm host kept --remove)", nil
-	}
-	seen := a.seenHere(id.UID)
 	switch {
 	case client.IsNotFound(err) || err == nil && cur.UID != id.UID:
-		if seen {
-			return true, "its delete was seen here", nil
+		if a.seenHere(id.UID) {
+			return true, whyDeleteSeen, nil
 		}
-		return false, "the control plane doesn't know it and no delete of it was seen here", nil
+		return true, whyGone, nil
 	case err != nil:
 		return false, "", err
 	case cur.DeletionTimestamp != nil:
-		return true, "being deleted", nil
+		return true, whyDeleting, nil
 	case cur.Status.Host == a.HostName:
 		return false, "", nil
 	case cur.Status.MovingFrom == a.HostName:
-		if under := a.historyPlaced(id.UID); under != a.watermark().history() {
-			// K-112: this host ran it under another history than the one that hands it off now (a
-			// restore since): a handoff replayed from a backup, not an order. Stopped and kept.
-			return false, "handed off by a control plane of another history (" + a.watermark().history() + ") than the one it ran here under (" + under + "): a restore's replay, not an order", nil
-		}
 		return true, whyHandoff, nil
 	}
-	return false, fmt.Sprintf("placed on %q with no handoff from this host", cur.Status.Host), nil
-}
-
-// historyPlaced is the history under which this host last found the silo uid placed here, including
-// one recorded on disk by an earlier run (K-126). With no record, it is the history trusted when
-// this run began. After a new history, a copy already here with no record was not placed under
-// that history: the handoff is a replay until the store places it here under the new one.
-func (a *Agent) historyPlaced(uid string) string {
-	if v, ok := a.placedUnder.Load(uid); ok {
-		return v.(string)
-	}
-	cur := a.watermark().history()
-	if cur != a.historyAtStart || a.placedOther {
-		if a.historyAtStart != cur {
-			return a.historyAtStart
-		}
-		return historyNotRecorded
-	}
-	return a.historyAtStart
+	return true, fmt.Sprintf("placed on %q now", cur.Status.Host), nil
 }
 
 // travelsWithoutLocalDisk reports that s's root disk is on a class that travels and this host
 // holds no storage of its own for it. A kept copy then has no disk to keep (the image stays
 // where the class put it) and is dropped, so a later return starts from the silo's current state.
-// What the copy holds is read from the host, not from the spec: a volume taken out of the spec
-// keeps its logical volume until the silo is deleted.
 func (a *Agent) travelsWithoutLocalDisk(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1.Silo) (bool, error) {
 	if s == nil {
 		return false, nil
@@ -2006,66 +1944,20 @@ func (a *Agent) travelsWithoutLocalDisk(ctx context.Context, rt kri.Runtime, id 
 	if _, ok := v1.DiskVolume(s); !ok {
 		return false, nil
 	}
-	own, err := a.hostStorage(ctx, rt, id, s) // the listed copy
+	own, err := a.hostStorage(ctx, rt, id) // the listed copy
 	if err != nil {
 		return false, err
 	}
-	return !own, nil // a host-local volume is a disk this host owns
+	return !own, nil // a root LV here is a disk this host owns
 }
 
-// hostStorage reports whether this host holds storage for id that deleting the copy would
-// remove: a root LV, or any volume LV of that silo. A runtime that can look says so from the
-// host. One that cannot is answered from the spec's host-local volumes.
-func (a *Agent) hostStorage(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1.Silo) (bool, error) {
+// hostStorage reports whether this host holds a disk of id's own that deleting the copy would
+// remove (its root LV). A runtime that can't look holds none (its local Volumes are not the copy's).
+func (a *Agent) hostStorage(ctx context.Context, rt kri.Runtime, id kri.ID) (bool, error) {
 	if d, ok := rt.(kri.HostStorage); ok { // what this copy holds on this host, not the spec
 		return d.HasHostStorage(ctx, id)
 	}
-	return len(hostLocalVolumes(s)) > 0, nil
-}
-
-// hostVolume reports whether this host holds a volume LV of id (a name kv-…-), not its root
-// disk. A handoff keeps the copy for that volume and removes a root disk with the copy. A
-// runtime that cannot say is answered from the spec's host-local volumes.
-func (a *Agent) hostVolume(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1.Silo) (bool, error) {
-	if d, ok := rt.(kri.HostVolume); ok { // a volume LV, not the root disk
-		return d.HasHostVolume(ctx, id)
-	}
-	return len(hostLocalVolumes(s)) > 0, nil
-}
-
-// copyOnHost reports whether deleting this copy removes a disk or volume on this host.
-// It is the same question as a drop: what the copy holds here, not only what the spec lists.
-// A runtime that cannot say is answered from the spec: a root disk that does not travel, or a
-// host-local volume.
-func (a *Agent) copyOnHost(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1.Silo) bool {
-	if d, ok := rt.(kri.HostStorage); ok { // the same question as a drop: what this host holds
-		own, err := d.HasHostStorage(ctx, id)
-		if err != nil { // a failed list is not nothing on this host
-			return true
-		}
-		return own
-	}
-	if s != nil {
-		if _, travels := v1.DiskVolume(s); !travels {
-			return true // the root disk is on this host
-		}
-	}
-	return len(hostLocalVolumes(s)) > 0
-}
-
-// keptClasses is what a kept-copy removal should say: the travelling classes, and whether
-// this host also holds a disk or volume of the copy.
-func (a *Agent) keptClasses(c keptCopy) (shared string, onHost bool) {
-	s := a.siloCached(c.id)
-	shared = sharedClasses(s)
-	if shared == "" {
-		return "", false
-	}
-	var rt kri.Runtime
-	if a.Runtimes != nil {
-		rt = a.Runtimes[c.runtime]
-	}
-	return shared, a.copyOnHost(context.Background(), rt, c.id, s)
+	return false, nil
 }
 
 // sharedClasses lists the storage classes of s's travelling disk and volumes, in spec order.
@@ -2112,7 +2004,7 @@ func guestKeyOf(rt kri.Runtime, id kri.ID) (string, bool) {
 }
 
 // adoptGuestHostKey pins the key the silo reports when this host still has state for a
-// travelling disk (a host-local volume kept the copy here). The disk itself is not touched.
+// travelling disk (a kept copy). The disk itself is not touched.
 func (a *Agent) adoptGuestHostKey(ctx context.Context, rt kri.Runtime, s *v1.Silo) error {
 	key := guestHostKeyFor(s)
 	if key == "" {
@@ -2123,20 +2015,6 @@ func (a *Agent) adoptGuestHostKey(ctx context.Context, rt kri.Runtime, s *v1.Sil
 		return nil
 	}
 	return setter.SetGuestHostKey(ctx, idOf(s), key)
-}
-
-// hostLocalVolumes are the names of s's volumes on this host's own disks (class local).
-func hostLocalVolumes(s *v1.Silo) []string {
-	if s == nil {
-		return nil
-	}
-	var out []string
-	for _, v := range s.Spec.Volumes {
-		if v.Class == "" || v.Class == v1.VolumeLocal {
-			out = append(out, v.Name)
-		}
-	}
-	return out
 }
 
 // fanOut looks again at the local silos a changed secret, grant or OpenShellPolicy reaches.
@@ -2422,4 +2300,15 @@ func (a *Agent) siloIPv6(addr string) string {
 		return ""
 	}
 	return ip.String()
+}
+
+// runsAsAccount reports whether the silo runs as a service account (its endpoint passes its
+// requests on to the cluster API).
+func (a *Agent) runsAsAccount(id kri.ID) bool {
+	o, ok := a.silos.Get(id.Namespace, id.Name)
+	if !ok {
+		return false
+	}
+	s := o.(*v1.Silo)
+	return s.UID == id.UID && s.Spec.ServiceAccount != ""
 }

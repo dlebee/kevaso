@@ -72,7 +72,7 @@ metadata: { name: vm, namespace: ` + ns + ` }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
-  resources: { cpu: 1, memory: 768Mi }
+  resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
   grants: [app]
 ---
@@ -82,7 +82,7 @@ metadata: { name: box, namespace: ` + ns + ` }
 spec:
   runtime: docker
   container: { image: ` + metalShell + `, command: [sh, -c, "while :; do sleep 3600; done"] }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
   grants: [boxapp]
 `)
 	c.waitRunning(ns, 20*time.Minute, "vm", "box")
@@ -103,7 +103,7 @@ spec:
 			c.expect("an inject-only key: none", ep("/v1/secrets/api-key/token", local), " 404")
 			if silo == "vm" { // a container's file and env deliveries: the box-deliveries subtest
 				c.expect("a file the host wrote, in tmpfs", in("cat /run/secrets/tls.pem; echo; stat -c '%a %U' /run/secrets/tls.pem; grep -E ' /run(/secrets)? ' /proc/mounts | awk '{print $3}'"),
-					tlsValue+"\n400 root\ntmpfs")
+					tlsValue+"\n444 root\ntmpfs") // 0444, as Kubernetes (249f8b15)
 				c.expect("an env delivery the host wrote", in(`set -a; . /run/kevaso/secrets.env; printf '%s' "$APP_TOKEN"`), envToken)
 			}
 
@@ -188,7 +188,7 @@ metadata: { name: boxdel, namespace: `+ns+` }
 spec:
   runtime: docker
   container: { image: `+metalShell+`, command: [sh, -c, "while :; do sleep 3600; done"] }
-  resources: { cpu: 1, memory: 256Mi }
+  resources: { requests: { cpu: 1, memory: 256Mi } }
   grants: [boxfiles]
 `, "apply", "-f", "-")
 		if code != 0 {
@@ -201,7 +201,7 @@ spec:
 		c.waitRunning(ns, 10*time.Minute, "boxdel")
 		in := func(script string) string { o, _ := c.in(ns, "boxdel", script); return o }
 		c.expect("a file the host wrote, in tmpfs", in("cat /run/secrets/tls.pem; echo; stat -c '%a %U' /run/secrets/tls.pem; grep -E ' /run(/secrets)? ' /proc/mounts | awk '{print $3}'"),
-			tlsValue+"\n400 root\ntmpfs")
+			tlsValue+"\n444 root\ntmpfs") // 0444, as Kubernetes (249f8b15)
 		// Env through kevaso-oci: in the main process's environment, never in the engine's records.
 		c.expect("an env delivery, in the container's main process", in(`tr '\0' '\n' < /proc/1/environ | sed -n 's/^APP_TOKEN=//p'`), envToken)
 		if got := in(`printf '%s' "${APP_TOKEN:-unset}"`); got != "unset" {

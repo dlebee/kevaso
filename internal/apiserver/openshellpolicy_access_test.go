@@ -60,7 +60,7 @@ func TestAMissingOpenShellPolicyIsRefusedLikeAGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	box.Spec.OpenShellPolicies = []string{"web"}
-	box.Spec.Resources.Memory = "512Mi"
+	box.Spec.Resources.Requests.Memory = "512Mi"
 	if err := ed.Update(e.ctx, box); err != nil {
 		t.Fatalf("keeping a name the silo already lists, after the object is gone, as a grant does: %v", err)
 	}

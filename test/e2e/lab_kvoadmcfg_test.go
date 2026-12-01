@@ -21,7 +21,7 @@ import (
 )
 
 // TestLabKvoadmClusterFolder is kvoadm's per-cluster folder on a worktree lab (testbed/lab), as
-// lab-up's kvoadm init and host add left it: the shared cluster.yaml and the local local.yaml,
+// lab-up's kvoadm system install and worker install left it: the shared cluster.yaml and the local local.yaml,
 // hosts reached by name through their address list (a dead address and another machine's first),
 // admins' keys put on every host and taken off again, a teammate's clone without credentials, a
 // system node installed and uninstalled through the list, and a worker reset by name and removed.
@@ -47,7 +47,7 @@ func TestLabKvoadmClusterFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	shared, _ := os.ReadFile(kc.SharedPath())
-	for _, s := range []string{"PRIVATE KEY", "admin.key", "sshKey:", "hostKey:", "certificate:"} {
+	for _, s := range []string{"PRIVATE KEY", "admin.key", "sshKey:", "certificate:"} {
 		if strings.Contains(string(shared), s) {
 			t.Fatalf("cluster.yaml holds %q:\n%s", s, shared)
 		}
@@ -58,8 +58,9 @@ func TestLabKvoadmClusterFolder(t *testing.T) {
 		}
 	}
 	for _, h := range []string{"sys", "w1", "w2"} {
-		if len(kc.Shared.Hosts[h].Addresses) == 0 || kc.HostKey(h) == "" {
-			t.Fatalf("host %s: shared addresses %v, pinned key %q", h, kc.Shared.Hosts[h].Addresses, kc.HostKey(h))
+		want := map[string]string{"sys": admconfig.RoleFull, "w1": admconfig.RoleWorker, "w2": admconfig.RoleWorker}[h]
+		if got := kc.Shared.Hosts[h]; len(got.Addresses) == 0 || got.HostKey == "" || got.Role != want {
+			t.Fatalf("host %s in the inventory: %+v, want role %s, an address and its host key", h, got, want)
 		}
 	}
 	if len(kc.Shared.Admins) != 1 || kc.Local.Admin == "" || kc.Shared.Admins[0].Name != kc.Local.Admin {
@@ -67,7 +68,7 @@ func TestLabKvoadmClusterFolder(t *testing.T) {
 	}
 	t.Logf("step 1: %s holds %d hosts and admin %s; local.yaml has the credential", kc.SharedPath(), len(kc.Shared.Hosts), kc.Local.Admin)
 
-	// 2. The admins' keys are on every host already (init and host add put them there).
+	// 2. The admins' keys are on every host already (init and worker install put them there).
 	if out := run("admins", "sync", "--dry-run"); strings.Count(out, "up to date") != 3 {
 		t.Fatalf("admins sync --dry-run after lab-up:\n%s", out)
 	}
@@ -81,12 +82,12 @@ func TestLabKvoadmClusterFolder(t *testing.T) {
 	if out := run("host", "ssh", "w1"); !strings.HasPrefix(out, "1.") || !strings.Contains(out, "this machine (local.yaml)") {
 		t.Fatalf("w1's list:\n%s", out)
 	}
-	out := run("host", "kept", "w1")
+	out := run("host", "reconnect", "w1")
 	if !strings.Contains(out, "reached at "+t1.String()) || !strings.Contains(out, "expected "+kc.HostKey("w1")) {
 		t.Fatalf("w1 through its list (the dead address and w2 skipped):\n%s", out)
 	}
 	t.Logf("step 3: w1 reached at its third address; the first refused, the second is w2 (its host key isn't w1's)")
-	if out := run("host", "reconnect", "w1"); !strings.Contains(out, "reports to") {
+	if !strings.Contains(out, "reports to") {
 		t.Fatalf("reconnect by name:\n%s", out)
 	}
 	run("host", "ssh", "w1", "remove", dead, w2)
@@ -125,16 +126,32 @@ func TestLabKvoadmClusterFolder(t *testing.T) {
 		t.Fatalf("users list:\n%s", out)
 	}
 
-	// 7. A system node: sys's store to etcd (sys by name), then w1 gets the control plane through
-	// its list, and its API is added to cluster.yaml; then uninstalled.
-	run("store", "migrate", "sys")
-	run("host", "install", "w1", "control-plane")
-	kc2, _ := admconfig.Load(root, lab)
-	if !strings.Contains(kc2.Server(), ",") {
-		t.Fatalf("w1's API not added to cluster.yaml's server list: %q", kc2.Server())
+	// 7. System nodes from workers, by name: one alone is refused (one voter never becomes two);
+	// w1 and w2 together get the control plane (sys's store is moved to etcd first, sys reached by
+	// name), their APIs are added to cluster.yaml, and the inventory says they run silos too. Then
+	// both are uninstalled, and are workers again.
+	if o, code := labKvoadmCode(ctx, labDir, "system", "add", "--host", "w1"); code == 0 || !strings.Contains(o, "would leave the cluster with 2 voters (sys, w1)") {
+		t.Fatalf("system add of one worker: exit %d\n%s", code, o)
 	}
+	out = run("system", "add", "--host", "w1", "--host", "w2")
+	for _, want := range []string{"moving it to etcd first", "w1, a worker, registered as a system node too", "w1 promoted", "w2 promoted", "3 voter(s)"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("system add --host w1 --host w2: no %q in\n%s", want, out)
+		}
+	}
+	kc2, _ := admconfig.Load(root, lab)
+	if strings.Count(kc2.Server(), ",") != 2 {
+		t.Fatalf("w1's and w2's APIs not added to cluster.yaml's server list: %q", kc2.Server())
+	}
+	if h := kc2.Shared.Hosts["w1"]; h.Role != admconfig.RoleFull || !h.Silos {
+		t.Fatalf("w1 in the inventory: %+v", h)
+	}
+	run("host", "uninstall", "w2", "control-plane")
 	run("host", "uninstall", "w1", "control-plane")
-	t.Logf("step 7: w1 a system node and back; cluster.yaml server list %s", kc2.Server())
+	if kc3, _ := admconfig.Load(root, lab); kc3.Shared.Hosts["w1"].Role != admconfig.RoleWorker {
+		t.Fatalf("w1 in the inventory after uninstall: %+v", kc3.Shared.Hosts["w1"])
+	}
+	t.Logf("step 7: w1 and w2 system nodes and back; cluster.yaml server list %s", kc2.Server())
 
 	// 8. w2 reset by name, then removed: it leaves cluster.yaml.
 	run("reset", "w2", "--yes", "--force")

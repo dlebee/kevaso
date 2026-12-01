@@ -14,7 +14,7 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/clock"
 	"kevaso.com/core/internal/pki"
-	"kevaso.com/core/sdk/kcc"
+	"kevaso.com/core/sdk/kci"
 )
 
 func TestDesiredCertificate(t *testing.T) {
@@ -77,7 +77,7 @@ func TestInternalCAAndBundle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chain, err := cc.Issue(context.Background(), kcc.Request{Issuer: "internal-ca", Hosts: hosts, CSR: csr})
+	chain, err := cc.Issue(context.Background(), kci.Request{Issuer: "internal-ca", Hosts: hosts, CSR: csr})
 	if err != nil {
 		t.Fatal(err)
 	}

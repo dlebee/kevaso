@@ -15,6 +15,7 @@ import (
 	"path"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -43,6 +44,7 @@ type fakeHost struct {
 	nextIno uint64
 	answer  func(cmd string) (string, error) // scripted outputs
 	lvs     map[string]bool                  // logical volumes in VG, as lvcreate and lvremove leave them
+	lvSizes map[string]int64                 // their sizes, as lvcreate -V and lvextend -L leave them
 }
 
 func newFakeHost() *fakeHost {
@@ -69,7 +71,7 @@ func (h *fakeHost) Run(_ context.Context, name string, args ...string) ([]byte, 
 	if name == "stat" {
 		return h.statLine(args)
 	}
-	pool := strings.HasPrefix(cmd, "lvs --noheadings --units b")
+	pool := strings.HasPrefix(cmd, "lvs --noheadings --units b") && strings.Contains(cmd, "pool_lv")
 	if h.answer != nil {
 		out, err := h.answer(cmd)
 		if pool && out == "" && err == nil {
@@ -91,9 +93,20 @@ func (h *fakeHost) Run(_ context.Context, name string, args ...string) ([]byte, 
 func (h *fakeHost) lv(name string, args []string) ([]byte, error) {
 	switch name {
 	case "lvcreate":
+		size := ""
 		for i, a := range args {
+			if a == "-V" && i+1 < len(args) {
+				size = args[i+1]
+			}
 			if a == "-n" && i+1 < len(args) {
 				h.lvs[args[i+1]] = true
+				h.setLVSize(args[i+1], size)
+			}
+		}
+	case "lvextend":
+		for i, a := range args {
+			if a == "-L" && i+1 < len(args) {
+				h.setLVSize(strings.TrimPrefix(args[len(args)-1], VG+"/"), args[i+1])
 			}
 		}
 	case "lvremove":
@@ -103,6 +116,9 @@ func (h *fakeHost) lv(name string, args []string) ([]byte, error) {
 		if lv, ok := strings.CutPrefix(last, VG+"/"); ok {
 			if !h.lvs[lv] {
 				return nil, errors.New("Failed to find logical volume " + last)
+			}
+			if slices.Contains(args, "lv_size") {
+				return []byte(fmt.Sprintf("  %d\n", h.lvSizes[lv])), nil
 			}
 			return []byte("  " + lv + " " + VG + " Vwi-a-tz--"), nil
 		}
@@ -114,6 +130,18 @@ func (h *fakeHost) lv(name string, args []string) ([]byte, error) {
 	}
 	return nil, nil
 }
+
+// setLVSize records an LV's size from lvcreate -V or lvextend -L (NNNm).
+func (h *fakeHost) setLVSize(lv, size string) {
+	if h.lvSizes == nil {
+		h.lvSizes = map[string]int64{}
+	}
+	mib, err := strconv.ParseInt(strings.TrimSuffix(size, "m"), 10, 64)
+	if err == nil {
+		h.lvSizes[lv] = mib << 20
+	}
+}
+
 func (h *fakeHost) WriteFile(p string, data []byte, _ os.FileMode) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -227,7 +255,7 @@ func newRuntime(t *testing.T, h Host) *Runtime {
 func id(name string) kri.ID { return kri.ID{Namespace: "dev", Name: name, UID: "uid-" + name} }
 
 func spec(name string) kri.Spec {
-	return kri.Spec{ID: id(name), Image: "ubuntu-24.04", CPU: 2, Memory: 4 << 30, DiskBytes: 20 << 30}
+	return kri.Spec{ID: id(name), Image: "ubuntu-24.04", CPUMilli: 2000, Memory: 4 << 30, DiskBytes: 20 << 30}
 }
 
 // unwrapHost is the LVM command a restart-surviving wrapper runs, or the command itself.

@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
-	"kevaso.com/core/builtin/kic/nginx"
+	"kevaso.com/core/builtin/kii/nginx"
 	"kevaso.com/core/internal/ingress"
 	"kevaso.com/core/internal/ingress/ingresstest"
-	"kevaso.com/core/sdk/kic/kictest"
+	"kevaso.com/core/sdk/kii/kiitest"
 )
 
 // kevasod stopped (SIGTERM: its context cancelled) after the new config was moved over the old
@@ -17,7 +17,7 @@ import (
 func TestARestartAfterTheMoveStillReloads(t *testing.T) {
 	ctx := context.Background()
 	px := ingresstest.New()
-	p := render(t, kictest.Sample(nil))
+	p := render(t, kiitest.Sample(nil))
 	// What the stopped agent left: the files and the config in place, no reload.
 	for _, f := range append(p.Files, p.Config) {
 		if out, code := px.Handle(ingress.WriteCmd(f.Path, "0600"), f.Data); code != 0 {

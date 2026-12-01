@@ -20,7 +20,7 @@ func TestK070TheSiloControllerNeverReplacesAHandoff(t *testing.T) {
 		h.Status.Runtimes = map[string]v1.RuntimeStatus{"docker": {State: "Ready"}}
 		return h
 	}
-	full := func(h *v1.Host) *v1.Host { h.Status.Allocatable = v1.Resources{}; return h }
+	full := func(h *v1.Host) *v1.Host { h.Status.Allocatable = v1.HostResources{}; return h }
 	hostSets := map[string][]*v1.Host{
 		"all ready":           {docker(readyHost("S")), docker(readyHost("D")), docker(readyHost("E"))},
 		"D lost":              {docker(readyHost("S")), docker(lostHost("D", now.Add(-time.Hour))), docker(readyHost("E"))},

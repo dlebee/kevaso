@@ -8,8 +8,8 @@ import (
 
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/builtin/kic/nginx"
-	"kevaso.com/core/sdk/kic/kictest"
+	"kevaso.com/core/builtin/kii/nginx"
+	"kevaso.com/core/sdk/kii/kiitest"
 )
 
 func class() *v1.IngressClass {
@@ -56,7 +56,7 @@ func inputs(ings ...*v1.Ingress) Inputs {
 	return Inputs{Class: class(), Driver: nginx.Driver{}, Ingresses: ings,
 		Silos: silos, Services: []*v1.Service{front},
 		Bundle: func(ns, secret string) []byte {
-			return map[string][]byte{"payments/api-tls": []byte(kictest.Chain + kictest.Key)}[ns+"/"+secret]
+			return map[string][]byte{"payments/api-tls": []byte(kiitest.Chain + kiitest.Key)}[ns+"/"+secret]
 		},
 		Challenges: map[string]string{"tok-b": "tok-b.k", "tok-a": "tok-a.k"}}
 }
@@ -95,7 +95,7 @@ func TestDesire(t *testing.T) {
 		t.Fatal("tls.none routes are plain")
 	}
 	if len(d.State.Certificates) != 1 || d.State.Certificates[0].Name != "payments/api-tls" || d.State.Certificates[0].Hosts[0] != "api.example.com" ||
-		string(d.State.Certificates[0].Chain) != kictest.Chain || string(d.State.Certificates[0].Key) != kictest.Key {
+		string(d.State.Certificates[0].Chain) != kiitest.Chain || string(d.State.Certificates[0].Key) != kiitest.Key {
 		t.Fatalf("certificates %+v", d.State.Certificates)
 	}
 	if len(d.State.Challenges) != 2 || d.State.Challenges[0].Token != "tok-a" {
@@ -191,10 +191,10 @@ func TestRefusedAndHostWrite(t *testing.T) {
 }
 
 func TestSplitBundle(t *testing.T) {
-	if c, k := SplitBundle([]byte(kictest.Key + kictest.Chain + kictest.Chain)); string(c) != kictest.Chain+kictest.Chain || string(k) != kictest.Key {
+	if c, k := SplitBundle([]byte(kiitest.Key + kiitest.Chain + kiitest.Chain)); string(c) != kiitest.Chain+kiitest.Chain || string(k) != kiitest.Key {
 		t.Fatalf("chain %q key %q", c, k)
 	}
-	if c, k := SplitBundle([]byte(kictest.Chain)); c != nil || k != nil {
+	if c, k := SplitBundle([]byte(kiitest.Chain)); c != nil || k != nil {
 		t.Fatal("no key: nothing")
 	}
 }

@@ -1,0 +1,105 @@
+// KSI, the Kevaso Storage Interface, shaped like CSI. Controller is the controller side (create,
+// attach through the provider's API); Node is the node side, on a worker, for classes that reach a
+// host by mount: it mounts a volume at the path kevasod gives. Every call carries the StorageClass's
+// parameters and, when the class names one, its secret's keys (core reads neither).
+syntax = "proto3";
+
+package kevaso.ksi.v1;
+
+option go_package = "kevaso.com/core/sdk/ksi/ksipb";
+
+import "khi.proto";
+
+service Controller {
+  rpc GetInfo(GetInfoRequest) returns (StorageInfo);
+  rpc EnsureVolume(Volume) returns (VolumeStatus);
+  rpc AttachVolume(Attachment) returns (AttachmentStatus);
+  rpc DetachVolume(Attachment) returns (DetachVolumeResponse);
+  rpc DeleteVolume(VolumeRef) returns (DeleteVolumeResponse);
+  // GetVolume only reads: the volume's status as the provider has it, NOT_FOUND when its data is
+  // gone. It never creates one (a restored Volume is checked with it before it is bound again).
+  rpc GetVolume(VolumeRef) returns (VolumeStatus);
+  // ExpandVolume grows a volume to at least size_bytes (a claim grown, its class allowing it).
+  // Idempotent: one already that big answers its size. It never shrinks one, and never creates
+  // one (NOT_FOUND when its data is gone). node_expansion: the filesystem on it must be grown on
+  // the host that has it attached (Kevaso formats a device-reach volume itself, and grows it).
+  rpc ExpandVolume(ExpandVolumeRequest) returns (ExpandVolumeResponse);
+}
+
+service Node {
+  rpc GetInfo(GetInfoRequest) returns (StorageInfo);
+  rpc NodeMountVolume(NodeMount) returns (NodeMountResponse);
+  rpc NodeUnmountVolume(NodeMount) returns (NodeUnmountResponse);
+}
+
+message GetInfoRequest {}
+
+// StorageInfo is the storage drivers a side serves (a StorageClass names one as its driver).
+message StorageInfo { repeated Class classes = 1; }
+
+message Class {
+  string name = 1;
+  string description = 2;
+  bool own_hosts_only = 3; // only the provider's machines can use it
+  string topology = 4;     // host | zone | region | global (where it can attach from)
+  string reach = 5;        // device (attached, the host mounts it; the default) | mount (the node side mounts it)
+}
+
+message Volume {
+  string class = 1;
+  string id = 2;   // UID/NAME: a claim's UID and name, or a silo's UID and its own disk's volume name
+  string name = 3; // a label on the provider's side
+  int64 size_bytes = 4;
+  string region = 5;
+  map<string, string> parameters = 6;
+  map<string, bytes> secrets = 7;
+}
+
+message VolumeStatus {
+  string handle = 1;
+  string region = 2;
+  int64 size_bytes = 3;
+  bool size_enforced = 4; // it can't grow past size_bytes
+}
+
+message ExpandVolumeRequest {
+  VolumeRef ref = 1;
+  int64 size_bytes = 2;
+}
+
+message ExpandVolumeResponse {
+  int64 size_bytes = 1;     // its size now (at least what was asked); 0: it has no size of its own (a folder)
+  bool node_expansion = 2;  // its filesystem is grown where it is attached
+}
+
+message Attachment {
+  string class = 1;
+  string handle = 2;
+  kevaso.khi.v1.HostInfo host = 3;
+  map<string, string> parameters = 4;
+  map<string, bytes> secrets = 5;
+}
+
+message AttachmentStatus { string device = 1; }
+message DetachVolumeResponse {}
+
+message VolumeRef {
+  string class = 1;
+  string handle = 2;
+  map<string, string> parameters = 3;
+  map<string, bytes> secrets = 4;
+}
+
+message DeleteVolumeResponse {}
+
+message NodeMount {
+  string class = 1;
+  string handle = 2; // from EnsureVolume
+  string id = 3;     // the silo's UID and the volume's name
+  string path = 4;   // where on the host: kevasod made the parent, the driver makes the rest
+  map<string, string> parameters = 5;
+  map<string, bytes> secrets = 6;
+}
+
+message NodeMountResponse {}
+message NodeUnmountResponse {}

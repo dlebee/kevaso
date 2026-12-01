@@ -98,6 +98,10 @@ func New(baseURL string) *Client { return &Client{BaseURL: strings.TrimRight(bas
 // ReasonHostRemoved is the reason of the 401 for a host whose certificate a removal refused.
 const ReasonHostRemoved = "HostRemoved"
 
+// ReasonUserCertReplaced is the reason of the 401 for a user certificate a newer one replaced
+// (kvoadm init --from, kvoadm users resign --revoke-older).
+const ReasonUserCertReplaced = "UserCertReplaced"
+
 type Error struct {
 	Code    int    `json:"code"`
 	Reason  string `json:"reason"`

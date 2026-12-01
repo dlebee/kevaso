@@ -158,6 +158,7 @@ func TestPropertyWhoAsksDecides(t *testing.T) {
 		g := genNames(rand.New(rand.NewSource(int64(seed))))
 		for _, name := range g.questions() {
 			found := map[Asker]bool{}
+			hostFound, hostAsked := false, false
 			for _, from := range askers {
 				a := Resolve(Question{Name: name, From: from, Namespace: "dev"}, g.v)
 				fail := func(f string, args ...any) {
@@ -207,8 +208,16 @@ func TestPropertyWhoAsksDecides(t *testing.T) {
 						fail("found, yet no service is named %s (no-service silo: %v)", key, g.noServices[key])
 					}
 				}
+				// A host's plain name exists only with an internal way in (it never reaches a silo by
+				// its mesh address): the one asker for whom a name can be missing that others find,
+				// and never one they don't.
+				plainName := inZone && len(labels) == 2 && !Reserved(labels[1])
 				if a.InZone && !a.Refused && inZone {
-					found[from] = a.Found
+					if from == FromHost && plainName {
+						hostFound, hostAsked = a.Found, true
+					} else {
+						found[from] = a.Found
+					}
 				}
 			}
 			var seen []bool
@@ -217,6 +226,9 @@ func TestPropertyWhoAsksDecides(t *testing.T) {
 			}
 			if slices.Contains(seen, true) && slices.Contains(seen, false) {
 				t.Fatalf("seed %d: whether %q exists depends on who asks: %v", seed, name, found)
+			}
+			if hostAsked && hostFound && !slices.Contains(seen, true) {
+				t.Fatalf("seed %d: a host found %q, which nobody else does: %v", seed, name, found)
 			}
 		}
 	}

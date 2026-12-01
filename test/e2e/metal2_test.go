@@ -38,8 +38,8 @@ type metalPair struct {
 	m1, m2   *metalSuite
 	m1Worker bool // machine 1 runs silos too (ensureTwoWorkers)
 	bin      string
-	// recoveryKey is what kvoadm init printed for the cluster (in memory only, never logged):
-	// TestMetal2RestoreKeepsWhatItDoesntKnow restores with it. Empty on a reused cluster.
+	// recoveryKey is what kvoadm system install printed for the cluster (in memory only, never logged):
+	// The restore tests (TestMetal2Restore…) restore with it. Empty on a reused cluster.
 	recoveryKey string
 	// apiPort is the port the Mac and the tests dial for machine 1's API. A pair lab sets
 	// KEVASO_METAL_API_PORT to its slot port; a real pair leaves it unset and listens on 6443.
@@ -225,8 +225,8 @@ func setUpPair() (p *metalPair, skip string, err error) {
 		return []string{c.SSHTarget(), "--ssh-port", strconv.Itoa(c.Port), "--ssh-key", c.KeyFile, "--host-key", c.HostKey, "--kevasod", p.bin, "--no-extra-hardening"}
 	}
 	// Machine 1: the system node, no worker.
-	if err := run(append(append([]string{"init"}, ssh(cfg1)...), "--name", metalHost, "--cluster", "metal2",
-		"--api-server", metalAPIServerFor(cfg1.ExternalIP, cfg1.Address, p.apiPort), "--external-ip", cfg1.ExternalIP)...); err != nil {
+	if err := run(systemInstall(append(ssh(cfg1), "--name", metalHost, "--cluster", "metal2",
+		"--api-server", metalAPIServerFor(cfg1.ExternalIP, cfg1.Address, p.apiPort), "--external-ip", cfg1.ExternalIP)...)...); err != nil {
 		return nil, "", err
 	}
 	p.recoveryKey = regexp.MustCompile(`KVR1-[A-Z0-9-]+`).FindString(lastOut)
@@ -234,7 +234,7 @@ func setUpPair() (p *metalPair, skip string, err error) {
 	if err := os.Setenv("KVO_CONFIG", metalAdminKvo(os.Getenv("HOME"), "metal2")); err != nil {
 		return nil, "", err
 	}
-	say("kvoadm init: %s, the system node", metalHost)
+	say("kvoadm system install: %s, the system node", metalHost)
 	// Machine 2: a worker, joining over the external IPs.
 	storage := []string{"--loop-storage", metalLoop}
 	if cfg2.SpareDisk != "" {
@@ -250,15 +250,14 @@ func setUpPair() (p *metalPair, skip string, err error) {
 	// A real pair's worker dials the context server, https://external:6443. A pair lab's
 	// context server is the lab host's slot port, which m2 cannot route. m2 dials m1's
 	// external address on 6443, on the external bridge.
-	add := append(append(append([]string{"host", "add"}, ssh(cfg2)...), "--name", metalHost2, "--install", "worker",
-		"--runtime", "cloud-hypervisor", "--runtime", "docker", "--external-ip", cfg2.ExternalIP), storage...)
+	add := append(append(append([]string{"worker", "install", "--host"}, ssh(cfg2)...), "--name", metalHost2, "--runtime", "cloud-hypervisor", "--runtime", "docker", "--external-ip", cfg2.ExternalIP), storage...)
 	if p.apiPort != "6443" {
 		add = append(add, "--server", metalAPIServer(cfg1.ExternalIP, "6443"))
 	}
 	if err := run(add...); err != nil {
 		return nil, "", err
 	}
-	say("kvoadm host add: %s, a worker", metalHost2)
+	say("kvoadm worker install: %s, a worker", metalHost2)
 	if err := waitRuntimes(ctx, metalHost2, "cloud-hypervisor", "docker"); err != nil {
 		return nil, "", err
 	}
@@ -277,9 +276,13 @@ func kvoOut(ctx context.Context, args ...string) (string, int) {
 	return o.String(), code
 }
 
-// waitRuntimes waits until a host's runtimes are Ready.
+// waitRuntimes waits until a host's runtimes are Ready. A runtime that failed to install is
+// waited through: kevasod tries it again every minute (a download cut short: GitHub's release
+// CDN answered "618 jwt:expired" twice running on the pair lab). The last failure is named if the
+// deadline passes.
 func waitRuntimes(ctx context.Context, host string, runtimes ...string) error {
 	deadline := time.Now().Add(20 * time.Minute)
+	failed := ""
 	for {
 		var h v1.Host
 		out, code := kvoOut(ctx, "get", "host", host, "-o", "json")
@@ -290,7 +293,7 @@ func waitRuntimes(ctx context.Context, host string, runtimes ...string) error {
 				case "Ready":
 					ready++
 				case "Failed":
-					return fmt.Errorf("%s: runtime %s failed: %s", host, rt, st.Message)
+					failed = fmt.Sprintf("; runtime %s failed (kevasod tries again every minute): %s", rt, st.Message)
 				}
 			}
 			if ready == len(runtimes) && hostIs(h, "Ready") {
@@ -298,7 +301,7 @@ func waitRuntimes(ctx context.Context, host string, runtimes ...string) error {
 			}
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s's runtimes %v never got Ready: %s", host, runtimes, out)
+			return fmt.Errorf("%s's runtimes %v never got Ready%s: %s", host, runtimes, failed, out)
 		}
 		time.Sleep(10 * time.Second)
 	}
@@ -341,13 +344,7 @@ func (p *pair) ensureTwoWorkers() {
 		if h.Spec.Components.Worker == nil {
 			p.t.Fatalf("%s has no worker component", name)
 		}
-		if h.Spec.Components.Worker.Labels == nil {
-			h.Spec.Components.Worker.Labels = map[string]string{}
-		}
-		h.Spec.Components.Worker.Labels["kvt/host"] = name
-		h.Status = v1.HostStatus{}
-		b, _ := json.Marshal(&h)
-		c.apply(string(b))
+		c.must("", "label", "host", name, "kvt/host="+name)
 	}
 	p.m1Worker = true
 }

@@ -42,12 +42,16 @@ func TestHostRemoveListsSilosAndConfirmsTheMachineIsOff(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	box := v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{CPU: 1, Memory: "256Mi"}}
+	box := v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ubuntu-24.04"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}}}
 	web := box
 	web.Availability.OnHostLoss = v1.OnHostLossRecreate
 	mk("web", web, "hv1", "")
 	pinned := box
-	pinned.Volumes = []v1.Volume{{Name: "data", Class: v1.VolumeLocal, Size: "1Gi", MountPath: "/data"}}
+	if err := c.Create(ctx, &v1.VolumeClaim{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "VolumeClaim"}, ObjectMeta: meta.ObjectMeta{Name: "pin-data", Namespace: "dev"},
+		Spec: v1.VolumeClaimSpec{Class: v1.VolumeLocal, Size: "1Gi"}}); err != nil {
+		t.Fatal(err)
+	}
+	pinned.Volumes = []v1.Volume{{Name: "data", Claim: "pin-data", MountPath: "/data"}}
 	mk("pin", pinned, "hv1", "")
 	mk("move", box, "hv2", "hv1")
 

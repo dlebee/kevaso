@@ -55,7 +55,7 @@ final class WindowTests: XCTestCase {
             $0[base + "?watch"] = .init(lines: [Data(#"{"type":"MODIFIED","object":\#(pane("scrape.overview", state: "needs-you"))}"#.utf8),
                                                 Data(#"{"type":"MODIFIED","object":\#(pane("scrape.overview", state: "needs-you"))}"#.utf8),
                                                 Data(#"{"type":"MODIFIED","object":\#(pane("api.overview", state: "needs-you"))}"#.utf8)])
-            $0["/apis/kevaso/v1/namespaces/team/silos/scrape"] = .init(body: Data(#"{"metadata":{"labels":{"kevaso.com/trust":"untrusted"}},"status":{"host":"w2"}}"#.utf8))
+            $0["/apis/kevaso/v1/namespaces/team/silos/scrape"] = .init(body: Data(#"{"status":{"host":"w2"}}"#.utf8))
             $0["/apis/kevaso/v1/namespaces/team/silos/api"] = .init(body: Data(#"{"metadata":{},"status":{"host":"w1"}}"#.utf8))
         }
         return fake
@@ -85,11 +85,10 @@ final class WindowTests: XCTestCase {
             XCTAssertTrue(w.panel.styleMask.contains(.nonactivatingPanel))
             XCTAssertTrue(w.panel.collectionBehavior.contains(.canJoinAllSpaces))
         }
-        // the trust read from the Silo object, not from the pane
-        let trusted = await eventually(3) { store.silos["u-scrape.overview"]?.trust == .untrusted && store.silos["u-api.overview"]?.trust == .trusted }
-        XCTAssertTrue(trusted)
-        XCTAssertTrue(store.identity(store.panes["team/scrape.overview"]!).striped)
-        XCTAssertFalse(store.identity(store.panes["team/api.overview"]!).striped)
+        // the host read from the Silo object, not from the pane
+        let read = await eventually(3) { store.silos["u-scrape.overview"]?.host == "w2" }
+        XCTAssertTrue(read)
+        XCTAssertEqual(store.identity(store.panes["team/scrape.overview"]!).host, "w2")
 
         // the person moves and resizes one: remembered, and used when it opens again
         let w = floating.windows["team/api.overview"]!
@@ -115,7 +114,7 @@ final class WindowTests: XCTestCase {
     /// there must still reach it, and a drag elsewhere in the header must move the window.
     func testHeaderButtonIsClickable() async throws {
         var clicked = 0
-        let ident = PaneIdentity(silo: "api", siloUID: "u", namespace: "team", host: "w1", trust: .trusted)
+        let ident = PaneIdentity(silo: "api", siloUID: "u", namespace: "team", host: "w1")
         let frame = NSRect(x: 300, y: 300, width: 320, height: 220)
         let w = PaneWindowController(key: "t", frame: frame, rootView: PaneFrame(identity: ident, paneName: "overview", stale: false,
             trailing: AnyView(Button { clicked += 1 } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }

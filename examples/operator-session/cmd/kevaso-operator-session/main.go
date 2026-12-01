@@ -1,6 +1,5 @@
-// Command kevaso-operator-session is the example plugin operator's controller program, as
-// kvoadm plugin install runs it on a control-plane host (a systemd unit, as the plugin's own
-// service account; its credentials come through systemd, see sdk/operator).
+// Command kevaso-operator-session is the example operator's controller program. It runs in the
+// silos of the operator's SiloSet (operator.yaml), as their service account.
 package main
 
 import (
@@ -11,7 +10,6 @@ import (
 	"syscall"
 
 	"kevaso.com/core/examples/operator-session/session"
-	"kevaso.com/core/sdk/operator"
 )
 
 func main() {
@@ -21,12 +19,13 @@ func main() {
 	}
 }
 
+// run is the program until SIGTERM: an error it stops on is the program's, but not one that only
+// says it was told to stop.
 func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	creds, err := operator.FromEnv()
-	if err != nil {
+	if err := session.Main(ctx); err != nil && ctx.Err() == nil {
 		return err
 	}
-	return session.Main(ctx, creds)
+	return nil
 }

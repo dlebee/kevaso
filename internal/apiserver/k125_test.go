@@ -129,15 +129,15 @@ func TestK125CreateStoresNoCallerStatus(t *testing.T) {
 	if err := ada.Get(e.ctx, "Silo", "dev", "web", &gotSilo); err != nil {
 		t.Fatal(err)
 	}
-	gotSilo.Spec.Resources.CPU = 4
+	gotSilo.Spec.Resources.Requests.CPU = "4"
 	gotSilo.Status = v1.SiloStatus{}
 	if err := ada.Update(e.ctx, &gotSilo); err != nil {
 		t.Fatal(err)
 	}
-	if gotSilo.Spec.Resources.CPU != 4 || gotSilo.Status.Host != "hv1" || gotSilo.Status.SiloIP != "10.64.1.2" ||
+	if gotSilo.Spec.Resources.Requests.CPU != "4" || gotSilo.Status.Host != "hv1" || gotSilo.Status.SiloIP != "10.64.1.2" ||
 		len(gotSilo.Status.Volumes) != 1 || gotSilo.Status.Volumes[0].AttachedTo != "hv1" || gotSilo.Status.Volumes[0].Device != "/dev/vdb" ||
 		gotSilo.Status.Image == nil || gotSilo.Status.Image.Ref != "disk://ubuntu-24.04" {
-		t.Fatalf("spec write: cpu %v status %+v", gotSilo.Spec.Resources.CPU, gotSilo.Status)
+		t.Fatalf("spec write: cpu %v status %+v", gotSilo.Spec.Resources.Requests.CPU, gotSilo.Status)
 	}
 	if err := ada.Get(e.ctx, "IP", "dev", "pub", &gotIP); err != nil {
 		t.Fatal(err)
