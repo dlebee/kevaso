@@ -102,10 +102,21 @@ func TestMetalBridgeBinding(t *testing.T) {
 		t.Errorf("K2-3: the host maps a's address to b's MAC: %s", neigh)
 	}
 
-	// K2-4: nothing over IPv6 from a port.
+	// K2-4: nothing over IPv6 from a bound port. Only a's and b's MACs count: on a host with an
+	// IPv6 address its other silos are dual-stack, and their neighbours (a silo of an earlier
+	// test's, still STALE) are theirs.
 	_, _ = c.sh(ns3 + "ping -6 -c 3 -w 3 -I eth0 ff02::1 2>&1")
-	if n6 := strings.TrimSpace(c.mustSh("ip -6 neigh show dev kvbr0")); n6 != "" {
-		t.Errorf("K2-4: IPv6 neighbours on the bridge: %s", n6)
+	n6 := c.mustSh("ip -6 neigh show dev kvbr0")
+	var ours []string
+	for _, l := range strings.Split(n6, "\n") {
+		if (a.mac != "" && strings.Contains(l, a.mac)) || (b.mac != "" && strings.Contains(l, b.mac)) {
+			ours = append(ours, strings.TrimSpace(l))
+		}
+	}
+	if len(ours) > 0 {
+		t.Errorf("K2-4: IPv6 neighbours on the bridge from a or b: %s", strings.Join(ours, "; "))
+	} else {
+		t.Logf("K2-4: no IPv6 neighbour from a or b (the bridge has: %q)", strings.TrimSpace(n6))
 	}
 
 	// K2-5: a process on the host doesn't reach a silo by its address (hostout drops a new
