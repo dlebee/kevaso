@@ -347,7 +347,7 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 	proxy := &ProxyHandle{} // the egress proxy, for the sandbox endpoint, once the network runs it
 	var cas *gate.SiloCAs
 	var upstream *x509.CertPool
-	if withGate {
+	if withGate || (runtime.GOOS == "darwin" && cfg.DataDir != "") {
 		cas = &gate.SiloCAs{Dir: filepath.Join(cfg.DataDir, "intercept-ca")}
 		var err error
 		if upstream, err = upstreamRoots(cfg.EgressExtraCA); err != nil {
@@ -463,6 +463,9 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 	}
 	if sandbox != nil {
 		a.SandboxEndpointTLS, a.IdentityKey, a.ProxyAs = sandbox.tls, sandbox.key, proxy.Serve
+	}
+	if tr, ok := rts[v1.RuntimeTart].(*tart.Runtime); ok && macProxy { // pf and the gate for macOS silos
+		go RunMacEgress(ctx, c, cfg.HostName, cfg.Log, tr, cas, upstream, held)
 	}
 	if macProxy { // a Mac: the local endpoint and the egress proxy on the guests' NAT (ADR 0012)
 		a.EndpointListen = net.JoinHostPort(v1.EndpointAddress, strconv.Itoa(v1.EndpointPort))

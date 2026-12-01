@@ -175,22 +175,42 @@ chmod 0600 "$list.kvo-tmp"
 mv -f "$list.kvo-tmp" "$list"
 `
 
-// caScript puts the silo's intercept CAs ($1, PEM, one or two while one rotates; "": none now)
+// caScript puts the silo's intercept CAs (on stdin, PEM, one or two while one rotates; nothing: none
+// now; never an argument, which tart exec would take for an option)
 // in a VM's trust store, and its hash ($2) in a marker, once per bundle: each CA a file of its own
 // (those of the bundle before are removed first). It prints "env-only" when the image has no
 // trust-store tooling: only the environment variables point at a bundle with them.
 const caScript = scriptEnv + `set -e
 m=$R/etc/kevaso/intercept-ca.sha256
-[ "$(cat "$m" 2>/dev/null)" = "$2" ] && exit 0
+[ "$(cat "$m" 2>/dev/null)" = "$1" ] && exit 0
 mkdir -p "$R/etc/kevaso"
-printf '%s' "$1" > "$R/etc/kevaso/intercept-ca.crt"
+cat > "$R/etc/kevaso/intercept-ca.crt"
 split() { # $1: the folder to put kevaso-intercept-N.crt in
   rm -f "$R$1"/kevaso-intercept-*.crt
   [ -s "$R/etc/kevaso/intercept-ca.crt" ] || return 0
   awk -v d="$R$1" '/BEGIN CERTIFICATE/{n++} n{print > (d "/kevaso-intercept-" n ".crt")}' "$R/etc/kevaso/intercept-ca.crt"
 }
 how=store
-if command -v update-ca-certificates >/dev/null 2>&1; then
+if [ "$(uname -s)" = Darwin ] && command -v security >/dev/null 2>&1; then
+  # a macOS guest: the System keychain, which SecureTransport (curl, URLSession) trusts; the CAs
+  # of the bundle before are deleted first (by SHA-1). Tools that read a file get a bundle.
+  kc=/Library/Keychains/System.keychain
+  added=$R/etc/kevaso/intercept-ca.added
+  if [ -f "$added" ]; then
+    while IFS= read -r h; do [ -n "$h" ] && security delete-certificate -Z "$h" "$kc" >/dev/null 2>&1 || true; done < "$added"
+  fi
+  : > "$added"
+  mkdir -p "$R/etc/kevaso/ca.d"
+  split /etc/kevaso/ca.d
+  for f in "$R"/etc/kevaso/ca.d/kevaso-intercept-*.crt; do
+    [ -f "$f" ] || continue
+    security add-trusted-cert -d -r trustRoot -k "$kc" "$f"
+    openssl x509 -noout -fingerprint -sha1 -in "$f" | sed 's/.*=//; s/://g' >> "$added"
+  done
+  bundle=/etc/kevaso/ca-bundle.crt
+  { cat "$R/etc/ssl/cert.pem"; echo; cat "$R/etc/kevaso/intercept-ca.crt"; } > "$R$bundle.kvo-tmp"
+  mv -f "$R$bundle.kvo-tmp" "$R$bundle"
+elif command -v update-ca-certificates >/dev/null 2>&1; then
   mkdir -p "$R/usr/local/share/ca-certificates"
   split /usr/local/share/ca-certificates
   update-ca-certificates --fresh >/dev/null 2>&1
@@ -217,7 +237,7 @@ if [ -s "$R/etc/kevaso/intercept-ca.crt" ]; then
   printf 'NODE_EXTRA_CA_CERTS=/etc/kevaso/intercept-ca.crt\nREQUESTS_CA_BUNDLE=%s\nSSL_CERT_FILE=%s\nCURL_CA_BUNDLE=%s\n' "$bundle" "$bundle" "$bundle" >> "$e.kvo-tmp"
 fi
 mv -f "$e.kvo-tmp" "$e"
-printf '%s' "$2" > "$m"
+printf '%s' "$1" > "$m"
 [ "$how" = store ] || echo env-only
 `
 
@@ -272,6 +292,24 @@ done
 `
 
 const envProfileText = "# Kevaso: secrets delivered as environment variables (root only)\n[ -r " + EnvFile + " ] && { set -a; . " + EnvFile + "; set +a; }\n"
+
+// execAsRoot is execIn, through sudo -n when the runtime's exec isn't root (a macOS guest: tart
+// exec runs as its user, who may sudo without a password).
+func execAsRoot(ctx context.Context, rt kri.Runtime, id kri.ID, sudo bool, stdin []byte, script string, args ...string) (string, error) {
+	if !sudo {
+		return execIn(ctx, rt, id, stdin, script, args...)
+	}
+	var out bytes.Buffer
+	code, err := rt.Exec(ctx, id, kri.ExecRequest{Command: append([]string{"sudo", "-n", "sh", "-c", script, "sh"}, args...),
+		Stdin: bytes.NewReader(stdin), Stdout: &out, Stderr: &out})
+	if err != nil {
+		return "", err
+	}
+	if code != 0 {
+		return "", fmt.Errorf("exit %d: %s", code, strings.TrimSpace(tail(out.String(), 300)))
+	}
+	return strings.TrimSpace(out.String()), nil
+}
 
 // execIn runs a script in the silo, with stdin, and says what went wrong.
 func execIn(ctx context.Context, rt kri.Runtime, id kri.ID, stdin []byte, script string, args ...string) (string, error) {
@@ -351,7 +389,7 @@ func (a *Agent) deliver(ctx context.Context, rt kri.Runtime, s *v1.Silo) error {
 	}
 	if werr == nil && (len(ca) > 0 || had) {
 		var how string
-		if how, werr = execIn(ctx, rt, id, nil, caScript, string(ca), caHash(ca)); werr != nil {
+		if how, werr = execAsRoot(ctx, rt, id, s.Spec.Runtime == v1.RuntimeTart, ca, caScript, caHash(ca)); werr != nil {
 			werr = fmt.Errorf("the intercept CA in the trust store: %w", werr)
 		} else if len(ca) > 0 && how == "env-only" {
 			note += "; intercept CA trusted through environment variables only (no update-ca-certificates or update-ca-trust in the image)"

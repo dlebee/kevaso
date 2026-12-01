@@ -50,7 +50,7 @@ func (r *Runtime) ensureAlias(ctx context.Context, guest netip.Addr) error {
 	if code, err := r.Host.Run(ctx, Cmd{Name: "ifconfig", Stdout: &out, Stderr: &out}); err != nil || code != 0 {
 		return fmt.Errorf("ifconfig: %v %s", err, strings.TrimSpace(out.String()))
 	}
-	iface, has := bridgeOf(out.String(), guest)
+	iface, _, has := bridgeOf(out.String(), guest)
 	if iface == "" {
 		return fmt.Errorf("no bridge holds the guest's address %s", guest)
 	}
@@ -68,11 +68,12 @@ func (r *Runtime) ensureAlias(ctx context.Context, guest netip.Addr) error {
 	return nil
 }
 
-// bridgeOf reads ifconfig's output: the bridge interface with an IPv4 network holding guest, and
-// whether it has EndpointAddress already. Pure.
-func bridgeOf(ifconfig string, guest netip.Addr) (iface string, hasAlias bool) {
+// bridgeOf reads ifconfig's output: the bridge interface with an IPv4 network holding guest, its
+// own address on that network (the guest's gateway and resolver), and whether it has
+// EndpointAddress already. Pure.
+func bridgeOf(ifconfig string, guest netip.Addr) (iface string, own netip.Addr, hasAlias bool) {
 	var cur string
-	found := map[string]bool{}
+	found := map[string]netip.Addr{}
 	alias := map[string]bool{}
 	for _, line := range strings.Split(ifconfig, "\n") {
 		if line != "" && line[0] != '\t' && line[0] != ' ' {
@@ -96,13 +97,26 @@ func bridgeOf(ifconfig string, guest netip.Addr) (iface string, hasAlias bool) {
 			continue
 		}
 		if p, err := a.Prefix(bits); err == nil && p.Contains(guest) {
-			found[cur] = true
+			found[cur] = a
 		}
 	}
-	for i := range found {
-		return i, alias[i]
+	for i, a := range found {
+		return i, a, alias[i]
 	}
-	return "", false
+	return "", netip.Addr{}, false
+}
+
+// Bridge is where a running guest at ip is: its bridge and that bridge's own address there.
+func (r *Runtime) Bridge(ctx context.Context, ip netip.Addr) (string, netip.Addr, error) {
+	var out bytes.Buffer
+	if code, err := r.Host.Run(ctx, Cmd{Name: "ifconfig", Stdout: &out, Stderr: &out}); err != nil || code != 0 {
+		return "", netip.Addr{}, fmt.Errorf("ifconfig: %v %s", err, strings.TrimSpace(out.String()))
+	}
+	iface, own, _ := bridgeOf(out.String(), ip)
+	if iface == "" {
+		return "", netip.Addr{}, fmt.Errorf("no bridge holds %s", ip)
+	}
+	return iface, own, nil
 }
 
 // maskBits is a hex netmask's prefix length (0xfffffff8: 29), -1 when it isn't one.

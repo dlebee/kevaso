@@ -16,14 +16,14 @@ bridge100: flags=8a63<UP,BROADCAST,SMART,RUNNING,ALLMULTI,SIMPLEX,MULTICAST> mtu
 `
 
 func TestBridgeOf(t *testing.T) {
-	if i, has := bridgeOf(ifconfigOut, netip.MustParseAddr("192.168.97.122")); i != "bridge100" || has {
-		t.Fatalf("%q %v", i, has)
+	if i, own, has := bridgeOf(ifconfigOut, netip.MustParseAddr("192.168.97.122")); i != "bridge100" || has || own.String() != "192.168.97.121" {
+		t.Fatalf("%q %v %v", i, own, has)
 	}
 	with := ifconfigOut + "\tinet 169.254.42.1 netmask 0xffffffff\n"
-	if i, has := bridgeOf(with, netip.MustParseAddr("192.168.97.122")); i != "bridge100" || !has {
+	if i, _, has := bridgeOf(with, netip.MustParseAddr("192.168.97.122")); i != "bridge100" || !has {
 		t.Fatalf("with the alias: %q %v", i, has)
 	}
-	if i, _ := bridgeOf(ifconfigOut, netip.MustParseAddr("10.0.0.5")); i != "" {
+	if i, _, _ := bridgeOf(ifconfigOut, netip.MustParseAddr("10.0.0.5")); i != "" {
 		t.Fatalf("an address no bridge holds: %q", i)
 	}
 	for in, want := range map[string]int{"0xfffffff8": 29, "0xffffffff": 32, "0xffffff00": 24, "0xff00ff00": -1, "x": -1} {

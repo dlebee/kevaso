@@ -104,13 +104,15 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   removed with the silo. A client that pins certificates or keeps its own CA list refuses it; the
   gate's log then says to use `proxy`, `broker` or `env`. Secret RBAC (`list`, `read-value`, `write`,
   by name or label) is for maintaining secrets: there is no `use` on secrets. Write-only secrets,
-  and rotation that reaches every silo using a secret. Today docker, podman and cloud-hypervisor
-  take every mode; OpenShell and tart, below, take fewer;
+  and rotation that reaches every silo using a secret. docker, podman, cloud-hypervisor and tart
+  take every mode; OpenShell every mode but `intercept`, below;
 - Mac workers (ADR 0012): a Mac joins with `kvoadm worker install` (a signed, notarized `kevasod` under
   launchd) and runs macOS silos with the `tart` runtime, at most two at a time (Apple's licence),
   isolated from each other and from the Mac's network; it can sit behind NAT and dials out like any
-  worker. Xcode and the iOS Simulator run inside such a silo. For now a `tart` silo takes no
-  secrets, and its egress can't be limited: an EgressPolicy selecting one is refused;
+  worker. Xcode and the iOS Simulator run inside such a silo. A `tart` silo takes every secret mode:
+  file, once and env on a RAM disk in the guest (`/Volumes/kevaso`), broker, sign and proxy at
+  `169.254.42.1` as on Linux, intercept and EgressPolicy through the Mac's pf (an anchor under
+  Apple's) and egress gate. It declares no ports or service yet (no cluster address);
 - OpenShell runtimes: `runtime: openshell` (NVIDIA OpenShell's microVM, no network card) and
   `openshell-container` (its Docker driver, no KVM needed). kevasod installs the pinned release and runs
   its gateways under their own users in locked-down units, one per host, namespace or silo

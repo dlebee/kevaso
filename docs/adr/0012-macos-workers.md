@@ -50,8 +50,6 @@ spec:
 
 - Declare `ports` or a `service`: it has no cluster address (the Mac's mesh address is the Mac's, and
   no rule maps a silo to it).
-- Take `intercept` secrets, or be selected by an EgressPolicy: they need the egress gate on the
-  Mac. Refused for now.
 
 `broker`, `sign` and `proxy` it takes, at the same address as every silo: the Mac serves the local
 endpoint at `169.254.42.1` (port 80) and the egress proxy at `169.254.42.1:3128`. The address is an
@@ -62,6 +60,27 @@ a guest by its address on the Mac's NAT (`tart ip`; softnet gives each guest a n
 and keeps it from forging another's), never reported to the control plane. The proxy takes the
 same three forms as on Linux (`HTTP_PROXY`, a base URL `/proxy/HOST`, `Host: HOST`).
 Proven on a real Mac and guest (`TestLiveMacSilo`, tag `tartlive`).
+
+`intercept` and EgressPolicy go through the Mac's packet filter and egress gate, as on Linux.
+Kevaso loads its rules into pf as a sub-anchor of Apple's (`com.apple/kevaso`: `/etc/pf.conf`
+already evaluates `com.apple/*` for filter and rdr, so nothing of the Mac's configuration is
+edited), per guest by its address on the bridge:
+
+- every guest: the local endpoint and proxy, and nothing else link-local;
+- its gated TCP ports (intercept's 443; a selected silo's name rules' ports) go by `rdr` to the
+  egress gate on `127.0.0.1:15001`, which reads where the guest was going back from pf
+  (`DIOCNATLOOK` on `/dev/pf`, as Linux's gate reads `SO_ORIGINAL_DST`) and decides as on Linux;
+- a silo an EgressPolicy selects: its resolver (the bridge's address), its CIDR rules, never a
+  closed range, then nothing.
+
+The silo's intercept CA goes into the guest's System keychain (`security add-trusted-cert`, as root
+through the guest user's passwordless sudo, which SecureTransport, curl and URLSession trust), the
+one before it deleted on rotation; a PEM bundle at `/etc/kevaso/ca-bundle.crt` serves tools that
+read a file. Every value reaches the guest on stdin, never as an argument (`tart exec` takes an
+argument that starts with `-` for an option). While the worker is held (K-097), pf keeps what it
+had. Proven on a real Mac and guest (`TestLiveMacGate`, tag `tartlive`): the guest's own HTTPS to
+its intercept host gets the header; another host passes with no policy; once selected, a name no
+rule lists is refused and the rule's address answers.
 
 `file`, `once` and `env` secrets it takes. macOS has no tmpfs, so the agent makes a RAM disk in the
 guest (`hdiutil attach ram://`, 32 MiB, as the guest's user, through `tart exec`) at

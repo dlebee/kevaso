@@ -9,9 +9,9 @@ import (
 	v1 "kevaso.com/core/api/v1"
 )
 
-// An EgressPolicy is refused when it selects a silo whose runtime can't enforce it: a macOS silo
-// (tart restricts nothing), or an OpenShell silo with a rule OpenShell can't take (a range, UDP).
-// One that selects nothing of the kind, or only what OpenShell can take, is admitted.
+// An EgressPolicy is refused when it selects an OpenShell silo with a rule OpenShell can't take (a
+// range, UDP). One that selects a macOS silo is admitted (the Mac's pf and gate enforce it), and so
+// is one that selects only what OpenShell can take.
 func TestEgressPolicyFitsTheSilosItSelects(t *testing.T) {
 	e := setupAuth(t)
 	mustCreate(t, e, ns("dev"))
@@ -33,7 +33,6 @@ func TestEgressPolicyFitsTheSilosItSelects(t *testing.T) {
 		p    *v1.EgressPolicy
 		want string
 	}{
-		{pol("all", nil, v1.EgressRule{To: "api.github.com"}), "selects macOS silo mac"},
 		{pol("range", map[string]string{"app": "agent"}, v1.EgressRule{To: "10.0.0.0/8", Ports: []string{"443"}}), "address range"},
 		{pol("udp", map[string]string{"app": "agent"}, v1.EgressRule{To: "198.51.100.9", Ports: []string{"53"}, Protocols: []string{"udp"}}), "no UDP"},
 	} {
@@ -44,5 +43,8 @@ func TestEgressPolicyFitsTheSilosItSelects(t *testing.T) {
 	}
 	if err := e.admin.Create(e.ctx, pol("github", map[string]string{"app": "agent"}, v1.EgressRule{To: "api.github.com"})); err != nil {
 		t.Fatalf("a name OpenShell can enforce: %v", err)
+	}
+	if err := e.admin.Create(e.ctx, pol("mac", map[string]string{"os": "mac"}, v1.EgressRule{To: "10.0.0.0/8", Ports: []string{"443"}}, v1.EgressRule{To: "api.github.com"})); err != nil {
+		t.Fatalf("a policy selecting a macOS silo: %v", err)
 	}
 }
