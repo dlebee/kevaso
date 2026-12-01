@@ -22,8 +22,8 @@ import (
 	"kevaso.com/core/sdk/kri"
 )
 
-// bornPolicy is the policy file a sandbox was created with, for a silo whose grants open egress
-// (nil: no grants). The agent is started only after the silo and its grants are stored.
+// bornPolicy is the policy file a sandbox was created with, for a silo an EgressPolicy selects
+// (nil: none). The agent is started only after the silo and the policy are stored.
 func bornPolicy(t *testing.T, egress []v1.EgressRule) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -46,8 +46,8 @@ func bornPolicy(t *testing.T, egress []v1.EgressRule) string {
 		t.Fatal(err)
 	}
 	if len(egress) > 0 {
-		g := &v1.Grant{TypeMeta: tm("Grant"), ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "dev"},
-			Spec: v1.GrantSpec{Egress: egress}}
+		g := &v1.EgressPolicy{TypeMeta: tm("EgressPolicy"), ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "dev"},
+			Spec: v1.EgressPolicySpec{SiloSelector: map[string]string{"app": "box"}, Egress: egress}}
 		if err := c.Create(ctx, g); err != nil {
 			t.Fatal(err)
 		}
@@ -56,7 +56,7 @@ func bornPolicy(t *testing.T, egress []v1.EgressRule) string {
 		Spec: v1.SiloSpec{Runtime: "openshell", Container: &v1.ContainerSource{Image: "ubuntu-24.04"},
 			Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}}}}
 	if len(egress) > 0 {
-		s.Spec.Grants = []string{"web"}
+		s.Labels = map[string]string{"app": "box"}
 	}
 	if err := c.Create(ctx, s); err != nil {
 		t.Fatal(err)
@@ -108,9 +108,9 @@ func bornPolicy(t *testing.T, egress []v1.EgressRule) string {
 	}
 }
 
-// bornWhenTheGrantArrives is the policy at sandbox create when the grant is added while the
+// bornWhenThePolicySelectsIt is the policy at sandbox create when an EgressPolicy comes to select the
 // runtime is not starting the silo, and only then is the silo allowed to start.
-func bornWhenTheGrantArrives(t *testing.T) string {
+func bornWhenThePolicySelectsIt(t *testing.T) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
@@ -131,8 +131,8 @@ func bornWhenTheGrantArrives(t *testing.T) string {
 	if err := c.Create(ctx, &v1.Namespace{TypeMeta: tm("Namespace"), ObjectMeta: meta.ObjectMeta{Name: "dev"}}); err != nil {
 		t.Fatal(err)
 	}
-	g := &v1.Grant{TypeMeta: tm("Grant"), ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "dev"},
-		Spec: v1.GrantSpec{Egress: []v1.EgressRule{{To: "api.gitlab.com"}}}}
+	g := &v1.EgressPolicy{TypeMeta: tm("EgressPolicy"), ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "dev"},
+		Spec: v1.EgressPolicySpec{SiloSelector: map[string]string{"app": "box"}, Egress: []v1.EgressRule{{To: "api.gitlab.com"}}}}
 	if err := c.Create(ctx, g); err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func bornWhenTheGrantArrives(t *testing.T) string {
 		if err := c.Get(ctx, "Silo", "dev", "box", &cur); err != nil {
 			t.Fatal(err)
 		}
-		cur.Spec.Grants = []string{"web"}
+		cur.Labels = map[string]string{"app": "box"} // the policy selects it now
 		err := c.Update(ctx, &cur)
 		if err == nil {
 			break
@@ -192,7 +192,7 @@ func bornWhenTheGrantArrives(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	ready.Store(true) // the grant is stored; the next start creates the sandbox with it
+	ready.Store(true) // the policy selects it; the next start creates the sandbox with it
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		if got := h.Born(); got != "" {
@@ -201,7 +201,7 @@ func bornWhenTheGrantArrives(t *testing.T) string {
 		if time.Now().After(deadline) {
 			var cur v1.Silo
 			_ = c.Get(context.Background(), "Silo", "dev", "box", &cur)
-			t.Fatalf("sandbox was not created after the grant; status=%+v conditions=%v\n%s", cur.Status.Phase, cur.Status.Conditions, h.Commands())
+			t.Fatalf("sandbox was not created after the policy selected it; status=%+v conditions=%v\n%s", cur.Status.Phase, cur.Status.Conditions, h.Commands())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -217,7 +217,7 @@ func policyApplied(s v1.Silo) (status, reason string, ok bool) {
 }
 
 // A push that fails is not reported as applied. Once the push succeeds, the condition says so
-// and the policy file is the grant that was pushed.
+// and the policy file is the egress that was pushed.
 func TestAFailedPushIsNotReportedApplied(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
@@ -238,14 +238,14 @@ func TestAFailedPushIsNotReportedApplied(t *testing.T) {
 	if err := c.Create(ctx, &v1.Namespace{TypeMeta: tm("Namespace"), ObjectMeta: meta.ObjectMeta{Name: "dev"}}); err != nil {
 		t.Fatal(err)
 	}
-	g := &v1.Grant{TypeMeta: tm("Grant"), ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "dev"},
-		Spec: v1.GrantSpec{Egress: []v1.EgressRule{{To: "api.github.com"}}}}
+	g := &v1.EgressPolicy{TypeMeta: tm("EgressPolicy"), ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "dev"},
+		Spec: v1.EgressPolicySpec{Egress: []v1.EgressRule{{To: "api.github.com"}}}}
 	if err := c.Create(ctx, g); err != nil {
 		t.Fatal(err)
 	}
 	s := &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "box", Namespace: "dev"},
 		Spec: v1.SiloSpec{Runtime: "openshell", Container: &v1.ContainerSource{Image: "ubuntu-24.04"},
-			Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}}, Grants: []string{"web"}}}
+			Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "256Mi"}}}}
 	if err := c.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -305,8 +305,8 @@ func TestAFailedPushIsNotReportedApplied(t *testing.T) {
 	wait(string(meta.ConditionTrue), "Applied", "api.github.com")
 	h.FailOn("policy set")
 	for attempt := 0; ; attempt++ {
-		var cur v1.Grant
-		if err := c.Get(ctx, "Grant", "dev", "web", &cur); err != nil {
+		var cur v1.EgressPolicy
+		if err := c.Get(ctx, "EgressPolicy", "dev", "web", &cur); err != nil {
 			t.Fatal(err)
 		}
 		cur.Spec.Egress = []v1.EgressRule{{To: "api.gitlab.com"}}
@@ -323,21 +323,22 @@ func TestAFailedPushIsNotReportedApplied(t *testing.T) {
 	wait(string(meta.ConditionTrue), "Applied", "api.gitlab.com")
 }
 
-// A sandbox is created with the silo's grants already in the policy file --policy names.
-// A silo with no grants is created with no network (deny-all). A grant added while the silo
-// is not being started is the policy the sandbox is created with.
-func TestASandboxIsBornWithTheSilosGrants(t *testing.T) {
+// A sandbox is created with the silo's EgressPolicies already in the policy file --policy names.
+// A silo no policy selects is created with no network (OpenShell allows only what it lists). A
+// policy that comes to select the silo while it is not being started is the policy the sandbox
+// is created with.
+func TestASandboxIsBornWithTheSilosEgress(t *testing.T) {
 	deny := openshell.PolicyYAML(kri.Policy{})
 	if got := bornPolicy(t, nil); got != deny || strings.Contains(got, "network_policies") {
-		t.Fatalf("a silo with no grants was not deny-all:\n%s", got)
+		t.Fatalf("a silo no policy selects was not deny-all:\n%s", got)
 	}
 	got := bornPolicy(t, []v1.EgressRule{{To: "api.github.com"}})
 	if !strings.Contains(got, "network_policies:") || !strings.Contains(got, `host: "api.github.com"`) {
-		t.Fatalf("sandbox create did not carry the silo's grants:\n%s", got)
+		t.Fatalf("sandbox create did not carry the silo's egress:\n%s", got)
 	}
-	got = bornWhenTheGrantArrives(t)
+	got = bornWhenThePolicySelectsIt(t)
 	if !strings.Contains(got, `host: "api.gitlab.com"`) || strings.Contains(got, "api.github.com") {
-		t.Fatalf("a grant added while the silo was not started was not the policy it was created with:\n%s", got)
+		t.Fatalf("a policy that came to select the silo while it was not started was not the policy it was created with:\n%s", got)
 	}
 }
 

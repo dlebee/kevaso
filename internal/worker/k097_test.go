@@ -15,7 +15,6 @@ import (
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/apiserver"
 	"kevaso.com/core/internal/clock"
-	"kevaso.com/core/internal/gate"
 	"kevaso.com/core/internal/names"
 	"kevaso.com/core/internal/store"
 )
@@ -23,8 +22,8 @@ import (
 // K-097: a held worker (its control plane is older than what it saw, §0.7) is still handed that
 // control plane's answers, and its caches load them. What it serves (rules, DNS, the egress gate)
 // must be the last state it trusted, from disk, not those older answers. Here the worker saved
-// its last state with silo "web" (port 8080, grant "api") and is restarted held, against a
-// control plane that says "web" and "api" are gone and an "old" silo (port 9090, grant "leak")
+// its last state with silo "web" (port 8080, egress policy "api") and is restarted held, against a
+// control plane that says "web" and "api" are gone and an "old" silo (port 9090, egress policy "leak")
 // runs instead: it loads web's rules and never old's, its DNS answers web and not old, and its
 // gate knows "api" and not "leak", until the hold ends.
 func TestAHeldWorkerServesTheLastTrustedStateFromDisk(t *testing.T) {
@@ -45,15 +44,15 @@ func TestAHeldWorkerServesTheLastTrustedStateFromDisk(t *testing.T) {
 	}
 	grant := func(name, to string) {
 		t.Helper()
-		if err := admin.Create(ctx, &v1.Grant{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Grant"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
-			Spec: v1.GrantSpec{Egress: []v1.EgressRule{{To: to}}}}); err != nil {
+		if err := admin.Create(ctx, &v1.EgressPolicy{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "EgressPolicy"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
+			Spec: v1.EgressPolicySpec{SiloSelector: map[string]string{"policy": name}, Egress: []v1.EgressRule{{To: to}}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	place := func(name, ip string, port int, grant string) {
 		t.Helper()
-		s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
-			Spec: v1.SiloSpec{Runtime: "docker", Grants: []string{grant}, Container: &v1.ContainerSource{Image: "nginx"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
+		s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev", Labels: map[string]string{"policy": grant}},
+			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "nginx"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
 				Ports: []v1.SiloPort{{Name: "web", Port: port}}, Services: []v1.SiloService{{Type: v1.ServiceHostPort, HostPort: &v1.HostPortSource{Worker: v1.NetworkInternal}, Ports: []v1.ServicePort{{Port: "web"}}}}}}
 		if err := admin.Create(ctx, s); err != nil {
 			t.Fatal(err)
@@ -81,10 +80,6 @@ func TestAHeldWorkerServesTheLastTrustedStateFromDisk(t *testing.T) {
 	}
 	runGate = func(_ context.Context, e *egress) { gateOn.Store(e) }
 	defer func() { runDNS, runGate = oldDNS, oldGate }()
-	ca, err := gate.LoadOrCreateCA(t.TempDir(), "hv1")
-	if err != nil {
-		t.Fatal(err)
-	}
 	file := filepath.Join(t.TempDir(), LastStateFile)
 	var held atomic.Bool
 	run := func() (stop func()) {
@@ -93,7 +88,7 @@ func TestAHeldWorkerServesTheLastTrustedStateFromDisk(t *testing.T) {
 		dnsOn.Store(nil)
 		gateOn.Store(nil)
 		go func() {
-			RunNetworkWith(rctx, client.New(api.URL), "hv1", ca, nil, t.Logf, NetworkOptions{StateFile: file, Held: held.Load})
+			RunNetworkWith(rctx, client.New(api.URL), "hv1", t.Logf, NetworkOptions{Gate: true, StateFile: file, Held: held.Load})
 			close(done)
 		}()
 		return func() { cancel(); <-done }
@@ -132,7 +127,7 @@ func TestAHeldWorkerServesTheLastTrustedStateFromDisk(t *testing.T) {
 	if err := admin.Delete(ctx, "Silo", "dev", "web"); err != nil {
 		t.Fatal(err)
 	}
-	if err := admin.Delete(ctx, "Grant", "dev", "api"); err != nil {
+	if err := admin.Delete(ctx, "EgressPolicy", "dev", "api"); err != nil {
 		t.Fatal(err)
 	}
 	grant("leak", "leak.example.com")
@@ -173,7 +168,7 @@ func TestAHeldWorkerServesTheLastTrustedStateFromDisk(t *testing.T) {
 			t.Errorf("%s: DNS answers web %v, old %v", what, found("web"), found("old"))
 		}
 		var gs []string
-		for _, g := range e.grants() {
+		for _, g := range e.policies() {
 			gs = append(gs, g.Name)
 		}
 		var ss []string
@@ -185,7 +180,7 @@ func TestAHeldWorkerServesTheLastTrustedStateFromDisk(t *testing.T) {
 			want, wantSilo = "leak", "old"
 		}
 		if strings.Join(gs, ",") != want || strings.Join(ss, ",") != wantSilo {
-			t.Errorf("%s: the gate knows grants %v and silos %v, want %s and %s", what, gs, ss, want, wantSilo)
+			t.Errorf("%s: the gate knows egress policies %v and silos %v, want %s and %s", what, gs, ss, want, wantSilo)
 		}
 	}
 	served("held", true)

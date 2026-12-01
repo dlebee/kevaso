@@ -37,7 +37,7 @@ var Stages = []Stage{
 	{Name: "remove load balancers", Kinds: []string{"Service", "Ingress", "Lease"}},
 	{Name: "release IPs", Kinds: []string{"IPSet", "IP"}},
 	{Name: "delete the rest"},
-	{Name: "delete secrets and access", Kinds: []string{"Grant", "Secret", "RoleBinding", "Role", "ServiceAccount"}},
+	{Name: "delete secrets and access", Kinds: []string{"EgressPolicy", "Secret", "RoleBinding", "Role", "ServiceAccount"}},
 }
 
 // rest is the stage of every kind no other stage names.

@@ -21,7 +21,7 @@ func TestFamilyOf(t *testing.T) {
 	}
 }
 
-// A grant never opens the IPv6 addresses that are no peer on the internet, as for IPv4.
+// An egress policy never opens the IPv6 addresses that are no peer on the internet, as for IPv4.
 func TestClosedRangeIPv6(t *testing.T) {
 	for s, closed := range map[string]bool{
 		"::/128": true, "::1/128": true, "fe80::/64": true, "ff02::1/128": true,

@@ -43,12 +43,11 @@ type fake struct {
 	execCode   int
 	execHook   func(context.Context, Cmd) (int, error) // sandbox exec, if set
 
-	restoresStopped bool            // a gateway that starts brings its Stopped sandboxes back too
-	dockerAtBoot    bool            // the Docker driver's containers start with dockerd at boot
-	listFails       bool            // sandbox list doesn't answer either
-	stopLies        bool            // sandbox stop says Stopped, and the Docker driver's container runs on
-	failOn          string          // an openshell command containing this fails
-	providers       map[string]bool // provider name → in the gateway's credential store
+	restoresStopped bool   // a gateway that starts brings its Stopped sandboxes back too
+	dockerAtBoot    bool   // the Docker driver's containers start with dockerd at boot
+	listFails       bool   // sandbox list doesn't answer either
+	stopLies        bool   // sandbox stop says Stopped, and the Docker driver's container runs on
+	failOn          string // an openshell command containing this fails
 	// comesUp: a unit found activating (started by someone, not yet listening) that becomes active
 	// at the next `gateway add` of its gateway, restoring its sandboxes as a start does.
 	comesUp map[string]bool
@@ -67,7 +66,7 @@ const bootIDFile = "/proc/sys/kernel/random/boot_id"
 func newFake() *fake {
 	return &fake{files: map[string][]byte{bootIDFile: []byte("boot-1\n")}, sandboxes: map[string]*fsb{}, users: map[string]bool{},
 		units: map[string]string{}, enabled: map[string]bool{}, hung: map[string]bool{}, registered: map[string]bool{},
-		containers: map[string]bool{}, providers: map[string]bool{}}
+		containers: map[string]bool{}}
 }
 
 func gatewayOf(env []string) string {
@@ -284,16 +283,6 @@ func (f *fake) Run(ctx context.Context, c Cmd) (int, error) {
 			return fail("internal error")
 		}
 		switch {
-		case a[0] == "provider" && a[1] == "create":
-			if f.providers[a[3]] {
-				return fail("provider already exists")
-			}
-			f.providers[a[3]] = true
-		case a[0] == "provider" && a[1] == "delete":
-			if !f.providers[a[2]] {
-				return fail("provider not found")
-			}
-			delete(f.providers, a[2])
 		case a[0] == "sandbox" && a[1] == "list":
 			if f.listFails {
 				return fail("connect error: transport error")

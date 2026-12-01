@@ -20,7 +20,7 @@ import (
 )
 
 // enableWorker sets the worker's runtimes with kvoadm host enable-worker (the same storage and
-// egress CA as setup).
+// --egress-extra-ca as setup).
 func (c *mt) enableWorker(runtimes ...string) {
 	c.t.Helper()
 	args := []string{"host", "enable-worker", c.cfg.SSHTarget(), "--ssh-port", strconv.Itoa(c.cfg.Port), "--ssh-key", c.cfg.KeyFile,
@@ -64,7 +64,7 @@ func (c *mt) runtimeReady(rt string, within time.Duration) {
 func TestMetalPodman(t *testing.T) {
 	c := metal(t)
 	ns := "pod"
-	c.namespace(ns, "grant/podapp", "secret/pod-pw")
+	c.namespace(ns, "rolebinding/podapp-secrets", "role/podapp-secrets", "serviceaccount/podapp", "secret/pod-pw")
 	c.apply(boxEcho(ns, "keep", 8080))
 	c.waitRunning(ns, 10*time.Minute, "keep")
 	keepUID := c.silo(ns, "keep").UID
@@ -82,13 +82,8 @@ func TestMetalPodman(t *testing.T) {
 
 	pw := randomValue(t, "pod-")
 	c.must(pw, "create", "secret", "pod-pw", "-n", ns, "--from-file", "password=-")
-	c.apply(`apiVersion: kevaso/v1
-kind: Grant
-metadata: { name: podapp, namespace: ` + ns + ` }
-spec:
+	c.apply(secretUser(ns, "podapp", "pod-pw") + strings.Replace(boxEcho(ns, "web", 18130), "runtime: docker", "runtime: podman", 1) + `  serviceAccount: podapp
   secrets: [{ name: pod-pw, key: password }]
----
-` + strings.Replace(boxEcho(ns, "web", 18130), "runtime: docker", "runtime: podman", 1) + `  grants: [podapp]
   ports: [{ name: web, port: 18130 }]
   services:
     - type: HostPort

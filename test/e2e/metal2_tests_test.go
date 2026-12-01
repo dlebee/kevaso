@@ -28,10 +28,11 @@ func TestMetal2Worker(t *testing.T) {
 	p := metal2(t)
 	c := p.c1
 	ns := "worker2"
-	c.namespace(ns, "grant/app", "secret/pw")
+	c.namespace(ns, "rolebinding/app-secrets", "role/app-secrets", "serviceaccount/app", "secret/pw")
 	pw := randomValue(t, "pw-")
 	c.must(pw, "create", "secret", "pw", "-n", ns, "--from-file", "password=-")
-	c.apply("apiVersion: kevaso/v1\nkind: Grant\nmetadata: { name: app, namespace: " + ns + " }\nspec:\n  secrets:\n    - { name: pw, key: password }\n    - { name: pw, key: password, deliver: file, path: /run/secrets/pw }\n")
+	c.apply(secretUser(ns, "app", "pw"))
+	app := "  serviceAccount: app\n  secrets:\n    - { name: pw, key: password }\n    - { name: pw, key: password, deliver: file, path: /run/secrets/pw }\n"
 	for _, name := range []string{metalHost, metalHost2} {
 		var h = c.hostNamed(name)
 		t.Logf("%s: control plane %v, worker %v, external %s, mesh %s", name, h.Spec.Components.ControlPlane != nil, h.Spec.Components.Worker != nil,
@@ -51,14 +52,12 @@ func TestMetal2Worker(t *testing.T) {
   services:
     - type: HostPort
       ports: [{ port: web }]
-  grants: [app]
----
+` + app + `---
 ` + boxEcho(ns, "box", 18201) + place + `  ports: [{ name: web, port: 18201 }]
   services:
     - type: HostPort
       ports: [{ port: web }]
-  grants: [app]
-`)
+` + app)
 	c.waitRunning(ns, 20*time.Minute, "vm", "box")
 	for _, s := range []struct {
 		silo string

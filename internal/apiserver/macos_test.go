@@ -1,6 +1,7 @@
 package apiserver
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,14 +11,22 @@ import (
 
 func TestMacSiloProblems(t *testing.T) {
 	ok := &v1.Silo{ObjectMeta: meta.ObjectMeta{Name: "ios", Namespace: "dev"}, Spec: v1.SiloSpec{Runtime: "tart", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Container: &v1.ContainerSource{Image: "ghcr.io/cirruslabs/macos-tahoe-base:latest"}}}
-	if p := macSiloProblems(ok); len(p) != 0 {
+	other := []*v1.EgressPolicy{{ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "dev"}, Spec: v1.EgressPolicySpec{SiloSelector: map[string]string{"app": "db"}}}}
+	if p := macSiloProblems(ok, other); len(p) != 0 {
 		t.Fatalf("a plain macOS silo: %v", p)
 	}
 	bad := *ok
-	bad.Spec.Grants = []string{"github"}
+	bad.Spec.ServiceAccount = "app"
+	bad.Spec.Secrets = []v1.SiloSecret{{Name: "github", Deliver: v1.DeliverFile}}
 	bad.Spec.Services = []v1.SiloService{{}}
-	p := strings.Join(macSiloProblems(&bad), "|")
-	if !strings.Contains(p, "grants") || !strings.Contains(p, "cluster address") {
-		t.Fatalf("%q", p)
+	all := append(slices.Clone(other), &v1.EgressPolicy{ObjectMeta: meta.ObjectMeta{Name: "all", Namespace: "dev"}})
+	p := strings.Join(macSiloProblems(&bad, all), "|")
+	for _, want := range []string{"can't receive secrets", "cluster address", "egress policy all selects", "can't restrict its egress"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("missing %q in %q", want, p)
+		}
+	}
+	if strings.Contains(p, "db") {
+		t.Errorf("a policy that doesn't select it was named: %q", p)
 	}
 }

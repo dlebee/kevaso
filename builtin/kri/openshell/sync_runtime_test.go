@@ -167,7 +167,7 @@ func TestAPolicyChangeWhileTheGatewayIsDownIsAppliedWhenItReturns(t *testing.T) 
 		t.Fatalf("steady state pushed again (%d)", f.ran(set)-n)
 	}
 
-	// A grant that changes while the sandbox is stopped is applied when it starts.
+	// Egress that changes while the sandbox is stopped is applied when it starts.
 	if err := r.Stop(ctx, silo); err != nil {
 		t.Fatal(err)
 	}

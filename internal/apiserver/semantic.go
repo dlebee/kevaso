@@ -34,6 +34,7 @@ func semantic(obj meta.Object) []string {
 		errs = append(errs, probes.Validate(o.Spec)...)
 		errs = append(errs, v1.HostLabelProblems("placement.hostSelector", o.Spec.Placement.HostSelector)...)
 		errs = append(errs, o.Spec.Availability.ControlPlaneLossProblems()...)
+		errs = append(errs, siloSecretProblems(&o.Spec, "")...)
 		if len(o.Spec.OpenShellPolicies) > 0 && !policy.SelfEnforced(o.Spec.Runtime) { // openshellPolicies only on an openshell runtime
 			errs = append(errs, fmt.Sprintf("openshellPolicies is only for runtime openshell or openshell-container; %s can't use one", o.Spec.Runtime))
 		}
@@ -52,40 +53,17 @@ func semantic(obj meta.Object) []string {
 		if names.Reserved(o.Name) {
 			errs = append(errs, fmt.Sprintf("%q is a network's name (mesh, internal, external), which names use as a label of their own: pick another", o.Name))
 		}
-	case *v1.Grant:
+	case *v1.EgressPolicy:
+		errs = append(errs, v1.HostLabelProblems("siloSelector", o.Spec.SiloSelector)...)
 		for _, r := range o.Spec.Egress {
 			e, err := r.Parse()
 			if err != nil {
 				errs = append(errs, err.Error())
 				continue
 			}
-			// The cluster's ranges, loopback, link-local, this-network, multicast and reserved are never opened through the gate.
+			// The cluster's ranges, loopback, link-local, this-network, multicast and reserved are never opened.
 			if pfx, why := v1.ClosedRange(e.Prefix); why != "" {
-				errs = append(errs, fmt.Sprintf("egress %q is inside %s (%s), which a grant never opens", r.To, pfx, why))
-			}
-		}
-		for _, sec := range o.Spec.Secrets {
-			switch {
-			case sec.Delivery() == v1.DeliverSign:
-				if sec.Key != "" {
-					errs = append(errs, fmt.Sprintf("secret %s: a signing key has no keys to name", sec.Name))
-				}
-			case sec.KeyRefProblem() != "":
-				errs = append(errs, fmt.Sprintf("secret %s: %s", sec.Name, sec.KeyRefProblem()))
-			}
-			if sec.To != nil {
-				if _, err := (v1.EgressRule{To: sec.To.Host}).Parse(); err != nil || strings.Contains(sec.To.Host, "*") || strings.Contains(sec.To.Host, "/") {
-					errs = append(errs, fmt.Sprintf("secret %s: to.host %q must be one host name", sec.Name, sec.To.Host))
-				}
-				if f := sec.To.Format; f != "" && strings.Count(f, "{{value}}") != 1 {
-					errs = append(errs, fmt.Sprintf("secret %s: to.format must contain {{value}} once", sec.Name))
-				}
-				if h := sec.To.Header; h != "" && strings.ContainsAny(h, " :\r\n") {
-					errs = append(errs, fmt.Sprintf("secret %s: to.header %q isn't a header name", sec.Name, h))
-				}
-			}
-			if sec.Path != "" && (!strings.HasPrefix(sec.Path, "/run/") || !v1.CleanMountPath(sec.Path)) {
-				errs = append(errs, fmt.Sprintf("secret %s: path %q must be under /run/ (tmpfs: a secret file never reaches the silo's disk), a clean path of letters, digits, . _ - and /", sec.Name, sec.Path))
+				errs = append(errs, fmt.Sprintf("egress %q is inside %s (%s), which an egress policy never opens", r.To, pfx, why))
 			}
 		}
 	case *v1.Provider:
@@ -180,8 +158,21 @@ func semantic(obj meta.Object) []string {
 	return errs
 }
 
+// siloSecretProblems: a silo spec's env, envFrom and secrets on their own, and a serviceAccount
+// whenever it uses a secret (the account's use on each is what lets the silo have it).
+func siloSecretProblems(sp *v1.SiloSpec, prefix string) []string {
+	var errs []string
+	for _, p := range sp.SecretProblems() {
+		errs = append(errs, prefix+p)
+	}
+	if sp.UsesSecrets() && sp.ServiceAccount == "" {
+		errs = append(errs, prefix+"serviceAccount is required with env, envFrom or secrets: the silo uses a secret as its service account, which needs use on it")
+	}
+	return errs
+}
+
 // normalize writes what users give for the firewall in its one form, before it is checked and
-// stored: a port's sources (silo, and a SiloSet's template) and the CIDRs of a Grant's egress.
+// stored: a port's sources (silo, and a SiloSet's template) and the CIDRs of an EgressPolicy's egress.
 // Entries that don't parse are left for semantic to refuse.
 func normalize(obj meta.Object) {
 	ports := func(svs []v1.SiloService) {
@@ -199,7 +190,7 @@ func normalize(obj meta.Object) {
 		ports(o.Spec.Services)
 	case *v1.SiloSet:
 		ports(o.Spec.Template.Services)
-	case *v1.Grant:
+	case *v1.EgressPolicy:
 		for i, r := range o.Spec.Egress {
 			if e, err := r.Parse(); err == nil && e.Prefix.IsValid() {
 				if e.Prefix.Bits() == e.Prefix.Addr().BitLen() {

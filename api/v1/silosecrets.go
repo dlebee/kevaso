@@ -1,0 +1,237 @@
+package v1
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"sort"
+)
+
+// A silo's secrets (design §8.5), in its own spec, as Kubernetes does: env sets one variable from
+// one key, envFrom sets one variable per key, and secrets lists the other ways in (file, once,
+// broker, sign). Using a secret needs use on it, for the person who applies the silo and for the
+// silo's ServiceAccount, which a silo with secrets must name.
+
+// EnvVar is one environment variable from one key of a secret.
+type EnvVar struct {
+	Name      string       `json:"name"`
+	ValueFrom EnvVarSource `json:"valueFrom"`
+}
+
+// EnvVarSource is where a variable's value comes from.
+type EnvVarSource struct {
+	SecretKeyRef *SecretKeySelector `json:"secretKeyRef,omitempty"`
+}
+
+// SecretKeySelector names one key of a secret in the silo's namespace.
+type SecretKeySelector struct {
+	Name string `json:"name"`
+	Key  string `json:"key"`
+}
+
+// EnvFromSource sets one variable per key of a secret: PREFIX + the key, upper-cased, with - and .
+// as _ (prefix DB_ and key password: DB_PASSWORD).
+type EnvFromSource struct {
+	SecretRef *SecretReference `json:"secretRef,omitempty"`
+	Prefix    string           `json:"prefix,omitempty"`
+}
+
+// SecretReference names a secret in the silo's namespace.
+type SecretReference struct {
+	Name string `json:"name"`
+}
+
+// SiloSecret is one secret used another way than an environment variable.
+type SiloSecret struct {
+	Name string `json:"name"`
+	// Key names one of the secret's keys; left out, every key (file and once: one file each;
+	// broker: any of them). Not for sign (a signing key has one key).
+	Key string `json:"key,omitempty"`
+	// Deliver: file | once | broker (default) | sign.
+	Deliver string `json:"deliver,omitempty"`
+	// Path (file, once): with a key, the file (default /run/secrets/NAME/KEY); without, the folder
+	// with a file per key (default /run/secrets/NAME).
+	Path string `json:"path,omitempty"`
+	// Approval: each use waits for a person's yes (broker and sign only, §8.7).
+	Approval *ApprovalRule `json:"approval,omitempty"`
+}
+
+// Delivery is the entry's mode, broker by default.
+func (e SiloSecret) Delivery() string {
+	if e.Deliver == "" {
+		return DeliverBroker
+	}
+	return e.Deliver
+}
+
+// NeedsApproval reports whether each use waits for a person's yes.
+func (e SiloSecret) NeedsApproval() bool { return e.Approval != nil && e.Approval.Required }
+
+// Gives reports whether the entry gives key k (a key, not "*"). Pure.
+func (e SiloSecret) Gives(k string) bool { return e.Key == "" || e.Key == k }
+
+// Keys are the keys the entry gives of a secret holding have: its one key (when the secret has
+// it), or every one. Pure.
+func (e SiloSecret) Keys(have []string) []string {
+	if e.Key == "" {
+		return have
+	}
+	if slices.Contains(have, e.Key) {
+		return []string{e.Key}
+	}
+	return nil
+}
+
+// FilePath is where key k is written (file, once). With a key: its path (default
+// /run/secrets/NAME/KEY). Without: FOLDER/KEY, the folder its path (default /run/secrets/NAME).
+// Pure.
+func (e SiloSecret) FilePath(k string) string {
+	switch {
+	case e.Key != "" && e.Path != "":
+		return e.Path
+	case e.Key != "":
+		return "/run/secrets/" + e.Name + "/" + k
+	}
+	p := e.Path
+	if p == "" {
+		p = "/run/secrets/" + e.Name
+	}
+	return p + "/" + k
+}
+
+// EnvFromName is the variable key k gets through envFrom with prefix. Pure.
+func EnvFromName(prefix, k string) string { return prefix + envPart(k) }
+
+// envNameRE is a variable's name.
+var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// ValidEnvName reports whether n may name an environment variable.
+func ValidEnvName(n string) bool { return envNameRE.MatchString(n) }
+
+// SecretUse is one way a silo uses one secret: a delivery, and the key it names ("" for every key).
+type SecretUse struct {
+	Mode, Key string
+}
+
+// SecretUses is what the silo asks of each secret it names: name → its uses, in spec order. Pure.
+func (sp *SiloSpec) SecretUses() map[string][]SecretUse {
+	out := map[string][]SecretUse{}
+	for _, e := range sp.Env {
+		if r := e.ValueFrom.SecretKeyRef; r != nil {
+			out[r.Name] = append(out[r.Name], SecretUse{DeliverEnv, r.Key})
+		}
+	}
+	for _, e := range sp.EnvFrom {
+		if e.SecretRef != nil {
+			out[e.SecretRef.Name] = append(out[e.SecretRef.Name], SecretUse{DeliverEnv, ""})
+		}
+	}
+	for _, e := range sp.Secrets {
+		out[e.Name] = append(out[e.Name], SecretUse{e.Delivery(), e.Key})
+	}
+	return out
+}
+
+// SecretNames are the secrets the silo names, sorted. Pure.
+func (sp *SiloSpec) SecretNames() []string {
+	u := sp.SecretUses()
+	out := make([]string, 0, len(u))
+	for n := range u {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// UsesSecrets reports whether the silo names any secret.
+func (sp *SiloSpec) UsesSecrets() bool {
+	return len(sp.Env) > 0 || len(sp.EnvFrom) > 0 || len(sp.Secrets) > 0
+}
+
+// SecretProblems says what's wrong with the silo's env, envFrom and secrets on their own (nil:
+// nothing): names, keys, modes, approval only on broker and sign, paths, and no two variables or
+// files the same. Pure: whether each secret exists, allows the mode and holds the key is checked
+// against the store.
+func (sp *SiloSpec) SecretProblems() []string {
+	var out []string
+	vars := map[string]string{}
+	addVar := func(name, from string) {
+		if o, ok := vars[name]; ok {
+			out = append(out, fmt.Sprintf("env %s is set twice (%s and %s)", name, o, from))
+			return
+		}
+		vars[name] = from
+	}
+	for i, e := range sp.Env {
+		where := fmt.Sprintf("env[%d]", i)
+		r := e.ValueFrom.SecretKeyRef
+		switch {
+		case !ValidEnvName(e.Name):
+			out = append(out, fmt.Sprintf("%s: name %q: letters, digits and _, not starting with a digit", where, e.Name))
+		case r == nil:
+			out = append(out, fmt.Sprintf("%s %s: valueFrom.secretKeyRef is required", where, e.Name))
+		case r.Name == "":
+			out = append(out, fmt.Sprintf("%s %s: secretKeyRef.name is required", where, e.Name))
+		case !ValidKey(r.Key):
+			out = append(out, fmt.Sprintf("%s %s: secretKeyRef.key %q: name one key (letters, digits, - _ and .)", where, e.Name, r.Key))
+		default:
+			addVar(e.Name, where)
+		}
+	}
+	for i, e := range sp.EnvFrom {
+		where := fmt.Sprintf("envFrom[%d]", i)
+		switch {
+		case e.SecretRef == nil || e.SecretRef.Name == "":
+			out = append(out, where+": secretRef.name is required")
+		case e.Prefix != "" && !ValidEnvName(e.Prefix):
+			out = append(out, fmt.Sprintf("%s: prefix %q: letters, digits and _, not starting with a digit", where, e.Prefix))
+		}
+	}
+	files := map[string]string{}
+	for i, e := range sp.Secrets {
+		where := fmt.Sprintf("secrets[%d]", i)
+		if e.Name != "" {
+			where += " " + e.Name
+		}
+		mode := e.Delivery()
+		switch {
+		case e.Name == "":
+			out = append(out, where+": name is required")
+			continue
+		case mode == DeliverEnv:
+			out = append(out, where+": deliver env goes in env (one key) or envFrom (every key)")
+			continue
+		case !slices.Contains(Deliveries, mode):
+			out = append(out, fmt.Sprintf("%s: deliver %q: file, once, broker or sign", where, e.Deliver))
+			continue
+		case e.Key != "" && !ValidKey(e.Key):
+			out = append(out, fmt.Sprintf("%s: key %q: letters, digits, - _ and . (starting and ending with a letter or a digit); leave it out for every key", where, e.Key))
+		case mode == DeliverSign && e.Key != "":
+			out = append(out, where+": sign uses the key's one private key: leave key out")
+		}
+		if e.Approval != nil && mode != DeliverBroker && mode != DeliverSign {
+			out = append(out, fmt.Sprintf("%s: approval is for broker and sign only (the host writes a %s secret without asking)", where, mode))
+		}
+		if e.Path != "" && mode != DeliverFile && mode != DeliverOnce {
+			out = append(out, fmt.Sprintf("%s: path is for file and once only", where))
+		}
+		if mode == DeliverFile || mode == DeliverOnce {
+			p := e.FilePath("KEY")
+			if e.Key != "" {
+				p = e.FilePath(e.Key)
+			}
+			if !CleanMountPath(p) || len(p) < 6 || p[:5] != "/run/" {
+				out = append(out, fmt.Sprintf("%s: path %s must be a clean path under /run/", where, p))
+			}
+			dir := e.Path
+			if dir == "" || e.Key != "" {
+				dir = p
+			}
+			if o, ok := files[dir]; ok {
+				out = append(out, fmt.Sprintf("%s: %s is also %s's", where, dir, o))
+			}
+			files[dir] = where
+		}
+	}
+	return out
+}

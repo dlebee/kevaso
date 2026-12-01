@@ -56,7 +56,7 @@ func TestTheNetworkStartsFromTheLastStateWhenTheControlPlaneIsAway(t *testing.T)
 	run := func(c *client.Client) (stop func()) {
 		rctx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
-		go func() { RunNetworkWith(rctx, c, "hv1", nil, nil, t.Logf, NetworkOptions{StateFile: file}); close(done) }()
+		go func() { RunNetworkWith(rctx, c, "hv1", t.Logf, NetworkOptions{StateFile: file}); close(done) }()
 		return func() { cancel(); <-done }
 	}
 	waitRules := func(what string, within time.Duration) {
@@ -143,7 +143,7 @@ func TestTheLoadedBindingsAreShared(t *testing.T) {
 	if _, ok := b.Port(netip.MustParseAddr("10.64.0.2")); ok {
 		t.Fatal("bound before any rules were loaded")
 	}
-	go RunNetworkWith(ctx, client.New(api.URL), "hv1", nil, nil, t.Logf, NetworkOptions{Bindings: b})
+	go RunNetworkWith(ctx, client.New(api.URL), "hv1", t.Logf, NetworkOptions{Bindings: b})
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		if _, ok := b.Port(netip.MustParseAddr("10.64.0.2")); ok {
 			break

@@ -107,14 +107,9 @@ func TestMetal2NetV2(t *testing.T) {
 
 	// --- an IP of type Host, a silo with two services, egress from the IP -----------------
 	c.must("", "create", "ip", "mail", "-n", ns, "--type", "Host", "--host-address", "lab-a")
-	c.apply(`apiVersion: kevaso/v1
-kind: Grant
-metadata: { name: out, namespace: ` + ns + ` }
-spec:
-  egress: [{ to: "` + netLink2 + `/32", ports: ["18309"] }]
----
-` + boxEcho(ns, "mail", 8080, 18300) + `  ports: [{ name: smtp, port: 8080 }, { name: pub, port: 18300 }]
-  grants: [out]
+	// mail is limited to machine 2's listener (an EgressPolicy also checks the namespace cascade below).
+	c.apply(egressPolicy(ns, "out", "egress=out", `{ to: "`+netLink2+`/32", ports: ["18309"] }`) +
+		withLabels(boxEcho(ns, "mail", 8080, 18300), "egress: out") + `  ports: [{ name: smtp, port: 8080 }, { name: pub, port: 18300 }]
   availability: { onHostLoss: Recreate } # a fresh copy may move: only the IP keeps it here
   services:
     - ports: [{ port: smtp, allowFrom: [caller] }]
@@ -332,7 +327,7 @@ spec:
 		}
 		at += i
 	}
-	for _, kind := range []string{"silos", "ips", "ipsets", "grants"} {
+	for _, kind := range []string{"silos", "ips", "ipsets", "egresspolicies"} {
 		if out, _ := c.kvo("", "get", kind, "-n", ns, "-o", "json"); len(objectNames(out)) > 0 {
 			t.Errorf("%s left in %s: %s", kind, ns, out)
 		}

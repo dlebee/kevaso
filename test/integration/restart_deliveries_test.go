@@ -28,10 +28,7 @@ func TestSecretRevokedWhileTheAgentWasDownGoesAfterItsRestart(t *testing.T) {
 	if err := c.admin.Create(c.ctx, secretObj("tls-key", nil, "-----BEGIN KEY-----")); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.admin.Create(c.ctx, grantObj("app", v1.GrantSpec{Secrets: []v1.GrantSecret{
-		{Name: "tls-key", Key: "token", Deliver: v1.DeliverFile, Path: "/run/secrets/tls.pem"}}})); err != nil {
-		t.Fatal(err)
-	}
+	saUses(t, c.ctx, c.admin, "web3", "app")
 	mounts := filepath.Join(t.TempDir(), "mounts")
 	_ = os.WriteFile(mounts, []byte("/dev/vda1 / ext4 rw 0 0\ntmpfs /run tmpfs rw 0 0\n"), 0o644)
 	root := t.TempDir() // the one silo's root, kept across both agents (the VM keeps running)
@@ -58,7 +55,8 @@ func TestSecretRevokedWhileTheAgentWasDownGoesAfterItsRestart(t *testing.T) {
 		a.Run(ctx)
 	}
 	s := silo("one", "web3")
-	s.Spec.Grants = []string{"app"}
+	s.Spec.ServiceAccount = "app"
+	s.Spec.Secrets = []v1.SiloSecret{{Name: "tls-key", Key: "token", Deliver: v1.DeliverFile, Path: "/run/secrets/tls.pem"}}
 	if err := c.admin.Create(c.ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -89,12 +87,12 @@ func TestSecretRevokedWhileTheAgentWasDownGoesAfterItsRestart(t *testing.T) {
 	stop() // kevasod stops; the silo keeps running
 	<-done
 
-	// While it's down, the silo loses the grant.
+	// While it's down, the silo loses the secret.
 	var cur v1.Silo
 	if err := c.admin.Get(c.ctx, "Silo", "web3", "one", &cur); err != nil {
 		t.Fatal(err)
 	}
-	cur.Spec.Grants = nil
+	cur.Spec.Secrets = nil
 	if err := c.admin.Update(c.ctx, &cur); err != nil {
 		t.Fatal(err)
 	}

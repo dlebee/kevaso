@@ -437,8 +437,8 @@ Next, in this order:
 2. The failure cases above.
 3. The soak (TestMetal2Soak).
 4. OpenShell on both machines: install on 26.04, both drivers, exec and terminal, ports, names,
-   secrets (inject and the endpoint; file, env and `container.pull` refused with their
-   reasons), reset coverage of its gateway, units, images and state.
+   egress (nothing without an EgressPolicy, one name with one), secrets and `container.pull`
+   refused with their reasons, reset coverage of its gateway, units, images and state.
 5. The owner's decisions (asked by the orchestrator): a held ingress class also holds back new
    routes; moving a local volume's data isn't built; thin pools overcommit, so the disk test's
    "too large" check passes on a refusal message that should be confirmed. Also

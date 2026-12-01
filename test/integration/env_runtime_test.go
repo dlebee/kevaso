@@ -18,9 +18,7 @@ func TestEnvSecretWarningFollowsTheHosts(t *testing.T) {
 	if err := c.admin.Create(c.ctx, secretObj("legacy-token", nil, "tok-1")); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.admin.Create(c.ctx, grantObj("app", v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "legacy-token", Key: "token", Deliver: v1.DeliverEnv, Env: "LEGACY_TOKEN"}}})); err != nil {
-		t.Fatal(err)
-	}
+	saUses(t, c.ctx, c.admin, "web3", "app")
 	host := func(name string, outside bool) {
 		t.Helper()
 		h := &v1.Host{TypeMeta: tm("Host"), ObjectMeta: meta.ObjectMeta{Name: name},
@@ -43,7 +41,8 @@ func TestEnvSecretWarningFollowsTheHosts(t *testing.T) {
 		warnings = nil
 		mu.Unlock()
 		s := containerSilo(name, "web3", "docker")
-		s.Spec.Grants = []string{"app"}
+		s.Spec.ServiceAccount = "app"
+		s.Spec.Env = []v1.EnvVar{{Name: "LEGACY_TOKEN", ValueFrom: v1.EnvVarSource{SecretKeyRef: &v1.SecretKeySelector{Name: "legacy-token", Key: "token"}}}}
 		if err := c.admin.Create(c.ctx, s); err != nil {
 			t.Fatal(err)
 		}
@@ -57,7 +56,7 @@ func TestEnvSecretWarningFollowsTheHosts(t *testing.T) {
 		t.Fatalf("warned with every host through the runtime: %q", w)
 	}
 	host("hv2", false) // podman, rootless, a non-runc default: --env-file there
-	if w := create("may-be-in"); len(w) != 1 || !strings.Contains(w[0], "the value is visible in the engine's records on that worker") {
+	if w := create("may-be-in"); len(w) != 1 || !strings.Contains(w[0], "their values are visible in the engine's records on that worker") {
 		t.Fatalf("warnings %q", w)
 	}
 }

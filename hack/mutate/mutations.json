@@ -1101,43 +1101,30 @@
   "protects": "a secret reaches only the silo, host and delivery it was granted for"
  },
  {
-  "id": "G-124",
-  "guard": "broker: a grant's required assurance",
-  "file": "internal/apiserver/broker.go",
-  "find": "if !assured(g) {\n\t\t\t\twhy = \"grant \"",
-  "replace": "if false {\n\t\t\t\twhy = \"grant \"",
-  "mutation": "check removed",
-  "packages": [
-   "./internal/apiserver",
-   "./test/integration"
-  ],
-  "protects": "a secret reaches only the silo, host and delivery it was granted for"
- },
- {
   "id": "G-125",
   "guard": "broker: the secret must allow that delivery",
   "file": "internal/apiserver/broker.go",
-  "find": "if !sec.Allows(mode) {\n\t\t\t\twhy = ",
-  "replace": "if false {\n\t\t\t\twhy = ",
+  "find": "\tcase !sec.Allows(mode):\n\t\treturn nil, v1.SiloSecret{}, \"the secret doesn't allow delivery \" + mode",
+  "replace": "\tcase false:\n\t\treturn nil, v1.SiloSecret{}, \"the secret doesn't allow delivery \" + mode",
   "mutation": "check removed",
   "packages": [
    "./internal/apiserver",
    "./test/integration"
   ],
-  "protects": "a secret reaches only the silo, host and delivery it was granted for"
+  "protects": "a secret reaches only the silo, host and delivery its spec gives, with use for its writer and its ServiceAccount"
  },
  {
   "id": "G-126",
-  "guard": "broker: a grant gives only the secret and mode it names",
+  "guard": "broker: a silo's entry gives only the secret and mode it names",
   "file": "internal/apiserver/broker.go",
-  "find": "if gs.Name != name || !contains(modes, mode) || (key != v1.AllKeys && !gs.Gives(key)) {",
-  "replace": "if gs.Name != name || (key != v1.AllKeys && !gs.Gives(key)) {",
+  "find": "if e.Name == name && e.Delivery() == mode && (key == \"\" || key == v1.AllKeys || e.Gives(key)) {",
+  "replace": "if e.Name == name && (key == \"\" || key == v1.AllKeys || e.Gives(key)) {",
   "mutation": "mode ignored",
   "packages": [
    "./internal/apiserver",
    "./test/integration"
   ],
-  "protects": "a secret reaches only the silo, host and delivery it was granted for"
+  "protects": "a secret reaches only the silo, host and delivery its spec gives, with use for its writer and its ServiceAccount"
  },
  {
   "id": "G-127",
@@ -1180,29 +1167,29 @@
  },
  {
   "id": "G-130",
-  "guard": "apiserver: writing a Grant needs use on every secret it names",
-  "file": "internal/apiserver/secrets.go",
-  "find": "return s.canUseSecrets(ctx, t.namespace, grantUses(o))",
-  "replace": "return nil",
+  "guard": "broker: the silo's ServiceAccount needs use on the secret at each use (broker, sign)",
+  "file": "internal/apiserver/broker.go",
+  "find": "\tif why := s.serviceAccountUses(ctx, call.silo, sec); why != \"\" {\n\t\treturn nil, v1.SiloSecret{}, why",
+  "replace": "\tif why := s.serviceAccountUses(ctx, call.silo, sec); false && why != \"\" {\n\t\treturn nil, v1.SiloSecret{}, why",
   "mutation": "check removed",
   "packages": [
    "./internal/apiserver",
    "./test/integration"
   ],
-  "protects": "a secret reaches only the silo, host and delivery it was granted for"
+  "protects": "a secret reaches only the silo, host and delivery its spec gives, with use for its writer and its ServiceAccount"
  },
  {
   "id": "G-131",
-  "guard": "apiserver: a silo's new grant needs use on its secrets",
-  "file": "internal/apiserver/secrets.go",
-  "find": "\"silo \"+o.Name, had, o.Spec.Grants)",
-  "replace": "\"silo \"+o.Name, append(had, o.Spec.Grants...), o.Spec.Grants)",
-  "mutation": "every grant counted as already held",
+  "guard": "broker: the silo's ServiceAccount needs use on the secret at each delivery (env, file, once)",
+  "file": "internal/apiserver/broker.go",
+  "find": "\t\tif why := s.serviceAccountUses(ctx, call.silo, sec); why != \"\" {\n\t\t\tleft = append(left",
+  "replace": "\t\tif why := s.serviceAccountUses(ctx, call.silo, sec); false && why != \"\" {\n\t\t\tleft = append(left",
+  "mutation": "check removed",
   "packages": [
    "./internal/apiserver",
    "./test/integration"
   ],
-  "protects": "a secret reaches only the silo, host and delivery it was granted for"
+  "protects": "a secret reaches only the silo, host and delivery its spec gives, with use for its writer and its ServiceAccount"
  },
  {
   "id": "G-132",
@@ -1545,29 +1532,29 @@
  },
  {
   "id": "G-169",
-  "guard": "apiserver: a person needs use on every secret a grant names",
+  "guard": "apiserver: a person needs use on every secret a silo names",
   "file": "internal/apiserver/secrets.go",
-  "find": "\t\tif p != nil {\n\t\t\ta := rbac.Attributes{User: user, Groups: GroupsFrom(ctx), Verb: v1.VerbUse",
-  "replace": "\t\tif false && p != nil {\n\t\t\ta := rbac.Attributes{User: user, Groups: GroupsFrom(ctx), Verb: v1.VerbUse",
+  "find": "if p != nil && isPerson && askPerson {",
+  "replace": "if false && p != nil && isPerson && askPerson {",
   "mutation": "check removed",
   "packages": [
    "./internal/apiserver",
    "./test/integration"
   ],
-  "protects": "a secret reaches only the silo, host and delivery it was granted for"
+  "protects": "a secret reaches only the silo, host and delivery its spec gives, with use for its writer and its ServiceAccount"
  },
  {
   "id": "G-170",
-  "guard": "apiserver: a new grant is checked for a person",
+  "guard": "apiserver: a silo's ServiceAccount needs use on every secret it names, at apply",
   "file": "internal/apiserver/secrets.go",
-  "find": "if _, ok := person(ctx); !ok || s.auth == nil {\n\t\treturn nil\n\t}\n\tfor _, g := range grants {",
-  "replace": "if _, ok := person(ctx); !ok || s.auth == nil || true {\n\t\treturn nil\n\t}\n\tfor _, g := range grants {",
+  "find": "if p != nil && sa != \"\" {",
+  "replace": "if false && p != nil && sa != \"\" {",
   "mutation": "check removed",
   "packages": [
    "./internal/apiserver",
    "./test/integration"
   ],
-  "protects": "a secret reaches only the silo, host and delivery it was granted for"
+  "protects": "a secret reaches only the silo, host and delivery its spec gives, with use for its writer and its ServiceAccount"
  },
  {
   "id": "G-180",
@@ -2098,8 +2085,8 @@
   "id": "G-423",
   "guard": "a failed policy set does not record the hash",
   "file": "builtin/kri/openshell/runtime.go",
-  "find": "if _, err := r.cli(ctx, g, nil, nil, \"policy\", \"set\", SandboxName(id), \"--policy\", policyPath(id), \"--yes\", \"--wait\"); err != nil {\n\t\t\treturn err // a failed push leaves the saved hash unchanged\n\t\t}",
-  "replace": "if _, err := r.cli(ctx, g, nil, nil, \"policy\", \"set\", SandboxName(id), \"--policy\", policyPath(id), \"--yes\", \"--wait\"); err != nil {\n\t\t\t_ = err // a failed push leaves the saved hash unchanged\n\t\t}",
+  "find": "if _, err := r.cli(ctx, s.Gateway, nil, nil, \"policy\", \"set\", SandboxName(id), \"--policy\", policyPath(id), \"--yes\", \"--wait\"); err != nil {\n\t\t\treturn err // a failed push leaves the saved hash unchanged\n\t\t}",
+  "replace": "if _, err := r.cli(ctx, s.Gateway, nil, nil, \"policy\", \"set\", SandboxName(id), \"--policy\", policyPath(id), \"--yes\", \"--wait\"); err != nil {\n\t\t\t_ = err // a failed push leaves the saved hash unchanged\n\t\t}",
   "mutation": "a failed push is recorded as applied",
   "packages": [
    "./builtin/kri/openshell"
@@ -2159,8 +2146,8 @@
   "id": "G-432",
   "guard": "a worker reads an OpenShellPolicy only when a silo on it names it",
   "file": "internal/apiserver/hostread.go",
-  "find": "case \"Grant\", \"Secret\", \"Lease\", \"Ingress\", \"OpenShellPolicy\": // a worker reads an OpenShellPolicy only when a silo on it names it",
-  "replace": "case \"Grant\", \"Secret\", \"Lease\", \"Ingress\": // a worker reads an OpenShellPolicy only when a silo on it names it",
+  "find": "case \"EgressPolicy\", \"Secret\", \"Lease\", \"Ingress\", \"OpenShellPolicy\":",
+  "replace": "case \"EgressPolicy\", \"Secret\", \"Lease\", \"Ingress\":",
   "mutation": "a worker may read every OpenShellPolicy",
   "packages": [
    "./internal/apiserver"
@@ -2303,27 +2290,27 @@
  },
  {
   "id": "G-456",
-  "guard": "silo egress to a closed range is dropped before a grant",
+  "guard": "silo egress to a closed range is dropped before any egress accept",
   "file": "builtin/kni/rules.go",
-  "find": "for _, r := range closedRangeDrops(h) { // a grant never reaches a closed range",
-  "replace": "for _, r := range []string(nil) { // a grant never reaches a closed range",
-  "mutation": "a grant's accept reaches a closed range",
+  "find": "for _, r := range closedRangeDrops(h) { // egress never reaches a closed range",
+  "replace": "for _, r := range []string(nil) { // egress never reaches a closed range",
+  "mutation": "an egress accept reaches a closed range",
   "packages": [
    "./builtin/kni"
   ],
-  "protects": "silo traffic to a closed range is dropped before a grant's accept"
+  "protects": "silo traffic to a closed range is dropped before any egress accept, default allow included"
  },
  {
   "id": "G-457",
-  "guard": "silo egress to this host's own addresses is dropped before a grant",
+  "guard": "silo egress to this host's own addresses is dropped before any egress accept",
   "file": "builtin/kni/rules.go",
-  "find": "for _, r := range hostAddressDrops(h) { // a grant never reaches this host's own addresses",
-  "replace": "for _, r := range []string(nil) { // a grant never reaches this host's own addresses",
-  "mutation": "a grant's accept reaches this host's own addresses",
+  "find": "for _, r := range hostAddressDrops(h) { // egress never reaches this host's own addresses",
+  "replace": "for _, r := range []string(nil) { // egress never reaches this host's own addresses",
+  "mutation": "an egress accept reaches this host's own addresses",
   "packages": [
    "./builtin/kni"
   ],
-  "protects": "silo traffic to this host's own addresses is dropped before a grant's accept"
+  "protects": "silo traffic to this host's own addresses is dropped before any egress accept, default allow included"
  },
  {
   "id": "G-460",
@@ -3539,15 +3526,15 @@
  },
  {
   "id": "G-652",
-  "guard": "a silo with no grant is not forwarded names",
+  "guard": "a silo that reaches nothing outside is not forwarded names",
   "file": "internal/worker/dns.go",
-  "find": "if d.HasGrant == nil || !src.IsValid() || !d.HasGrant(src) {",
-  "replace": "if false && (d.HasGrant == nil || !src.IsValid() || !d.HasGrant(src)) {",
-  "mutation": "a silo with no grant is forwarded names outside the cluster",
+  "find": "if d.Reaches == nil || !src.IsValid() || !d.Reaches(src) {",
+  "replace": "if false && (d.Reaches == nil || !src.IsValid() || !d.Reaches(src)) {",
+  "mutation": "a silo that reaches nothing outside is forwarded names",
   "packages": [
    "./internal/worker"
   ],
-  "protects": "a silo with no grant is refused a forward; a name in the cluster's zone is still answered"
+  "protects": "a silo an empty egress policy closes is refused a forward; a name in the cluster's zone is still answered"
  },
  {
   "id": "G-653",
@@ -4127,27 +4114,15 @@
  },
  {
   "id": "G-782",
-  "guard": "every injected header for one host is kept",
-  "file": "internal/worker/egress.go",
-  "find": "\t\t\tslot = append(slot, gate.Injection{Header: in.Header, Value: in.Value, Approval: in.Approval, Secret: in.Secret})",
-  "replace": "\t\t\tslot = []gate.Injection{{Header: in.Header, Value: in.Value, Approval: in.Approval, Secret: in.Secret}}",
-  "mutation": "one host keeps only the last injected header",
+  "guard": "only a silo no EgressPolicy selects gets the default allow",
+  "file": "builtin/kni/rules.go",
+  "find": "\t\tif !s.Restricted {\n\t\t\tegress = append(egress",
+  "replace": "\t\tif true {\n\t\t\tegress = append(egress",
+  "mutation": "a restricted silo is let out to anything",
   "packages": [
-   "./internal/worker"
+   "./builtin/kni"
   ],
-  "protects": "every injected header for one host is kept"
- },
- {
-  "id": "G-783",
-  "guard": "every injected header is set on the request",
-  "file": "internal/gate/gate.go",
-  "find": "func setInjectedHeaders(h http.Header, ins []Injection) {\n\tfor _, in := range ins {\n\t\th.Del(in.Header)\n\t\th.Set(in.Header, in.Value)\n\t}\n}",
-  "replace": "func setInjectedHeaders(h http.Header, ins []Injection) {\n\tif len(ins) == 0 {\n\t\treturn\n\t}\n\tin := ins[0]\n\th.Del(in.Header)\n\th.Set(in.Header, in.Value)\n}",
-  "mutation": "only the first injected header is set",
-  "packages": [
-   "./internal/gate"
-  ],
-  "protects": "every injected header for one host is set on the request"
+  "protects": "once an EgressPolicy selects a silo, it reaches only what the policies list"
  },
  {
   "id": "G-784",
@@ -5776,5 +5751,32 @@
    "./api/v1"
   ],
   "protects": "a silo with spec.panes can push them"
+ },
+ {
+  "id": "G-1010",
+  "guard": "egress: a silo's egress is restricted once any EgressPolicy selects it",
+  "file": "api/v1/egresspolicy.go",
+  "find": "\t\tout.Restricted = true\n",
+  "replace": "\t\tout.Restricted = false\n",
+  "mutation": "a selected silo stays unrestricted",
+  "packages": [
+   "./api/v1",
+   "./internal/worker",
+   "./builtin/kni",
+   "./test/integration"
+  ],
+  "protects": "once an EgressPolicy selects a silo, it reaches only what the policies list"
+ },
+ {
+  "id": "G-1011",
+  "guard": "a read-once file is written once per start, not again on a later delivery",
+  "file": "builtin/kri/container/secrets.go",
+  "find": "\t\t\tif slices.Contains(cur.Once, f.Path) {\n\t\t\t\tcontinue",
+  "replace": "\t\t\tif false && slices.Contains(cur.Once, f.Path) {\n\t\t\t\tcontinue",
+  "mutation": "a read-once file is written again after its read",
+  "packages": [
+   "./builtin/kri/container"
+  ],
+  "protects": "a read-once file, once read, is gone until the silo's next start"
  }
 ]

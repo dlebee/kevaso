@@ -154,6 +154,7 @@ func hasProblem(ps []Problem, owner, reason string) bool {
 // its kept IPv6 IP's.
 func TestIPv6Egress(t *testing.T) {
 	s := web(v1.SiloSpec{})
+	s.Restricted = true
 	s.Egress = []v1.ParsedEgress{
 		{Prefix: netip.MustParsePrefix("::/0"), Protocols: []string{"tcp"}, Ports: []v1.PortRange{{From: 443, To: 443}}},
 		{Prefix: netip.MustParsePrefix("2001:db8:9::/48"), Protocols: []string{"udp"}},
@@ -282,7 +283,7 @@ func TestIPv6PortAntiSpoof(t *testing.T) {
 		`iifname "kvbr0" ip6 daddr fd00:aa:bb:2::1 icmpv6 type echo-request accept`,
 		`ip6 saddr fd00:aa:bb:2::/64 iifname != "kvbr0" drop`)
 	// The advert drop is before the accept that would take it.
-	if strings.Index(text, "icmpv6 taddr != fd00:aa:bb:2::2 drop") > strings.Index(text, "ip6 saddr fd00:aa:bb:2::2 accept") {
+	if strings.Index(text, "icmpv6 taddr != fd00:aa:bb:2::2 drop") > strings.Index(text, "ether saddr 52:4b:00:00:00:02 ip6 saddr fd00:aa:bb:2::2 accept") {
 		t.Fatal("the advert drop comes after the accept")
 	}
 	o := Silo{Key: "dev/other", IP: a("10.64.2.3"), IP6: a(web6), Tap: "kvt03"}
@@ -301,6 +302,7 @@ func TestIPv6PortAntiSpoof(t *testing.T) {
 func TestIPv6InvalidInputIsAProblem(t *testing.T) {
 	s := web(opens(443, v1.ServicePort{Sources: []string{"::ffff:192.0.2.7", "fe80::1%eth0", "2001:db8:c::/48", "192.0.2.0/24"}}, v1.NetworkExternal))
 	s.EgressIPv6 = a("198.51.100.30") // IPv4 where IPv6 is wanted
+	s.Restricted = true
 	s.Egress = []v1.ParsedEgress{{Prefix: netip.MustParsePrefix("::ffff:10.62.0.0/112"), Protocols: []string{"tcp"}}}
 	o := Silo{Key: "dev/out", IP: a("10.64.2.3"), IP6: a("fd00:aa:bb:9::3"), Tap: "kvt03"} // outside the subnet
 	gw := Silo{Key: "dev/gw", IP: a("10.64.2.5"), IP6: a("fd00:aa:bb:2::1"), Tap: "kvt05"} // the gateway's
@@ -313,7 +315,7 @@ func TestIPv6InvalidInputIsAProblem(t *testing.T) {
 		{"dev/web", "IPv4-mapped IPv6 address"},
 		{"dev/web", "an address with a zone"},
 		{"dev/web", "its IPv6 egress address is not a global IPv6 address"},
-		{"dev/web", "a grant's IPv4-mapped IPv6 range"},
+		{"dev/web", "an egress rule's IPv4-mapped IPv6 range"},
 		{"dev/out", "not one in this host's IPv6 silo subnet"},
 		{"dev/gw", "not one in this host's IPv6 silo subnet"},
 		{"dev/ll", "not one in this host's IPv6 silo subnet"},

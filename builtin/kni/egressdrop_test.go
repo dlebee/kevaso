@@ -15,7 +15,7 @@ func TestWideCIDRDoesNotReachClosedRangesOrThisHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := Silo{Key: "dev/probe", IP: a("10.64.2.2"), Tap: "kvt02", MAC: "02:00:00:00:00:02", Egress: []v1.ParsedEgress{e}}
+	src := Silo{Key: "dev/probe", IP: a("10.64.2.2"), Tap: "kvt02", MAC: "02:00:00:00:00:02", Restricted: true, Egress: []v1.ParsedEgress{e}}
 	peer := Silo{Key: "dev/peer", IP: a("10.64.2.3"), Tap: "kvt03", MAC: "02:00:00:00:00:03",
 		Spec: v1.SiloSpec{Ports: []v1.SiloPort{{Name: "http", Port: 8080}},
 			Services: []v1.SiloService{{Ports: []v1.ServicePort{{Port: "http", AllowFrom: []string{"probe"}}}}}}}

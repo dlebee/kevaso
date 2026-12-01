@@ -13,8 +13,7 @@ outside:
 
 | A silo gets | How |
 |---|---|
-| An injected credential | The egress gate, outside the silo (unchanged) |
-| A `file` or `env` secret | Written into the silo by its host, through the runtime |
+| A `file`, `once` or `env` secret | Written into the silo by its host, through the runtime |
 | A `broker` secret, a signature, a public key, a port lease | A plain HTTP endpoint only that silo can reach |
 | Panes | Pushed to the same endpoint (ADR 0014) |
 
@@ -46,7 +45,7 @@ from the runtime's own status, never from the API or the silo). That's unforgeab
 
 Nothing in a request (no header, token, parameter or body field) names a silo.
 
-**Off unless a grant needs it.** A silo has an endpoint only when it has a `broker` secret, a `sign`
+**Off unless the silo needs it.** A silo has an endpoint only when it has a `broker` secret, a `sign`
 operation, a leased port, or pane reports (`spec.panes`) (`v1.NeedsEndpoint`). For any other silo
 there is no firewall rule (its packets to the address are dropped) and the server doesn't know its
 address (it would answer 404).
@@ -78,8 +77,8 @@ approved, how long the request may wait for an answer; the cluster's defaults ot
 | Route | Answer |
 |---|---|
 | `GET /v1/secrets/NAME/KEY[?for=D&wait=D&approval=A]` | `200`, that key's value as `application/octet-stream`; its version in `Kevaso-Version` |
-| `GET /v1/secrets/NAME/*[?for=D&wait=D&approval=A]` | `200`, every key the grant gives: `{"data":{KEY: base64},"version":N}` (`application/json`). `/v1/secrets/NAME` alone is `400`: a key is always named (hack/design/secret-keys.md) |
-| `POST /v1/sign/KEY[?slot=N&for=D&wait=D&approval=A]`, body = the payload | `200`, the signature, hex, `text/plain` |
+| `GET /v1/secrets/NAME/*[?for=D&wait=D&approval=A]` | `200`, every key the silo's entry gives: `{"data":{KEY: base64},"version":N}` (`application/json`). `/v1/secrets/NAME` alone is `400`: a key is always named (hack/design/secret-keys.md) |
+| `POST /v1/sign/KEY[?for=D&wait=D&approval=A]`, body = the payload | `200`, the signature, hex, `text/plain` |
 | `GET /v1/keys/KEY` | `200`, the public key, hex, `text/plain` |
 | `POST /v1/ports/NAME/open[?for=D&wait=D&approval=A]` | `200` `{"port":"debug","until":"2026-11-13T15:04:05Z","clamped":false}` |
 | `POST /v1/ports/NAME/close` | `200` `{"port":"debug","closed":true}` |
@@ -94,11 +93,10 @@ pendings and partial successes, and a client would have to poll them apart anywa
 
 | Status | Meaning |
 |---|---|
-| `400` | a bad parameter (a duration, a slot, a name) |
+| `400` | a bad parameter (a duration, a name) |
 | `403` | refused: missing header, `Origin`, wrong `Host`, an approval denied or expired, a lease refused |
 | `404` | no such route, or a secret or key that doesn't exist **or isn't this silo's** (the same answer, word for word but the name) |
 | `405` | wrong method (`OPTIONS` included) |
-| `409` | signing refused by slashing protection |
 | `413` | payload over 512 KiB |
 | `428` | pending: `{"pending":{"namespace":"…","name":"…","expiresAt":"…"},"error":"waiting for a person's yes: kvo approve NAME -n NS"}`, also in `Kevaso-Approval` |
 | `429` | too many requests at once from this silo |
@@ -110,7 +108,7 @@ The exact lines a silo uses:
 curl -fsS -H 'Kevaso-Local: 1' http://169.254.42.1/v1/secrets/db/password
 curl -fsS -H 'Kevaso-Local: 1' 'http://169.254.42.1/v1/secrets/github-admin/token?for=30m&wait=10m'
 curl -fsS -H 'Kevaso-Local: 1' 'http://169.254.42.1/v1/secrets/github-admin/token?for=30m&approval=github-admin-x7k2p'
-printf 'block 7' | curl -fsS -H 'Kevaso-Local: 1' --data-binary @- 'http://169.254.42.1/v1/sign/validator-1-key?slot=7'
+printf 'block 7' | curl -fsS -H 'Kevaso-Local: 1' --data-binary @- http://169.254.42.1/v1/sign/validator-1-key
 curl -fsS -H 'Kevaso-Local: 1' http://169.254.42.1/v1/keys/validator-1-key
 curl -fsS -H 'Kevaso-Local: 1' -X POST 'http://169.254.42.1/v1/ports/debug/open?for=1h'
 curl -fsS -H 'Kevaso-Local: 1' -X POST http://169.254.42.1/v1/ports/debug/close
@@ -138,18 +136,18 @@ the silo's identity from the arrival point; the control plane decides, audits, a
 |---|---|
 | `cloud-hypervisor` | `169.254.42.1` over the silo's tap on the bridge |
 | `docker`, `podman` | `169.254.42.1` over the silo's veth on the bridge (named like a tap: the same rules) |
-| `openshell` (VM driver), `openshell-container` (docker driver) | **not served yet.** Their sandboxes have no ordinary network: everything leaves through OpenShell's proxy under the sandbox's policy. What they need (proven in E033): the endpoint as a destination the policy allows, answered on a host address the gateway's proxy reaches, and identity from a per-silo credential OpenShell injects on the way out (a provider, like an injected secret), so the program never holds it and can't move it elsewhere in the request. The agent marks such a silo `LocalEndpoint=False NotSupported` |
+| `openshell` (VM driver), `openshell-container` (docker driver) | **not served.** Their sandboxes have no ordinary network: everything leaves through OpenShell's proxy under the sandbox's policy. They take no secrets (refused at apply), so nothing needs one. The agent marks such a silo `LocalEndpoint=False NotSupported` |
 
 ### 2. `file` and `env` secrets: written by the host
 
 The agent writes them into the silo through the runtime's **exec**, on every runtime, when the silo
-is running: before its init steps, again whenever what it receives changes (a secret rotated, a
-grant changed: the agent's informers enqueue every local silo a change reaches, one secret to many
+is running: before its init steps, again whenever what it receives changes (a secret rotated, the
+silo's secrets changed: the agent's informers enqueue every local silo a change reaches, one secret to many
 silos), and it removes what's no longer delivered. The values reach the silo on exec's stdin, a
 pipe: never in argv, never in a file on the host.
 
-- Paths and modes as before: files at the grant's `path` (default `/run/secrets/NAME`), which must
-  be under `/run/`, mode `0400`; env vars in `/run/kevaso/secrets.env` (`0400`, shell-quoted), read
+- Paths and modes: files at the entry's `path` (default `/run/secrets/NAME/KEY`; without a key, a
+  file per key in `/run/secrets/NAME`), which must be under `/run/`, mode `0400`; env vars in `/run/kevaso/secrets.env` (`0400`, shell-quoted), read
   by login shells through `/etc/profile.d/kevaso-secrets.sh` (`0644`, no secret in it); what was
   written is listed in `/run/kevaso/delivered`, so the next pass removes what went.
 - **Only on tmpfs.** The script refuses to write a secret into a folder whose filesystem (from
@@ -167,17 +165,18 @@ pipe: never in argv, never in a file on the host.
 **Containers changed since: see the addendum below.** The exec path above is now the microVMs'
 only; containers get their files from a tmpfs of the host's and their variables from the engine.
 
-### 3. The egress CA
+### 3. `once` secrets: read once, then gone
 
-A silo whose grants inject a secret must trust its host's egress CA. Containers keep the bundle the
-runtime mounts read-only (the host's CAs plus the egress CA: public, so on the host's disk is fine)
-with `SSL_CERT_FILE` and friends. microVMs get it by exec in the same step as files: the CA in
-`/etc/kevaso/egress-ca.crt`, then `update-ca-certificates` (Debian, Ubuntu, Alpine) or
-`update-ca-trust` (Fedora, RHEL) when present, and `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`,
-`CURL_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS` in `/etc/environment`. **An image with neither tool** gets a
-bundle of its own system CAs (if it has a bundle) plus the egress CA in `/etc/kevaso/ca-bundle.crt`,
-pointed at by those variables only: programs that ignore them won't trust the gate, and the
-`SecretsDelivered` condition says "CA trusted through environment variables only".
+A `once` file is at the same paths as a `file` one, on tmpfs too, and gives its value to the first
+reader only. It is given once per start of the silo: a rotation doesn't give it again.
+
+- microVMs: the path is a FIFO. A detached `sh` of the host's, started by exec, holds the value in
+  a tmpfs file it opened and unlinked (so no path leads to it), writes it to the first reader, then
+  removes the path. A second reader finds nothing. A reader that checks for a regular file or its
+  size first gets nothing.
+- Containers: a regular file in the host's tmpfs (as `file`, below), which the host removes at its
+  first read: it watches its own copy with inotify, and the container reads the same tmpfs through
+  its read-only bind mount (`builtin/kri/container/once*.go`).
 
 ### 4. Panes: fetched by the host
 
@@ -222,9 +221,9 @@ an answer that's fine. Meanwhile its panes go stale. The silo's `Panes` conditio
 VMs and its systemd service; `kri.Broker` and the per-silo JSON-lines listeners (vsock, the
 containers' `/run/kevaso/broker.sock` and `KVO_GUEST_BROKER`); the silo-side ops `deliveries`
 (now the host's own, with `delivery-values`), `watch`, `pane`, `pane-bundle` (now ops the host uses
-after a silo pushes). The host's own ops stay as they were: the gate's `injections` and `ask-inject`,
-and `pull-credential` (a registry secret for one image pull, handed to the engine; the endpoint
-has no route to it, and the integration tests check a silo can't reach it).
+after a silo pushes). The host's own op stays as it was: `pull-credential` (a registry secret for
+one image pull, handed to the engine; the endpoint has no route to it, and the integration tests
+check a silo can't reach it).
 
 ## Consequences
 
@@ -232,8 +231,7 @@ has no route to it, and the integration tests check a silo can't reach it).
   signatures, leases and panes (ADR 0014).
 - A secret on demand is one HTTP call away for anything in the silo that has the header, which is
   the same trust as the old helper's socket (anything in the silo could call it).
-- OpenShell silos get `file` / `env` secrets by exec where their sandbox allows it, but no
-  endpoint until the policy-and-token path is built.
+- OpenShell silos take no secrets and have no endpoint.
 - No live "rotated" notice inside the silo any more: a program that keeps a `file` secret open
   re-reads it on its own schedule (or watches the file).
 
@@ -256,7 +254,7 @@ main container and its init containers (`--mount type=bind,…,readonly`). So:
 - the container can't write in that folder, so it can't plant a link the host would follow;
 - **a file must be in a folder under `/run`, not in `/run` itself** (admission says so for
   containers): `/run` stays the container's own writable tmpfs;
-- a file in a folder the running container doesn't have mounted yet (a grant added while it runs)
+- a file in a folder the running container doesn't have mounted yet (a secret entry added while it runs)
   waits for its next start (a running container can't get a new mount); microVMs get it at once;
 - stop or kill takes every value out of the host's tmpfs (the agent sets them again before the next start);
   a deletion unmounts the tmpfs. A silo placed on another host gets them there; the old host's
@@ -331,8 +329,8 @@ the engine's users; a stopped container silo has no value in the host's tmpfs (w
 `--env-file` its variables stay in the engine's config). If the engine remaps users (docker `userns-remap`), root in the container isn't
 the host's root, and a 0400 root file is unreadable inside: not supported yet.
 
-**OpenShell** still refuses `file` and `env`, saying why: its exec runs as the sandbox's own user,
-not root, no folder of the host's is mounted in, and its environment is OpenShell's.
+**OpenShell** refuses every secret, saying why: its exec runs as the sandbox's own user, not
+root, no folder of the host's is mounted in, its environment is OpenShell's, and it has no endpoint.
 
 ## History
 

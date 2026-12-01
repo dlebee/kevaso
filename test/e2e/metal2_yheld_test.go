@@ -20,7 +20,8 @@ import (
 )
 
 // TestMetal2HeldServesLastState is network-3's N3-4 (K-097, K-122): machine 1's store copied
-// aside (kevasod stopped a moment), a grant G deleted, machine 2's last state saved without it;
+// aside (kevasod stopped a moment), an EgressPolicy G deleted (another, with no rules, still
+// selects the silo), machine 2's last state saved without it;
 // then the older store put back (the same history, older): machine 2 holds. A held worker has no
 // agent connection (no kvo exec), so the guest logs, every 5s, its egress to G's name and its own
 // name's DNS answer. While held: egress to G's name stays refused, the DNS answers as before, and
@@ -33,14 +34,10 @@ func TestMetal2HeldServesLastState(t *testing.T) {
 	p.ensureTwoWorkers()
 	c := p.c1
 	ns := "held2"
-	c.namespace(ns, "grant/g")
-	c.apply(`apiVersion: kevaso/v1
-kind: Grant
-metadata: { name: g, namespace: ` + ns + ` }
-spec:
-  egress: [{ to: example.com }]
----
-` + vmEcho(ns, "vm", 8080) + on(metalHost2) + "  grants: [g]\n  ports: [{ name: http, port: 8080 }]\n  services:\n    - ports: [{ port: http }]\n")
+	c.namespace(ns, "egresspolicy/g", "egresspolicy/closed")
+	// closed selects the vm and opens nothing; G opens example.com. Without G, the vm reaches nothing outside.
+	c.apply(egressPolicy(ns, "closed", "egress=held") + egressPolicy(ns, "g", "egress=held", "{ to: example.com }") +
+		withLabels(vmEcho(ns, "vm", 8080), "egress: held") + on(metalHost2) + "  ports: [{ name: http, port: 8080 }]\n  services:\n    - ports: [{ port: http }]\n")
 	c.waitRunning(ns, 20*time.Minute, "vm")
 	// The time on a line is when the try finished. date runs after curl, which waits up to 4s.
 	logger := `systemd-run -q --unit kvtlog sh -c 'while true; do code=$(curl -sk -o /dev/null -w %{http_code} -m 4 --resolve example.com:443:203.0.113.9 https://example.com/ 2>/dev/null); dns=$(getent hosts vm.` + ns + `.kevaso | cut -d" " -f1); echo "$(date +%s) $code $dns" >> /root/egress.log; sleep 5; done'`
@@ -81,7 +78,7 @@ spec:
 	p.c1.mustSh("systemctl stop kevasod && mkdir -p /var/lib/kevaso-kvt-old && cp -a " + store + " " + store + "-wal " + store + "-shm /var/lib/kevaso-kvt-old/ 2>/dev/null; systemctl start kevasod")
 	c.eventually("the API back", 3*time.Minute, func() (bool, string) { o, code := c.kvo("", "get", "hosts"); return code == 0, o })
 	saved := strings.TrimSpace(p.c2.mustSh("stat -c %Y /var/lib/kevaso/last-state.json"))
-	c.must("", "delete", "grant", "g", "-n", ns)
+	c.must("", "delete", "egresspolicy", "g", "-n", ns)
 	c.eventually("machine 2 saves its last state without G", 3*time.Minute, func() (bool, string) {
 		now := strings.TrimSpace(p.c2.mustSh("stat -c %Y /var/lib/kevaso/last-state.json"))
 		return now != saved && strings.TrimSpace(p.c2.mustSh("grep -c '\"name\": *\"g\"' /var/lib/kevaso/last-state.json || true")) == "0", now

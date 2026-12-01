@@ -12,8 +12,9 @@ import (
 
 // Remember unions the allowFrom entries of prev and cur. A later table still resets a flow that
 // was loaded once and is not allowed now; replacing the memory with only the latest table would
-// drop that reset on the next reload and the established connection would resume. Grants are not
-// kept: a removed or narrowed grant adds no cut, and new connections follow the grants loaded now.
+// drop that reset on the next reload and the established connection would resume. Egress is not
+// kept: a removed or narrowed EgressPolicy adds no cut, and new connections follow the policies
+// loaded now.
 func Remember(prev, cur Host) Host {
 	out := cur
 	out.Revoke = nil
@@ -155,7 +156,7 @@ func (f flow) key() string {
 }
 
 // flowsOf is the silo-to-silo flows h allows: allowFrom and ingress paths, by the caller's
-// current address. A host-name grant is not here; it has no address in these rules.
+// current address. A host-name egress rule is not here; it has no address in these rules.
 func flowsOf(h Host) map[flow]bool {
 	byKey := map[string]Silo{}
 	for _, s := range h.All {

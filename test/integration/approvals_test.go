@@ -15,11 +15,11 @@ import (
 	"kevaso.com/core/internal/approvals"
 )
 
-// Design §8.7 through the real API and the host's broker: a secret whose grant needs a person's yes
+// Design §8.7 through the real API and the host's broker: a secret whose entry needs a person's yes
 // waits as a pending Approval until a person with approve on that secret answers; approved access
 // lasts its time; a no and an unanswered request fail the call, saying which; a service account,
 // an editor and a host can never answer; approvals are never written through the plain API; a
-// grant without approval works as before.
+// secret without approval works as before.
 func TestApprovals(t *testing.T) {
 	c := newCluster(t)
 	_ = c.admin.Create(c.ctx, ns("web3"))
@@ -34,20 +34,25 @@ func TestApprovals(t *testing.T) {
 		t.Fatal(err)
 	}
 	yes := &v1.ApprovalRule{Required: true}
-	if err := c.admin.Create(c.ctx, grantObj("dangerous", v1.GrantSpec{
-		Secrets:    []v1.GrantSecret{{Name: "gh-admin", Key: "token", Approval: yes}, {Name: "db-password", Key: "token"}},
-		Operations: &v1.GrantOperations{Sign: &v1.SignOperation{KeyRef: "deploy-key", Approval: yes}},
-	})); err != nil {
-		t.Fatal(err)
+	saUses(t, c.ctx, c.admin, "web3", "agent")
+	dangerous := func(s *v1.Silo) *v1.Silo {
+		s.Spec.ServiceAccount = "agent"
+		s.Spec.Secrets = []v1.SiloSecret{
+			{Name: "gh-admin", Key: "token", Approval: yes},
+			{Name: "db-password", Key: "token"},
+			{Name: "deploy-key", Deliver: v1.DeliverSign, Approval: yes},
+		}
+		return s
 	}
 	// Admission: approval with a delivery that puts the value in the silo is refused.
-	bad := grantObj("bad", v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "db-password", Key: "token", Deliver: v1.DeliverFile, Approval: yes}}})
-	if err := c.admin.Create(c.ctx, bad); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "approval works with deliver: broker or inject") {
+	bad := silo("bad", "web3")
+	bad.Spec.ServiceAccount = "agent"
+	bad.Spec.Secrets = []v1.SiloSecret{{Name: "db-password", Key: "token", Deliver: v1.DeliverFile, Approval: yes}}
+	if err := c.admin.Create(c.ctx, bad); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "approval is for broker and sign only") {
 		t.Fatalf("approval on a file delivery: %v", err)
 	}
 
-	node := silo("agent", "web3")
-	node.Spec.Grants = []string{"dangerous"}
+	node := dangerous(silo("agent", "web3"))
 	if err := c.admin.Create(c.ctx, node); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +127,7 @@ func TestApprovals(t *testing.T) {
 		return nil
 	}
 
-	// A secret without approval in the same grant: straight through.
+	// A secret without approval on the same silo: straight through.
 	if a := eps.call(t, node, http.MethodGet, "/v1/secrets/db-password/token", nil); a.code != 200 || a.body != "pw" {
 		t.Fatalf("ungated secret: %d %q", a.code, a.body)
 	}
@@ -134,7 +139,7 @@ func TestApprovals(t *testing.T) {
 		got <- eps.ask(t, ctx, node, http.MethodGet, "/v1/secrets/gh-admin/token?for=20m", nil, 20*time.Millisecond, func(name string) { waitedOn = name })
 	}()
 	a := pendingOf(v1.ApprovalForSecret, "gh-admin")
-	if a.Spec.Silo != "agent" || a.Spec.Grant != "dangerous" || a.Spec.For != "20m0s" || a.Spec.ExpiresAt.IsZero() {
+	if a.Spec.Silo != "agent" || a.Spec.For != "20m0s" || a.Spec.ExpiresAt.IsZero() {
 		t.Fatalf("approval = %+v", a.Spec)
 	}
 	select {
@@ -213,8 +218,7 @@ func TestApprovals(t *testing.T) {
 
 	// 5. Nobody answers: the request expires and the call says so; a late answer is refused.
 	// (Access to gh-admin is still active, so use a new silo of its own.)
-	late := silo("late", "web3")
-	late.Spec.Grants = []string{"dangerous"}
+	late := dangerous(silo("late", "web3"))
 	_ = c.admin.Create(c.ctx, late)
 	late.Status.Host = "hv1"
 	_ = c.admin.UpdateStatus(c.ctx, late)

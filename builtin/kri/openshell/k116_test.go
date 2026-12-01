@@ -19,7 +19,7 @@ func TestASiloWhoseNeighboursAreStoppedIsDeletedWithoutStartingThem(t *testing.T
 			f := newFake()
 			r := newRuntimeOn(f, d)
 			started(t, r, siloA, siloB)
-			if err := r.SetPolicy(ctx, siloA, kri.Policy{Credentials: []kri.Credential{cred}}); err != nil {
+			if err := r.SetPolicy(ctx, siloA, pol); err != nil {
 				t.Fatal(err)
 			}
 			for _, id := range []kri.ID{siloA, siloB} {
@@ -47,9 +47,9 @@ func TestASiloWhoseNeighboursAreStoppedIsDeletedWithoutStartingThem(t *testing.T
 			if err := r.Delete(ctx, siloA); err != nil {
 				t.Fatalf("a second Delete: %v", err)
 			}
-			// b's claimed start: the gateway's part of a's delete fails (its profile can't be
+			// b's claimed start: the gateway's part of a's delete fails (its sandbox can't be
 			// deleted); b starts all the same, and nothing of a runs.
-			f.failOn = "profile delete"
+			f.failOn = "sandbox delete"
 			if err := r.Start(ctx, siloB); err != nil {
 				t.Fatalf("b's start, with a's leftovers failing to go: %v", err)
 			}
@@ -64,8 +64,8 @@ func TestASiloWhoseNeighboursAreStoppedIsDeletedWithoutStartingThem(t *testing.T
 			if err := r.Start(ctx, siloB); err != nil {
 				t.Fatal(err)
 			}
-			if _, ok := f.sandboxes[SandboxName(siloA)]; ok || len(f.providers) != 0 {
-				t.Fatalf("a's sandbox %v or its providers %v are still in OpenShell", ok, f.providers)
+			if _, ok := f.sandboxes[SandboxName(siloA)]; ok {
+				t.Fatal("a's sandbox is still in OpenShell")
 			}
 			if len(f.Glob0(StateDir+"/silos/*")) != 1 {
 				t.Fatalf("a's record is kept: %v", f.Glob0(StateDir+"/silos/*"))

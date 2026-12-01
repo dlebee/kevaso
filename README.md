@@ -64,30 +64,38 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   Its outbound address can be the host's, the service's (where the address is on the host; never a
   balancer's), or an IP of its own; `kvo describe silo` says whether in and out match, and why not. Silo-to-silo traffic is denied
   until the receiving silo's service port names the caller in `allowFrom`. Removing an `allowFrom`
-  entry resets the connections that entry allowed; other callers stay. A removed or narrowed grant
-  does not cut traffic that is still allowed. A silo with no
-  grant is not forwarded names outside the cluster (silos and services in the cluster's zone still
-  resolve). Exposing publicly needs its own permission;
+  entry resets the connections that entry allowed; other callers stay. Egress is allowed by default
+  (never the cluster's own ranges nor the host's own addresses); once one or more `EgressPolicy`s
+  select a silo (`siloSelector`, by labels; empty, every silo of the namespace), it reaches only the
+  union of their rules: a CIDR by the host firewall, a host name TLS-only through the host's egress
+  gate on SNI. A removed or narrowed rule does not cut traffic that is still allowed. A silo selected
+  with no rules is not forwarded names outside the cluster (silos and services in the cluster's zone
+  still resolve). Exposing publicly needs its own permission;
 - secrets: `Secret` values sealed with envelope encryption under a local KMS (a recovery key printed
-  once by `kvoadm system install`), never returned by reads; `Grant`s say what a silo may reach and use.
-  Silos reach nothing outside the cluster without one. API keys are **injected** at the host's
-  egress gate, so they never enter the silo; other secrets are written into the silo's tmpfs by its
-  host (files, env for legacy apps) or fetched on demand from a plain HTTP endpoint only that silo
-  reaches (`curl -H 'Kevaso-Local: 1' http://169.254.42.1/v1/secrets/NAME/KEY`, ADR 0009); nothing of
-  Kevaso's is installed in a silo; signing keys stay outside (`Sign`, with slashing protection). Per-secret RBAC (`list`, `use`, `read-value`, `write`, by name or
-  label), write-only secrets, and rotation that reaches every silo using a secret;
+  once by `kvoadm system install`), never returned by reads. A silo names the secrets it uses in its
+  own spec: `env` (one key), `envFrom` (every key, as `PREFIX`+`KEY`) and `secrets` (`file`, `once`,
+  `broker` by default, `sign`). The host writes files and env into the silo's tmpfs (a `once` file
+  is gone after its first read); broker secrets are fetched on demand from a plain HTTP endpoint only
+  that silo reaches (`curl -H 'Kevaso-Local: 1' http://169.254.42.1/v1/secrets/NAME/KEY`, ADR 0009);
+  nothing of Kevaso's is installed in a silo; signing keys stay outside (`sign`, ed25519 or
+  ecdsa-p256). A silo with secrets names a `serviceAccount`, and using a secret needs `use` on it
+  for the person who applies the silo and for that account, checked at apply and at every delivery.
+  Per-secret RBAC (`list`, `use`, `read-value`, `write`, by name or label), write-only secrets, and
+  rotation that reaches every silo using a secret;
 - Mac workers (ADR 0012): a Mac joins with `kvoadm worker install` (a signed, notarized `kevasod` under
   launchd) and runs macOS silos with the `tart` runtime, at most two at a time (Apple's licence),
   isolated from each other and from the Mac's network; it can sit behind NAT and dials out like any
-  worker. Xcode and the iOS Simulator run inside such a silo;
+  worker. Xcode and the iOS Simulator run inside such a silo. A `tart` silo takes no secrets, and
+  its egress can't be limited: an EgressPolicy selecting one is refused;
 - OpenShell runtimes: `runtime: openshell` (NVIDIA OpenShell's microVM, no network card) and
   `openshell-container` (its Docker driver, no KVM needed). kevasod installs the pinned release and runs
   its gateways under their own users in locked-down units, one per host, namespace or silo
-  (`--openshell-gateway-scope`). Grants become OpenShell's policy and providers: the silo holds only a
-  placeholder (`$API_KEY`) its programs send, and OpenShell swaps the real key in on the way out. What
-  OpenShell can't do (services, address ranges, UDP, file/env/broker/sign) is refused when you apply;
+  (`--openshell-gateway-scope`). The EgressPolicies that select a silo (and its OpenShellPolicies)
+  become OpenShell's policy; with none, it reaches nothing outside (OpenShell has no allow-all). What
+  OpenShell can't do (services, address ranges, UDP, any secret) is refused when you apply, and so is
+  an EgressPolicy with a rule it can't take;
 - container runtimes: `runtime: docker` / `podman` on the same silo bridge as the VMs (firewall,
-  default-deny egress, exposure and the egress gate apply unchanged), init steps as init containers,
+  egress policies, exposure and the egress gate apply unchanged), init steps as init containers,
   volumes that persist, the same local endpoint as VMs, and a tmpfs `/run` for the secrets the
   host writes. The silo's own process drops `MKNOD`, `NET_RAW` and `SYS_CHROOT` (no new devices,
   no raw sockets, no chroot), on top of `no-new-privileges` and the pid limit;

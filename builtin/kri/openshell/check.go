@@ -4,19 +4,11 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-
-	"kevaso.com/core/sdk/kri"
 )
 
-// K-066: a credential's names reach a command kevasod runs as root (its env name is set in the
-// CLI's environment and named in its arguments) and the text of a provider profile (its name,
-// env, header and host). They are checked where they're used, whatever admission said.
-var (
-	envName    = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
-	headerName = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
-	hostName   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,62}\.)*[a-z0-9-]{1,63}$`)
-	secretName = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$`)
-)
+// K-066: an env name that reaches a command kevasod runs as root is checked where it's used,
+// whatever admission said.
+var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
 
 // reservedEnv are variables the CLI (or anything it loads) acts on.
 var reservedEnv = []string{"HOME", "PATH", "SHELL", "USER", "TMPDIR", "IFS", "ENV", "BASH_ENV"}
@@ -36,22 +28,6 @@ func CheckEnvName(env string) error {
 		if env == r {
 			return fmt.Errorf("env %q: a variable the programs that receive it act on", env)
 		}
-	}
-	return nil
-}
-
-// CheckCredential checks every name of c that a command or a profile takes.
-func CheckCredential(c kri.Credential) error {
-	if err := CheckEnvName(c.Env); err != nil {
-		return fmt.Errorf("secret %s: %w", c.Name, err)
-	}
-	switch {
-	case !secretName.MatchString(c.Name):
-		return fmt.Errorf("secret %q: not a name", c.Name)
-	case !headerName.MatchString(c.Header):
-		return fmt.Errorf("secret %s: header %q: not a header name", c.Name, c.Header)
-	case !hostName.MatchString(c.Host):
-		return fmt.Errorf("secret %s: host %q: not a host name", c.Name, c.Host)
 	}
 	return nil
 }

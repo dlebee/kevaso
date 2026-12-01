@@ -1,26 +1,26 @@
-// Package policy turns a silo's grants and OpenShellPolicies into the policy of a runtime that
-// enforces grants itself (OpenShell, research E037), and says what such a runtime can't enforce.
+// Package policy turns the EgressPolicies that select a silo and its OpenShellPolicies into the
+// policy of a runtime that enforces egress itself (OpenShell, research E037), and says what such
+// a runtime can't enforce.
 package policy
 
 import (
 	"fmt"
 	"sort"
-	"strings"
 
-	"kevaso.com/core/api/client"
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/builtin/kri/openshell"
 	"kevaso.com/core/sdk/kri"
 )
 
-// maxPolicyPorts is the most ports one grant rule may open on a runtime that lists them one by one.
+// maxPolicyPorts is the most ports one egress rule may open on a runtime that lists them one by one.
 const maxPolicyPorts = 16
 
-// For turns a silo's grants and OpenShellPolicies into one runtime policy (OpenShell: research
-// E037). It returns what the runtime can't enforce as problems, so they're reported rather than
-// silently not opened: address ranges (only single addresses), UDP, and delivery modes other than
-// inject. A policy name with no object is skipped, as a missing grant is. Pure.
-func For(s *v1.Silo, grants []*v1.Grant, policies []*v1.OpenShellPolicy, injections []client.Injection) (kri.Policy, []string) {
+// For turns the EgressPolicies that select a silo and its OpenShellPolicies into one runtime
+// policy (OpenShell: research E037). It returns what the runtime can't enforce as problems, so
+// they're reported rather than silently not opened: address ranges (only single addresses), UDP,
+// and rules with no ports. A policy name with no object is skipped. A silo no EgressPolicy
+// selects gets no endpoint from them: OpenShell allows only what its policy lists, so it reaches
+// nothing outside but its OpenShellPolicies' endpoints (it has no "anything"). Pure.
+func For(s *v1.Silo, egress []*v1.EgressPolicy, policies []*v1.OpenShellPolicy) (kri.Policy, []string) {
 	var p kri.Policy
 	var problems []string
 	seen := map[kri.Endpoint]bool{}
@@ -30,24 +30,24 @@ func For(s *v1.Silo, grants []*v1.Grant, policies []*v1.OpenShellPolicy, injecti
 			p.Egress = append(p.Egress, e)
 		}
 	}
-	for _, g := range v1.GrantsFor(s, grants) {
-		for _, r := range g.Spec.Egress {
+	for _, ep := range v1.EgressPoliciesFor(s, egress) {
+		for _, r := range ep.Spec.Egress {
 			e, err := r.Parse()
 			if err != nil {
-				problems = append(problems, fmt.Sprintf("grant %s: %v", g.Name, err))
+				problems = append(problems, fmt.Sprintf("egress policy %s: %v", ep.Name, err))
 				continue
 			}
 			host := e.Host
 			if host == "" {
 				if e.Prefix.Bits() != e.Prefix.Addr().BitLen() {
-					problems = append(problems, fmt.Sprintf("grant %s: %s is an address range; %s opens single addresses and names only", g.Name, r.To, s.Spec.Runtime))
+					problems = append(problems, fmt.Sprintf("egress policy %s: %s is an address range; %s opens single addresses and names only", ep.Name, r.To, s.Spec.Runtime))
 					continue
 				}
 				host = e.Prefix.Addr().String()
 			}
 			for _, proto := range e.Protocols {
 				if proto != "tcp" {
-					problems = append(problems, fmt.Sprintf("grant %s: %s %s: %s has no UDP", g.Name, proto, r.To, s.Spec.Runtime))
+					problems = append(problems, fmt.Sprintf("egress policy %s: %s %s: %s has no UDP", ep.Name, proto, r.To, s.Spec.Runtime))
 				}
 			}
 			if !contains(e.Protocols, "tcp") {
@@ -55,7 +55,7 @@ func For(s *v1.Silo, grants []*v1.Grant, policies []*v1.OpenShellPolicy, injecti
 			}
 			ports := e.Ports
 			if len(ports) == 0 {
-				problems = append(problems, fmt.Sprintf("grant %s: %s needs ports on %s (it lists them one by one)", g.Name, r.To, s.Spec.Runtime))
+				problems = append(problems, fmt.Sprintf("egress policy %s: %s needs ports on %s (it lists them one by one)", ep.Name, r.To, s.Spec.Runtime))
 				continue
 			}
 			n := 0
@@ -63,7 +63,7 @@ func For(s *v1.Silo, grants []*v1.Grant, policies []*v1.OpenShellPolicy, injecti
 				n += pr.To - pr.From + 1
 			}
 			if n > maxPolicyPorts {
-				problems = append(problems, fmt.Sprintf("grant %s: %s opens %d ports; at most %d on %s", g.Name, r.To, n, maxPolicyPorts, s.Spec.Runtime))
+				problems = append(problems, fmt.Sprintf("egress policy %s: %s opens %d ports; at most %d on %s", ep.Name, r.To, n, maxPolicyPorts, s.Spec.Runtime))
 				continue
 			}
 			for _, pr := range ports {
@@ -72,35 +72,6 @@ func For(s *v1.Silo, grants []*v1.Grant, policies []*v1.OpenShellPolicy, injecti
 				}
 			}
 		}
-		for _, sec := range g.Spec.Secrets {
-			if d := sec.Delivery(); d != v1.DeliverInject {
-				problems = append(problems, fmt.Sprintf("grant %s: secret %s: deliver %s isn't available on %s (inject is): %s", g.Name, sec.Name, d, s.Spec.Runtime, notOnSelfEnforced(d)))
-			}
-		}
-		if g.Spec.Operations != nil && g.Spec.Operations.Sign != nil {
-			problems = append(problems, fmt.Sprintf("grant %s: sign isn't available on %s yet", g.Name, s.Spec.Runtime))
-		}
-	}
-	for _, in := range injections {
-		if in.Approval { // OpenShell holds the credential itself: no request could wait for a yes
-			problems = append(problems, fmt.Sprintf("secret %s: approval works through Kevaso's egress gate; %s injects by itself, so it can't ask before each use", in.Secret, s.Spec.Runtime))
-			continue
-		}
-		c := kri.Credential{Name: in.Secret, Env: in.Env, Host: in.Host, Header: in.Header, Value: in.Raw, Version: in.Version}
-		switch {
-		case strings.EqualFold(in.Header, "Authorization") && in.Format == "Bearer {{value}}":
-			c.Bearer = true
-		case in.Format == "{{value}}":
-		default:
-			problems = append(problems, fmt.Sprintf("secret %s: format %q: %s injects \"Bearer {{value}}\" or \"{{value}}\" only", in.Secret, in.Format, s.Spec.Runtime))
-			continue
-		}
-		if err := openshell.CheckCredential(c); err != nil { // K-066: it reaches a root command and a profile
-			problems = append(problems, err.Error())
-			continue
-		}
-		p.Credentials = append(p.Credentials, c)
-		add(kri.Endpoint{Host: in.Host, Port: 443})
 	}
 	for _, op := range v1.PoliciesFor(s, policies) {
 		for _, rule := range op.Spec.NetworkPolicies {
@@ -120,21 +91,19 @@ func For(s *v1.Silo, grants []*v1.Grant, policies []*v1.OpenShellPolicy, injecti
 		a, b := p.Egress[i], p.Egress[j]
 		return a.Host < b.Host || (a.Host == b.Host && a.Port < b.Port)
 	})
-	sort.Slice(p.Credentials, func(i, j int) bool {
-		return p.Credentials[i].Name+p.Credentials[i].Host < p.Credentials[j].Name+p.Credentials[j].Host
-	})
 	return p, problems
 }
 
-// notOnSelfEnforced is why a delivery other than inject can't reach an OpenShell sandbox.
-func notOnSelfEnforced(mode string) string {
-	switch mode {
-	case v1.DeliverFile, v1.DeliverEnv:
-		return "the host can't put a file or a variable in an OpenShell sandbox without something of Kevaso's inside it (its exec runs as the sandbox's own user, not root, and no folder of the host's is mounted in; its environment is OpenShell's)"
-	case v1.DeliverBroker, v1.DeliverSign:
-		return "its sandbox can't reach the host's local endpoint yet (ADR 0009)"
+// SecretProblems are the silo's secrets a runtime that enforces egress itself can't deliver: all
+// of them. The host can't put a file or a variable in an OpenShell sandbox without something of
+// Kevaso's inside it (its exec runs as the sandbox's own user, not root, and no folder of the
+// host's is mounted in; its environment is OpenShell's), and its sandbox can't reach the host's
+// local endpoint (ADR 0009). Pure.
+func SecretProblems(s *v1.Silo) []string {
+	if !s.Spec.UsesSecrets() {
+		return nil
 	}
-	return "not supported"
+	return []string{fmt.Sprintf("%s can't deliver secrets (env, envFrom, secrets): the host can't put a file or a variable in its sandbox without something of Kevaso's inside it, and the sandbox can't reach the host's local endpoint (ADR 0009)", s.Spec.Runtime)}
 }
 
 func contains(l []string, v string) bool {
@@ -146,30 +115,13 @@ func contains(l []string, v string) bool {
 	return false
 }
 
-// Check is what For would refuse for this silo, from its grants alone (admission: before any value
-// exists).
-func Check(s *v1.Silo, grants []*v1.Grant, policies []*v1.OpenShellPolicy) []string {
-	var inj []client.Injection
-	for _, g := range v1.GrantsFor(s, grants) {
-		for _, sec := range g.Spec.Secrets {
-			if sec.Delivery() != v1.DeliverInject || sec.To == nil {
-				continue
-			}
-			header, format := sec.To.Header, sec.To.Format
-			if header == "" {
-				header = "Authorization"
-			}
-			if format == "" {
-				format = "Bearer {{value}}"
-			}
-			inj = append(inj, client.Injection{Host: sec.To.Host, Header: header, Format: format, Secret: sec.Name, Env: sec.Env, Approval: sec.NeedsApproval()})
-		}
-	}
-	_, problems := For(s, grants, policies, inj)
-	return problems
+// Check is what admission refuses for this silo: what For can't enforce, and any secret.
+func Check(s *v1.Silo, egress []*v1.EgressPolicy, policies []*v1.OpenShellPolicy) []string {
+	_, problems := For(s, egress, policies)
+	return append(problems, SecretProblems(s)...)
 }
 
-// SelfEnforced reports whether a runtime enforces grants itself (no host firewall or egress gate).
+// SelfEnforced reports whether a runtime enforces egress itself (no host firewall or egress gate).
 func SelfEnforced(runtime string) bool {
 	return runtime == "openshell" || runtime == "openshell-container"
 }

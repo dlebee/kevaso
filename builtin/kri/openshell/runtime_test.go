@@ -2,7 +2,6 @@ package openshell
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -86,17 +85,17 @@ func TestLifecycle(t *testing.T) {
 	}
 }
 
-func TestPolicyAndCredentials(t *testing.T) {
+func TestPolicy(t *testing.T) {
 	ctx := context.Background()
 	f := newFake()
 	r := newRuntime(f, ScopeHost)
 	_ = r.Create(ctx, kri.Spec{ID: silo})
-	cred := kri.Credential{Name: "anthropic-key", Env: "ANTHROPIC_API_KEY", Host: "api.anthropic.com", Header: "x-api-key", Value: []byte("sk-secret-1"), Version: 1}
-	p := kri.Policy{Egress: []kri.Endpoint{{Host: "api.github.com", Port: 443}, {Host: "api.anthropic.com", Port: 443}}, Credentials: []kri.Credential{cred}}
+	p := kri.Policy{Egress: []kri.Endpoint{{Host: "api.github.com", Port: 443}, {Host: "api.anthropic.com", Port: 443}}}
 	// Before its first start its gateway is down, and only a claimed Start brings it up: the
-	// policy waits (the agent applies it after Start), and nothing is made.
-	if err := r.SetPolicy(ctx, silo, p); err == nil || f.ran("provider create") != 0 {
-		t.Fatalf("a policy before the first start: %v", err)
+	// policy is the file the sandbox is created with, and nothing runs.
+	n := len(f.cmds)
+	if err := r.SetPolicy(ctx, silo, p); err != nil || f.ran("policy set") != 0 || len(f.cmds) != n {
+		t.Fatalf("a policy before the first start: %v, %d commands", err, len(f.cmds)-n)
 	}
 	if err := r.Start(ctx, silo); err != nil {
 		t.Fatal(err)
@@ -104,45 +103,26 @@ func TestPolicyAndCredentials(t *testing.T) {
 	if err := r.SetPolicy(ctx, silo, p); err != nil {
 		t.Fatal(err)
 	}
-	name := ProfileID(silo, cred)
-	if f.ran("profile import -f") != 1 || f.ran("provider create --name "+name+" --type "+name+" --credential ANTHROPIC_API_KEY") != 1 ||
-		f.ran("sandbox provider attach "+SandboxName(silo)+" "+name) != 1 {
-		t.Fatalf("providers:\n%s", strings.Join(f.cmds, "\n"))
-	}
 	pol := string(f.files[policyPath(silo)])
-	for _, want := range []string{"network_policies:", `host: "api.github.com"`, `host: "api.anthropic.com"`, "protocol: rest", `path: "/**"`} {
+	for _, want := range []string{"network_policies:", `host: "api.github.com"`, `host: "api.anthropic.com"`, `path: "/**"`} {
 		if !strings.Contains(pol, want) {
 			t.Errorf("policy missing %q:\n%s", want, pol)
 		}
 	}
+	if strings.Contains(pol, "protocol: rest") {
+		t.Errorf("a plain endpoint is a connection allow, not inspected:\n%s", pol)
+	}
 	// Unchanged: nothing runs.
-	n := len(f.cmds)
+	n = len(f.cmds)
 	if err := r.SetPolicy(ctx, silo, p); err != nil || len(f.cmds) != n {
 		t.Fatalf("unchanged policy ran %d commands", len(f.cmds)-n)
 	}
-	// Rotation: provider update, the value through the environment.
-	p.Credentials[0].Value, p.Credentials[0].Version = []byte("sk-secret-2"), 2
-	if err := r.SetPolicy(ctx, silo, p); err != nil {
-		t.Fatal(err)
-	}
-	if f.ran("provider update "+name+" --credential ANTHROPIC_API_KEY --wait") != 1 || f.ran("policy set "+SandboxName(silo)) != 2 {
-		t.Fatalf("rotation:\n%s", strings.Join(f.cmds[n:], "\n"))
-	}
-	if !strings.Contains(f.envs[len(f.envs)-2], "ANTHROPIC_API_KEY=sk-secret-2") {
-		t.Errorf("the new value didn't go through the environment: %s", f.envs[len(f.envs)-2])
-	}
-	// The credential goes away: detached, deleted.
+	// Changed: pushed.
 	if err := r.SetPolicy(ctx, silo, kri.Policy{Egress: []kri.Endpoint{{Host: "api.github.com", Port: 443}}}); err != nil {
 		t.Fatal(err)
 	}
-	if f.ran("sandbox provider detach "+SandboxName(silo)+" "+name) != 1 || f.ran("provider delete "+name) != 1 {
-		t.Fatalf("removal:\n%s", strings.Join(f.cmds, "\n"))
-	}
-	// No value ever on a command line.
-	for _, c := range f.cmds {
-		if strings.Contains(c, "sk-secret") {
-			t.Fatalf("a secret on a command line: %s", c)
-		}
+	if f.ran("policy set "+SandboxName(silo)) < 2 || strings.Contains(string(f.files[policyPath(silo)]), "anthropic") {
+		t.Fatalf("change:\n%s", strings.Join(f.cmds[n:], "\n"))
 	}
 }
 
@@ -181,7 +161,7 @@ func TestGatewayScopes(t *testing.T) {
 	}
 }
 
-func TestUnitAndProfile(t *testing.T) {
+func TestUnitAndPolicyFile(t *testing.T) {
 	g := Gateway{Key: "vm-host", Port: 17700, Driver: DriverVM}
 	u := g.UnitFile()
 	for _, want := range []string{"User=" + g.User(), "NoNewPrivileges=yes", "CapabilityBoundingSet=\n", "SystemCallFilter=@system-service",
@@ -200,34 +180,13 @@ func TestUnitAndProfile(t *testing.T) {
 	if !strings.Contains(g.TOML("/etc/kevaso/ca.pem"), `additional_ca_bundle = "/etc/kevaso/ca.pem"`) || strings.Contains(g.TOML(""), "supervisor") {
 		t.Error("toml")
 	}
-	bearer := ProfileYAML(silo, kri.Credential{Name: "gh", Env: "GH_TOKEN", Host: "api.github.com", Header: "Authorization", Bearer: true})
-	header := ProfileYAML(silo, kri.Credential{Name: "a", Env: "K", Host: "api.anthropic.com", Header: "X-Api-Key"})
-	for _, doc := range []string{bearer, header, PolicyYAML(kri.Policy{Egress: []kri.Endpoint{{Host: "api.anthropic.com", Port: 443}}, Credentials: []kri.Credential{{Host: "api.anthropic.com"}}})} {
-		var m map[string]any
-		if err := yaml.Unmarshal([]byte(doc), &m); err != nil {
-			t.Fatalf("not YAML: %v\n%s", err, doc)
-		}
-	}
-	var prof struct {
-		Credentials []struct {
-			AuthStyle  string   `yaml:"auth_style"`
-			HeaderName string   `yaml:"header_name"`
-			EnvVars    []string `yaml:"env_vars"`
-		}
-		Endpoints []struct{ Host string }
-		Binaries  []string
-	}
-	_ = yaml.Unmarshal([]byte(header), &prof)
-	if len(prof.Credentials) != 1 || prof.Credentials[0].AuthStyle != "header" || prof.Credentials[0].HeaderName != "x-api-key" ||
-		prof.Credentials[0].EnvVars[0] != "K" || prof.Endpoints[0].Host != "api.anthropic.com" || prof.Binaries[0] != "/**" {
-		t.Errorf("header profile parsed as %+v", prof)
-	}
-	_ = yaml.Unmarshal([]byte(bearer), &prof)
-	if prof.Credentials[0].AuthStyle != "bearer" || prof.Credentials[0].HeaderName != "authorization" {
-		t.Errorf("bearer profile parsed as %+v", prof)
+	doc := PolicyYAML(kri.Policy{Egress: []kri.Endpoint{{Host: "api.anthropic.com", Port: 443}}})
+	var m map[string]any
+	if err := yaml.Unmarshal([]byte(doc), &m); err != nil {
+		t.Fatalf("not YAML: %v\n%s", err, doc)
 	}
 	if PolicyYAML(kri.Policy{}) != basePolicy || strings.Contains(PolicyYAML(kri.Policy{}), "network_policies") {
-		t.Error("no grants must mean no network")
+		t.Error("no egress must mean no network")
 	}
 	for in, want := range map[string]kri.State{"Ready": kri.Running, "Stopped": kri.Stopped, "Provisioning": kri.Running, "Error": kri.Failed} {
 		if Phase(in) != want {
@@ -280,41 +239,6 @@ func TestAStoppedGatewayIsStartedAgainWithTheSilo(t *testing.T) {
 	}
 	if st, _ := r.Status(ctx, silo); st.State != kri.Running || !f.answers(g.Name()) {
 		t.Fatalf("started again: %v, gateway up %v", st.State, f.answers(g.Name()))
-	}
-}
-
-// K-066: a credential's env name, header and host reach a root command's environment, its
-// arguments and a profile's text: checked where they're used, whatever admission said. LD_PRELOAD
-// or HOME would steer the CLI that kevasod runs as root; a newline would write keys of its own
-// into the profile.
-func TestACredentialIsCheckedWhereItIsUsed(t *testing.T) {
-	ctx := context.Background()
-	for _, bad := range []kri.Credential{
-		{Name: "k", Env: "LD_PRELOAD", Host: "api.example.com", Header: "Authorization"},
-		{Name: "k", Env: "HOME", Host: "api.example.com", Header: "Authorization"},
-		{Name: "k", Env: "OPENSHELL_GATEWAY_ENDPOINT", Host: "api.example.com", Header: "Authorization"},
-		{Name: "k", Env: "KEY\nendpoints:", Host: "api.example.com", Header: "Authorization"},
-		{Name: "k", Env: "lower", Host: "api.example.com", Header: "Authorization"},
-		{Name: "k", Env: "KEY", Host: "api.example.com\n  - host: evil", Header: "Authorization"},
-		{Name: "k", Env: "KEY", Host: "api.example.com", Header: "X-Key\nfoo: bar"},
-		{Name: "k\nx", Env: "KEY", Host: "api.example.com", Header: "Authorization"},
-	} {
-		f := newFake()
-		r := newRuntime(f, "")
-		if err := r.Create(ctx, kri.Spec{ID: silo, Image: "ubuntu-24.04"}); err != nil {
-			t.Fatal(err)
-		}
-		bad.Value, bad.Version = []byte("v"), 1
-		if err := r.SetPolicy(ctx, silo, kri.Policy{Credentials: []kri.Credential{bad}}); err == nil {
-			t.Errorf("%q accepted", fmt.Sprintf("%+v", bad))
-		}
-		if f.ran("provider create") != 0 || f.ran("profile import") != 0 {
-			t.Errorf("%+v: the CLI ran with it", bad)
-		}
-	}
-	ok := kri.Credential{Name: "api-key", Env: "API_KEY", Host: "api.example.com", Header: "Authorization", Bearer: true, Value: []byte("v"), Version: 1}
-	if err := CheckCredential(ok); err != nil {
-		t.Fatalf("a good one refused: %v", err)
 	}
 }
 

@@ -115,7 +115,7 @@ func TestEndpointIdentityFromArrivalOnly(t *testing.T) {
 		got[0].Request.Op != client.OpGetSecret || got[0].Request.Name != "db-password" || got[0].Request.Key != "password" {
 		t.Fatalf("relayed %+v", got)
 	}
-	// An address nobody registered (a silo whose grants need no endpoint) gets nothing, and the
+	// An address nobody registered (a silo that needs no endpoint) gets nothing, and the
 	// control plane isn't asked.
 	r.ep.Unregister("uid-node")
 	if resp, _ := r.do(t, http.MethodGet, "/v1/secrets/db-password/password", nil, nil); resp.StatusCode != 404 {
@@ -158,7 +158,6 @@ func TestEndpointRefusesBrowsersAndStrangers(t *testing.T) {
 		"upper-case name":      {"GET", "/v1/secrets/DB/password", nil, 400},
 		"bad duration":         {"GET", "/v1/secrets/db/password?for=forever", nil, 400},
 		"bad approval":         {"GET", "/v1/secrets/db/password?approval=a%20b", nil, 400},
-		"bad slot":             {"POST", "/v1/sign/key?slot=-1", nil, 400},
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := len(r.cp.calls())
@@ -179,7 +178,7 @@ func TestEndpointRefusesBrowsersAndStrangers(t *testing.T) {
 	}
 }
 
-// A secret the silo has no grant for answers exactly like one that doesn't exist (the control
+// A secret the silo isn't given answers exactly like one that doesn't exist (the control
 // plane's NotFound), and other refusals map to their own statuses.
 func TestEndpointRefusals(t *testing.T) {
 	r := newEndpoint(t)
@@ -187,18 +186,13 @@ func TestEndpointRefusals(t *testing.T) {
 		switch q.Request.Name {
 		case "not-mine", "does-not-exist":
 			return client.BrokerResponse{Error: `no secret "` + q.Request.Name + `" for this silo`, Code: client.CodeNotFound}
-		case "validator":
-			return client.BrokerResponse{Error: "slashing protection: slot 7 already signed", Code: client.CodeConflict}
 		}
 		return client.BrokerResponse{Error: "approval gh-x: denied"}
 	}
 	a, ab := r.do(t, "GET", "/v1/secrets/not-mine/token", nil, nil)
 	b, bb := r.do(t, "GET", "/v1/secrets/does-not-exist/token", nil, nil)
 	if a.StatusCode != 404 || b.StatusCode != 404 || strings.ReplaceAll(ab, "not-mine", "X") != strings.ReplaceAll(bb, "does-not-exist", "X") {
-		t.Fatalf("not granted vs missing: %d %q / %d %q", a.StatusCode, ab, b.StatusCode, bb)
-	}
-	if resp, _ := r.do(t, "POST", "/v1/sign/validator?slot=7", []byte("x"), nil); resp.StatusCode != 409 {
-		t.Fatalf("slashing: %d", resp.StatusCode)
+		t.Fatalf("not given vs missing: %d %q / %d %q", a.StatusCode, ab, b.StatusCode, bb)
 	}
 	if resp, body := r.do(t, "GET", "/v1/secrets/gh-admin/token", nil, nil); resp.StatusCode != 403 || !strings.Contains(body, "denied") {
 		t.Fatalf("denied: %d %s", resp.StatusCode, body)
@@ -255,11 +249,11 @@ func TestEndpointSignKeysAndPorts(t *testing.T) {
 		}
 		return client.BrokerResponse{Until: &until}
 	}
-	resp, body := r.do(t, "POST", "/v1/sign/validator-1-key?slot=7", []byte{1, 2}, nil)
+	resp, body := r.do(t, "POST", "/v1/sign/validator-1-key", []byte{1, 2}, nil)
 	if resp.StatusCode != 200 || body != "ab0102\n" {
 		t.Fatalf("sign: %d %q", resp.StatusCode, body)
 	}
-	if q := r.cp.calls()[0].Request; q.Slot == nil || *q.Slot != 7 || !bytes.Equal(q.Payload, []byte{1, 2}) {
+	if q := r.cp.calls()[0].Request; !bytes.Equal(q.Payload, []byte{1, 2}) {
 		t.Fatalf("sign relayed %+v", q)
 	}
 	if resp, body := r.do(t, "GET", "/v1/keys/validator-1-key", nil, nil); resp.StatusCode != 200 || body != "00ff\n" {
@@ -318,7 +312,7 @@ func TestEndpointLimits(t *testing.T) {
 }
 
 // /v1/secrets/NAME/KEY relays the key and answers its bytes; /v1/secrets/NAME/* relays "*" and
-// answers every key the grant gives as JSON; /v1/secrets/NAME alone is refused, never guessed.
+// answers every key the silo's entry gives as JSON; /v1/secrets/NAME alone is refused, never guessed.
 func TestEndpointSecretKeys(t *testing.T) {
 	r := newEndpoint(t)
 	r.cp.answer = func(q client.AgentBrokerRequest) client.BrokerResponse {

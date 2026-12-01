@@ -31,12 +31,13 @@ func TestNetworkView(t *testing.T) {
 	})
 	elsewhere := mk("far", "metal-2", "10.64.9.2", nil)
 	pending := mk("pending", "", "", nil)
-	node.Spec.Grants = []string{"p2p-anywhere", "missing"}
-	grants := []*v1.Grant{
-		{ObjectMeta: meta.ObjectMeta{Name: "p2p-anywhere", Namespace: "web3"}, Spec: v1.GrantSpec{Egress: []v1.EgressRule{{To: "0.0.0.0/0", Ports: []string{"30303"}, Protocols: []string{"tcp", "udp"}}}}},
-		{ObjectMeta: meta.ObjectMeta{Name: "p2p-anywhere", Namespace: "other"}, Spec: v1.GrantSpec{Egress: []v1.EgressRule{{To: "10.0.0.0/8"}}}},
+	node.Labels = map[string]string{"app": "eth"}
+	pols := []*v1.EgressPolicy{
+		{ObjectMeta: meta.ObjectMeta{Name: "p2p-anywhere", Namespace: "web3"}, Spec: v1.EgressPolicySpec{SiloSelector: map[string]string{"app": "eth"},
+			Egress: []v1.EgressRule{{To: "0.0.0.0/0", Ports: []string{"30303"}, Protocols: []string{"tcp", "udp"}}}}},
+		{ObjectMeta: meta.ObjectMeta{Name: "p2p-anywhere", Namespace: "other"}, Spec: v1.EgressPolicySpec{Egress: []v1.EgressRule{{To: "10.0.0.0/8"}}}},
 	}
-	v := NetworkView("metal-1", h, []*v1.Silo{node, plain, pooled, elsewhere, pending}, grants, map[string]map[string][]string{"web3/eth-node": {"p2p": {"web3/far"}}})
+	v := NetworkView("metal-1", h, []*v1.Silo{node, plain, pooled, elsewhere, pending}, pols, map[string]map[string][]string{"web3/eth-node": {"p2p": {"web3/far"}}})
 	if len(v.Local) != 3 || len(v.All) != 4 || v.ExternalIP.String() != "198.51.100.10" || v.InternalIP.String() != "10.0.0.5" {
 		t.Fatalf("view %+v", v)
 	}
@@ -49,8 +50,8 @@ func TestNetworkView(t *testing.T) {
 			if s.LoadBalancerIP.IsValid() || s.EgressIP.IsValid() || len(s.Paths["p2p"]) != 1 { // its IP's address comes with WithIPs
 				t.Errorf("eth-node %+v", s)
 			}
-			if len(s.Egress) != 1 || s.Egress[0].Prefix.String() != "0.0.0.0/0" { // its namespace's grant only
-				t.Errorf("eth-node egress %+v", s.Egress)
+			if !s.Restricted || len(s.Egress) != 1 || s.Egress[0].Prefix.String() != "0.0.0.0/0" { // its namespace's policy only
+				t.Errorf("eth-node egress %v %+v", s.Restricted, s.Egress)
 			}
 		case "web3/pooled":
 			if s.LoadBalancerIP.String() != "198.51.100.17" {
@@ -59,6 +60,9 @@ func TestNetworkView(t *testing.T) {
 		case "web3/plain":
 			if s.EgressIP.IsValid() { // source host: the masquerade does it
 				t.Errorf("plain got an SNAT address")
+			}
+			if s.Restricted || len(s.Egress) != 0 { // no policy selects it: anything outside
+				t.Errorf("plain egress %v %+v", s.Restricted, s.Egress)
 			}
 		}
 	}

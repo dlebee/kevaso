@@ -322,9 +322,13 @@ type SiloSpec struct {
 	Ports    []SiloPort    `json:"ports,omitempty"`
 	Services []SiloService `json:"services,omitempty"`
 	Network  SiloNetwork   `json:"network,omitempty"`
-	// Grants are the Grant objects (in this namespace) the silo uses: what it may reach outside
-	// the cluster and which secrets it gets, and how (design §8).
-	Grants []string `json:"grants,omitempty"`
+	// Env, EnvFrom and Secrets are the secrets the silo uses and how each reaches it (design §8.5,
+	// silosecrets.go): a variable from one key, a variable per key, or a file, a file read once,
+	// the local endpoint (broker) or signatures (sign). Each needs a ServiceAccount with use on
+	// the secret. What the silo may reach outside is EgressPolicy's (egresspolicy.go).
+	Env     []EnvVar        `json:"env,omitempty"`
+	EnvFrom []EnvFromSource `json:"envFrom,omitempty"`
+	Secrets []SiloSecret    `json:"secrets,omitempty"`
 	// Protected: a SiloSet's scale-in never removes this instance (kvo protect silo NAME).
 	Protected bool `json:"protected,omitempty"`
 	// ServiceAccount is the ServiceAccount (in this namespace) the silo runs as: its identity,

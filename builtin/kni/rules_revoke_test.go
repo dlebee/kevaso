@@ -49,7 +49,7 @@ func TestNarrowingAGrantTo443StillAcceptsPort443(t *testing.T) {
 		t.Fatal(err)
 	}
 	silo := func(e v1.ParsedEgress) Silo {
-		return Silo{Key: "dev/api", IP: a("10.64.2.2"), Tap: "kvt02", MAC: "02:00:00:00:00:02", Egress: []v1.ParsedEgress{e}}
+		return Silo{Key: "dev/api", IP: a("10.64.2.2"), Tap: "kvt02", MAC: "02:00:00:00:00:02", Restricted: true, Egress: []v1.ParsedEgress{e}}
 	}
 	prev := host(silo(wide))
 	cur := host(silo(left))

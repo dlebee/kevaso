@@ -108,12 +108,12 @@ func TestWorkerReadScope(t *testing.T) {
 		ObjectMeta: meta.ObjectMeta{Name: "edge"},
 		Spec:       v1.IngressClassSpec{Controller: v1.IngressController{Driver: "nginx", Namespace: "idle", Silo: "proxy"}}})
 	place(t, e, "theirs", "dev", "hv3", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}})
-	mustCreate(t, e, &v1.Grant{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Grant"},
+	mustCreate(t, e, &v1.EgressPolicy{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "EgressPolicy"},
 		ObjectMeta: meta.ObjectMeta{Name: "theirs", Namespace: "dev"},
-		Spec:       v1.GrantSpec{Egress: []v1.EgressRule{{To: "example.com"}}}})
+		Spec:       v1.EgressPolicySpec{Egress: []v1.EgressRule{{To: "example.com"}}}})
 
 	cluster := map[string]bool{"Host": true, "Silo": true, "Service": true, "IngressClass": true, "IP": true, "StorageClass": true, "Provider": true, "Volume": true}
-	related := map[string]bool{"Grant": true, "Secret": true, "Lease": true, "Ingress": true, "OpenShellPolicy": true, "HostDaemon": true}
+	related := map[string]bool{"EgressPolicy": true, "Secret": true, "Lease": true, "Ingress": true, "OpenShellPolicy": true, "HostDaemon": true}
 	for _, k := range v1.Kinds() {
 		_, err := worker.List(e.ctx, k.Kind, "")
 		switch {
@@ -152,16 +152,16 @@ func TestWorkerReadScope(t *testing.T) {
 	if !hasName(namesOf(t, worker, e.ctx, "IngressClass", ""), "", "edge") {
 		t.Fatal("list ingress classes omitted a class whose controller is not here")
 	}
-	// The other host's grant is not. Neither is a namespace this host runs nothing in.
-	if err := worker.Get(e.ctx, "Grant", "dev", "theirs", &v1.Grant{}); code(err) != http.StatusForbidden {
-		t.Fatalf("grant of a silo on another host: want 403, got %v", err)
+	// An egress policy of a namespace this host runs nothing in is not.
+	if err := worker.Get(e.ctx, "EgressPolicy", "dev", "theirs", &v1.EgressPolicy{}); code(err) != http.StatusForbidden {
+		t.Fatalf("egress policy of a namespace with no silo here: want 403, got %v", err)
 	}
-	var missing v1.Grant
-	if err := worker.Get(e.ctx, "Grant", "dev", "missing", &missing); code(err) != http.StatusNotFound {
-		t.Fatalf("missing grant: want 404, got %v", err)
+	var missing v1.EgressPolicy
+	if err := worker.Get(e.ctx, "EgressPolicy", "dev", "missing", &missing); code(err) != http.StatusNotFound {
+		t.Fatalf("missing egress policy: want 404, got %v", err)
 	}
-	if got := namesOf(t, worker, e.ctx, "Grant", "idle"); len(got) != 0 {
-		t.Fatalf("grants in a namespace with no silo here: %v", got)
+	if got := namesOf(t, worker, e.ctx, "EgressPolicy", "idle"); len(got) != 0 {
+		t.Fatalf("egress policies in a namespace with no silo here: %v", got)
 	}
 
 	d := &v1.KindDefinition{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "KindDefinition"},
@@ -187,8 +187,8 @@ func TestWorkerReadScope(t *testing.T) {
 	}
 }
 
-// Grants, secrets, leases and ingresses are readable only for a silo on this host, including one
-// a move is taking to or from it.
+// Secrets, leases and ingresses are readable only for a silo on this host, including one a move is
+// taking to or from it; egress policies only in a namespace with such a silo.
 func TestWorkerReadsOnlyWhatIsOnIt(t *testing.T) {
 	e := setupAuth(t)
 	mustCreate(t, e, ns("dev"))
@@ -196,19 +196,14 @@ func TestWorkerReadsOnlyWhatIsOnIt(t *testing.T) {
 	worker := enrollHost(t, e, "hv2", "worker")
 	_ = enrollHost(t, e, "hv3", "worker")
 
-	mustCreate(t, e, &v1.Grant{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Grant"},
-		ObjectMeta: meta.ObjectMeta{Name: "use", Namespace: "dev"},
-		Spec: v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "db", Key: "password"}},
-			Operations: &v1.GrantOperations{Sign: &v1.SignOperation{KeyRef: "signing"}}}})
-	mustCreate(t, e, &v1.Grant{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Grant"},
-		ObjectMeta: meta.ObjectMeta{Name: "leave", Namespace: "dev"},
-		Spec:       v1.GrantSpec{Egress: []v1.EgressRule{{To: "leave.example.com"}}}})
-	mustCreate(t, e, &v1.Grant{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Grant"},
-		ObjectMeta: meta.ObjectMeta{Name: "far", Namespace: "dev"},
-		Spec:       v1.GrantSpec{Egress: []v1.EgressRule{{To: "far.example.com"}}}})
-	mustCreate(t, e, &v1.Grant{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Grant"},
-		ObjectMeta: meta.ObjectMeta{Name: "unused", Namespace: "idle"},
-		Spec:       v1.GrantSpec{Egress: []v1.EgressRule{{To: "idle.example.com"}}}})
+	egress := func(name, namespace string) *v1.EgressPolicy {
+		return &v1.EgressPolicy{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "EgressPolicy"},
+			ObjectMeta: meta.ObjectMeta{Name: name, Namespace: namespace},
+			Spec:       v1.EgressPolicySpec{Egress: []v1.EgressRule{{To: name + ".example.com"}}}}
+	}
+	mustCreate(t, e, egress("near", "dev"))
+	mustCreate(t, e, egress("unused", "idle"))
+	giveUse(t, e.ctx, e.admin, "dev", "app")
 	for _, name := range []string{"db", "signing", "other"} {
 		mustCreate(t, e, &v1.Secret{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Secret"},
 			ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"}})
@@ -221,33 +216,28 @@ func TestWorkerReadsOnlyWhatIsOnIt(t *testing.T) {
 	mustCreate(t, e, &v1.ServiceAccount{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "ServiceAccount"},
 		ObjectMeta: meta.ObjectMeta{Name: "builder", Namespace: "dev"}, ImagePullSecrets: []string{"sapull"}})
 
-	place(t, e, "web", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{"use"}})
+	place(t, e, "web", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
+		ServiceAccount: "app", Secrets: []v1.SiloSecret{{Name: "db", Key: "password"}, {Name: "signing"}}})
 	place(t, e, "puller", "dev", "hv2", v1.SiloSpec{Runtime: "docker",
 		ServiceAccount: "builder", Container: &v1.ContainerSource{Image: "ghcr.io/acme/web:1", Pull: &v1.ImagePull{Secrets: []string{"pull"}}},
 		Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}})
-	place(t, e, "far", "dev", "hv3", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{"far"}})
-	moving := place(t, e, "moving", "dev", "hv3", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{"leave"}})
+	place(t, e, "far", "dev", "hv3", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
+		ServiceAccount: "app", Secrets: []v1.SiloSecret{{Name: "other"}}})
+	moving := place(t, e, "moving", "dev", "hv3", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}})
 	moving.Status.MovingFrom = "hv2"
 	if err := e.admin.UpdateStatus(e.ctx, moving); err != nil {
 		t.Fatal(err)
 	}
 
-	grants := namesOf(t, worker, e.ctx, "Grant", "")
-	for _, want := range []string{"use", "leave"} {
-		if !hasName(grants, "dev", want) {
-			t.Errorf("grant %s not listed: %v", want, grants)
-		}
+	policies := namesOf(t, worker, e.ctx, "EgressPolicy", "")
+	if !hasName(policies, "dev", "near") || hasName(policies, "idle", "unused") {
+		t.Errorf("egress policies listed: %v, want dev/near and not idle/unused", policies)
 	}
-	for _, ban := range []string{"far", "unused"} {
-		if hasName(grants, "dev", ban) {
-			t.Errorf("grant %s listed: %v", ban, grants)
-		}
+	if err := worker.Get(e.ctx, "EgressPolicy", "dev", "near", &v1.EgressPolicy{}); err != nil {
+		t.Fatalf("egress policy of a namespace with a silo here: %v", err)
 	}
-	if err := worker.Get(e.ctx, "Grant", "dev", "leave", &v1.Grant{}); err != nil {
-		t.Fatalf("grant of a silo moving away: %v", err)
-	}
-	if err := worker.Get(e.ctx, "Grant", "idle", "unused", &v1.Grant{}); code(err) != http.StatusForbidden {
-		t.Fatalf("grant in a namespace with nothing here: want 403, got %v", err)
+	if err := worker.Get(e.ctx, "EgressPolicy", "idle", "unused", &v1.EgressPolicy{}); code(err) != http.StatusForbidden {
+		t.Fatalf("egress policy in a namespace with nothing here: want 403, got %v", err)
 	}
 
 	osp := func(name, namespace string) *v1.OpenShellPolicy {
@@ -272,7 +262,7 @@ func TestWorkerReadsOnlyWhatIsOnIt(t *testing.T) {
 	if err := e.admin.UpdateStatus(e.ctx, leaving); err != nil {
 		t.Fatal(err)
 	}
-	policies := namesOf(t, worker, e.ctx, "OpenShellPolicy", "")
+	policies = namesOf(t, worker, e.ctx, "OpenShellPolicy", "")
 	for _, want := range []string{"use", "leave"} {
 		if !hasName(policies, "dev", want) {
 			t.Errorf("openshell policy %s not listed: %v", want, policies)
@@ -461,10 +451,9 @@ func TestWorkerWatchDoesNotReplay(t *testing.T) {
 	mustCreate(t, e, &v1.Secret{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Secret"},
 		ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "dev", Labels: map[string]string{"gen": "v1"}}})
 	secretGen(t, e, "db", "v2")
-	mustCreate(t, e, &v1.Grant{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Grant"},
-		ObjectMeta: meta.ObjectMeta{Name: "use", Namespace: "dev"},
-		Spec:       v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "db", Key: "password"}}}})
-	place(t, e, "web", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{"use"}})
+	giveUse(t, e.ctx, e.admin, "dev", "app")
+	place(t, e, "web", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
+		ServiceAccount: "app", Secrets: []v1.SiloSecret{{Name: "db", Key: "password"}}})
 	mustCreate(t, e, &v1.Secret{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Secret"},
 		ObjectMeta: meta.ObjectMeta{Name: "other", Namespace: "dev", Labels: map[string]string{"gen": "v1"}}})
 
@@ -493,16 +482,15 @@ func TestWorkerWatchStartsWhenTheSiloArrives(t *testing.T) {
 	mustCreate(t, e, &v1.Secret{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Secret"},
 		ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "dev", Labels: map[string]string{"gen": "v1"}}})
 	secretGen(t, e, "db", "v2")
-	mustCreate(t, e, &v1.Grant{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Grant"},
-		ObjectMeta: meta.ObjectMeta{Name: "use", Namespace: "dev"},
-		Spec:       v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "db", Key: "password"}}}})
+	giveUse(t, e.ctx, e.admin, "dev", "app")
 
 	cancel, ch := watchSecrets(t, e, worker)
 	defer cancel()
 	if got := secretEvs(t, gather(ch, time.Second)); len(got) != 0 {
 		t.Fatalf("before anything is placed here: %+v", got)
 	}
-	place(t, e, "web", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{"use"}})
+	place(t, e, "web", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
+		ServiceAccount: "app", Secrets: []v1.SiloSecret{{Name: "db", Key: "password"}}})
 	if got := secretEvs(t, gather(ch, 5*time.Second)); len(got) != 1 || got[0] != (secretEv{"ADDED", "db", "v2"}) {
 		t.Fatalf("when the silo arrives: %+v", got)
 	}
@@ -515,10 +503,9 @@ func TestWorkerWatchDropsWhenTheSiloLeaves(t *testing.T) {
 	worker := enrollHost(t, e, "hv2", "worker")
 	mustCreate(t, e, &v1.Secret{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Secret"},
 		ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "dev", Labels: map[string]string{"gen": "v2"}}})
-	mustCreate(t, e, &v1.Grant{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Grant"},
-		ObjectMeta: meta.ObjectMeta{Name: "use", Namespace: "dev"},
-		Spec:       v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "db", Key: "password"}}}})
-	s := place(t, e, "web", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{"use"}})
+	giveUse(t, e.ctx, e.admin, "dev", "app")
+	s := place(t, e, "web", "dev", "hv2", v1.SiloSpec{Runtime: "cloud-hypervisor", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
+		ServiceAccount: "app", Secrets: []v1.SiloSecret{{Name: "db", Key: "password"}}})
 
 	cancel, ch := watchSecrets(t, e, worker)
 	defer cancel()

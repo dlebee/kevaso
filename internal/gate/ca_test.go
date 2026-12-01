@@ -16,9 +16,8 @@ import (
 	"time"
 )
 
-// CA is a host's egress CA: its silos trust it, and the gate mints a certificate from it for each
-// host a secret is injected for. Each host has its own, made on the host, never leaving it: a
-// compromised host can only stand in the middle of its own silos' traffic, which it carries anyway.
+// CA is the tests' stand-in internet's CA: the upstream mints a certificate from it for each
+// name it answers for (the gate itself ends no TLS).
 type CA struct {
 	cert *x509.Certificate
 	key  *ecdsa.PrivateKey

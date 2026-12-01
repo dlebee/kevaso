@@ -7,63 +7,46 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/builtin/kri/cloudhypervisor"
 	"kevaso.com/core/internal/cli/kvo"
 	"kevaso.com/core/internal/cli/kvoadm"
-	"kevaso.com/core/sdk/kri"
 	"kevaso.com/core/testbed"
 )
 
-// TestApprovals is design §8.7 on real machines: a grant makes a secret's use wait for a person's
-// yes. On a cloud-hypervisor silo (curl) and a docker silo (a small HTTP client copied in), both
-// calling their local endpoint (ADR 0009) and polling on 428: a broker get waits as a pending Approval until
-// `kvo approve`, and a second get within the access asked for needs no new yes; `kvo deny` fails the
-// call, saying who; an injected key with approval: required holds the HTTPS request at the egress
-// gate until approved, and the key itself never reaches the silo.
+// TestApprovals is design §8.7 on real machines: a silo's secret with approval: required waits
+// for a person's yes. On a cloud-hypervisor silo (curl) and a docker silo (a small HTTP client
+// copied in), both calling their local endpoint (ADR 0009) and polling on 428: a broker get waits
+// as a pending Approval until `kvo approve`, and a second get within the access asked for needs no
+// new yes; `kvo deny` fails the call, saying who.
 //
 //	metal-1  control plane + worker with KVM (cloud-hypervisor) and docker
-//	client   "the internet": HTTPS for api.* (a name from sslip.io)
 func TestApprovals(t *testing.T) {
 	r := newRig(t, 50*time.Minute, map[string]testbed.Spec{
-		"metal":  {Role: "metal", CPUs: 6, Memory: "6GiB", Disk: "40GiB", KVM: true, Shared: true},
-		"client": {Role: "client", CPUs: 1, Memory: "1GiB", Disk: "10GiB", Shared: true},
+		"metal": {Role: "metal", CPUs: 6, Memory: "6GiB", Disk: "40GiB", KVM: true, Shared: true},
 	})
-	metalIP, clientIP := r.ip("metal"), r.ip("client")
-	apiHost := "api." + strings.ReplaceAll(clientIP, ".", "-") + ".sslip.io"
-	t.Logf("metal-1 %s, client %s (%s)", metalIP, clientIP, apiHost)
-	ca := r.internet("client", apiHost)
-	if _, err := r.sh("metal", fmt.Sprintf("mkdir -p /etc/kevaso && printf '%%s' '%s' > /etc/kevaso/test-internet-ca.pem", ca)); err != nil {
-		t.Fatal(err)
-	}
+	metalIP := r.ip("metal")
+	t.Logf("metal-1 %s", metalIP)
 	r.must(kvoadm.Run, "", systemInstall(append(r.sshArgs("metal"),
 		"--name", "metal-1", "--cluster", "e2e", "--api-server", "https://127.0.0.1:6443", "--internal-ip", metalIP, "--worker",
-		"--runtime", "cloud-hypervisor", "--runtime", "docker", "--loop-storage", "30G",
-		"--egress-extra-ca", "/etc/kevaso/test-internet-ca.pem")...)...)
+		"--runtime", "cloud-hypervisor", "--runtime", "docker", "--loop-storage", "30G")...)...)
 	useAdminKvo(t, "e2e") // kvo's own context is a plain user; these steps are an admin's
 
-	ghToken, deployPw, dbPassword, apiKey := randomToken(t), randomToken(t), randomToken(t), randomToken(t)
+	ghToken, deployPw, dbPassword := randomToken(t), randomToken(t), randomToken(t)
 	r.must(kvo.Run, "apiVersion: kevaso/v1\nkind: Namespace\nmetadata: { name: ops }\n", "apply", "-f", "-")
 	r.must(kvo.Run, ghToken, "create", "secret", "gh-token", "-n", "ops", "--from-file", "token=-")
 	r.must(kvo.Run, deployPw, "create", "secret", "deploy-pw", "-n", "ops", "--from-file", "token=-")
 	r.must(kvo.Run, dbPassword, "create", "secret", "db-password", "-n", "ops", "--from-file", "token=-")
-	r.must(kvo.Run, apiKey, "create", "secret", "api-key", "-n", "ops", "--from-file", "token=-", "--allow", "inject", "--write-only")
-	r.must(kvo.Run, `apiVersion: kevaso/v1
-kind: Grant
-metadata: { name: careful, namespace: ops }
-spec:
+	careful := `  serviceAccount: careful
   secrets:
     - { name: gh-token, key: token, approval: { required: true } }
     - { name: deploy-pw, key: token, approval: { required: true } }
     - { name: db-password, key: token }
-    - { name: api-key, key: token, deliver: inject, to: { host: `+apiHost+` }, approval: { required: true } }
----
-apiVersion: kevaso/v1
+`
+	r.must(kvo.Run, secretUser("ops", "careful")+`apiVersion: kevaso/v1
 kind: Silo
 metadata: { name: vm, namespace: ops }
 spec:
@@ -71,8 +54,7 @@ spec:
   vm: { image: ubuntu-24.04 }
   resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
-  grants: [careful]
----
+`+careful+`---
 apiVersion: kevaso/v1
 kind: Silo
 metadata: { name: box, namespace: ops }
@@ -80,12 +62,10 @@ spec:
   runtime: docker
   container: { image: ubuntu-24.04 }
   resources: { requests: { cpu: 1, memory: 512Mi } }
-  grants: [careful]
-`, "apply", "-f", "-")
+`+careful, "apply", "-f", "-")
 	r.waitRunning("ops", 30*time.Minute, "metal", "vm", "box")
 
-	// The docker silo has nothing of Kevaso's (and no curl): it brings its own HTTP client, which
-	// also waits as long as the gate holds a request.
+	// The docker silo has nothing of Kevaso's (and no curl): it brings its own HTTP client.
 	tmp := t.TempDir()
 	hget := filepath.Join(tmp, "hget")
 	_ = os.WriteFile(filepath.Join(tmp, "hget.go"), []byte(strings.Replace(hgetGo, "15 * time.Second", "4 * time.Minute", 1)), 0o644)
@@ -93,27 +73,15 @@ spec:
 	hgetBin, _ := os.ReadFile(hget)
 	r.upload("ops", "box", "/usr/local/bin/hget", hgetBin)
 
-	for _, c := range []struct{ silo, get, client string }{
-		{"vm", "curl -sS --max-time 240 https://" + apiHost + "/v1/models 2>&1", "curl"},
-		{"box", "hget https://" + apiHost + "/v1/models 2>&1", "hget"},
-	} {
+	for _, c := range []struct{ silo, client string }{{"vm", "curl"}, {"box", "hget"}} {
 		t.Run(c.silo, func(t *testing.T) {
-			approvalFlow(t, r.on(t), c.silo, c.get, func(name, query string) string { return secretAsk(c.client, name, query) },
-				apiHost, ghToken, deployPw, dbPassword, apiKey)
+			approvalFlow(t, r.on(t), c.silo, func(name, query string) string { return secretAsk(c.client, name, query) },
+				ghToken, deployPw, dbPassword)
 		})
 	}
 
-	// The key never reached the cloud-hypervisor silo's disk either (read from the host).
-	vm := r.silo("ops", "vm")
-	n := cloudhypervisor.NamesFor(kri.ID{Namespace: vm.Namespace, Name: vm.Name, UID: vm.UID})
-	_, _ = r.sh("metal", "sync")
-	out, err := r.sh("metal", fmt.Sprintf("grep -a -c -F -e '%s' /dev/%s/%s || true", apiKey, cloudhypervisor.VG, n.LV))
-	if c, _ := strconv.Atoi(strings.TrimSpace(out)); err != nil || c != 0 {
-		t.Errorf("the injected key on the vm's disk: %q %v", out, err)
-	} else {
-		t.Log("the injected key on the vm's disk, from the host: 0 times")
-	}
-	if leaked, _ := r.sh("metal", fmt.Sprintf("journalctl -u kevasod --no-pager | grep -c -F -e '%s' -e '%s' || true", apiKey, ghToken)); strings.TrimSpace(leaked) != "0" {
+	// No secret is in kevasod's journal.
+	if leaked, _ := r.sh("metal", fmt.Sprintf("journalctl -u kevasod --no-pager | grep -c -F -e '%s' -e '%s' || true", deployPw, ghToken)); strings.TrimSpace(leaked) != "0" {
 		t.Errorf("a secret is in kevasod's journal: %q", leaked)
 	}
 }
@@ -145,7 +113,7 @@ printf '%s' "${out#200 }"; case "$out" in "200 "*) exit 0 ;; esac; exit 1`
 }
 
 // approvalFlow is the whole flow on one silo; ask(NAME, QUERY) is how it reads a secret.
-func approvalFlow(t *testing.T, r *rig, silo, get string, ask func(name, query string) string, apiHost, ghToken, deployPw, dbPassword, apiKey string) {
+func approvalFlow(t *testing.T, r *rig, silo string, ask func(name, query string) string, ghToken, deployPw, dbPassword string) {
 	type result struct {
 		out  string
 		code int
@@ -179,14 +147,14 @@ func approvalFlow(t *testing.T, r *rig, silo, get string, ask func(name, query s
 		return result{}
 	}
 
-	// Without approval in the same grant: straight through.
+	// A secret of the same silo without approval: straight through.
 	got, _ := r.in("ops", silo, ask("db-password", "wait=20s"))
 	expect(t, "a secret without approval", got, dbPassword)
 
 	// 1. A get waits for a yes; kvo approve lets it through.
 	ch := background(ask("gh-token", "for=5m&wait=3m"))
 	a := pendingApproval(t, r, silo, "gh-token", v1.ApprovalForSecret)
-	if a.Spec.For != "5m0s" || a.Spec.Grant != "careful" {
+	if a.Spec.For != "5m0s" {
 		t.Errorf("approval %s: %+v", a.Name, a.Spec)
 	}
 	held("secret get gh-token", ch)
@@ -226,29 +194,6 @@ func approvalFlow(t *testing.T, r *rig, silo, get string, ask func(name, query s
 		t.Errorf("after the no: exit %d %q (want denied by %s)", res.code, res.out, who)
 	} else {
 		t.Logf("after the no: %s", firstLine(lastLine(res.out)))
-	}
-
-	// 4. An injected key with approval: the gate holds the HTTPS request until the yes.
-	ch = background(get)
-	in := pendingApproval(t, r, silo, "api-key", v1.ApprovalForInject)
-	if in.Spec.Destination == nil || in.Spec.Destination.Host != apiHost || !strings.HasPrefix(in.Spec.Destination.Path, "/v1/models") {
-		t.Errorf("inject approval %s: destination %+v", in.Name, in.Spec.Destination)
-	}
-	held("the HTTPS request at the gate", ch)
-	r.approve("ops", in.Name)
-	res = done("the HTTPS request", ch)
-	expect(t, "the held request goes out with the key", res.out, `"auth": "`+authHash("Bearer "+apiKey)+`"`)
-
-	// The key never appears inside the silo: not in its files, not in any process's environment. The
-	// needle is put together inside, so the command line itself (which a runtime's exec may keep in
-	// an environment variable or a log) never holds it whole.
-	half := len(apiKey) / 2
-	scan := fmt.Sprintf(`k='%s''%s'; grep -rl -F -e "$k" / --exclude-dir=proc --exclude-dir=sys 2>/dev/null | head -5; `+
-		`for e in /proc/[0-9]*/environ; do grep -q -a -F -e "$k" "$e" 2>/dev/null && echo "$e: $(tr '\0' ' ' < "${e%%/environ}/cmdline")"; done; echo end`, apiKey[:half], apiKey[half:])
-	if out, _ := r.in("ops", silo, scan); out != "end" {
-		t.Errorf("the injected key inside the silo:\n%s", out)
-	} else {
-		t.Log("the injected key inside the silo (files, environments): none")
 	}
 }
 

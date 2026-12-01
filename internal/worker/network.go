@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"crypto/x509"
 	"net"
 	"net/netip"
 	"os"
@@ -25,10 +24,10 @@ import (
 )
 
 // NetworkView builds this host's KNI view from the API: its silos (with their taps, addresses,
-// what their grants open and the Ingress paths to them) and every running silo (allowFrom
+// what their EgressPolicies open and the Ingress paths to them) and every running silo (allowFrom
 // sources). A local silo's address here is its status's; WithBindings puts in the one its
 // runtime made its port with. Pure.
-func NetworkView(hostName string, h *v1.Host, silos []*v1.Silo, grants []*v1.Grant, paths map[string]map[string][]string) kni.Host {
+func NetworkView(hostName string, h *v1.Host, silos []*v1.Silo, policies []*v1.EgressPolicy, paths map[string]map[string][]string) kni.Host {
 	view := kni.Host{Bridge: cloudhypervisor.Bridge, Subnet: cloudhypervisor.Network, Gateway: cloudhypervisor.Gateway}
 	if h != nil {
 		view.InternalIP, _ = netip.ParseAddr(h.Internal())
@@ -65,15 +64,15 @@ func NetworkView(hostName string, h *v1.Host, silos []*v1.Silo, grants []*v1.Gra
 			ks.LoadBalancerIP = netip.Addr{}
 			ks.NodePorts, ks.SourceRanges = s.Status.Service.NodePorts, s.Status.Service.SourceRanges
 		}
-		for _, g := range v1.GrantsFor(s, grants) {
-			for _, r := range g.Spec.Egress {
-				if e, err := r.Parse(); err == nil {
-					ks.Egress = append(ks.Egress, e)
-				}
+		eg := v1.EgressOf(s, policies)
+		ks.Restricted = eg.Restricted
+		for _, r := range eg.Rules {
+			if e, err := r.Parse(); err == nil {
+				ks.Egress = append(ks.Egress, e)
 			}
 		}
-		ks.GatePorts = gate.PolicyFor(s, grants).Ports()
-		ks.Endpoint = v1.NeedsEndpoint(s, grants)
+		ks.GatePorts = gate.PolicyFor(s, policies).Ports()
+		ks.Endpoint = v1.NeedsEndpoint(s)
 		// routeWhen (design §0.6), per service: no outside rule for a held service.
 		ks.HeldServices = routing.HeldServices(s)
 		ks.Held = len(s.Spec.Services) > 0 && len(ks.HeldServices) == len(s.Spec.Services)
@@ -194,14 +193,17 @@ func AnnouncedAddresses(hostName string, silos []*v1.Silo) []string {
 
 // RunNetwork keeps the host's silo firewall and pool addresses in line with the API: on every
 // change, and every minute to repair drift. The firewall is reloaded only when its text changes
-// (atomically: nft -f replaces the tables in one transaction). With an egress CA it also runs the
+// (atomically: nft -f replaces the tables in one transaction). With options' Gate it also runs the
 // egress gate.
-func RunNetwork(ctx context.Context, c *client.Client, hostName string, ca *gate.CA, upstream *x509.CertPool, log func(string, ...any)) {
-	RunNetworkWith(ctx, c, hostName, ca, upstream, log, NetworkOptions{})
+func RunNetwork(ctx context.Context, c *client.Client, hostName string, log func(string, ...any)) {
+	RunNetworkWith(ctx, c, hostName, log, NetworkOptions{})
 }
 
 // NetworkOptions are RunNetworkWith's.
 type NetworkOptions struct {
+	// Gate runs the egress gate on the bridge's gateway, for silos EgressPolicies restrict to
+	// names (a Linux worker with a data directory).
+	Gate bool
 	// Held, if set, says when to change nothing on the host (§0.7: the control plane is older
 	// than what this worker saw, or another cluster's): the rules, the pool and announced
 	// addresses stay as they are, and the DNS listeners answer from what they have.
@@ -218,20 +220,18 @@ type NetworkOptions struct {
 }
 
 // RunNetworkWith is RunNetwork with options.
-func RunNetworkWith(ctx context.Context, c *client.Client, hostName string, ca *gate.CA, upstream *x509.CertPool, log func(string, ...any), o NetworkOptions) {
+func RunNetworkWith(ctx context.Context, c *client.Client, hostName string, log func(string, ...any), o NetworkOptions) {
 	held := o.Held
-	silos, hosts, grantsInf := informer.New(c, "Silo"), informer.New(c, "Host"), informer.New(c, "Grant")
-	secretsInf := informer.New(c, "Secret")
+	silos, hosts, policiesInf := informer.New(c, "Silo"), informer.New(c, "Host"), informer.New(c, "EgressPolicy")
 	ingInf, classInf := informer.New(c, "Ingress"), informer.New(c, "IngressClass")
 	svcInf := informer.New(c, "Service")
 	leaseInf := informer.New(c, "Lease")
 	ipInf := informer.New(c, "IP")
-	kept := []*informer.Informer{silos, hosts, grantsInf, ingInf, classInf, svcInf, leaseInf, ipInf} // all but secrets
+	kept := []*informer.Informer{silos, hosts, policiesInf, ingInf, classInf, svcInf, leaseInf, ipInf}
 	sv := newServed(held, kept...)
 	if o.StateFile != "" {
 		if st, ok := seedLastState(o.StateFile, kept...); ok {
-			sv.trust(st)         // also what a worker held from the start serves (K-097)
-			secretsInf.Seed(nil) // never on disk: the gate asks for a secret when it injects it
+			sv.trust(st) // also what a worker held from the start serves (K-097)
 			log("network: starting from the last state this host kept (%s), not waiting for the control plane", o.StateFile)
 		}
 	}
@@ -244,11 +244,10 @@ func RunNetworkWith(ctx context.Context, c *client.Client, hostName string, ca *
 	}
 	silos.AddHandler(poke)
 	hosts.AddHandler(poke)
-	grantsInf.AddHandler(poke)
+	policiesInf.AddHandler(poke)
 	go silos.Run(ctx)
 	go hosts.Run(ctx)
-	go grantsInf.Run(ctx)
-	go secretsInf.Run(ctx)
+	go policiesInf.Run(ctx)
 	ingInf.AddHandler(poke)
 	classInf.AddHandler(poke)
 	go ingInf.Run(ctx)
@@ -261,7 +260,7 @@ func RunNetworkWith(ctx context.Context, c *client.Client, hostName string, ca *
 	go ipInf.Run(ctx)
 	// Every input before the first ruleset: one built without the leases (or services, ingress
 	// classes) closes their ports and resets what an open lease let in, on every restart.
-	for _, inf := range []*informer.Informer{silos, hosts, grantsInf, secretsInf, ingInf, classInf, svcInf, leaseInf, ipInf} {
+	for _, inf := range kept {
 		if !inf.WaitReady(ctx) { // a seed, else the first list (K-062)
 			return
 		}
@@ -269,7 +268,7 @@ func RunNetworkWith(ctx context.Context, c *client.Client, hostName string, ca *
 	// What the DNS listeners and the gate answer from, at each question: while held, the last
 	// trusted state, never the caches (K-097).
 	current := func() []*v1.Silo { return sv.state().silos }
-	currentGrants := func() []*v1.Grant { return sv.state().grants }
+	currentPolicies := func() []*v1.EgressPolicy { return sv.state().policies }
 	currentHosts := func() []*v1.Host { return sv.state().hosts }
 	currentServices := func() []*v1.Service { return sv.state().svcs }
 	nameView := func() names.View { return sv.state().names() }
@@ -282,11 +281,9 @@ func RunNetworkWith(ctx context.Context, c *client.Client, hostName string, ca *
 	dnsOn := &dnsListeners{run: map[string]context.CancelFunc{}}
 	defer dnsOn.stop()
 	gatePort := 0
-	if ca != nil {
-		eg := &egress{c: c, hostName: hostName, ca: ca, upstream: upstream, log: log, silos: current, grants: currentGrants, bound: loaded,
-			hosts: currentHosts, services: currentServices, held: held}
-		secretsInf.AddHandler(func(informer.Key) { eg.invalidate() })
-		grantsInf.AddHandler(func(informer.Key) { eg.invalidate() })
+	if o.Gate {
+		eg := &egress{hostName: hostName, log: log, silos: current, policies: currentPolicies, bound: loaded,
+			hosts: currentHosts, services: currentServices}
 		go runGate(ctx, eg)
 		gatePort = GatePort
 	}
@@ -302,7 +299,7 @@ func RunNetworkWith(ctx context.Context, c *client.Client, hostName string, ca *
 		st := sv.state()
 		isHeld := st.held
 		all, me, svcs := st.silos, st.me(hostName), st.svcs
-		view := WithBindings(NetworkView(hostName, me, all, st.grants, WithIngressPaths(all, svcs, st.ings, st.classes)), readBindings())
+		view := WithBindings(NetworkView(hostName, me, all, st.policies, WithIngressPaths(all, svcs, st.ings, st.classes)), readBindings())
 		view.GatePort = gatePort
 		view.Endpoint = endpointAddr
 		view.Self = self // the agent: the one host process that reaches its silos directly
@@ -325,7 +322,7 @@ func RunNetworkWith(ctx context.Context, c *client.Client, hostName string, ca *
 				loaded.set(kni.Bindings(view.Local))
 				// Remember every allowFrom this host has loaded, not only the latest table. The
 				// next table still resets a flow that is no longer allowed; a reload that dropped
-				// the reset would let the established connection resume. Grants are not remembered.
+				// the reset would let the established connection resume. Egress is not remembered.
 				opened = kni.Remember(opened, base)
 				haveOpened = true
 			}
@@ -360,10 +357,11 @@ func RunNetworkWith(ctx context.Context, c *client.Client, hostName string, ca *
 		dnsOn.keep(ctx, DNSListeners(me), func(addr string, from names.Asker) *DNS {
 			return &DNS{Listen: addr, From: from, View: nameView, Log: log,
 				SiloNamespace: func(a netip.Addr) (string, bool) { return boundNamespace(hostName, current(), loaded, a) },
-				HasGrant: func(a netip.Addr) bool {
+				Reaches: func(a netip.Addr) bool {
 					for _, s := range current() {
 						if s.Status.SiloIP == a.String() && s.DeletionTimestamp == nil {
-							return len(v1.GrantsFor(s, currentGrants())) > 0
+							eg := v1.EgressOf(s, currentPolicies())
+							return !eg.Restricted || len(eg.Rules) > 0
 						}
 					}
 					return false

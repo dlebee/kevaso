@@ -271,10 +271,17 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 				}
 			})
 		}
-		kv(0, "Grants", dash(strings.Join(o.Spec.Grants, ", ")))
+		for i, line := range secretLines(&o.Spec) {
+			label := ""
+			if i == 0 {
+				label = "Secrets"
+			}
+			_, _ = fmt.Fprintf(tw, "%s:\t%s\n", label, line)
+		}
+		if env != nil && env.egress != nil {
+			kv(0, "Egress", egressLine(v1.EgressOf(o, env.egress)))
+		}
 		kv(0, "OpenShell policies", dash(strings.Join(o.Spec.OpenShellPolicies, ", ")))
-		// What proves the silo's identity to the broker (design §8.3): today the host vouches.
-		kv(0, "Assurance", "host (kevasod on its host vouches for it; no vTPM or confidential VM)")
 		conds = o.Status.Conditions
 		if o.Spec.Init != nil && len(o.Spec.Init.Steps) > 0 {
 			tables = append(tables, func() {
@@ -526,73 +533,21 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 				_, _ = fmt.Fprintf(tw, "\t  %s:%d%s\n", e.Host, e.Port, extra)
 			}
 		}
-	case *v1.Grant:
+	case *v1.EgressPolicy:
+		sel := "every silo of the namespace"
+		if len(o.Spec.SiloSelector) > 0 {
+			sel = pairs(o.Spec.SiloSelector)
+		}
+		kv(0, "Silos", sel)
+		if len(o.Spec.Egress) == 0 {
+			kv(0, "Egress", "nothing outside the cluster")
+		}
 		for i, e := range o.Spec.Egress {
 			label := ""
 			if i == 0 {
 				label = "Egress"
 			}
-			ports := "all ports"
-			if len(e.Ports) > 0 {
-				ports = "port " + strings.Join(e.Ports, ",")
-			}
-			protos := "tcp"
-			if len(e.Protocols) > 0 {
-				protos = strings.Join(e.Protocols, "+")
-			}
-			how := "host firewall"
-			if pe, err := e.Parse(); err == nil && pe.Host != "" {
-				how, ports = "egress gate, by TLS name", "port "+portList(pe.Ports)
-			}
-			_, _ = fmt.Fprintf(tw, "%s:\t%s %s %s (%s)\n", label, protos, e.To, ports, how)
-		}
-		for i, sec := range o.Spec.Secrets {
-			label := ""
-			if i == 0 {
-				label = "Secrets"
-			}
-			var how string
-			switch sec.Delivery() {
-			case v1.DeliverInject:
-				t := sec.To
-				h, f := t.Header, t.Format
-				if h == "" {
-					h = "Authorization"
-				}
-				if f == "" {
-					f = "Bearer {{value}}"
-				}
-				how = fmt.Sprintf("tier 2, injection: the egress gate adds %s: %s for %s ({{value}}: the key's value); never in the silo", h, f, t.Host)
-			case v1.DeliverBroker:
-				p := sec.Name + "/" + sec.Key
-				if sec.Key == v1.AllKeys {
-					p = sec.Name + "/KEY or /v1/secrets/" + sec.Name + "/* for every key"
-				}
-				how = "tier 4, broker: the silo fetches it when needed (curl -fsS -H '" + v1.EndpointHeader + ": 1' http://" + v1.EndpointAddress + "/v1/secrets/" + p + ")"
-			case v1.DeliverFile:
-				path := sec.FilePath(sec.Key)
-				if sec.Key == v1.AllKeys {
-					path = strings.TrimSuffix(sec.FilePath("KEY"), "/KEY") + "/ (a folder, a file per key)"
-				}
-				how = "tier 4, file: " + path + " (tmpfs, written by the host, rewritten on rotation)"
-			case v1.DeliverEnv:
-				how = "tier 4, env " + envName(sec) + " — FLAGGED: leaks into child processes, dumps, logs and an agent's context; on docker and podman, also in the engine's container config (inspect)"
-			}
-			name := sec.Name + " (key " + sec.Key + ")"
-			if sec.Key == v1.AllKeys {
-				name = sec.Name + " (every key)"
-			}
-			_, _ = fmt.Fprintf(tw, "%s:\t%s: %s\n", label, name, how)
-		}
-		if op := o.Spec.Operations; op != nil && op.Sign != nil {
-			p := ""
-			if op.Sign.SlashingProtection {
-				p = ", with slashing protection"
-			}
-			kv(0, "Operations", "tier 3, sign with "+op.Sign.KeyRef+p+": the key never leaves Kevaso")
-		}
-		if rq := o.Spec.Requires; rq != nil && rq.Assurance != "" && rq.Assurance != v1.AssuranceHost {
-			kv(0, "Requires", rq.Assurance+" assurance: no silo can have it yet (only host), so the broker refuses")
+			_, _ = fmt.Fprintf(tw, "%s:\t%s\n", label, egressRuleLine(e))
 		}
 	case *v1.IP:
 		conds = o.Status.Conditions
@@ -738,12 +693,88 @@ func portList(ps []v1.PortRange) string {
 	return strings.Join(out, ",")
 }
 
-// envName is the variable (or, for every key, the variables) a secret delivered as env gets.
-func envName(sec v1.GrantSecret) string {
-	if sec.Key != v1.AllKeys {
-		return sec.EnvName(sec.Key)
+// egressRuleLine is one egress rule for describe: what, which ports, and what enforces it.
+func egressRuleLine(e v1.EgressRule) string {
+	ports := "all ports"
+	if len(e.Ports) > 0 {
+		ports = "port " + strings.Join(e.Ports, ",")
 	}
-	return sec.EnvName("KEY") + " for each key"
+	protos := "tcp"
+	if len(e.Protocols) > 0 {
+		protos = strings.Join(e.Protocols, "+")
+	}
+	how := "host firewall"
+	if pe, err := e.Parse(); err == nil && pe.Host != "" {
+		how, ports = "egress gate, by TLS name", "port "+portList(pe.Ports)
+	}
+	return fmt.Sprintf("%s %s %s (%s)", protos, e.To, ports, how)
+}
+
+// egressLine is what a silo may reach outside the cluster, for describe.
+func egressLine(eg v1.SiloEgress) string {
+	if !eg.Restricted {
+		return "anything outside the cluster (no egress policy selects it)"
+	}
+	if len(eg.Rules) == 0 {
+		return "nothing outside the cluster (egress policy " + strings.Join(eg.Policies, ", ") + ")"
+	}
+	var to []string
+	for _, r := range eg.Rules {
+		to = append(to, r.To)
+	}
+	return "only " + strings.Join(to, ", ") + " (egress policy " + strings.Join(eg.Policies, ", ") + ")"
+}
+
+// secretLines are a silo's secrets for describe, one per entry: what, and how it reaches the silo.
+func secretLines(sp *v1.SiloSpec) []string {
+	var out []string
+	flag := " — FLAGGED: leaks into child processes, dumps, logs and an agent's context; on docker and podman, also in the engine's container config (inspect)"
+	for _, e := range sp.Env {
+		if r := e.ValueFrom.SecretKeyRef; r != nil {
+			out = append(out, fmt.Sprintf("%s (key %s): env %s%s", r.Name, r.Key, e.Name, flag))
+		}
+	}
+	for _, e := range sp.EnvFrom {
+		if e.SecretRef != nil {
+			out = append(out, fmt.Sprintf("%s (every key): env %s for each key%s", e.SecretRef.Name, v1.EnvFromName(e.Prefix, "KEY"), flag))
+		}
+	}
+	for _, e := range sp.Secrets {
+		name := e.Name + " (key " + e.Key + ")"
+		if e.Key == "" {
+			name = e.Name + " (every key)"
+		}
+		file := func() string {
+			if e.Key == "" {
+				return strings.TrimSuffix(e.FilePath("KEY"), "/KEY") + "/ (a folder, a file per key)"
+			}
+			return e.FilePath(e.Key)
+		}
+		var how string
+		switch e.Delivery() {
+		case v1.DeliverBroker:
+			p := e.Name + "/" + e.Key
+			if e.Key == "" {
+				p = e.Name + "/KEY or /v1/secrets/" + e.Name + "/* for every key"
+			}
+			how = "broker: the silo fetches it when needed (curl -fsS -H '" + v1.EndpointHeader + ": 1' http://" + v1.EndpointAddress + "/v1/secrets/" + p + ")"
+		case v1.DeliverFile:
+			how = "file: " + file() + " (tmpfs, written by the host, rewritten on rotation)"
+		case v1.DeliverOnce:
+			how = "once: " + file() + " (tmpfs, written by the host at each start, removed after its first read)"
+		case v1.DeliverSign:
+			name = e.Name
+			how = "sign: the silo asks for signatures; the key never leaves Kevaso"
+		}
+		if e.NeedsApproval() {
+			how += "; each use waits for a person's yes"
+		}
+		out = append(out, name+": "+how)
+	}
+	if len(out) == 0 {
+		out = append(out, "-")
+	}
+	return out
 }
 
 // keysLine lists a secret's keys for describe.

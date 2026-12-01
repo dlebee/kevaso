@@ -32,7 +32,6 @@ import (
 // Internal store kinds; the API never serves them.
 const (
 	KindValue  = "SecretValue"
-	KindSigned = "SignState"
 	KindEscrow = "KMSEscrow"
 )
 
@@ -253,12 +252,11 @@ func (v *Vault) PersonValue(ctx context.Context, sec *v1.Secret) (map[string][]b
 	return d, r.Version, err
 }
 
-// Forget removes a deleted secret's value and signing state.
+// Forget removes a deleted secret's value.
 func (v *Vault) Forget(ctx context.Context, ns, name string) {
-	for _, k := range []store.Key{valueKey(ns, name), {Kind: KindSigned, Namespace: ns, Name: name}} {
-		if o, err := v.Store.Get(ctx, k); err == nil {
-			_, _ = v.Store.Delete(ctx, k, o.Revision)
-		}
+	k := valueKey(ns, name)
+	if o, err := v.Store.Get(ctx, k); err == nil {
+		_, _ = v.Store.Delete(ctx, k, o.Revision)
 	}
 }
 
@@ -366,22 +364,10 @@ func PublicKey(typ string, value []byte) (string, error) {
 	return "", nil
 }
 
-// ErrSlashing: a different payload for a slot already signed (or an older slot).
-var ErrSlashing = errors.New("refused by slashing protection")
-
-type signState struct {
-	UID  string `json:"uid"`
-	Slot int64  `json:"slot"`
-	Hash string `json:"hash"` // sha256 of the payload signed for Slot
-}
-
-// SignRequest is one signature to make.
+// SignRequest is one signature to make. Kevaso signs what it is asked to: protection against
+// signing twice (slashing) belongs to the validator client, which knows its chain's rules.
 type SignRequest struct {
 	Payload []byte
-	// Slot, with protection on, must never go back, and one slot gets one payload only (signing
-	// the same payload again is fine).
-	Slot       *int64
-	Protection bool
 }
 
 // Sign signs with the secret's key, which never leaves the control plane. ed25519 signs the payload;
@@ -399,14 +385,6 @@ func (v *Vault) Sign(ctx context.Context, sec *v1.Secret, req SignRequest) ([]by
 	if err != nil {
 		return nil, err
 	}
-	if req.Protection {
-		if req.Slot == nil {
-			return nil, fmt.Errorf("%w: this key needs a slot with every payload", ErrSlashing)
-		}
-		if err := v.protect(ctx, sec, *req.Slot, req.Payload); err != nil {
-			return nil, err
-		}
-	}
 	switch k := k.(type) {
 	case ed25519.PrivateKey:
 		return ed25519.Sign(k, req.Payload), nil
@@ -415,47 +393,6 @@ func (v *Vault) Sign(ctx context.Context, sec *v1.Secret, req SignRequest) ([]by
 		return ecdsa.SignASN1(rand.Reader, k, h[:])
 	}
 	return nil, errors.New("unsupported key")
-}
-
-// protect records the slot before signing (so two concurrent requests can't both pass).
-func (v *Vault) protect(ctx context.Context, sec *v1.Secret, slot int64, payload []byte) error {
-	sum := sha256.Sum256(payload)
-	h := hex.EncodeToString(sum[:])
-	k := store.Key{Kind: KindSigned, Namespace: sec.Namespace, Name: sec.Name}
-	for attempt := 0; attempt < 10; attempt++ {
-		next, _ := json.Marshal(signState{UID: sec.UID, Slot: slot, Hash: h})
-		cur, err := v.Store.Get(ctx, k)
-		if errors.Is(err, store.ErrNotFound) {
-			if _, err := v.Store.Create(ctx, k, next); errors.Is(err, store.ErrExists) {
-				continue
-			} else {
-				return err
-			}
-		}
-		if err != nil {
-			return err
-		}
-		var st signState
-		if err := json.Unmarshal(cur.Data, &st); err != nil {
-			return err
-		}
-		if st.UID == sec.UID {
-			switch {
-			case slot < st.Slot:
-				return fmt.Errorf("%w: slot %d is before the last signed slot %d", ErrSlashing, slot, st.Slot)
-			case slot == st.Slot && h != st.Hash:
-				return fmt.Errorf("%w: slot %d was already signed with a different payload", ErrSlashing, slot)
-			case slot == st.Slot:
-				return nil
-			}
-		}
-		if _, err := v.Store.Update(ctx, k, next, cur.Revision); errors.Is(err, store.ErrConflict) {
-			continue
-		} else {
-			return err
-		}
-	}
-	return errors.New("signing state keeps changing; try again")
 }
 
 // ── the recovery escrow ──────────────────────────────────────────────────────

@@ -162,7 +162,7 @@ func TestNetworkLoopOpensOnTheIP(t *testing.T) {
 	defer func() { applyRules = old }()
 	done := make(chan struct{})
 	go func() {
-		RunNetworkWith(ctx, client.New(api.URL), "metal-1", nil, nil, func(string, ...any) {}, NetworkOptions{})
+		RunNetworkWith(ctx, client.New(api.URL), "metal-1", func(string, ...any) {}, NetworkOptions{})
 		close(done)
 	}()
 	defer func() { cancel(); <-done; api.CloseClientConnections() }()

@@ -21,12 +21,10 @@ func TestApprovalAnsweredAtOnce(t *testing.T) {
 	if err := c.admin.Create(c.ctx, secretObj("gh-admin", nil, "ghp-admin")); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.admin.Create(c.ctx, grantObj("dangerous", v1.GrantSpec{
-		Secrets: []v1.GrantSecret{{Name: "gh-admin", Key: "token", Approval: &v1.ApprovalRule{Required: true}}}})); err != nil {
-		t.Fatal(err)
-	}
+	saUses(t, c.ctx, c.admin, "web3", "agent")
 	node := silo("agent", "web3")
-	node.Spec.Grants = []string{"dangerous"}
+	node.Spec.ServiceAccount = "agent"
+	node.Spec.Secrets = []v1.SiloSecret{{Name: "gh-admin", Key: "token", Approval: &v1.ApprovalRule{Required: true}}}
 	if err := c.admin.Create(c.ctx, node); err != nil {
 		t.Fatal(err)
 	}

@@ -67,7 +67,7 @@ func TestRunNetworkFirstApplyAfterARestartKeepsOpenLeases(t *testing.T) {
 	applyRules = func(_ context.Context, rules string) error { applied <- rules; return nil }
 	defer func() { applyRules = old }()
 	done := make(chan struct{})
-	go func() { RunNetwork(ctx, client.New(slow.URL), "hv1", nil, nil, func(string, ...any) {}); close(done) }()
+	go func() { RunNetwork(ctx, client.New(slow.URL), "hv1", func(string, ...any) {}); close(done) }()
 	defer func() { cancel(); <-done; slow.CloseClientConnections(); api.CloseClientConnections() }()
 
 	select {

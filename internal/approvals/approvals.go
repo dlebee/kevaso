@@ -108,11 +108,10 @@ func StateOf(a *v1.Approval, siloUID, secretUID string, now time.Time) State {
 type Call struct {
 	Namespace, Silo, SiloUID string
 	Secret, SecretUID        string
-	Use, Grant               string
+	Use                      string
 	For                      string // access wanted once approved ("" → the default)
 	Wait                     string // how long to wait for an answer ("" → the default)
 	Poll                     string // the approval this call is waiting on; "" for a new ask
-	Destination              *v1.ApprovalDestination
 	PayloadHash, Summary     string
 }
 
@@ -177,8 +176,8 @@ func newRequest(c Call, l Limits, now time.Time) (*v1.Approval, error) {
 		TypeMeta:   meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Approval"},
 		ObjectMeta: meta.ObjectMeta{Namespace: c.Namespace, Name: Name(c.Silo, c.SiloUID, c.Use, c.Secret, c.SecretUID)},
 		Spec: v1.ApprovalSpec{
-			Silo: c.Silo, SiloUID: c.SiloUID, Secret: c.Secret, SecretUID: c.SecretUID, Use: c.Use, Grant: c.Grant,
-			Destination: c.Destination, PayloadHash: c.PayloadHash, Summary: c.Summary,
+			Silo: c.Silo, SiloUID: c.SiloUID, Secret: c.Secret, SecretUID: c.SecretUID, Use: c.Use,
+			PayloadHash: c.PayloadHash, Summary: c.Summary,
 			For: access.String(), RequestedAt: now, ExpiresAt: now.Add(wait),
 		},
 		Status: v1.ApprovalStatus{Phase: v1.ApprovalPending},
@@ -209,7 +208,7 @@ func expire(a *v1.Approval) *v1.Approval {
 	return &c
 }
 
-// RequestID names what a request asks for: its silo, secret or port, use, grant, destination,
+// RequestID names what a request asks for: its silo, secret or port, use,
 // payload and the access wanted, as the full SHA-256 of all of it (64 hex digits). A request asked
 // again with anything different has another ID (when it was asked, and until when it waits, are
 // not part of it). A person's answer carries the ID of the request they read, so a yes is for
@@ -217,7 +216,7 @@ func expire(a *v1.Approval) *v1.Approval {
 // to read.
 func RequestID(a *v1.Approval) string {
 	sp := a.Spec
-	b, _ := json.Marshal([]any{sp.Silo, sp.SiloUID, sp.Secret, sp.SecretUID, sp.Port, sp.Use, sp.Grant, sp.Destination, sp.PayloadHash, sp.Summary, sp.For})
+	b, _ := json.Marshal([]any{sp.Silo, sp.SiloUID, sp.Secret, sp.SecretUID, sp.Port, sp.Use, sp.PayloadHash, sp.Summary, sp.For})
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }

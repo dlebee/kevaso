@@ -4,18 +4,18 @@
 //
 // Default deny, as the design's table says: no silo reaches another silo's ports (on this host or
 // across the mesh) unless the receiving silo's service port names it in allowFrom; nothing outside
-// reaches a silo unless a service port opens on the host (hostPort) or a load balancer; a silo reaches nothing
-// outside the cluster unless one of its
-// Grants opens it (raw TCP/UDP to a CIDR here; host names through the egress gate); silos can't
-// reach the mesh's host addresses, nor their own host beyond DNS, ping and, for a silo whose grants
-// need one, its local endpoint (ADR 0009). A silo also reaches no host's own address on the silo
+// reaches a silo unless a service port opens on the host (hostPort) or a load balancer. Outbound,
+// a silo reaches anything outside the cluster until EgressPolicies select it, then only what they
+// open (raw TCP/UDP to a CIDR here; host names through the egress gate); silos can't reach the
+// mesh's host addresses, nor their own host beyond DNS, ping and, for a silo that needs one, its
+// local endpoint (ADR 0009). A silo also reaches no host's own address on the silo
 // network (10.64.N.1), on this host or another, and a packet that arrives over the mesh from a
 // silo reaches nothing of this host. Exposed ports are DNAT (the client's address is kept: E009), and a silo's
 // outbound source is SNAT to its service's or its pool's address when it asks.
 //
 // IPv6 at the edge (the IPv6 effort): with an IPv6 silo subnet (Host.Subnet6), every rule that
 // opens something from or to outside has its IPv6 twin in the same inet table: a host port DNAT
-// to the silo's IPv6 address, its forward accept, leases' cuts, grants with IPv6 ranges, the
+// to the silo's IPv6 address, its forward accept, leases' cuts, egress rules with IPv6 ranges, the
 // closed ranges, NAT66 (masquerade, or SNAT to a kept IPv6 IP) and the per-port binding. Silo to
 // silo, Services and load balancers stay IPv4 (the mesh is IPv4); everything not opened is
 // dropped over IPv6 too.
@@ -53,11 +53,16 @@ type Silo struct {
 	// EgressIPv6 is where its IPv6 traffic leaves from (a kept IPv6 IP's address with
 	// egress.source; invalid: the host's, by masquerade).
 	EgressIPv6 netip.Addr
-	// Egress is what its Grants open outside the cluster (CIDR rules, IPv4 or IPv6; host names go
-	// through the egress gate). An IPv6 range opens only when the silo has an IPv6 address here.
+	// Restricted: EgressPolicies select it, and it reaches only what they open (Egress, and the
+	// gate for names). Not restricted, it reaches anything outside the cluster: the closed ranges
+	// and this host's own addresses are still dropped first, as for any rule.
+	Restricted bool
+	// Egress is what its EgressPolicies open outside the cluster (CIDR rules, IPv4 or IPv6; host
+	// names go through the egress gate). An IPv6 range opens only when the silo has an IPv6
+	// address here.
 	Egress []v1.ParsedEgress
 	// GatePorts are the TCP ports its traffic outside the cluster goes to the egress gate on
-	// (grants by host name, injected secrets).
+	// (its policies' rules by host name).
 	GatePorts []v1.PortRange
 	// NodePorts are host ports a plugin's load balancer sends its service ports to, from
 	// SourceRanges only (a NodeBalancer's addresses).
@@ -272,7 +277,7 @@ type Host struct {
 	Subnet6  netip.Prefix
 	Gateway6 netip.Addr
 	// OwnIPs are the host's other addresses, IPv4 or IPv6 (its named extra addresses, the IPs its
-	// silos hold here): like its main ones, no silo reaches the host on them, whatever a grant says.
+	// silos hold here): like its main ones, no silo reaches the host on them, whatever a policy says.
 	OwnIPs []netip.Addr
 	Local  []Silo // silos on this host
 	All    []Silo // every silo in the cluster with an address, to resolve allowFrom sources
@@ -293,8 +298,8 @@ type Host struct {
 	Self string
 	// Revoke is the allowFrom entries previously loaded (nil on the first load). A flow that was
 	// allowed then and is not allowed now is reset, the same way a lease's connections are when
-	// the lease ends. Flows that are still allowed are not. A grant is not remembered and adds no
-	// cut: new connections follow the grants loaded now.
+	// the lease ends. Flows that are still allowed are not. An egress rule is not remembered and
+	// adds no cut: new connections follow the policies loaded now.
 	Revoke *Host
 }
 
@@ -309,7 +314,7 @@ var MeshDevices = []string{"kevaso0", "kevaso1"}
 // servicesAll is where Services' virtual IPs are (v1.ServiceCIDR).
 const servicesAll = "10.65.0.0/16"
 
-// closedRangeDrops refuses silo egress to every range a grant never opens, before any per-grant
+// closedRangeDrops refuses silo egress to every range a policy never opens, before any egress
 // accept. Link-local 169.254/16 is one of those ranges. With IPv6 on (Subnet6), its twin too:
 // the API's IPv6 closed ranges (loopback, link-local, multicast) and closed6, which holds every
 // host's silo subnet (the cluster's ULA, and any other) and IPv4 reached through IPv6.
@@ -340,12 +345,12 @@ func closedRangeDrops(h Host) []string {
 	return out
 }
 
-// closed6 are the IPv6 ranges a grant never opens beyond the API's: the unspecified address,
+// closed6 are the IPv6 ranges a policy never opens beyond the API's: the unspecified address,
 // unique local (every host's silo subnet is in the cluster's ULA /48, and the silos are reached
 // over the mesh by IPv4 only), and IPv4-mapped addresses (an IPv4 address is reached by IPv4).
 var closed6 = []string{"::/128", "::ffff:0:0/96", "fc00::/7"}
 
-// hostAddressDrops refuses silo egress to this host's own addresses. A wide grant does not
+// hostAddressDrops refuses silo egress to this host's own addresses. A wide rule does not
 // name them; the same addresses the egress gate keeps off a name (InternalIP, ExternalIP), and
 // their IPv6 twins when IPv6 is on.
 func hostAddressDrops(h Host) []string {
@@ -409,7 +414,7 @@ func set(items []string) string {
 // traffic through. TCP is reset, so both ends learn at once; UDP is dropped. These lease cuts match
 // only translated connections, and they are inet rules: the bridge family accepts reject only in
 // prerouting and input, and a lease cut is not written there. A removed allowFrom entry is cut on
-// its own match, without ct status dnat, and only for the flow that entry allowed. A grant is not cut.
+// its own match, without ct status dnat, and only for the flow that entry allowed. An egress rule is not cut.
 func cutRules(bridge string, ip netip.Addr, proto string, port int, orig string) []string {
 	verdict := "drop"
 	if proto == "tcp" {
@@ -816,25 +821,34 @@ func Generate(h Host) (string, []Problem) {
 			redirect = append(redirect, fmt.Sprintf("iifname %q ip saddr %s ip daddr != { %s, %s, 10.62.0.0/16, 10.63.0.0/16 } tcp dport %s redirect to :%d",
 				h.Bridge, s.IP, silosAll, servicesAll, set(ps), h.GatePort))
 		}
-		// Outbound: only what its grants open.
+		// Outbound: anything outside (no policy selects it), or only what its policies open.
+		if !s.Restricted {
+			egress = append(egress, fmt.Sprintf("iifname %q ip saddr %s accept", h.Bridge, s.IP))
+			if s.IP6.IsValid() {
+				egress = append(egress, fmt.Sprintf("iifname %q ip6 saddr %s accept", h.Bridge, s.IP6))
+			}
+		}
 		for _, e := range s.Egress {
+			if !s.Restricted {
+				break
+			}
 			if !e.Prefix.IsValid() {
 				continue
 			}
 			from := s.IP
 			if !e.Prefix.Addr().Is4() {
 				if e.Prefix.Addr().Is4In6() || e.Prefix.Addr().Zone() != "" {
-					g.bad("Silo", s.Key, "", e.Prefix.String(), "a grant's IPv4-mapped IPv6 range; write the IPv4 range")
+					g.bad("Silo", s.Key, "", e.Prefix.String(), "an egress rule's IPv4-mapped IPv6 range; write the IPv4 range")
 					continue
 				}
 				if from = s.IP6; !from.IsValid() {
-					continue // no IPv6 for this silo here: an IPv6 grant opens nothing (not a problem)
+					continue // no IPv6 for this silo here: an IPv6 rule opens nothing (not a problem)
 				}
 			}
 			var ps []string
 			for _, p := range e.Ports {
 				if !okPort(p.From) || !okPort(p.To) || p.From > p.To {
-					g.bad("Silo", s.Key, "", p.String(), "a grant's port range the rules can't take")
+					g.bad("Silo", s.Key, "", p.String(), "an egress rule's port range the rules can't take")
 					continue
 				}
 				ps = append(ps, p.String())
@@ -844,7 +858,7 @@ func Generate(h Host) (string, []Problem) {
 			}
 			for _, proto := range e.Protocols {
 				if !okProto(proto) {
-					g.bad("Silo", s.Key, "", proto, "a grant's protocol the rules can't take")
+					g.bad("Silo", s.Key, "", proto, "an egress rule's protocol the rules can't take")
 					continue
 				}
 				fam := family(from)
@@ -1000,17 +1014,17 @@ func Generate(h Host) (string, []Problem) {
 	}
 	w("    oifname %q drop", h.Bridge)
 	// From silos: replies, then never a host's own address on the silo network (10.64.N.1, here or
-	// on another host), then other silos (their host decides), then grants only.
+	// on another host), then other silos (their host decides), then its egress.
 	w("    iifname %q ct state established,related accept", h.Bridge)
 	w("    iifname %q ip daddr %s drop", h.Bridge, siloGatewaySet()) // a silo reaches no host's own address on the silo network
 	w("    iifname %q ip daddr %s accept", h.Bridge, silosAll)
-	// A grant's accept can be as wide as 0.0.0.0/0. These drops are first, so that still means
+	// An egress accept can be as wide as anything (a silo no policy selects). These drops are first, so that still means
 	// the internet: not a closed range, not link-local, not this host's own addresses. Silo
 	// traffic was accepted on the line above; Services are already translated to a silo address.
-	for _, r := range closedRangeDrops(h) { // a grant never reaches a closed range
+	for _, r := range closedRangeDrops(h) { // egress never reaches a closed range
 		w("    %s", r)
 	}
-	for _, r := range hostAddressDrops(h) { // a grant never reaches this host's own addresses
+	for _, r := range hostAddressDrops(h) { // egress never reaches this host's own addresses
 		w("    %s", r)
 	}
 	for _, r := range egress {

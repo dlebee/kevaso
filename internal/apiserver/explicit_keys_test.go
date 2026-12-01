@@ -13,8 +13,8 @@ import (
 )
 
 // Keys are always explicit (hack/design/secret-keys.md): writes name every key, fixed-shape secrets
-// hold their own key names, /value names a key or "*", grants name a key or "*", and the broker
-// answers exactly the key asked for.
+// hold their own key names, /value names a key or "*", a silo's entry names a key or leaves it
+// out for every key, and the broker answers exactly the key asked for.
 
 func tmeta(k string) meta.TypeMeta { return meta.TypeMeta{APIVersion: v1.APIVersion, Kind: k} }
 
@@ -99,34 +99,44 @@ func TestExplicitKeysGrantAdmission(t *testing.T) {
 		Spec: v1.SecretSpec{Data: map[string][]byte{"username": []byte("app"), "password": []byte("s3cret")}}}); err != nil {
 		t.Fatal(err)
 	}
-	grant := func(name string, gs ...v1.GrantSecret) error {
-		return e.admin.Create(e.ctx, &v1.Grant{TypeMeta: tmeta("Grant"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"}, Spec: v1.GrantSpec{Secrets: gs}})
+	giveUse(t, e.ctx, e.admin, "dev", "app")
+	silo := func(name string, sp v1.SiloSpec) error {
+		sp.Runtime, sp.ServiceAccount = "docker", "app"
+		sp.Container = &v1.ContainerSource{Image: "ghcr.io/acme/api:v1"}
+		sp.Resources = v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}
+		return e.admin.Create(e.ctx, &v1.Silo{TypeMeta: tmeta("Silo"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"}, Spec: sp})
 	}
-	to := &v1.InjectTarget{Host: "api.example.com"}
+	ref := func(key string) v1.EnvVarSource {
+		return v1.EnvVarSource{SecretKeyRef: &v1.SecretKeySelector{Name: "db", Key: key}}
+	}
 	for _, c := range []struct {
-		gs   v1.GrantSecret
+		sp   v1.SiloSpec
 		want string
 	}{
-		{v1.GrantSecret{Name: "db"}, `secret db: key is required: name one key (key: KEY) or every key (key: "*")`},
-		{v1.GrantSecret{Name: "db", Deliver: v1.DeliverEnv}, `or every key (key: "*")`},
-		{v1.GrantSecret{Name: "db", Deliver: v1.DeliverInject, To: to}, "name the one key to inject (key: KEY)"},
-		{v1.GrantSecret{Name: "db", Key: v1.AllKeys, Deliver: v1.DeliverInject, To: to}, `inject adds one key: name it (key: KEY), not "*"`},
-		{v1.GrantSecret{Name: "db", Key: "value"}, `secret db has no key "value" (its keys: password, username)`},
-		{v1.GrantSecret{Name: "db", Key: "a b"}, `key "a b"`},
+		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Key: v1.AllKeys}}}, `key "*"`},
+		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Deliver: v1.DeliverEnv}}}, "deliver env goes in env"},
+		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Deliver: "inject"}}}, `deliver "inject"`},
+		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Key: "value"}}}, `secret db has no key "value" (its keys: password, username)`},
+		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Key: "a b"}}}, `key "a b"`},
+		{v1.SiloSpec{Secrets: []v1.SiloSecret{{Name: "db", Deliver: v1.DeliverFile, Approval: &v1.ApprovalRule{Required: true}}}}, "approval is for broker and sign only"},
+		{v1.SiloSpec{Env: []v1.EnvVar{{Name: "PW", ValueFrom: ref("")}}}, "name one key"},
+		{v1.SiloSpec{Env: []v1.EnvVar{{Name: "PW", ValueFrom: ref("nope")}}}, `has no key "nope"`},
+		{v1.SiloSpec{Env: []v1.EnvVar{{Name: "1PW", ValueFrom: ref("password")}}}, "not starting with a digit"},
 	} {
-		if err := grant("bad", c.gs); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%+v: %v; want a refusal saying %q", c.gs, err, c.want)
+		if err := silo("bad", c.sp); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%+v: %v; want a refusal saying %q", c.sp, err, c.want)
 		}
 	}
-	for i, gs := range []v1.GrantSecret{
-		{Name: "db", Key: "password"},
-		{Name: "db", Key: v1.AllKeys},
-		{Name: "db", Key: v1.AllKeys, Deliver: v1.DeliverFile},
-		{Name: "db", Key: v1.AllKeys, Deliver: v1.DeliverEnv},
-		{Name: "db", Key: "password", Deliver: v1.DeliverInject, To: to},
+	for i, sp := range []v1.SiloSpec{
+		{Secrets: []v1.SiloSecret{{Name: "db", Key: "password"}}},
+		{Secrets: []v1.SiloSecret{{Name: "db"}}},
+		{Secrets: []v1.SiloSecret{{Name: "db", Deliver: v1.DeliverFile}}},
+		{Secrets: []v1.SiloSecret{{Name: "db", Deliver: v1.DeliverOnce, Key: "password"}}},
+		{EnvFrom: []v1.EnvFromSource{{SecretRef: &v1.SecretReference{Name: "db"}, Prefix: "DB_"}}},
+		{Env: []v1.EnvVar{{Name: "PW", ValueFrom: ref("password")}}},
 	} {
-		if err := grant("ok-"+string(rune('a'+i)), gs); err != nil {
-			t.Errorf("%+v: %v", gs, err)
+		if err := silo("ok-"+string(rune('a'+i)), sp); err != nil {
+			t.Errorf("%+v: %v", sp, err)
 		}
 	}
 }
@@ -143,14 +153,12 @@ func TestExplicitKeysBroker(t *testing.T) {
 	must(e.admin.Create(e.ctx, host("hv2")))
 	must(e.admin.Create(e.ctx, &v1.Secret{TypeMeta: tmeta("Secret"), ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "dev"},
 		Spec: v1.SecretSpec{Data: map[string][]byte{"username": []byte("app"), "password": []byte("s3cret")}}}))
-	must(e.admin.Create(e.ctx, &v1.Grant{TypeMeta: tmeta("Grant"), ObjectMeta: meta.ObjectMeta{Name: "one", Namespace: "dev"},
-		Spec: v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "db", Key: "password"}}}}))
-	must(e.admin.Create(e.ctx, &v1.Grant{TypeMeta: tmeta("Grant"), ObjectMeta: meta.ObjectMeta{Name: "all", Namespace: "dev"},
-		Spec: v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "db", Key: v1.AllKeys}}}}))
+	giveUse(t, e.ctx, e.admin, "dev", "app")
 	silos := map[string]*v1.Silo{}
-	for name, grant := range map[string]string{"api": "one", "job": "all"} {
+	for name, key := range map[string]string{"api": "password", "job": ""} {
 		s := &v1.Silo{TypeMeta: tmeta("Silo"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "dev"},
-			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ghcr.io/acme/api:v1"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, Grants: []string{grant}}}
+			Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ghcr.io/acme/api:v1"}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}},
+				ServiceAccount: "app", Secrets: []v1.SiloSecret{{Name: "db", Key: key}}}}
 		must(e.admin.Create(e.ctx, s))
 		s.Status.Host = "hv2"
 		must(e.admin.UpdateStatus(e.ctx, s))
@@ -178,24 +186,25 @@ func TestExplicitKeysBroker(t *testing.T) {
 		}
 	}
 
-	// A grant with one key: that key by name, and "*" is just that key.
+	// An entry with one key: that key by name, and "*" is just that key.
 	if r := ask("api", "password"); r.Error != "" || string(r.Value) != "s3cret" || r.Data != nil {
 		t.Fatalf("one key by name: %+v", r)
 	}
 	if r := ask("api", v1.AllKeys); r.Error != "" || len(r.Data) != 1 || string(r.Data["password"]) != "s3cret" || r.Value != nil {
-		t.Fatalf(`one-key grant, "*": %+v`, r)
+		t.Fatalf(`one-key entry, "*": %+v`, r)
 	}
-	refusedLikeMissing("one-key grant, another key", ask("api", "username"))
+	refusedLikeMissing("one-key entry, another key", ask("api", "username"))
 	refusedLikeMissing("no key named", ask("api", ""))
 	refusedLikeMissing("no key value to fall back to", ask("api", "value"))
 
-	// A grant with "*": any key by name, and every key with "*". No key is still refused.
+	// An entry with no key (every key): any key by name, and every key with "*". No key asked
+	// for is still refused.
 	if r := ask("job", "username"); r.Error != "" || string(r.Value) != "app" {
-		t.Fatalf(`"*" grant, one key: %+v`, r)
+		t.Fatalf(`every-key entry, one key: %+v`, r)
 	}
 	if r := ask("job", v1.AllKeys); r.Error != "" || len(r.Data) != 2 || string(r.Data["username"]) != "app" || r.Value != nil {
-		t.Fatalf(`"*" grant, "*": %+v`, r)
+		t.Fatalf(`every-key entry, "*": %+v`, r)
 	}
-	refusedLikeMissing(`"*" grant, no key named`, ask("job", ""))
-	refusedLikeMissing(`"*" grant, a key it doesn't have`, ask("job", "value"))
+	refusedLikeMissing(`every-key entry, no key named`, ask("job", ""))
+	refusedLikeMissing(`every-key entry, a key it doesn't have`, ask("job", "value"))
 }

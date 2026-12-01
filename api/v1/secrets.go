@@ -4,17 +4,16 @@ import (
 	"fmt"
 	"path"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
 	"kevaso.com/core/api/meta"
 )
 
-// Secrets and Grants (design §8, hack/design/secret-keys.md). A Secret holds named keys, sealed
-// together at rest with envelope encryption; the API never returns them, except through /value to
-// someone with read-value, and never for a write-only secret. A Grant says what a silo may reach and use, and how a secret
-// reaches it: the silo lists the Grants it uses (spec.grants).
+// Secrets (design §8, hack/design/secret-keys.md). A Secret holds named keys, sealed together at
+// rest with envelope encryption; the API never returns them, except through /value to someone
+// with read-value, and never for a write-only secret. A silo says which secrets it uses, and how
+// each reaches it, in its own spec (env, envFrom, secrets: silosecrets.go).
 
 // Secret types.
 const (
@@ -25,26 +24,19 @@ const (
 
 // Delivery modes: how a secret reaches a silo (design §8.5).
 const (
-	DeliverBroker = "broker" // the silo asks its local endpoint for it when it needs it
-	DeliverInject = "inject" // the egress gate adds it to outgoing requests: never in the silo
+	DeliverEnv    = "env"    // an environment variable (written by the host): spec.env and spec.envFrom
 	DeliverFile   = "file"   // a tmpfs file the host writes in the silo, rewritten on rotation
-	DeliverEnv    = "env"    // an environment variable (written by the host): legacy apps only, flagged
+	DeliverOnce   = "once"   // a tmpfs file the host writes in the silo, removed after its first read
+	DeliverBroker = "broker" // the silo asks its local endpoint for it when it needs it
 	DeliverSign   = "sign"   // the silo asks for signatures: the key never leaves Kevaso
 )
 
 // Deliveries lists every delivery mode.
-var Deliveries = []string{DeliverBroker, DeliverInject, DeliverFile, DeliverEnv, DeliverSign}
+var Deliveries = []string{DeliverEnv, DeliverFile, DeliverOnce, DeliverBroker, DeliverSign}
 
-// Assurance levels a Grant can require (design §8.3).
 const (
-	AssuranceHost         = "host"
-	AssuranceVTPM         = "vtpm"
-	AssuranceConfidential = "confidential"
-)
-
-// Keys are always named (hack/design/secret-keys.md, "Explicit keys"): no key is implied.
-const (
-	// AllKeys, as a Grant entry's key, gives every key of the secret (never for inject).
+	// AllKeys, asked of the local endpoint (/v1/secrets/NAME/*), is every key the silo's entry
+	// gives. A silo's entry itself gives every key by leaving its key out.
 	AllKeys = "*"
 	// PasswordKey is a registry secret's one key: the password or token.
 	PasswordKey = "password"
@@ -82,8 +74,8 @@ type SecretSpec struct {
 	// password is the password or token.
 	Server   string `json:"server,omitempty"`
 	Username string `json:"username,omitempty"`
-	// AllowedDelivery restricts how Grants may deliver it, whatever they ask (default: every
-	// mode the type supports; signing keys only allow sign).
+	// AllowedDelivery restricts how silos may have it delivered, whatever they ask (default:
+	// every mode the type supports; signing keys only allow sign).
 	AllowedDelivery []string `json:"allowedDelivery,omitempty"`
 	// ValueReadable false makes the secret write-only: nobody can read the value back, not even
 	// admins (default true for opaque secrets, false for registry secrets, always false for
@@ -149,76 +141,6 @@ func (s *Secret) Allows(mode string) bool {
 	return false
 }
 
-// Grant says what silos that list it may reach and use. Namespaced.
-type Grant struct {
-	meta.TypeMeta   `json:",inline"`
-	meta.ObjectMeta `json:"metadata"`
-	Spec            GrantSpec `json:"spec"`
-}
-
-// GrantSpec is the grant's contents.
-type GrantSpec struct {
-	// Egress opens outbound traffic (silos reach nothing outside the cluster without it).
-	Egress     []EgressRule     `json:"egress,omitempty"`
-	Secrets    []GrantSecret    `json:"secrets,omitempty"`
-	Operations *GrantOperations `json:"operations,omitempty"`
-	Requires   *GrantRequires   `json:"requires,omitempty"`
-}
-
-// EgressRule opens outbound traffic to a destination. To is a CIDR (raw TCP/UDP, enforced by the
-// host firewall) or a host name (TLS only, checked by the egress gate against the name the client
-// asks for, so a name never opens more than itself).
-type EgressRule struct {
-	To        string   `json:"to"`
-	Ports     []string `json:"ports,omitempty"`     // "443", "30000-30100"; default: all (CIDR), 443 (name)
-	Protocols []string `json:"protocols,omitempty"` // tcp, udp; default tcp (names: tcp only)
-}
-
-// GrantSecret lets a silo use one secret's key (or every key, "*"), delivered one way.
-type GrantSecret struct {
-	Name string `json:"name"`
-	// Key names one of the secret's keys, or "*" for every key (not for inject). Required.
-	Key     string `json:"key"`
-	Deliver string `json:"deliver,omitempty"` // broker (default) | inject | file | env
-	// Inject: where and how the gate adds it.
-	To *InjectTarget `json:"to,omitempty"`
-	// File: with a key, the file's path (default /run/secrets/NAME/KEY); with "*", the folder
-	// with a file per key (default /run/secrets/NAME): FilePath.
-	Path string `json:"path,omitempty"`
-	// Env: with a key, the variable's name; with "*", the prefix of every key's variable (EnvName).
-	Env string `json:"env,omitempty"`
-	// Approval: each use waits for a person's yes (broker, inject; never file or env, §8.7).
-	Approval *ApprovalRule `json:"approval,omitempty"`
-}
-
-// InjectTarget is a destination the gate adds a secret to.
-type InjectTarget struct {
-	Host   string `json:"host"`
-	Header string `json:"header,omitempty"` // default Authorization
-	// Format is the header's value, with {{value}} standing for the injected key's value (it is
-	// not a key name). Default "Bearer {{value}}".
-	Format string `json:"format,omitempty"`
-}
-
-// GrantOperations are operations a silo may ask the broker for with keys that stay outside it.
-type GrantOperations struct {
-	Sign *SignOperation `json:"sign,omitempty"`
-}
-
-// SignOperation lets a silo ask for signatures with one key.
-type SignOperation struct {
-	KeyRef string `json:"keyRef"`
-	// SlashingProtection refuses to sign a second, different payload for the same slot.
-	SlashingProtection bool `json:"slashingProtection,omitempty"`
-	// Approval: signing waits for a person's yes (§8.7).
-	Approval *ApprovalRule `json:"approval,omitempty"`
-}
-
-// GrantRequires is what the asking silo must prove.
-type GrantRequires struct {
-	Assurance string `json:"assurance,omitempty"` // host (default) | vtpm | confidential
-}
-
 // cleanPathRE is a path an engine's mount argument can carry as it is: absolute, plain characters
 // only (no comma, colon, equals, quote, space or control character: those split or extend the
 // argument), no empty segment.
@@ -278,102 +200,6 @@ func KeyProblems(keys []string) []string {
 			continue
 		}
 		seen[envPart(k)] = k
-	}
-	return out
-}
-
-// EnvName is the variable key k of the secret gets (deliver: env): with the grant naming the key,
-// its env if set; otherwise PREFIX_KEY, upper-cased with - and . as _, where PREFIX is the
-// grant's env (with "*") or the secret's name. Pure.
-func (g GrantSecret) EnvName(k string) string {
-	if g.Key != AllKeys && g.Env != "" {
-		return g.Env
-	}
-	prefix := envPart(g.Name)
-	if g.Key == AllKeys && g.Env != "" {
-		prefix = g.Env
-	}
-	return prefix + "_" + envPart(k)
-}
-
-// FilePath is where key k of the secret is written (deliver: file). With the grant naming the
-// key: its path (default /run/secrets/NAME/KEY). With "*": a folder at its path (default
-// /run/secrets/NAME), FOLDER/KEY. Pure.
-func (g GrantSecret) FilePath(k string) string {
-	switch {
-	case g.Key != AllKeys && g.Path != "":
-		return g.Path
-	case g.Key != AllKeys:
-		return "/run/secrets/" + g.Name + "/" + k
-	}
-	p := g.Path
-	if p == "" {
-		p = "/run/secrets/" + g.Name
-	}
-	return p + "/" + k
-}
-
-// Gives reports whether the grant entry gives key k (a key, not "*"). Pure.
-func (g GrantSecret) Gives(k string) bool { return g.Key == AllKeys || (g.Key != "" && g.Key == k) }
-
-// Keys are the keys the grant gives of a secret holding keys have: its one key (when the secret
-// has it), or every one ("*"). Pure.
-func (g GrantSecret) Keys(have []string) []string {
-	if g.Key == AllKeys {
-		return have
-	}
-	if g.Key != "" && slices.Contains(have, g.Key) {
-		return []string{g.Key}
-	}
-	return nil
-}
-
-// KeyRefProblem says what's wrong with a Grant entry's key for its delivery ("" if nothing):
-// it must be named, a valid key or "*", and inject takes exactly one key. Pure.
-func (g GrantSecret) KeyRefProblem() string {
-	switch {
-	case g.Key == "" && g.Delivery() == DeliverInject:
-		return "key is required: name the one key to inject (key: KEY)"
-	case g.Key == "":
-		return "key is required: name one key (key: KEY) or every key (key: \"*\")"
-	case g.Key == AllKeys && g.Delivery() == DeliverInject:
-		return "inject adds one key: name it (key: KEY), not \"*\""
-	case g.Key != AllKeys && !ValidKey(g.Key):
-		return fmt.Sprintf("key %q: letters, digits, - _ and . (starting and ending with a letter or a digit), or \"*\" for every key", g.Key)
-	}
-	return ""
-}
-
-// Delivery returns the secret's delivery mode, broker by default.
-func (g GrantSecret) Delivery() string {
-	if g.Deliver == "" {
-		return DeliverBroker
-	}
-	return g.Deliver
-}
-
-// SecretNames lists every secret the grant names (secrets and keys for operations).
-func (g *Grant) SecretNames() []string {
-	var out []string
-	for _, s := range g.Spec.Secrets {
-		out = append(out, s.Name)
-	}
-	if g.Spec.Operations != nil && g.Spec.Operations.Sign != nil {
-		out = append(out, g.Spec.Operations.Sign.KeyRef)
-	}
-	return out
-}
-
-// GrantsFor returns the grants a silo lists that exist, in its namespace, in the silo's order.
-func GrantsFor(s *Silo, all []*Grant) []*Grant {
-	var out []*Grant
-	for _, name := range s.Spec.Grants {
-		for _, g := range all {
-			if g.Namespace == s.Namespace && g.Name == name {
-				out = append(out, g)
-				break
-			}
-		}
 	}
 	return out
 }

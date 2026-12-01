@@ -103,6 +103,7 @@ func v6Cluster(r *rand.Rand) (base, h6 Host) {
 				case 1:
 					e.Ports = []v1.PortRange{{From: 80, To: 90}}
 				}
+				s.Restricted = true
 				s.Egress = append(s.Egress, e)
 			}
 		}
@@ -138,6 +139,7 @@ func v6Cluster(r *rand.Rand) (base, h6 Host) {
 			if e.Prefix.Bits() == 0 {
 				m.Prefix = netip.MustParsePrefix("::/0")
 			}
+			s.Restricted = true
 			s.Egress = append(s.Egress, m)
 		}
 		if s.Addrs["kept"].IsValid() { // one IP, one family: the twin is another service on another IP
@@ -406,6 +408,7 @@ func TestPropertyNothingOverIPv6WithoutAnIPv6Subnet(t *testing.T) {
 		g.h.ExternalIPv6, g.h.InternalIPv6 = a("2001:db8:5::10"), a("2001:db8:6::10")
 		for i := range g.h.Local {
 			g.h.Local[i].IP6 = a("fd00:64::2")
+			g.h.Local[i].Restricted = true
 			g.h.Local[i].Egress = append(g.h.Local[i].Egress, v1.ParsedEgress{Prefix: netip.MustParsePrefix("::/0"), Protocols: []string{"tcp", "udp"}})
 		}
 		text := Rules(g.h)

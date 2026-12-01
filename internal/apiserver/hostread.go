@@ -34,7 +34,7 @@ func workerReadScope(kind string) workerScope {
 		// StorageClass and Provider: kevasod runs the providers' sides and mounts their classes.
 		// Volume: a local Volume's data is on one host, whose agent makes, mounts and deletes it.
 		return workerCluster
-	case "Grant", "Secret", "Lease", "Ingress", "OpenShellPolicy": // a worker reads an OpenShellPolicy only when a silo on it names it
+	case "EgressPolicy", "Secret", "Lease", "Ingress", "OpenShellPolicy": // a worker reads an OpenShellPolicy only when a silo on it names it, an EgressPolicy only in a namespace with a silo on it
 		return workerRelated
 	case "HostDaemon": // its own host's only
 		return workerRelated
@@ -112,8 +112,8 @@ func bump(out map[string]int64, key string, rev int64) {
 // write that put each one on the host (the latest of the objects that make the link).
 func (s *Server) relations(ctx context.Context, host, kind, namespace string) (map[string]int64, error) {
 	switch kind {
-	case "Grant":
-		return s.grantRelations(ctx, host, namespace)
+	case "EgressPolicy":
+		return s.egressRelations(ctx, host, namespace)
 	case "OpenShellPolicy":
 		return s.policyRelations(ctx, host, namespace)
 	case "Secret":
@@ -129,18 +129,27 @@ func (s *Server) relations(ctx context.Context, host, kind, namespace string) (m
 	}
 }
 
-func (s *Server) grantRelations(ctx context.Context, host, namespace string) (map[string]int64, error) {
+// egressRelations: every EgressPolicy of a namespace with a silo on the host (its selector, which
+// may change, says which of them apply; none of them holds a secret).
+func (s *Server) egressRelations(ctx context.Context, host, namespace string) (map[string]int64, error) {
 	placed, _, _, err := s.placedSilos(ctx, host, namespace)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]int64{}
+	nsRev := map[string]int64{}
 	for _, p := range placed {
-		for _, name := range p.silo.Spec.Grants {
-			if name == "" {
-				continue
-			}
-			bump(out, objKey(p.silo.Namespace, name), p.rev)
+		if p.rev > nsRev[p.silo.Namespace] {
+			nsRev[p.silo.Namespace] = p.rev
+		}
+	}
+	objs, err := s.listStored(ctx, "EgressPolicy", namespace)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int64{}
+	for _, o := range objs {
+		if rev, ok := nsRev[o.Namespace]; ok {
+			bump(out, objKey(o.Namespace, o.Name), rev)
 		}
 	}
 	return out, nil
@@ -168,35 +177,10 @@ func (s *Server) secretRelations(ctx context.Context, host, namespace string) (m
 	if err != nil {
 		return nil, err
 	}
-	gobjs, err := s.listStored(ctx, "Grant", namespace)
-	if err != nil {
-		return nil, err
-	}
-	grants := map[string]*v1.Grant{}
-	grev := map[string]int64{}
-	for _, o := range gobjs {
-		g, err := decodeStore[v1.Grant](o)
-		if err != nil {
-			return nil, err
-		}
-		k := objKey(g.Namespace, g.Name)
-		grants[k] = g
-		grev[k] = o.Revision
-	}
 	out := map[string]int64{}
 	for _, p := range placed {
-		for _, name := range p.silo.Spec.Grants {
-			g := grants[objKey(p.silo.Namespace, name)]
-			if g == nil {
-				continue
-			}
-			rev := p.rev
-			if grev[objKey(g.Namespace, g.Name)] > rev {
-				rev = grev[objKey(g.Namespace, g.Name)]
-			}
-			for _, sn := range g.SecretNames() {
-				bump(out, objKey(p.silo.Namespace, sn), rev)
-			}
+		for _, sn := range p.silo.Spec.SecretNames() {
+			bump(out, objKey(p.silo.Namespace, sn), p.rev)
 		}
 		// The pull secrets it may use: its own, then its service account's (the broker picks one
 		// at pull time).
@@ -340,14 +324,7 @@ func (s *Server) watchRelated(ctx context.Context, w http.ResponseWriter, from i
 		writeErr(w, err)
 		return
 	}
-	var grantCh, svcCh <-chan store.Event
-	if t.kind.Kind == "Secret" {
-		grantCh, err = s.store.Watch(ctx, store.Selector{Kind: "Grant", Namespace: t.namespace}, from)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-	}
+	var svcCh <-chan store.Event
 	if t.kind.Kind == "Ingress" {
 		svcCh, err = s.store.Watch(ctx, store.Selector{Kind: "Service", Namespace: t.namespace}, from)
 		if err != nil {
@@ -383,13 +360,6 @@ func (s *Server) watchRelated(ctx context.Context, w http.ResponseWriter, from i
 				return
 			}
 		case _, ok := <-siloCh:
-			if !ok {
-				return
-			}
-			if err := ww.refresh(); err != nil {
-				return
-			}
-		case _, ok := <-grantCh:
 			if !ok {
 				return
 			}
@@ -480,7 +450,7 @@ func (w *workerWatch) drop(left shownState) error {
 	return nil
 }
 
-// refresh recomputes what is on the host after a silo, grant or service changed.
+// refresh recomputes what is on the host after a silo or service changed.
 func (w *workerWatch) refresh() error {
 	rel, err := w.s.relations(w.ctx, w.host, w.kind, w.namespace)
 	if err != nil {

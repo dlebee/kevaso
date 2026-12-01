@@ -59,8 +59,8 @@ func (s *Server) checkIPs(ctx context.Context, t target, obj meta.Object) error 
 		return s.checkIPFamily(ctx, t, o)
 	case *v1.IPSet:
 		return s.checkIPSetFamily(ctx, t, o)
-	case *v1.Grant:
-		return s.checkGrantIPv6(ctx, t, o)
+	case *v1.EgressPolicy:
+		return s.checkEgressIPv6(ctx, t, o)
 	}
 	return nil
 }
@@ -219,10 +219,10 @@ func (s *Server) checkProviders(_ context.Context, t target, obj meta.Object) er
 	return nil
 }
 
-// checkGrantIPv6: a grant never opens the cluster's own IPv6 range (its silos' /64s), as it never
+// checkEgressIPv6: an egress policy never opens the cluster's own IPv6 range (its silos' /64s), as it never
 // opens the IPv4 silo range (v1.ClosedRange); a wider range holding it is a range of the internet,
 // like 0.0.0.0/0, and the firewall still drops the cluster's part.
-func (s *Server) checkGrantIPv6(ctx context.Context, t target, g *v1.Grant) error {
+func (s *Server) checkEgressIPv6(ctx context.Context, t target, g *v1.EgressPolicy) error {
 	var ula netip.Prefix
 	for _, r := range g.Spec.Egress {
 		e, err := r.Parse()
@@ -240,7 +240,7 @@ func (s *Server) checkGrantIPv6(ctx context.Context, t target, g *v1.Grant) erro
 			ula = netip.MustParsePrefix(got)
 		}
 		if e.Prefix.Bits() >= ula.Bits() && ula.Contains(e.Prefix.Addr()) {
-			return errf(http.StatusUnprocessableEntity, "Invalid", "%s %s: egress %q is inside %s (the silos' IPv6 range), which a grant never opens: silos reach each other by their services (allowFrom), not through grants",
+			return errf(http.StatusUnprocessableEntity, "Invalid", "%s %s: egress %q is inside %s (the silos' IPv6 range), which an egress policy never opens: silos reach each other by their services (allowFrom), not through egress",
 				t.kind.Kind, t.name, r.To, ula)
 		}
 	}

@@ -11,7 +11,7 @@
 // A container reaches its host's local endpoint (ADR 0009) over the bridge like a VM, and gets a
 // tmpfs of its own at /run. Its file secrets come from a tmpfs of the host's, mounted read-only,
 // and its env secrets are its environment (secrets.go): nothing is written into it. The host's CA
-// bundle with the egress CA is mounted in read-only. Nothing else of Kevaso's goes into a user's container
+// bundle (the host's CAs and the cluster's internal CA) is mounted in read-only. Nothing else of Kevaso's goes into a user's container
 // (design §12: Kevaso's own pieces are built and isolated properly); an ingress controller is a
 // vendor's proxy image, driven from outside (design §7.3).
 package container
@@ -50,7 +50,7 @@ type Runtime struct {
 	Engine string // docker | podman
 	// Self is kevasod's own binary: what the pause image and Kevaso's own images are built from.
 	Self string
-	// CABundle is the host's trusted CAs plus its egress CA, mounted into every silo.
+	// CABundle is the host's trusted CAs plus the cluster's internal CA, mounted into every silo.
 	CABundle []byte
 	Version  string
 	// ExecFind is how long Exec looks for the first process of its command, from the host (default
@@ -244,7 +244,7 @@ func (r *Runtime) engine() string {
 func (r *Runtime) Info() kri.Info {
 	shim, _ := r.envShimNow()
 	return kri.Info{Name: r.engine(), Version: r.Version, Capabilities: kri.Capabilities{
-		Isolation: "container", Network: "netns", UDP: true, InboundServices: true, Persistence: "volume", Injection: true, Exec: true,
+		Isolation: "container", Network: "netns", UDP: true, InboundServices: true, Persistence: "volume", Exec: true,
 		EnvOutsideEngine: shim,
 	}}
 }

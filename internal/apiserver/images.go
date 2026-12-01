@@ -127,7 +127,7 @@ func (s *Server) checkSiloImage(ctx context.Context, ns, what string, spec v1.Si
 	if _, err := v1.ParseImageRef(v1.PullRef(spec.From())); err != nil {
 		return errf(http.StatusUnprocessableEntity, "Invalid", "%s: container.pull: %v", what, err)
 	}
-	uses := map[string][]secretUse{}
+	uses := map[string][]v1.SecretUse{}
 	for _, n := range pull.Secrets {
 		if err := s.registrySecretNamed(ctx, ns, what, "container.pull.secrets", n); err != nil {
 			return err
@@ -139,7 +139,7 @@ func (s *Server) checkSiloImage(ctx context.Context, ns, what string, spec v1.Si
 	if len(uses) == 0 {
 		return nil
 	}
-	if err := s.canUseSecrets(ctx, ns, uses); err != nil {
+	if err := s.canUseSecrets(ctx, ns, "", "", uses, true); err != nil {
 		return fmt.Errorf("%s: pulling with %s: %w", what, strings.Join(slices.Sorted(maps.Keys(uses)), ", "), err)
 	}
 	return nil

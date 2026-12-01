@@ -301,10 +301,10 @@ func TestAnAwayWriteClearsTheMountAndKeepsRouting(t *testing.T) {
 	inner := fake.New()
 	rt := &diskRT{Runtime: inner}
 	a := &Agent{Client: host, HostName: "hv1", Runtimes: map[string]kri.Runtime{"cloud-hypervisor": rt}, Clock: clock.Real{}, Log: t.Logf, runCtx: ctx}
-	a.silos, a.secrets, a.grants = informer.New(host, "Silo"), informer.New(host, "Secret"), informer.New(host, "Grant")
+	a.silos, a.secrets, a.egress = informer.New(host, "Silo"), informer.New(host, "Secret"), informer.New(host, "EgressPolicy")
 	a.silos.Seed([]meta.Object{&cur})
 	a.secrets.Seed(nil)
-	a.grants.Seed(nil)
+	a.egress.Seed(nil)
 	if err := inner.Create(ctx, kri.Spec{ID: idOf(&cur), Image: "ubuntu-24.04"}); err != nil {
 		t.Fatal(err)
 	}

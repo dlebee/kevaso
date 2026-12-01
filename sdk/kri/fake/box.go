@@ -33,6 +33,8 @@ type boxSecrets struct {
 	mainDirs []string          // what it was made with
 	mainEnv  map[string][]byte
 	mainKey  []string
+	once     map[string]bool // read-once files given since the last stop
+	read     map[string]bool // ... and read since (removed)
 }
 
 // NewBox returns an empty fake container runtime.
@@ -95,8 +97,23 @@ func (b *Box) SetSecrets(_ context.Context, id kri.ID, sec kri.Secrets) (string,
 		s = &boxSecrets{}
 		b.host[id] = s
 	}
+	if s.once == nil {
+		s.once, s.read = map[string]bool{}, map[string]bool{}
+	}
+	prev := s.files
 	s.files, s.env, s.envKey = map[string][]byte{}, map[string][]byte{}, nil
 	for _, f := range sec.Files {
+		switch {
+		case f.Once && s.read[f.Path]: // read since the last stop: gone until the next start
+			continue
+		case f.Once && s.once[f.Path]: // given since the last stop: not written again
+			if v, ok := prev[f.Path]; ok {
+				s.files[f.Path] = v
+			}
+			continue
+		case f.Once:
+			s.once[f.Path] = true
+		}
 		s.files[f.Path] = slices.Clone(f.Value)
 	}
 	for _, e := range sec.Env {
@@ -124,7 +141,21 @@ func (b *Box) Start(ctx context.Context, id kri.ID) error {
 func (b *Box) wipe(id kri.ID) {
 	if s := b.host[id]; s != nil {
 		s.files, s.env = map[string][]byte{}, map[string][]byte{}
+		s.once, s.read = map[string]bool{}, map[string]bool{}
 	}
+}
+
+// ReadOnce is the silo reading the file at p: what File says, and a read-once file is removed
+// by the read, as the host does at its first read.
+func (b *Box) ReadOnce(id kri.ID, p string) (string, bool) {
+	v, ok := b.File(id, p)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if s := b.host[id]; ok && s != nil && s.once[p] {
+		delete(s.files, p)
+		s.read[p] = true
+	}
+	return v, ok
 }
 
 // Stop implements kri.Runtime: the values go off the host.

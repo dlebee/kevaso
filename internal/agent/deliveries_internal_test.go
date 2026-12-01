@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"kevaso.com/core/api/client"
 	v1 "kevaso.com/core/api/v1"
@@ -100,7 +101,7 @@ func TestHostWrittenDeliveries(t *testing.T) {
 	a := &Agent{}
 	tls := client.Delivery{Name: "tls-key", Mode: v1.DeliverFile, Path: "/run/secrets/tls.pem", Version: 1, Value: []byte("-----BEGIN KEY-----")}
 	legacy := client.Delivery{Name: "legacy-token", Mode: v1.DeliverEnv, Env: "LEGACY_TOKEN", Version: 1, Value: []byte("tok'en")}
-	note, err := a.writeDeliveries(ctx, s, id, []client.Delivery{tls, legacy}, values(tls, legacy), "")
+	note, err := a.writeDeliveries(ctx, s, id, []client.Delivery{tls, legacy}, values(tls, legacy))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +132,7 @@ func TestHostWrittenDeliveries(t *testing.T) {
 
 	// Rotation rewrites; a delivery that's gone is removed (and the profile with the last env var).
 	tls.Version, tls.Value = 2, []byte("-----BEGIN KEY v2-----")
-	if _, err := a.writeDeliveries(ctx, s, id, []client.Delivery{tls}, values(tls), ""); err != nil {
+	if _, err := a.writeDeliveries(ctx, s, id, []client.Delivery{tls}, values(tls)); err != nil {
 		t.Fatal(err)
 	}
 	if v, _ := s.read(t, "/run/secrets/tls.pem"); v != "-----BEGIN KEY v2-----" {
@@ -143,16 +144,16 @@ func TestHostWrittenDeliveries(t *testing.T) {
 	if v, _ := s.read(t, DeliveredFile); v != "/run/secrets/tls.pem\n" {
 		t.Fatalf("delivered list: %q", v)
 	}
-	// The grant goes: nothing is left.
-	if _, err := a.writeDeliveries(ctx, s, id, nil, values(), ""); err != nil {
+	// The secret goes from the silo's spec: nothing is left.
+	if _, err := a.writeDeliveries(ctx, s, id, nil, values()); err != nil {
 		t.Fatal(err)
 	}
 	if !s.gone("/run/secrets/tls.pem") {
-		t.Fatal("file kept after its grant went")
+		t.Fatal("file kept after the silo stopped using it")
 	}
 	// Not under /run: refused before anything runs.
 	bad := client.Delivery{Name: "x", Mode: v1.DeliverFile, Path: "/etc/x", Version: 1, Value: []byte("v")}
-	if _, err := a.writeDeliveries(ctx, s, id, []client.Delivery{bad}, values(bad), ""); err == nil || !strings.Contains(err.Error(), "under /run") || !s.gone("/etc/x") {
+	if _, err := a.writeDeliveries(ctx, s, id, []client.Delivery{bad}, values(bad)); err == nil || !strings.Contains(err.Error(), "under /run") || !s.gone("/etc/x") {
 		t.Fatalf("outside /run: %v", err)
 	}
 	// A list a hostile silo edited never makes the host remove anything outside /run.
@@ -160,7 +161,7 @@ func TestHostWrittenDeliveries(t *testing.T) {
 	_ = os.MkdirAll(filepath.Dir(keep), 0o755)
 	_ = os.WriteFile(keep, []byte("x"), 0o644)
 	_ = os.WriteFile(filepath.Join(s.root, DeliveredFile), []byte("/etc/keep\n"), 0o600)
-	if _, err := a.writeDeliveries(ctx, s, id, nil, values(), ""); err != nil || s.gone("/etc/keep") {
+	if _, err := a.writeDeliveries(ctx, s, id, nil, values()); err != nil || s.gone("/etc/keep") {
 		t.Fatalf("removed outside /run: %v", err)
 	}
 }
@@ -169,7 +170,7 @@ func TestHostWrittenDeliveries(t *testing.T) {
 func TestDeliveriesOnlyOnTmpfs(t *testing.T) {
 	s, id := newShSilo(t, "ext4")
 	tls := client.Delivery{Name: "tls-key", Mode: v1.DeliverFile, Path: "/run/secrets/tls.pem", Version: 1, Value: []byte("k")}
-	_, err := (&Agent{}).writeDeliveries(context.Background(), s, id, []client.Delivery{tls}, values(tls), "")
+	_, err := (&Agent{}).writeDeliveries(context.Background(), s, id, []client.Delivery{tls}, values(tls))
 	if err == nil || !strings.Contains(err.Error(), "not tmpfs") {
 		t.Fatalf("on ext4: %v", err)
 	}
@@ -178,46 +179,80 @@ func TestDeliveriesOnlyOnTmpfs(t *testing.T) {
 	}
 }
 
-// The egress CA in a VM: with no trust-store tooling, a bundle of its own and the environment
-// variables; once per CA.
-func TestEgressCAInVM(t *testing.T) {
-	if _, err := exec.LookPath("update-ca-certificates"); err == nil {
-		t.Skip("this machine has update-ca-certificates: the env-only path can't be tried here")
-	}
-	s, id := newShSilo(t, "tmpfs")
-	a := &Agent{EgressCA: []byte("-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n")}
-	_ = os.MkdirAll(filepath.Join(s.root, "etc/ssl/certs"), 0o755)
-	_ = os.WriteFile(filepath.Join(s.root, "etc/ssl/certs/ca-certificates.crt"), []byte("SYSTEM CAS\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(s.root, "etc/environment"), []byte("PATH=/usr/bin\nSSL_CERT_FILE=/old\n"), 0o644)
-	note, err := a.writeDeliveries(context.Background(), s, id, nil, values(), "hash1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(note, "environment variables only") {
-		t.Errorf("note %q", note)
-	}
-	if v, _ := s.read(t, "/etc/kevaso/ca-bundle.crt"); !strings.HasPrefix(v, "SYSTEM CAS\n") || !strings.Contains(v, "\nCA\n") {
-		t.Fatalf("bundle: %q", v)
-	}
-	env, _ := s.read(t, "/etc/environment")
-	if !strings.Contains(env, "PATH=/usr/bin\n") || strings.Contains(env, "/old") || !strings.Contains(env, "SSL_CERT_FILE=/etc/kevaso/ca-bundle.crt") ||
-		!strings.Contains(env, "NODE_EXTRA_CA_CERTS=/etc/kevaso/egress-ca.crt") {
-		t.Fatalf("environment: %q", env)
-	}
-	n := len(s.execs)
-	if _, err := a.writeDeliveries(context.Background(), s, id, nil, values(), "hash1"); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := s.read(t, "/etc/environment"); got != env || len(s.execs) != n+2 {
-		t.Fatalf("second pass changed things: %q (%d execs)", got, len(s.execs)-n)
+func TestDeliveriesKey(t *testing.T) {
+	d := []client.Delivery{{Name: "a", Mode: "file", Path: "/run/secrets/a", Version: 1}}
+	k := deliveriesKey(d)
+	d2 := []client.Delivery{{Name: "a", Mode: "file", Path: "/run/secrets/a", Version: 2}}
+	d3 := []client.Delivery{{Name: "a", Mode: "once", Path: "/run/secrets/a", Version: 1}}
+	if k == deliveriesKey(d2) || k == deliveriesKey(d3) || k == deliveriesKey(nil) || k != deliveriesKey(d) {
+		t.Fatal("the key doesn't follow versions, modes or paths")
 	}
 }
 
-func TestDeliveriesKey(t *testing.T) {
-	d := []client.Delivery{{Name: "a", Mode: "file", Path: "/run/secrets/a", Version: 1}}
-	k := deliveriesKey(d, "")
-	d2 := []client.Delivery{{Name: "a", Mode: "file", Path: "/run/secrets/a", Version: 2}}
-	if k == deliveriesKey(d2, "") || k == deliveriesKey(d, "ca") || k == deliveriesKey(nil, "") || k != deliveriesKey(d, "") {
-		t.Fatal("the key doesn't follow versions, paths or the CA")
+// A read-once file in a VM (deliver: once, written through exec): the first reader gets the
+// value, then the path is gone; a later delivery (a rotation) doesn't give it again until the
+// silo starts afresh (its /run, with the marker, is cleared); no longer delivered, it goes, unread.
+func TestReadOnceDeliveryInVM(t *testing.T) {
+	if _, err := exec.LookPath("mkfifo"); err != nil {
+		t.Skip("no mkfifo here")
 	}
+	ctx := context.Background()
+	s, id := newShSilo(t, "tmpfs")
+	a := &Agent{}
+	seed := client.Delivery{Name: "seed", Key: "value", Mode: v1.DeliverOnce, Path: "/run/secrets/seed/value", Version: 1, Value: []byte("S-1")}
+	if _, err := a.writeDeliveries(ctx, s, id, []client.Delivery{seed}, values(seed)); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(s.root, "run/secrets/seed/value")
+	fi, err := os.Lstat(p)
+	if err != nil || fi.Mode()&os.ModeNamedPipe == 0 {
+		t.Fatalf("not a FIFO at the path: %v %v", fi, err)
+	}
+	for _, c := range s.execs {
+		if strings.Contains(strings.Join(c, " "), "S-1") {
+			t.Fatalf("the value in argv: %q", c)
+		}
+	}
+	got := make(chan string, 1)
+	go func() { b, _ := os.ReadFile(p); got <- string(b) }()
+	select {
+	case v := <-got:
+		if v != "S-1" {
+			t.Fatalf("first read: %q", v)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first read got nothing")
+	}
+	waitGone := func(what string) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if _, err := os.Lstat(p); os.IsNotExist(err) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: still at the path", what)
+			}
+		}
+	}
+	waitGone("after its first read")
+	// A rotation: not given again.
+	seed.Version, seed.Value = 2, []byte("S-2")
+	if _, err := a.writeDeliveries(ctx, s, id, []client.Delivery{seed}, values(seed)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(p); !os.IsNotExist(err) {
+		t.Fatal("given again before the silo started afresh")
+	}
+	// The silo starts afresh (/run cleared): given again, and taken away unread when no longer delivered.
+	_ = os.RemoveAll(filepath.Join(s.root, "run/kevaso"))
+	if _, err := a.writeDeliveries(ctx, s, id, []client.Delivery{seed}, values(seed)); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(p); err != nil || fi.Mode()&os.ModeNamedPipe == 0 {
+		t.Fatalf("after a fresh start: %v %v", fi, err)
+	}
+	if _, err := a.writeDeliveries(ctx, s, id, nil, values()); err != nil {
+		t.Fatal(err)
+	}
+	waitGone("no longer delivered")
 }

@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -62,17 +61,11 @@ func randomToken(t *testing.T) string {
 	return "sk-e2e-" + base64.RawURLEncoding.EncodeToString(b)
 }
 
-func authHash(v string) string {
-	h := sha256.Sum256([]byte(v))
-	return hex.EncodeToString(h[:])[:16]
-}
-
-// TestSecretsInASilo is M7's "done when": a key works in a silo but never appears inside it. On
-// real machines: the egress gate injects an API key for the one host a grant names (and replaces
-// what the silo sends, refuses everything else), the host writes file secrets into the silo's
-// tmpfs and its local endpoint answers what grants say (ADR 0009),
-// signs with a key that stays outside, rotations reach the silo, and then the silo's whole memory
-// (a Cloud Hypervisor snapshot) and disk are searched for the key, from the host: zero times.
+// TestSecretsInASilo is M7's "done when", on real machines: the host writes a silo's file secrets
+// into its tmpfs and its local endpoint answers what the silo's spec names (ADR 0009), signs with a
+// key that stays outside, rotations reach the silo, and the silo's disk, searched from the host,
+// never holds the file's value. Egress: allowed by default; an EgressPolicy selecting the silo
+// limits it to the names it lists (the egress gate on SNI: no name, another name, plain HTTP refused).
 //
 //	metal-1  control plane + KVM worker
 //	client   "the internet": HTTPS for api.allowed.test, pass.test, other.blocked.test
@@ -184,10 +177,10 @@ func TestSecretsInASilo(t *testing.T) {
 	}
 	t.Log("kvoadm system install printed the recovery key once")
 
-	// Secrets, from stdin: never on a command line.
+	// Secrets, from stdin: never on a command line. api-key is write-only and no silo names it.
 	apiKey, dbPassword, tlsValue := randomToken(t), randomToken(t), "-----TLS "+randomToken(t)+"-----"
 	must(kvo.Run, "apiVersion: kevaso/v1\nkind: Namespace\nmetadata: { name: dev }\n", "apply", "-f", "-")
-	must(kvo.Run, apiKey, "create", "secret", "api-key", "-n", "dev", "--from-file", "token=-", "--allow", "inject", "--write-only")
+	must(kvo.Run, apiKey, "create", "secret", "api-key", "-n", "dev", "--from-file", "token=-", "--write-only")
 	must(kvo.Run, dbPassword, "create", "secret", "db-password", "-n", "dev", "--from-file", "password=-")
 	must(kvo.Run, tlsValue, "create", "secret", "tls-key", "-n", "dev", "--from-file", "tls.pem=-")
 	must(kvo.Run, "", "create", "secret", "validator-key", "-n", "dev", "--type", "ed25519", "--generate", "private-key")
@@ -195,34 +188,19 @@ func TestSecretsInASilo(t *testing.T) {
 		t.Fatal("--from-literal without --i-know was accepted")
 	}
 
-	manifest := `apiVersion: kevaso/v1
-kind: Grant
-metadata: { name: api, namespace: dev }
-spec:
-  secrets:
-    - { name: api-key, key: token, deliver: inject, to: { host: api.allowed.test } }
-  egress:
-    - { to: pass.test }
----
-apiVersion: kevaso/v1
-kind: Grant
-metadata: { name: app, namespace: dev }
-spec:
-  secrets:
-    - { name: db-password, key: password }
-    - { name: tls-key, key: tls.pem, deliver: file, path: /run/secrets/tls.pem }
-  operations:
-    sign: { keyRef: validator-key, slashingProtection: true }
----
-apiVersion: kevaso/v1
+	manifest := secretUser("dev", "agent", "db-password", "tls-key", "validator-key") + `apiVersion: kevaso/v1
 kind: Silo
-metadata: { name: agent, namespace: dev }
+metadata: { name: agent, namespace: dev, labels: { egress: agent } }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
   resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
-  grants: [api, app]
+  serviceAccount: agent
+  secrets:
+    - { name: db-password, key: password }
+    - { name: tls-key, key: tls.pem, deliver: file, path: /run/secrets/tls.pem }
+    - { name: validator-key, deliver: sign }
   init:
     steps:
       - name: marker
@@ -267,7 +245,6 @@ spec:
 		}
 		time.Sleep(10 * time.Second)
 	}
-	t.Logf("describe grant api:\n%s", must(kvo.Run, "", "describe", "grant", "api", "-n", "dev"))
 
 	in := func(silo, script string) string {
 		var o bytes.Buffer
@@ -294,18 +271,35 @@ spec:
 		}
 	}
 
-	// Tier 2: injection at the gate. The silo resolves the name anywhere; the gate goes to the real one.
-	expect("injected key reaches api.allowed.test", curl("agent", "api.allowed.test", "203.0.113.9", ""), `"auth": "`+authHash("Bearer "+apiKey)+`"`)
-	expect("the silo's own Authorization is replaced", curl("agent", "api.allowed.test", "203.0.113.9", "-H 'Authorization: Bearer fake'"), `"auth": "`+authHash("Bearer "+apiKey)+`"`)
-	fails("a host no grant names", curl("agent", "other.blocked.test", clientIP, ""))
-	fails("…even with -k", curl("agent", "other.blocked.test", clientIP, "-k"))
-	fails("no SNI (by address)", in("agent", "curl -sSk --max-time 8 https://"+clientIP+"/ 2>&1"))
-	fails("domain fronting", curl("agent", "api.allowed.test", "203.0.113.9", "-H 'Host: other.blocked.test'"))
+	// Egress, default allow: with no EgressPolicy, both silos reach the internet by name and by address.
+	reaches := func(what, got string) { t.Helper(); expect(what, got, `"host"`) }
+	reaches("agent, before any policy: a name", curl("agent", "other.blocked.test", clientIP, "-k"))
+	reaches("plain, no policy: a name", curl("plain", "api.allowed.test", clientIP, "-k"))
+	reaches("plain, no policy: by address", in("plain", "curl -sSk --max-time 8 https://"+clientIP+"/ 2>&1"))
+
+	// An EgressPolicy selecting agent: two names, nothing else. The gate resolves a name itself, so
+	// the address the silo resolved it to doesn't matter.
+	must(kvo.Run, egressPolicy("dev", "agent-out", "egress=agent", "{ to: api.allowed.test }", "{ to: pass.test }"), "apply", "-f", "-")
+	waitGone := func(what string, f func() string) {
+		t.Helper()
+		var got string
+		for i := 0; i < 30; i++ {
+			if got = f(); !strings.Contains(got, `"host"`) {
+				t.Logf("%s: refused (%s)", what, firstLine(got))
+				return
+			}
+			time.Sleep(2 * time.Second)
+		}
+		t.Errorf("%s should fail, got %q", what, got)
+	}
+	waitGone("a host no policy rule names", func() string { return curl("agent", "other.blocked.test", clientIP, "-k") })
+	expect("a name the policy lists", curl("agent", "api.allowed.test", "203.0.113.9", "-k"), `"host": "api.allowed.test"`)
 	pass := curl("agent", "pass.test", clientIP, "-kv")
-	expect("a name allowed without a secret passes through (the real certificate)", pass, "CN=internet-ca")
-	expect("…with nothing injected", pass, `"auth": "none"`)
-	fails("plain HTTP (default deny)", in("agent", "curl -sS --max-time 5 http://"+clientIP+"/ 2>&1"))
-	fails("a silo without grants", curl("plain", "api.allowed.test", "203.0.113.9", ""))
+	expect("a name the policy lists passes through (the real certificate)", pass, "CN=internet-ca")
+	expect("…with nothing added", pass, `"auth": "none"`)
+	fails("no SNI (by address)", in("agent", "curl -sSk --max-time 8 https://"+clientIP+"/ 2>&1"))
+	fails("plain HTTP", in("agent", "curl -sS --max-time 5 http://"+clientIP+"/ 2>&1"))
+	reaches("plain, still no policy: a name the agent's policy doesn't list", curl("plain", "other.blocked.test", clientIP, "-k"))
 
 	// Tiers 3 and 4: the local endpoint (curl, nothing of Kevaso's in the silo) and a file the host wrote.
 	// ep prints the body, then the status.
@@ -316,34 +310,33 @@ spec:
 	const local = "-H 'Kevaso-Local: 1'"
 	expect("broker: db-password", ep("agent", "/v1/secrets/db-password/password", local), dbPassword+" 200")
 	expect("file delivery in tmpfs", in("agent", "cat /run/secrets/tls.pem; echo; stat -c '%a %U' /run/secrets/tls.pem; df --output=fstype /run/secrets | tail -1"), tlsValue+"\n444 root\ntmpfs") // 0444, as Kubernetes (249f8b15)
-	expect("broker: an inject-only key", ep("agent", "/v1/secrets/api-key/token", local), "no secret")
+	expect("broker: a secret the silo doesn't name", ep("agent", "/v1/secrets/api-key/token", local), " 404")
 	expect("broker: the signing key itself", ep("agent", "/v1/secrets/validator-key/private-key", local), "no secret")
 	expect("broker: a file secret isn't the endpoint's", ep("agent", "/v1/secrets/tls-key/tls.pem", local), " 404")
 	// No header at all (a second -H 'Kevaso-Local:' wouldn't take the first one away: curl sends the first).
 	expect("broker: no header, nothing", ep("agent", "/v1/secrets/db-password/password", ""), " 403")
 	expect("broker: a browser's request, nothing", ep("agent", "/v1/secrets/db-password/password", local+" -H 'Origin: http://evil.example'"), " 403")
 	if got := ep("plain", "/v1/secrets/db-password/password", local); strings.Contains(got, dbPassword) || strings.Contains(got, " 200") {
-		t.Errorf("a silo whose grants need no endpoint reached it: %q", got)
+		t.Errorf("a silo that uses no secret reached the endpoint: %q", got)
 	} else {
-		t.Logf("a silo whose grants need no endpoint has none: %s", firstLine(got))
+		t.Logf("a silo that uses no secret has no endpoint: %s", firstLine(got))
 	}
 	var key v1.Secret
 	if err := json.Unmarshal([]byte(must(kvo.Run, "", "get", "secret", "validator-key", "-n", "dev", "-o", "json")), &key); err != nil {
 		t.Fatal(err)
 	}
 	pub, _ := hex.DecodeString(key.Status.PublicKey)
-	sigHex := in("agent", "printf 'block 1' | curl -fsS -H 'Kevaso-Local: 1' --data-binary @- 'http://169.254.42.1/v1/sign/validator-key?slot=1'")
+	sigHex := in("agent", "printf 'block 1' | curl -fsS -H 'Kevaso-Local: 1' --data-binary @- 'http://169.254.42.1/v1/sign/validator-key'")
 	sig, _ := hex.DecodeString(sigHex)
 	if len(pub) != ed25519.PublicKeySize || !ed25519.Verify(pub, []byte("block 1"), sig) {
 		t.Errorf("Sign: %q doesn't verify with the key's public half", sigHex)
 	} else {
 		t.Log("Sign through the local endpoint verifies with the public key")
 	}
-	expect("slashing protection", in("agent", "printf 'block 1, other' | curl -sS -w ' %{http_code}' -H 'Kevaso-Local: 1' --data-binary @- 'http://169.254.42.1/v1/sign/validator-key?slot=1'"), "slashing")
 
-	// Rotation: one place, the silo follows (gate at once, the file within seconds).
-	apiKey2, tls2 := randomToken(t), "-----TLS "+randomToken(t)+"-----"
-	must(kvo.Run, apiKey2, "secret", "set", "api-key", "-n", "dev", "--from-file", "token=-")
+	// Rotation: one place, the silo follows (the broker at once, the file within seconds).
+	dbPassword2, tls2 := randomToken(t), "-----TLS "+randomToken(t)+"-----"
+	must(kvo.Run, dbPassword2, "secret", "set", "db-password", "-n", "dev", "--from-file", "password=-")
 	must(kvo.Run, tls2, "secret", "set", "tls-key", "-n", "dev", "--from-file", "tls.pem=-")
 	waitFor := func(what string, f func() bool) {
 		t.Helper()
@@ -356,12 +349,12 @@ spec:
 		}
 		t.Errorf("%s: never happened", what)
 	}
-	waitFor("rotated key injected", func() bool {
-		return strings.Contains(curl("agent", "api.allowed.test", "203.0.113.9", ""), authHash("Bearer "+apiKey2))
+	waitFor("rotated password from the broker", func() bool {
+		return ep("agent", "/v1/secrets/db-password/password", local) == dbPassword2+" 200"
 	})
 	waitFor("rotated file rewritten", func() bool { return in("agent", "cat /run/secrets/tls.pem") == tls2 })
 
-	// Never inside: the silo's whole memory and disk, from the host.
+	// The file delivery lives in the silo's RAM (tmpfs), never on its disk: its memory and disk, from the host.
 	var s v1.Silo
 	if err := json.Unmarshal([]byte(must(kvo.Run, "", "get", "silo", "agent", "-n", "dev", "-o", "json")), &s); err != nil {
 		t.Fatal(err)
@@ -385,23 +378,14 @@ spec:
 		where, file, needle string
 		want0               bool
 	}{
-		{"memory", mem, apiKey, true},
-		{"memory", mem, apiKey2, true},
-		{"memory", mem, tls2, false}, // control: the file delivery is in its RAM (tmpfs)
-		{"disk", disk, apiKey, true},
-		{"disk", disk, apiKey2, true},
+		{"memory", mem, tls2, false},                    // control: the file delivery is in its RAM (tmpfs)
 		{"disk", disk, tls2, true},                      // tmpfs: a file delivery never reaches the disk
 		{"disk", disk, "kevaso-e2e-disk-marker", false}, // control: the scan reads the disk
 	} {
 		got := count(c.file, c.needle)
-		what := "the API key"
-		switch c.needle {
-		case tls2:
-			what = "the delivered file's value"
-		case "kevaso-e2e-disk-marker":
+		what := "the delivered file's value"
+		if c.needle == "kevaso-e2e-disk-marker" {
 			what = "the disk marker"
-		case apiKey2:
-			what = "the rotated API key"
 		}
 		if c.want0 && got != 0 {
 			t.Errorf("%s found %d times in the silo's %s", what, got, c.where)
@@ -418,7 +402,7 @@ spec:
 	if err != nil || !strings.Contains(rot, `"rewrapped":4`) {
 		t.Errorf("kms-rotate: %v %s", err, rot)
 	}
-	expect("after the master key rotation", must(kvo.Run, "", "get", "secret", "db-password", "-n", "dev", "--reveal", "--key", "password"), dbPassword)
+	expect("after the master key rotation", must(kvo.Run, "", "get", "secret", "db-password", "-n", "dev", "--reveal", "--key", "password"), dbPassword2)
 	if out, _ := kvoRun(ctx, "", "get", "secret", "api-key", "-n", "dev", "--reveal", "--key", "token"); !strings.Contains(out, "write-only") {
 		t.Errorf("revealing a write-only secret: %q", out)
 	}

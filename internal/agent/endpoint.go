@@ -29,7 +29,7 @@ import (
 //
 // Who is asking is where the request arrived: by default its source address, which the agent
 // registered for the silo from the runtime's own status (the bridge drops anything a silo sends
-// from another address), never anything in the request. A silo whose grants need no endpoint is
+// from another address), never anything in the request. A silo that needs no endpoint is
 // never registered: the firewall drops its packets, and this answers 404 if one gets through.
 //
 // Every request needs the header Kevaso-Local: 1, and is refused with an Origin or Sec-Fetch-*
@@ -37,7 +37,7 @@ import (
 // redirects and no CORS headers, ever. The routes, all answering errors as {"error": "…"}:
 //
 //	GET  /v1/secrets/NAME/KEY[?for=D&wait=D&approval=A]      200 that key's bytes (application/octet-stream), Kevaso-Version: N
-//	GET  /v1/secrets/NAME/*[?for=D&wait=D&approval=A]        200 every key the grant gives: {"data": {KEY: base64}, "version": N}
+//	GET  /v1/secrets/NAME/*[?for=D&wait=D&approval=A]        200 every key its entry gives: {"data": {KEY: base64}, "version": N}
 //	                                                         (application/json). /v1/secrets/NAME alone is refused (400):
 //	                                                         a key is always named.
 //	POST /v1/sign/KEY[?slot=N&for=D&wait=D&approval=A]       body: the payload (≤ 512 KiB); 200 the signature, hex
@@ -68,7 +68,7 @@ type Endpoint struct {
 	// Held, if set, says whether this worker is held (its control plane older than what it saw,
 	// §0.7; the agent's ControlPlaneHeld). K-097: while held nothing is asked of the control plane
 	// for a silo: its answers (a secret, a signature, a port lease) could be of a state from before
-	// a grant was revoked.
+	// a secret was taken away.
 	Held func() bool
 	// API passes a silo's own requests on to the cluster API (v1.SiloAPIPath): a client with no
 	// certificate of the host's (client.Anonymous), so a request carries the silo's token and
@@ -256,14 +256,6 @@ func (e *Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if op == client.OpSign {
-		if v := q.Get("slot"); v != "" {
-			n, err := strconv.ParseInt(v, 10, 64)
-			if err != nil || n < 0 {
-				endpointFail(w, http.StatusBadRequest, fmt.Sprintf("slot=%q: a number", v))
-				return
-			}
-			req.Slot = &n
-		}
 		payload, err := io.ReadAll(http.MaxBytesReader(w, r.Body, endpointMaxBody))
 		if err != nil {
 			endpointFail(w, http.StatusRequestEntityTooLarge, "the payload is at most 512 KiB")
@@ -319,7 +311,7 @@ func endpointRoute(path string) (op, name, key, method string, ok bool) {
 	return "", "", "", "", false
 }
 
-// SecretKeys is the answer to GET /v1/secrets/NAME/*: every key the grant gives.
+// SecretKeys is the answer to GET /v1/secrets/NAME/*: every key the silo's entry gives.
 type SecretKeys struct {
 	Data    map[string][]byte `json:"data"`
 	Version int64             `json:"version"`
@@ -340,11 +332,8 @@ func (e *Endpoint) answer(w http.ResponseWriter, op, name string, resp client.Br
 	}
 	if resp.Error != "" {
 		status := http.StatusForbidden
-		switch resp.Code {
-		case client.CodeNotFound:
+		if resp.Code == client.CodeNotFound {
 			status = http.StatusNotFound
-		case client.CodeConflict:
-			status = http.StatusConflict
 		}
 		endpointFail(w, status, resp.Error)
 		return
@@ -449,30 +438,26 @@ func (e *Endpoint) ServeEndpoint(ctx context.Context, addr string) {
 }
 
 // Affected returns the silos (of those given) that receive something from a changed secret,
-// grant or OpenShellPolicy: for a secret, every silo with a grant naming it; for a grant or an
-// OpenShellPolicy, every silo listing it. That's the rotation fan-out: one secret, many silos,
-// renewed in one place (design §8.4).
-func Affected(silos []*v1.Silo, grants []*v1.Grant, kind, namespace, name string) []*v1.Silo {
+// EgressPolicy or OpenShellPolicy: for a secret, every silo naming it (env, envFrom, secrets);
+// for an EgressPolicy, every silo of its namespace (its selector, before or after the change,
+// may be any of them); for an OpenShellPolicy, every silo listing it. That's the rotation
+// fan-out: one secret, many silos, renewed in one place (design §8.4).
+func Affected(silos []*v1.Silo, kind, namespace, name string) []*v1.Silo {
 	var out []*v1.Silo
 	for _, s := range silos {
 		if s.Namespace != namespace {
 			continue
 		}
 		switch kind {
-		case "Grant":
-			if slices.Contains(s.Spec.Grants, name) {
-				out = append(out, s)
-			}
+		case "EgressPolicy":
+			out = append(out, s)
 		case "OpenShellPolicy":
 			if slices.Contains(s.Spec.OpenShellPolicies, name) {
 				out = append(out, s)
 			}
 		case "Secret":
-			for _, g := range v1.GrantsFor(s, grants) {
-				if slices.Contains(g.SecretNames(), name) {
-					out = append(out, s)
-					break
-				}
+			if _, ok := s.Spec.SecretUses()[name]; ok {
+				out = append(out, s)
 			}
 		}
 	}

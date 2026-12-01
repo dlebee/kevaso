@@ -276,7 +276,7 @@ func TestEgressGrants(t *testing.T) {
 		}
 		return e
 	}
-	node := Silo{Key: "web3/eth-node", IP: a("10.64.2.2"), Egress: []v1.ParsedEgress{
+	node := Silo{Key: "web3/eth-node", IP: a("10.64.2.2"), Restricted: true, Egress: []v1.ParsedEgress{
 		parse(v1.EgressRule{To: "0.0.0.0/0", Ports: []string{"30303"}, Protocols: []string{"tcp", "udp"}}),
 		parse(v1.EgressRule{To: "203.0.113.0/24", Ports: []string{"8000-8100", "9000"}}),
 		parse(v1.EgressRule{To: "198.51.100.7"}),

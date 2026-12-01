@@ -8,8 +8,8 @@ import (
 
 // The secret broker (design §8.2): a host relays to the control plane (POST /agent/broker) what
 // one of its silos asked its local endpoint (internal/agent/endpoint.go, ADR 0009), and asks for
-// what it does for its silos itself (file and env deliveries, injections, panes pushed to it by
-// its silos). A request names a secret; which silo it's for is the host's to say, from where the
+// what it does for its silos itself (env, file and once deliveries, panes pushed to it by its
+// silos). A request names a secret; which silo it's for is the host's to say, from where the
 // silo's request arrived, never from the silo's words, and the control plane checks the silo is
 // placed on that host. There's no call to list or search secrets, and no call returns a signing key.
 
@@ -22,16 +22,13 @@ const (
 	OpPortClose = "port-close" // close a leased port early
 )
 
-// Ops a host asks for its own silos (never forwarded from a silo): the file and env deliveries it
-// writes into them (names and versions; with the values), the egress gate's injections and, for
-// one that needs a person's yes, whether this request may have it (design §8.7), and the panes
-// pushed to it by its silos (design §10.1): a report, or an HTML pane's bundle (Payload; format:
+// Ops a host asks for its own silos (never forwarded from a silo): the env, file and once
+// deliveries it writes into them (names and versions; with the values), and the panes pushed to
+// it by its silos (design §10.1): a report, or an HTML pane's bundle (Payload; format:
 // v1.PaneBundleMaxBytes).
 const (
 	OpDeliveries     = "deliveries"
 	OpDeliveryValues = "delivery-values"
-	OpInjections     = "injections"
-	OpAskInject      = "ask-inject"
 	OpPane           = "pane"
 	OpPaneBundle     = "pane-bundle"
 )
@@ -53,10 +50,9 @@ type RegistryCredential struct {
 type BrokerRequest struct {
 	Op   string `json:"op"`
 	Name string `json:"name,omitempty"`
-	// Key: get-secret, one key of the secret, or "*" for every key the grant gives. Required.
+	// Key: get-secret, one key of the secret, or "*" for every key the silo's entry gives. Required.
 	Key     string `json:"key,omitempty"`
 	Payload []byte `json:"payload,omitempty"`
-	Slot    *int64 `json:"slot,omitempty"`
 	// For a secret that needs a person's yes (§8.7): how long access is wanted once approved and
 	// how long to wait for an answer (Go durations; "" → the cluster's defaults), and the approval
 	// this call is waiting on (asking again without it replaces the pending request).
@@ -65,26 +61,21 @@ type BrokerRequest struct {
 	Approval string `json:"approval,omitempty"`
 	// pane: the report (its silo fields are filled in by the control plane, never taken from here).
 	Pane *v1.PaneReport `json:"pane,omitempty"`
-	// ask-inject: the request the gate would add the secret to.
-	Host   string `json:"host,omitempty"`
-	Method string `json:"method,omitempty"`
-	Path   string `json:"path,omitempty"`
 }
 
 // BrokerResponse is the answer.
 type BrokerResponse struct {
 	Error string `json:"error,omitempty"`
-	// Code says what kind of refusal Error is, for the endpoint's status: CodeNotFound, CodeConflict,
-	// or "" (refused).
+	// Code says what kind of refusal Error is, for the endpoint's status: CodeNotFound, or ""
+	// (refused).
 	Code string `json:"code,omitempty"`
-	// get-secret: Value is the key asked for's bytes; Data, for "*", every key the grant gives.
+	// get-secret: Value is the key asked for's bytes; Data, for "*", every key the silo's entry gives.
 	Value      []byte            `json:"value,omitempty"`
 	Data       map[string][]byte `json:"data,omitempty"`
 	Version    int64             `json:"version,omitempty"`
 	Signature  []byte            `json:"signature,omitempty"`
 	PublicKey  string            `json:"publicKey,omitempty"`
 	Deliveries []Delivery        `json:"deliveries,omitempty"`
-	Injections []Injection       `json:"injections,omitempty"`
 	// Registry: pull-credential, the credential (nil: none applies, pull anonymously).
 	Registry *RegistryCredential `json:"registry,omitempty"`
 	// Digest: pane-bundle, the name the bundle is stored under (sha256:…).
@@ -96,11 +87,8 @@ type BrokerResponse struct {
 	Clamped bool       `json:"clamped,omitempty"`
 }
 
-// Refusal codes.
-const (
-	CodeNotFound = "NotFound" // no such secret or key for this silo (whichever it really is)
-	CodeConflict = "Conflict" // e.g. signing refused by slashing protection
-)
+// CodeNotFound is the refusal code for no such secret or key for this silo (whichever it really is).
+const CodeNotFound = "NotFound"
 
 // ApprovalWait is a pending approval a call waits on.
 type ApprovalWait struct {
@@ -110,31 +98,15 @@ type ApprovalWait struct {
 }
 
 // Delivery is one key of a secret the host writes into a silo as a file or an environment
-// variable (a grant entry without a key is one Delivery per key).
+// variable, or a file read once (an entry without a key is one Delivery per key).
 type Delivery struct {
 	Name    string `json:"name"`
 	Key     string `json:"key"`
-	Mode    string `json:"mode"` // file | env
+	Mode    string `json:"mode"` // env | file | once
 	Path    string `json:"path,omitempty"`
 	Env     string `json:"env,omitempty"`
 	Version int64  `json:"version"`
 	Value   []byte `json:"value,omitempty"` // delivery-values only
-}
-
-// Injection is a header the egress gate adds to a silo's requests to Host (or, on runtimes that
-// inject themselves, a credential they swap in for a placeholder).
-type Injection struct {
-	Host    string `json:"host"`
-	Header  string `json:"header"`
-	Value   string `json:"value"`  // the formatted header value
-	Raw     []byte `json:"raw"`    // the secret's value itself
-	Format  string `json:"format"` // how Value was made from Raw, e.g. "Bearer {{value}}"
-	Env     string `json:"env"`    // the variable a placeholder goes in (OpenShell)
-	Secret  string `json:"secret"`
-	Key     string `json:"key"` // the one key injected
-	Version int64  `json:"version"`
-	// Approval: each request first needs a person's yes (ask with OpAskInject).
-	Approval bool `json:"approval,omitempty"`
 }
 
 // AgentBrokerRequest is a host relaying a silo's request to the control plane

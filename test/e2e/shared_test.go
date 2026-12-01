@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -160,4 +161,43 @@ func (s *safeBuffer) String() string {
 // NAME): every volume is a claim's.
 func localClaim(ns, name, size string) string {
 	return "apiVersion: kevaso/v1\nkind: VolumeClaim\nmetadata: { name: " + name + ", namespace: " + ns + " }\nspec: { class: local, size: " + size + " }\n---\n"
+}
+
+// secretUser is the ServiceAccount SA of namespace NS with use on secrets (the names given, or
+// every secret of NS when none is): the ServiceAccount, a Role and a RoleBinding, each ending in
+// "---", to apply before a silo that names serviceAccount: SA and uses secrets.
+func secretUser(ns, sa string, secrets ...string) string {
+	names := ""
+	if len(secrets) > 0 {
+		names = ", resourceNames: [" + strings.Join(secrets, ", ") + "]"
+	}
+	return "apiVersion: kevaso/v1\nkind: ServiceAccount\nmetadata: { name: " + sa + ", namespace: " + ns + " }\n---\n" +
+		"apiVersion: kevaso/v1\nkind: Role\nmetadata: { name: " + sa + "-secrets, namespace: " + ns + " }\n" +
+		"rules:\n  - { verbs: [use], resources: [secrets]" + names + " }\n---\n" +
+		"apiVersion: kevaso/v1\nkind: RoleBinding\nmetadata: { name: " + sa + "-secrets, namespace: " + ns + " }\n" +
+		"roleRef: { kind: Role, name: " + sa + "-secrets }\nsubjects: [{ kind: ServiceAccount, name: " + sa + ", namespace: " + ns + " }]\n---\n"
+}
+
+// egressPolicy is an EgressPolicy NAME in NS selecting the silos labelled KEY=VALUE (sel), with
+// the rules given as flow-style YAML ("{ to: 10.0.0.0/8 }"); none: nothing outside. Ends in "---".
+func egressPolicy(ns, name, sel string, rules ...string) string {
+	k, v, _ := strings.Cut(sel, "=")
+	y := "apiVersion: kevaso/v1\nkind: EgressPolicy\nmetadata: { name: " + name + ", namespace: " + ns + " }\n" +
+		"spec:\n  siloSelector: { " + k + ": " + v + " }\n"
+	if len(rules) == 0 {
+		return y + "  egress: []\n---\n"
+	}
+	y += "  egress:\n"
+	for _, r := range rules {
+		y += "    - " + r + "\n"
+	}
+	return y + "---\n"
+}
+
+// withLabels puts labels ("egress: out") on the first object of y, whose metadata is one flow
+// mapping line ("metadata: { name: N, namespace: NS }").
+func withLabels(y, labels string) string {
+	i := strings.Index(y, "metadata: {")
+	j := strings.Index(y[i:], " }\n") + i
+	return y[:j] + ", labels: { " + labels + " }" + y[j:]
 }

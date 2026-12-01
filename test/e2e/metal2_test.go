@@ -242,7 +242,7 @@ func setUpPair() (p *metalPair, skip string, err error) {
 		// an empty disk, and refuses anything else.
 		storage = []string{"--storage-device", cfg2.SpareDisk}
 	}
-	// The stand-in internet on machine 2 (the injection tests), its CA trusted by the egress gate.
+	// The stand-in internet on machine 2, its CA given to kevasod through --egress-extra-ca.
 	if out, err := p.m2.d.Run(ctx, metalInetSetup, nil); err != nil {
 		return nil, "", fmt.Errorf("the stand-in internet on %s: %v\n%s", metalHost2, err, out)
 	}

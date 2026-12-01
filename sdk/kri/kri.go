@@ -29,7 +29,6 @@ type Capabilities struct {
 	UDP             bool
 	InboundServices bool
 	Persistence     string // disk | volume
-	Injection       bool   // injects credentials outside the silo itself
 	Exec            bool
 	// EnvOutsideEngine: env secrets reach the silo's process without the engine keeping their
 	// values in its records (a container runtime with Kevaso's OCI runtime in front of the real
@@ -186,7 +185,7 @@ type EnvPath interface {
 	EnvInEngine(id ID) (inEngine bool, why string)
 }
 
-// Secrets are a silo's file and env deliveries, with their values.
+// Secrets are a silo's file, once and env deliveries, with their values.
 type Secrets struct {
 	Files []SecretFile
 	Env   []SecretEnv
@@ -199,6 +198,9 @@ type SecretFile struct {
 	Mode    uint32 // e.g. 0o400
 	Value   []byte
 	Version int64
+	// Once: written once per start and removed after its first read (deliver: once). A start
+	// writes it again; a rotation does not.
+	Once bool
 }
 
 // SecretEnv is one secret as an environment variable of the silo's command.
@@ -298,8 +300,8 @@ func ParseDiskImage(ref string) (url, sha256 string, ok bool) {
 	return ref[:i], ref[i+len("#sha256="):], true
 }
 
-// Policied is a runtime that enforces a silo's grants itself (OpenShell: its policy engine and
-// providers), instead of the host's firewall and egress gate.
+// Policied is a runtime that enforces a silo's egress itself (OpenShell: its policy engine),
+// instead of the host's firewall and egress gate.
 type Policied interface {
 	// SetPolicy makes the silo's policy exactly p. Idempotent: unchanged policy, no work.
 	SetPolicy(ctx context.Context, id ID, p Policy) error
@@ -312,16 +314,15 @@ type PolicyStager interface {
 	StagePolicy(ctx context.Context, id ID, p Policy) error
 }
 
-// Policy is what a silo may reach outside the cluster, and the credentials injected on the way.
-// Rules are the silo's OpenShellPolicies, rendered after the grant endpoints.
+// Policy is what a silo may reach outside the cluster. Rules are the silo's OpenShellPolicies,
+// rendered after the egress endpoints.
 type Policy struct {
-	Egress      []Endpoint
-	Credentials []Credential
-	Rules       []NetworkRule
+	Egress []Endpoint
+	Rules  []NetworkRule
 }
 
 // NetworkRule is one OpenShell network policy, already named so it cannot collide with the kv_N
-// grant rules. Empty Binaries means every program.
+// egress rules. Empty Binaries means every program.
 type NetworkRule struct {
 	Name      string
 	Endpoints []RuleEndpoint
@@ -343,18 +344,6 @@ type RuleEndpoint struct {
 type Endpoint struct {
 	Host string
 	Port int
-}
-
-// Credential is a secret the runtime injects for requests to Host. The silo sees only a placeholder
-// in Env, which its programs send in Header; the runtime swaps the real value in.
-type Credential struct {
-	Name    string // the secret's name
-	Env     string
-	Host    string
-	Header  string // e.g. Authorization
-	Bearer  bool   // the header value is "Bearer <value>"
-	Value   []byte
-	Version int64
 }
 
 // Usager is a runtime that can say what a silo uses now (`kvo top`). Every built-in runtime has it,

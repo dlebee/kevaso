@@ -12,7 +12,7 @@ for linux and darwin (`make vet-tags`), so tagged code cannot rot, but compiling
 |---|---|---|---|
 | `e2e` | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | 20 | 1 |
 | `metal` | bare metal (test/e2e/METAL.md) | 11 | 0 |
-| `metal` | two bare-metal machines (test/e2e/METAL.md) | 48 | 0 |
+| `metal` | two bare-metal machines (test/e2e/METAL.md) | 47 | 0 |
 | `metal` | one bare-metal machine (test/e2e/METAL.md) | 32 | 0 |
 
 CI's `e2e` job (ubuntu-latest, KVM, no SSH to itself) runs the tests in `test/e2e/ci-expected.txt`, and
@@ -50,8 +50,8 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestLabAPIHardening | test/e2e/lab_audit_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabEgressGateClosedRanges | test/e2e/lab_audit_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabEgressGateWideCIDR | test/e2e/lab_audit_test.go | bare metal (test/e2e/METAL.md) | skips |
+| TestLabClosedSiloIsNotForwarded | test/e2e/lab_forks_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabContainerDropsNetRaw | test/e2e/lab_forks_test.go | bare metal (test/e2e/METAL.md) | skips |
-| TestLabNoGrantSiloIsNotForwarded | test/e2e/lab_forks_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabOversizedDiskIsRefused | test/e2e/lab_forks_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabRemovingAllowFromResetsItsConnection | test/e2e/lab_forks_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabHostDelete | test/e2e/lab_hostdelete_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
@@ -87,7 +87,6 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestMetal2Soak | test/e2e/metal2_more_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2Upgrade | test/e2e/metal2_more_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2EgressByNameRefusesPrivate | test/e2e/metal2_n3_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
-| TestMetal2InjectCutOff | test/e2e/metal2_n3cut_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2NetV2 | test/e2e/metal2_netv2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2OpenShellExperiment | test/e2e/metal2_osexp_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2Drain | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |

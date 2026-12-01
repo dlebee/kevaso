@@ -168,8 +168,12 @@ func TestPrivateRegistryPull(t *testing.T) {
 	if err := ada.Call(ctx, http.MethodGet, "/apis/kevaso/v1/namespaces/web3/secrets/ghcr-pull/value", nil, &raw); status(err) != http.StatusForbidden {
 		t.Fatalf("a registry secret read back (it's write-only by default): %s %v", raw, err)
 	}
-	if err := ada.Create(ctx, grantObj("leak", v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "ghcr-pull", Key: v1.PasswordKey}}})); !client.IsInvalid(err) {
-		t.Fatalf("a grant handing a registry secret to a silo: %v", err)
+	saUses(t, ctx, c.admin, "web3", "app")
+	leak := silo("leak", "web3")
+	leak.Spec.ServiceAccount = "app"
+	leak.Spec.Secrets = []v1.SiloSecret{{Name: "ghcr-pull", Key: v1.PasswordKey}}
+	if err := ada.Create(ctx, leak); !client.IsInvalid(err) {
+		t.Fatalf("a silo given a registry secret: %v", err)
 	}
 
 	api := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "api", Namespace: "web3"},

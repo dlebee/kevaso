@@ -3,8 +3,6 @@
 package e2e
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -16,8 +14,6 @@ import (
 	"time"
 
 	v1 "kevaso.com/core/api/v1"
-	"kevaso.com/core/builtin/kri/cloudhypervisor"
-	"kevaso.com/core/sdk/kri"
 	"kevaso.com/core/testbed"
 )
 
@@ -27,46 +23,23 @@ const metalShell = "docker.io/nicolaka/netshoot:v0.13"
 // TestMetalSecrets is secrets with no guest helper (ADR 0009), in a microVM and in a container:
 // a file and an env delivery written by the host (into a container: the box-deliveries subtest,
 // which also rotates the file in place); the local endpoint read with plain curl (and
-// refused without its header, and for a secret the grant doesn't name); a key injected by the
-// egress gate into an HTTPS request that never appears inside the silo (nor on the VM's disk,
-// read from the host); a secret with approval: required that holds the call until it's approved.
+// refused without its header, and for a secret the silo doesn't name); a secret with approval:
+// required that holds the call until it's approved. Each silo names its secrets in its own spec
+// and runs as a ServiceAccount with use on them.
 //
-// Listens on nothing outside (the stand-in API is on a dummy link of the machine).
+// Listens on nothing outside.
 func TestMetalSecrets(t *testing.T) {
 	c := metal(t)
 	ns := "vault"
-	c.namespace(ns, "grant/app", "grant/boxapp", "grant/boxfiles", "secret/db-password", "secret/tls-key", "secret/env-token", "secret/api-key", "secret/gh-token", "secret/other")
+	c.namespace(ns, "rolebinding/app-secrets", "role/app-secrets", "serviceaccount/app", "secret/db-password", "secret/tls-key", "secret/env-token", "secret/gh-token", "secret/other")
 	dbPassword, tlsValue, envToken := randomValue(t, "pw-"), "-----TLS "+randomValue(t, "")+"-----", randomValue(t, "env-")
-	apiKey, ghToken, other := randomValue(t, "sk-"), randomValue(t, "gh-"), randomValue(t, "no-")
+	ghToken, other := randomValue(t, "gh-"), randomValue(t, "no-")
 	c.must(dbPassword, "create", "secret", "db-password", "-n", ns, "--from-file", "password=-")
 	c.must(tlsValue, "create", "secret", "tls-key", "-n", ns, "--from-file", "tls.pem=-")
 	c.must(envToken, "create", "secret", "env-token", "-n", ns, "--from-file", "token=-")
-	c.must(apiKey, "create", "secret", "api-key", "-n", ns, "--from-file", "token=-", "--allow", "inject", "--write-only")
 	c.must(ghToken, "create", "secret", "gh-token", "-n", ns, "--from-file", "token=-")
 	c.must(other, "create", "secret", "other", "-n", ns, "--from-file", "token=-")
-	c.apply(`apiVersion: kevaso/v1
-kind: Grant
-metadata: { name: app, namespace: ` + ns + ` }
-spec:
-  egress: [{ to: "` + metalInetAddr + `/32", ports: ["443"] }] # the stand-in is a private address: by name alone the gate refuses it
-  secrets:
-    - { name: db-password, key: password }
-    - { name: tls-key, key: tls.pem, deliver: file, path: /run/secrets/tls.pem }
-    - { name: env-token, key: token, deliver: env, env: APP_TOKEN }
-    - { name: api-key, key: token, deliver: inject, to: { host: ` + metalInetName + ` } }
-    - { name: gh-token, key: token, approval: { required: true } }
----
-apiVersion: kevaso/v1
-kind: Grant
-metadata: { name: boxapp, namespace: ` + ns + ` }
-spec:
-  egress: [{ to: "` + metalInetAddr + `/32", ports: ["443"] }] # the stand-in is a private address: by name alone the gate refuses it
-  secrets:
-    - { name: db-password, key: password }
-    - { name: api-key, key: token, deliver: inject, to: { host: ` + metalInetName + ` } }
-    - { name: gh-token, key: token, approval: { required: true } }
----
-apiVersion: kevaso/v1
+	c.apply(secretUser(ns, "app", "db-password", "tls-key", "env-token", "gh-token") + `apiVersion: kevaso/v1
 kind: Silo
 metadata: { name: vm, namespace: ` + ns + ` }
 spec:
@@ -74,7 +47,13 @@ spec:
   vm: { image: ubuntu-24.04 }
   resources: { requests: { cpu: 1, memory: 768Mi } }
   disk: { size: 5Gi }
-  grants: [app]
+  serviceAccount: app
+  env:
+    - { name: APP_TOKEN, valueFrom: { secretKeyRef: { name: env-token, key: token } } }
+  secrets:
+    - { name: db-password, key: password }
+    - { name: tls-key, key: tls.pem, deliver: file, path: /run/secrets/tls.pem }
+    - { name: gh-token, key: token, approval: { required: true } }
 ---
 apiVersion: kevaso/v1
 kind: Silo
@@ -83,7 +62,10 @@ spec:
   runtime: docker
   container: { image: ` + metalShell + `, command: [sh, -c, "while :; do sleep 3600; done"] }
   resources: { requests: { cpu: 1, memory: 256Mi } }
-  grants: [boxapp]
+  serviceAccount: app
+  secrets:
+    - { name: db-password, key: password }
+    - { name: gh-token, key: token, approval: { required: true } }
 `)
 	c.waitRunning(ns, 20*time.Minute, "vm", "box")
 
@@ -99,25 +81,11 @@ spec:
 			// (A second -H 'Kevaso-Local:' wouldn't take the first one away: curl sends the first.)
 			c.expect("without its header: refused", ep("/v1/secrets/db-password/password", ""), " 403")
 			c.expect("from a browser (an Origin): refused", ep("/v1/secrets/db-password/password", local+" -H 'Origin: http://evil.example'"), " 403")
-			c.expect("a secret the grant doesn't name: none", ep("/v1/secrets/other/token", local), " 404")
-			c.expect("an inject-only key: none", ep("/v1/secrets/api-key/token", local), " 404")
+			c.expect("a secret the silo doesn't name: none", ep("/v1/secrets/other/token", local), " 404")
 			if silo == "vm" { // a container's file and env deliveries: the box-deliveries subtest
 				c.expect("a file the host wrote, in tmpfs", in("cat /run/secrets/tls.pem; echo; stat -c '%a %U' /run/secrets/tls.pem; grep -E ' /run(/secrets)? ' /proc/mounts | awk '{print $3}'"),
 					tlsValue+"\n444 root\ntmpfs") // 0444, as Kubernetes (249f8b15)
 				c.expect("an env delivery the host wrote", in(`set -a; . /run/kevaso/secrets.env; printf '%s' "$APP_TOKEN"`), envToken)
-			}
-
-			// The injected key: the stand-in API sees it (as a hash), the silo never does.
-			ca := `ca=; [ -f /etc/ssl/certs/kevaso-ca-bundle.crt ] && ca="--cacert /etc/ssl/certs/kevaso-ca-bundle.crt"; `
-			got := in(ca + "curl -sS --max-time 15 $ca --resolve " + metalInetName + ":443:203.0.113.9 https://" + metalInetName + "/v1/models 2>&1")
-			c.expect("the gate injects the key", got, `"auth": "`+metalHash("Bearer "+apiKey)+`"`)
-			half := len(apiKey) / 2
-			scan := fmt.Sprintf(`k='%s''%s'; grep -rl -F -e "$k" / --exclude-dir=proc --exclude-dir=sys 2>/dev/null | head -5; `+
-				`for e in /proc/[0-9]*/environ; do grep -q -a -F -e "$k" "$e" 2>/dev/null && echo "$e"; done; echo end`, apiKey[:half], apiKey[half:])
-			if out := in(scan); out != "end" {
-				t.Errorf("the injected key inside the silo:\n%s", out)
-			} else {
-				t.Log("the injected key inside the silo (files, environments): none")
 			}
 
 			// Approval: the call is held until a person says yes.
@@ -175,21 +143,17 @@ cat /tmp/answer; [ "$code" = 200 ]`
 	t.Run("box-deliveries", func(t *testing.T) {
 		c := &mt{metalSuite: c.metalSuite, t: t, ctx: c.ctx}
 		out, code := c.kvo(`apiVersion: kevaso/v1
-kind: Grant
-metadata: { name: boxfiles, namespace: `+ns+` }
-spec:
-  secrets:
-    - { name: tls-key, key: tls.pem, deliver: file, path: /run/secrets/tls.pem }
-    - { name: env-token, key: token, deliver: env, env: APP_TOKEN }
----
-apiVersion: kevaso/v1
 kind: Silo
 metadata: { name: boxdel, namespace: `+ns+` }
 spec:
   runtime: docker
   container: { image: `+metalShell+`, command: [sh, -c, "while :; do sleep 3600; done"] }
   resources: { requests: { cpu: 1, memory: 256Mi } }
-  grants: [boxfiles]
+  serviceAccount: app
+  env:
+    - { name: APP_TOKEN, valueFrom: { secretKeyRef: { name: env-token, key: token } } }
+  secrets:
+    - { name: tls-key, key: tls.pem, deliver: file, path: /run/secrets/tls.pem }
 `, "apply", "-f", "-")
 		if code != 0 {
 			t.Fatalf("file and env deliveries into a docker silo: %s", strings.TrimSpace(out))
@@ -271,29 +235,15 @@ spec:
 		}
 	})
 
-	// The key never reached the microVM's disk either (read from the host).
-	vm := c.silo(ns, "vm")
-	n := cloudhypervisor.NamesFor(kri.ID{Namespace: vm.Namespace, Name: vm.Name, UID: vm.UID})
-	// The needles are put together on the machine: sudo logs every command line, so no whole
-	// secret may be on one.
+	// No secret in the machine's journal. The needles are put together on the machine: sudo logs
+	// every command line, so no whole secret may be on one.
 	needle := func(v string) string { h := len(v) / 2; return "'" + v[:h] + "''" + v[h:] + "'" }
-	out, err := c.sh(fmt.Sprintf("sync; k=%s; grep -a -c -F -e \"$k\" /dev/%s/%s || true", needle(apiKey), cloudhypervisor.VG, n.LV))
-	if k, _ := strconv.Atoi(strings.TrimSpace(out)); err != nil || k != 0 {
-		t.Errorf("the injected key on the vm's disk: %q %v", out, err)
-	} else {
-		t.Log("the injected key on the vm's disk, from the host: 0 times")
-	}
 	if leaked, _ := c.sh(fmt.Sprintf(`a=%s; b=%s; g=%s; journalctl --no-pager | grep -c -F -e "$a" -e "$b" -e "$g" || true`,
-		needle(apiKey), needle(dbPassword), needle(ghToken))); strings.TrimSpace(leaked) != "0" {
+		needle(envToken), needle(dbPassword), needle(ghToken))); strings.TrimSpace(leaked) != "0" {
 		t.Errorf("a secret is in the machine's journal: %q", leaked)
 	} else {
 		t.Log("no secret in the machine's journal (kevasod's, sudo's, anyone's)")
 	}
-}
-
-func metalHash(v string) string {
-	h := sha256.Sum256([]byte(v))
-	return hex.EncodeToString(h[:])[:16]
 }
 
 // metalItems reads kvo get -o json into its items (an array, a list, or one object).

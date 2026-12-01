@@ -51,8 +51,8 @@ func echoInit(ports ...string) string {
 
 // TestServicesAndExposure is M6's "done when": example 03 (HostPort: raw TCP+UDP on the host's
 // address, the client's IP kept, a private port that stays private, a source-restricted port,
-// outbound from the worker's IP), plus default-deny between silos opened by allowFrom, and private
-// names.
+// outbound from the worker's IP), plus default-deny between silos opened by allowFrom, private
+// names, and egress allowed by default until an EgressPolicy selects a silo.
 // TODO(net-v2 wave 2): example 06 (metal-1's extra addresses as Host IPs, one per silo on the
 // same port, in and out) was here: back once a HostPort service on an IP opens on that address.
 //
@@ -170,14 +170,7 @@ metadata: { name: web3 }
 apiVersion: kevaso/v1
 kind: Namespace
 metadata: { name: ops }
----
-# M7: silos reach nothing outside the cluster without a grant; these open the client's port 9100,
-# where the test listens to see which address a silo's traffic leaves from.
-apiVersion: kevaso/v1
-kind: Grant
-metadata: { name: to-client, namespace: web3 }
-spec:
-  egress: [{ to: "` + clientIP + `/32", ports: ["9100"] }]
+
 ` +
 		// Example 03's P2P node: TCP+UDP 30303 public, rpc private, outbound from the worker's
 		// IP; and rpc open to one other silo.
@@ -190,14 +183,15 @@ spec:
     - name: eth-node-p2p
       type: HostPort
       hostPort: { worker: internal }
-      ports: [{ port: p2p }, { port: disc }]
-  grants: [to-client]`+echoInit("tcp/30303", "udp/30303", "tcp/8545")) +
+      ports: [{ port: p2p }, { port: disc }]`+echoInit("tcp/30303", "udp/30303", "tcp/8545")) +
 		// Example 03's dashboard, open to the client's address only…
-		silo("ops", "metrics", `  ports: [{ name: web, port: 3000 }]
+		// (labelled for the EgressPolicy below)…
+		strings.Replace(silo("ops", "metrics", `  ports: [{ name: web, port: 3000 }]
   services:
     - type: HostPort
       hostPort: { worker: internal }
-      ports: [{ port: web, sources: ["`+clientIP+`/32"] }]`+echoInit("tcp/3000")) +
+      ports: [{ port: web, sources: ["`+clientIP+`/32"] }]`+echoInit("tcp/3000")),
+			"metadata: { name: metrics, namespace: ops }", "metadata: { name: metrics, namespace: ops, labels: { egress: closed } }", 1) +
 		// …and one open only to a range the client isn't in.
 		silo("ops", "locked", `  ports: [{ name: web, port: 3001 }]
   services:
@@ -280,14 +274,22 @@ spec:
 	refused("locked → eth-node rpc (not allowed)", inside("ops", "locked", "nc -w3 eth-node.web3.kevaso 8545 </dev/null"))
 	refused("metrics → eth-node p2p (only rpc was allowed)", inside("ops", "metrics", "nc -w3 eth-node.web3.kevaso 30303 </dev/null"))
 	refused("silo → its host's kevasod API", inside("ops", "metrics", "nc -w3 "+metalIP+" 6443 </dev/null && echo sees"))
+	// Egress is allowed by default (no EgressPolicy selects metrics yet) and names outside the
+	// cluster's zone are forwarded; an EgressPolicy with no rules selecting it closes both (ADR
+	// 0010 §5: a silo that reaches nothing outside gets no forward, so DNS isn't a way out;
+	// private names still resolve).
+	expect("metrics → the client, no policy (default allow)", egressSeen("ops", "metrics"), "from "+metalIP)
+	expect("a public name from a silo no policy selects (forwarded)", inside("ops", "metrics", "getent hosts ubuntu.com && echo sees"), "sees")
+	must(kvo.Run, egressPolicy("ops", "closed", "egress=closed"), "apply", "-f", "-")
+	time.Sleep(10 * time.Second) // the worker's firewall and DNS follow the policy
 	if out := egressSeen("ops", "metrics"); strings.Contains(out, "from") {
-		t.Errorf("a silo without a grant reached the client (M7: default-deny egress): %q", out)
+		t.Errorf("a silo an empty EgressPolicy selects reached the client: %q", out)
 	} else {
-		t.Log("silo without a grant → the client: refused")
+		t.Log("silo an empty EgressPolicy selects → the client: refused")
 	}
-	// Names outside the cluster's zone are forwarded only for a silo with a grant (ADR 0010 §5): a
-	// silo without one is refused the forward, so DNS isn't a way out (private names still resolve:
-	// "private name" above).
-	refused("a public name from a silo without a grant (not forwarded)", inside("ops", "metrics", "getent hosts ubuntu.com && echo sees"))
-	expect("a public name from a silo with a grant (forwarded)", inside("web3", "eth-node", "getent hosts ubuntu.com && echo sees"), "sees")
+	refused("a public name from a silo that reaches nothing outside (not forwarded)", inside("ops", "metrics", "getent hosts ubuntu.com && echo sees"))
+	expect("…a private name still resolves", inside("ops", "metrics", "getent hosts eth-node.web3.kevaso"), "eth-node.web3.kevaso")
+	expect("…and allowFrom between silos still works", inside("ops", "metrics", "nc -w3 eth-node.web3.kevaso 8545 </dev/null"), "eth-node sees")
+	expect("a public name from a silo no policy selects (still forwarded)", inside("web3", "eth-node", "getent hosts ubuntu.com && echo sees"), "sees")
+	expect("eth-node's outbound, no policy (still allowed)", egressSeen("web3", "eth-node"), metalIP)
 }

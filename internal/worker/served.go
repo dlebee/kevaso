@@ -22,14 +22,14 @@ type netState struct {
 	held, none bool
 	raw        map[string][]meta.Object // the lists, by kind
 
-	silos   []*v1.Silo
-	hosts   []*v1.Host
-	grants  []*v1.Grant
-	ings    []*v1.Ingress
-	classes []*v1.IngressClass
-	svcs    []*v1.Service
-	leases  []*v1.Lease
-	ips     []*v1.IP
+	silos    []*v1.Silo
+	hosts    []*v1.Host
+	policies []*v1.EgressPolicy
+	ings     []*v1.Ingress
+	classes  []*v1.IngressClass
+	svcs     []*v1.Service
+	leases   []*v1.Lease
+	ips      []*v1.IP
 }
 
 // served picks what the network serves from: the caches, or while held the trusted state.
@@ -96,15 +96,15 @@ func typed[T any](objs []meta.Object) []T {
 
 func stateOf(m map[string][]meta.Object) netState {
 	return netState{
-		raw:     m,
-		silos:   typed[*v1.Silo](m["Silo"]),
-		hosts:   typed[*v1.Host](m["Host"]),
-		grants:  typed[*v1.Grant](m["Grant"]),
-		ings:    typed[*v1.Ingress](m["Ingress"]),
-		classes: typed[*v1.IngressClass](m["IngressClass"]),
-		svcs:    typed[*v1.Service](m["Service"]),
-		leases:  typed[*v1.Lease](m["Lease"]),
-		ips:     typed[*v1.IP](m["IP"]),
+		raw:      m,
+		silos:    typed[*v1.Silo](m["Silo"]),
+		hosts:    typed[*v1.Host](m["Host"]),
+		policies: typed[*v1.EgressPolicy](m["EgressPolicy"]),
+		ings:     typed[*v1.Ingress](m["Ingress"]),
+		classes:  typed[*v1.IngressClass](m["IngressClass"]),
+		svcs:     typed[*v1.Service](m["Service"]),
+		leases:   typed[*v1.Lease](m["Lease"]),
+		ips:      typed[*v1.IP](m["IP"]),
 	}
 }
 

@@ -24,7 +24,7 @@ import (
 // File and env secrets written by the host (design §8.2, ADR 0009), end to end in one process: the
 // real agent, on a host's own credentials, writes them into its silos through the runtime's exec
 // (here: the real sh, in a folder per silo standing in for its root, /run a tmpfs), rewrites them in
-// every silo when the one secret rotates, and removes them when the grant goes. Nothing runs in
+// every silo when the one secret rotates, and removes them when the silo no longer names it. Nothing runs in
 // the silo but sh.
 func TestHostWritesSecrets(t *testing.T) {
 	c := newCluster(t)
@@ -34,12 +34,7 @@ func TestHostWritesSecrets(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := c.admin.Create(c.ctx, grantObj("app", v1.GrantSpec{Secrets: []v1.GrantSecret{
-		{Name: "tls-key", Key: "token", Deliver: v1.DeliverFile, Path: "/run/secrets/tls.pem"},
-		{Name: "legacy-token", Key: "token", Deliver: v1.DeliverEnv, Env: "LEGACY_TOKEN"},
-	}})); err != nil {
-		t.Fatal(err)
-	}
+	saUses(t, c.ctx, c.admin, "web3", "app")
 	mounts := filepath.Join(t.TempDir(), "mounts")
 	_ = os.WriteFile(mounts, []byte("/dev/vda1 / ext4 rw 0 0\ntmpfs /run tmpfs rw 0 0\n"), 0o644)
 	var mu sync.Mutex
@@ -76,7 +71,9 @@ func TestHostWritesSecrets(t *testing.T) {
 	defer runAgent(ctx, a)()
 	for _, name := range []string{"one", "two"} {
 		s := silo(name, "web3")
-		s.Spec.Grants = []string{"app"}
+		s.Spec.ServiceAccount = "app"
+		s.Spec.Secrets = []v1.SiloSecret{{Name: "tls-key", Key: "token", Deliver: v1.DeliverFile, Path: "/run/secrets/tls.pem"}}
+		s.Spec.Env = []v1.EnvVar{{Name: "LEGACY_TOKEN", ValueFrom: v1.EnvVarSource{SecretKeyRef: &v1.SecretKeySelector{Name: "legacy-token", Key: "token"}}}}
 		if err := c.admin.Create(c.ctx, s); err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +115,7 @@ func TestHostWritesSecrets(t *testing.T) {
 		waitFor(name+"'s condition", func() bool {
 			_ = c.admin.Get(c.ctx, "Silo", "web3", name, &s)
 			for _, cd := range s.Status.Conditions {
-				if cd.Type == "SecretsDelivered" && cd.Status == meta.ConditionTrue && strings.Contains(cd.Message, "1 files, 1 environment variables") {
+				if cd.Type == "SecretsDelivered" && cd.Status == meta.ConditionTrue && strings.Contains(cd.Message, "5 files, 1 environment variables") { // with its service account's 4
 					return true
 				}
 			}
@@ -136,12 +133,14 @@ func TestHostWritesSecrets(t *testing.T) {
 	for _, name := range []string{"one", "two"} {
 		waitFor(name+" rotated", func() bool { return read(name, "/run/secrets/tls.pem") == "-----BEGIN KEY v2-----" })
 	}
-	// The env delivery leaves the grant: its file and profile go from every silo.
-	var g v1.Grant
-	_ = c.admin.Get(c.ctx, "Grant", "web3", "app", &g)
-	g.Spec.Secrets = g.Spec.Secrets[:1]
-	if err := c.admin.Update(c.ctx, &g); err != nil {
-		t.Fatal(err)
+	// The env delivery leaves each silo: its file and profile go.
+	for _, name := range []string{"one", "two"} {
+		var s v1.Silo
+		_ = c.admin.Get(c.ctx, "Silo", "web3", name, &s)
+		s.Spec.Env = nil
+		if err := c.admin.Update(c.ctx, &s); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, name := range []string{"one", "two"} {
 		waitFor(name+"'s env secret removed", func() bool {

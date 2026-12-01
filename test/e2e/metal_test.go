@@ -49,10 +49,11 @@ const (
 	metalCluster = "metal"   // the kvo context
 	// metalLoop is the loop file backing the volume group: the machine's disks are left alone.
 	metalLoop = "60G"
-	// metalInetName is the stand-in for an API on the internet the egress gate injects a key
-	// into: an HTTPS server on a dummy link of the machine (metalInetAddr, on kvt-inet0), with a
-	// CA of the test's. Not loopback: a grant never opens the host's loopback.
-	metalInetName = "api.kvt-inject.test"
+	// metalInetName is the stand-in for an API on the internet: an HTTPS server on a dummy link
+	// of the machine (metalInetAddr, on kvt-inet0), with a CA of the test's (OpenShell's proxy
+	// trusts it through --egress-extra-ca; osInetSetup serves its own name with it). Not
+	// loopback: an egress policy never opens the host's loopback.
+	metalInetName = "api.kvt-inet.test"
 	metalInetAddr = "192.168.250.2"
 	// testNet is TEST-NET-1 (RFC 5737): a source range nobody connects from.
 	testNet = "192.0.2.0/24"
@@ -280,8 +281,8 @@ func setUpMetal() (s *metalSuite, skip string, err error) {
 		say("installed before Kevaso (KEVASO_METAL_PREINSTALL)")
 	}
 
-	// 4. The stand-in API on the internet for the injection test, on the machine's loopback,
-	// trusted by the egress gate through --egress-extra-ca.
+	// 4. The stand-in API on the internet (for OpenShell's egress), on a dummy link of the
+	// machine, its CA given to kevasod through --egress-extra-ca.
 	if out, err := s.d.Run(ctx, metalInetSetup, nil); err != nil {
 		return nil, "", fmt.Errorf("the stand-in internet: %v\n%s", err, out)
 	}
@@ -625,7 +626,7 @@ func (c *mt) namespace(ns string, extra ...string) {
 	})
 }
 
-// heldKinds reads a refused namespace delete ("namespace NS still holds 2 Grant (a, b), 1 Widget
+// heldKinds reads a refused namespace delete ("namespace NS still holds 2 EgressPolicy (a, b), 1 Widget
 // (widgets.example.com) (w), …"): the kind, or a defined kind's resource, of each.
 var heldKinds = regexp.MustCompile(`(\d+) ([A-Za-z]+)(?: \(([a-z0-9.-]+)\))? \(`)
 

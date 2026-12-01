@@ -166,7 +166,7 @@ func TestMutationPolicyCannotLoosenAWriteOnlySecret(t *testing.T) {
 	no := false
 	sec := secretObj("wo", nil, "write-only-value")
 	sec.Spec.ValueReadable = &no
-	sec.Spec.AllowedDelivery = []string{v1.DeliverInject}
+	sec.Spec.AllowedDelivery = []string{v1.DeliverBroker}
 	if err := ada.Create(c.ctx, sec); err != nil {
 		t.Fatal(err)
 	}

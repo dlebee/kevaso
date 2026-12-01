@@ -20,7 +20,7 @@ const (
 // NeedsEndpoint reports whether a silo has anything to ask its endpoint for: a broker secret, a
 // signing key, a leased port, pane reports, or the cluster API (it runs as a service account). A
 // silo that doesn't has no endpoint at all. Pure.
-func NeedsEndpoint(s *Silo, grants []*Grant) bool {
+func NeedsEndpoint(s *Silo) bool {
 	if s.Spec.ServiceAccount != "" {
 		return true // the cluster API, through it (SiloAPIPath)
 	}
@@ -34,42 +34,23 @@ func NeedsEndpoint(s *Silo, grants []*Grant) bool {
 			}
 		}
 	}
-	for _, g := range GrantsFor(s, grants) {
-		if g.Spec.Operations != nil && g.Spec.Operations.Sign != nil {
+	for _, e := range s.Spec.Secrets {
+		if d := e.Delivery(); d == DeliverBroker || d == DeliverSign {
 			return true
 		}
-		for _, gs := range g.Spec.Secrets {
-			if gs.Delivery() == DeliverBroker {
-				return true
-			}
-		}
 	}
 	return false
 }
 
-// HostWrites reports whether the host writes secrets into the silo (file or env deliveries). Pure.
-func HostWrites(s *Silo, grants []*Grant) bool {
-	if s.Spec.ServiceAccount != "" {
+// HostWrites reports whether the host writes secrets into the silo (env, file or once deliveries,
+// or its service account's identity). Pure.
+func HostWrites(s *Silo) bool {
+	if s.Spec.ServiceAccount != "" || len(s.Spec.Env) > 0 || len(s.Spec.EnvFrom) > 0 {
 		return true // its identity: ServiceAccountDir
 	}
-	for _, g := range GrantsFor(s, grants) {
-		for _, gs := range g.Spec.Secrets {
-			if d := gs.Delivery(); d == DeliverFile || d == DeliverEnv {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// Injects reports whether one of the silo's grants injects a secret (so it must trust its host's
-// egress CA). Pure.
-func Injects(s *Silo, grants []*Grant) bool {
-	for _, g := range GrantsFor(s, grants) {
-		for _, gs := range g.Spec.Secrets {
-			if gs.Delivery() == DeliverInject {
-				return true
-			}
+	for _, e := range s.Spec.Secrets {
+		if d := e.Delivery(); d == DeliverFile || d == DeliverOnce {
+			return true
 		}
 	}
 	return false

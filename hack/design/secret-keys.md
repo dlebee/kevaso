@@ -7,20 +7,21 @@ per Secret and cover all its keys. The same for ClusterSecret. No compatibility 
 ## Explicit keys (2026-11-25, the same day)
 
 The first cut of this design had implicit keys: `spec.value` and `kvo create secret NAME --from-file F`
-made the key `value`; a Grant entry without `key` meant "the only key" (inject) or "every key" (file, env,
-broker); `/v1/secrets/NAME` answered bytes or JSON depending on the keys the secret had; a one-value
+made the key `value`; a reference without a key meant "the only key" or "every key", depending on the
+delivery; `/v1/secrets/NAME` answered bytes or JSON depending on the keys the secret had; a one-value
 secret was a file, a keyed one a folder; signing keys and registry secrets held the key `value`.
 
-The owner chose: **keys are always explicit**. Explicit beats implicit: what a reader sees in a Grant or a
+The owner chose: **keys are always explicit**. Explicit beats implicit: what a reader sees in a silo or a
 command is what happens, whatever the secret holds today, and a secret that gains a key never changes how
 an existing reference behaves. Nothing is guessed anywhere, so the special cases went too:
 
 - `spec.value` is gone (Secret and ClusterSecret): a write carries `spec.data`, or `spec.setData` and
   `spec.removeKeys`. `spec.generate` names the key it makes (`generate: token`).
-- Every Grant `secrets:` entry names `key`: one key, or `"*"` for every key. A missing key is refused at
-  admission with both forms in the message. `inject` takes one named key; `"*"` is refused for it.
-- file and env have no one-key special case: a key is one file or one variable, `"*"` is a folder or one
-  variable per key, whatever the secret holds.
+- A silo says which keys it takes, in the form of the field: `env` names one key (`secretKeyRef`),
+  `envFrom` takes every key, and a `secrets` entry takes its `key`, or every key when it has none.
+  There is no `"*"` in a silo.
+- file, once and env have no one-key special case: a key is one file or one variable, every key is a
+  folder or one variable per key, whatever the secret holds.
 - The local endpoint is `/v1/secrets/NAME/KEY` or `/v1/secrets/NAME/*`; `/v1/secrets/NAME` is a 400 that
   shows both. The admin read `…/value` takes `?key=KEY` or `?key=*`, and `kvo get secret --reveal` takes
   `--key KEY` or `--key "*"`.
@@ -99,30 +100,33 @@ kvo get clustersecret NAME --reveal --key KEY|"*"
 
 ## References
 
-A Grant's `secrets:` entry names the secret and a key, or every key:
+A silo names the secret and a key, or every key, in its own spec:
 
 ```yaml
+env:
+  - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: db, key: password } } }
+envFrom:
+  - { secretRef: { name: db }, prefix: DB_ }   # every key: DB_USERNAME, DB_PASSWORD
 secrets:
-  - { name: db, key: password, deliver: env, env: DB_PASSWORD }
-  - { name: db, key: "*", deliver: file }       # every key, a file each, in /run/secrets/db/
-  - { name: api-token, key: token, deliver: inject, to: { host: api.example.com } }
+  - { name: db, deliver: file }                 # every key, a file each, in /run/secrets/db/
+  - { name: api-token, key: token }             # broker (the default)
+  - { name: validator-key, deliver: sign }
 ```
 
 - **broker** (the local endpoint). `GET /v1/secrets/NAME/KEY` answers that key's bytes. `GET /v1/secrets/NAME/*`
-  answers `{"data": {KEY: base64…}, "version": N}` (`application/json`): every key the grant gives (all of
-  them for `key: "*"`, the one key otherwise). `GET /v1/secrets/NAME` is a 400 naming both forms. A grant
+  answers `{"data": {KEY: base64…}, "version": N}` (`application/json`): every key the entry gives (all of
+  them without `key`, the one key otherwise). `GET /v1/secrets/NAME` is a 400 naming both forms. An entry
   with one key gives only that key: another key answers 404 like a secret that doesn't exist.
-- **file**. With a key: one file, at `path` (default `/run/secrets/NAME/KEY`). With `"*"`: a folder at `path`
+- **file**. With a key: one file, at `path` (default `/run/secrets/NAME/KEY`). Without: a folder at `path`
   (default `/run/secrets/NAME`), one file per key, named by the key, added and removed as keys are. On a
   container the folder is mounted read-only: a key added later appears in it without a restart.
-- **env**. With a key: one variable, `env` (default `NAME_KEY`). With `"*"`: one variable per key,
-  `PREFIX_KEY`, where PREFIX is `env` (default the secret's name). Names are upper-cased with `-` and `.` as
-  `_`: `db` with `username`, `password` and `key: "*"` gives `DB_USERNAME`, `DB_PASSWORD`.
-- **inject** adds one named key's value. `key: "*"` and a missing key are refused at admission, and so is any
-  entry that names a key the secret doesn't have (for every delivery). In `to.format`, `{{value}}` stands for
-  the injected key's value; it is not a key name. A key removed later stops being injected (the gate's audit
-  says so) until the grant names one the secret has.
-- **sign** (`operations.sign.keyRef`) names a signing key's secret, as before: no key (its one key,
+- **once**. As file, at the same paths, but each file gives its value to its first reader only, once per
+  start of the silo.
+- **env**. `env`: one variable, its `name`, from one key. `envFrom`: one variable per key, `PREFIX` + the
+  key, upper-cased with `-` and `.` as `_`: `db` with `username`, `password` and `prefix: DB_` gives
+  `DB_USERNAME`, `DB_PASSWORD`. A key a silo names that the secret doesn't have is refused at admission (for
+  every delivery).
+- **sign** (`deliver: sign`) names a signing key's secret (ed25519 or ecdsa-p256): no key (its one key,
   `private-key`, is never delivered).
 - **pulls** (`container.pull.secrets`, then the service account's `imagePullSecrets`) name a registry secret, as before: the
   password is its key `password`.
@@ -149,7 +153,7 @@ named by its `tokenSecret` setting, key `token`. No reader falls back to a key n
 
 ## Unchanged, per secret
 
-Rotation fan-out (a write to any key reaches every silo whose grants name the secret), expiry, write-only,
+Rotation fan-out (a write to any key reaches every silo that names the secret), expiry, write-only,
 `allowedDelivery`, approvals and the audit log (the audit names the key asked for). One version per secret.
 
 ## Out of v1
@@ -159,12 +163,12 @@ Rotation fan-out (a write to any key reaches every silo whose grants name the se
 
 ## Done when
 
-- Tests: each delivery with a named key and with `"*"` (broker, file, env; inject with a key); admission
-  refuses a missing key, `"*"` for inject, and an unknown key; the endpoint refuses `/v1/secrets/NAME`;
+- Tests: each delivery with a named key and with every key (broker, file, once, env and envFrom); admission
+  refuses an unknown key; the endpoint refuses `/v1/secrets/NAME`;
   `kvo` refuses a bare `--from-file`, `--reveal` without `--key`, `--generate` without a key; a rotated key
   reaches the silo; `setData` and `removeKeys`; write-only sticks across `setData`; RBAC unchanged; plugin
   folders.
-- `make race vet lint` green; on the lab, a multi-key secret as files, env, inject and through the endpoint into
-  a microVM and a container, with a named key and with `"*"`, one key rotated, and a ClusterSecret with keys
+- `make race vet lint` green; on the lab, a multi-key secret as files, env and through the endpoint into
+  a microVM and a container, with a named key and with every key, one key rotated, and a ClusterSecret with keys
   used by a plugin.
 - kevaso-docs: every example names its key.

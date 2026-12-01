@@ -81,8 +81,9 @@ func fromMac6(addr string, port int) (body, from string, err error) {
 // runtimes): the worker finds the machine's global IPv6 address (spec.externalIPv6); a docker
 // silo gets an address in the host's IPv6 /64; its HostPort answers this Mac over IPv6 on the
 // worker's address with the Mac's address kept (DNAT, not NAT), and still over IPv4; a port it
-// listens on but doesn't open stays closed over IPv6; it reaches an IPv6 destination only while
-// a grant opens it, from the worker's address (NAT66). With KEVASO_METAL_IPV6_EXTRA (another
+// listens on but doesn't open stays closed over IPv6; it reaches an IPv6 destination from the
+// worker's address (NAT66) while no EgressPolicy selects it, not once one that lists only IPv4
+// does, and again once that policy lists the destination. With KEVASO_METAL_IPV6_EXTRA (another
 // address of the machine's /64), a kept IPv6 IP too: the service on it, egress from it, the
 // address on the uplink as Kevaso's /128 and off it again.
 //
@@ -104,23 +105,22 @@ func TestMetalIPv6(t *testing.T) {
 	c.expect("IPv6 forwarding is on", c.mustSh("sysctl -n net.ipv6.conf.all.forwarding"), "1")
 
 	ns := "six"
-	c.namespace(ns, "grant/net6")
-	grant := func(to ...string) {
-		rules := ""
+	c.namespace(ns, "egresspolicy/net6")
+	// policy is the EgressPolicy net6, selecting the silos labelled egress: six.
+	policy := func(to ...string) {
+		var rules []string
 		for _, d := range to {
-			rules += "    - { to: " + yamlStr(d) + ", ports: [\"443\"] }\n"
+			rules = append(rules, "{ to: "+yamlStr(d)+", ports: [\"443\"] }")
 		}
-		c.apply("apiVersion: kevaso/v1\nkind: Grant\nmetadata: { name: net6, namespace: " + ns + " }\nspec:\n  egress:\n" + rules)
+		c.apply(egressPolicy(ns, "net6", "egress=six", rules...))
 	}
-	grant("192.0.2.1/32") // something that isn't IPv6
 	c.apply(fmt.Sprintf(`apiVersion: kevaso/v1
 kind: Silo
-metadata: { name: web, namespace: %s }
+metadata: { name: web, namespace: %s, labels: { egress: six } }
 spec:
   runtime: docker
   container: { image: docker.io/library/python:3.12-slim, command: %s }
   resources: { requests: { cpu: 1, memory: 256Mi } }
-  grants: [net6]
   ports: [{ name: web, port: 18150 }]
   services:
     - type: HostPort
@@ -152,18 +152,27 @@ spec:
 		return err != nil, body
 	})
 
-	// Out over IPv6: only with a grant, from the worker's address.
-	c.holds("no IPv6 out without a grant", 20*time.Second, func() (bool, string) {
-		got, _ := c.in(ns, "web", trace6)
-		return strings.HasPrefix(got, "FAIL"), got
-	})
-	grant("192.0.2.1/32", "2606:4700:4700::1111/128")
-	c.eventually("with the grant, out over IPv6 from the worker's address", time.Minute, func() (bool, string) {
+	// Out over IPv6, from the worker's address: allowed while no EgressPolicy selects the silo.
+	c.eventually("no policy: out over IPv6 from the worker's address", time.Minute, func() (bool, string) {
 		got, _ := c.in(ns, "web", trace6)
 		return got == "ip="+ext6, got
 	})
-	grant("192.0.2.1/32")
-	c.eventually("the grant taken back: no IPv6 out again", time.Minute, func() (bool, string) {
+	policy("192.0.2.1/32") // something that isn't IPv6
+	c.eventually("a policy listing only IPv4: no IPv6 out", time.Minute, func() (bool, string) {
+		got, _ := c.in(ns, "web", trace6)
+		return strings.HasPrefix(got, "FAIL"), got
+	})
+	c.holds("…and it stays so", 20*time.Second, func() (bool, string) {
+		got, _ := c.in(ns, "web", trace6)
+		return strings.HasPrefix(got, "FAIL"), got
+	})
+	policy("192.0.2.1/32", "2606:4700:4700::1111/128")
+	c.eventually("the policy lists it: out over IPv6 from the worker's address", time.Minute, func() (bool, string) {
+		got, _ := c.in(ns, "web", trace6)
+		return got == "ip="+ext6, got
+	})
+	policy("192.0.2.1/32")
+	c.eventually("taken off the policy: no IPv6 out again", time.Minute, func() (bool, string) {
 		got, _ := c.in(ns, "web", trace6)
 		return strings.HasPrefix(got, "FAIL"), got
 	})
@@ -173,7 +182,7 @@ spec:
 		t.Log("KEVASO_METAL_IPV6_EXTRA unset: the kept IPv6 IP part is skipped")
 		return
 	}
-	grant("192.0.2.1/32", "2606:4700:4700::1111/128")
+	policy("192.0.2.1/32", "2606:4700:4700::1111/128")
 	var o strings.Builder
 	c.kvoadmOrFail(&o, "host", "addresses", metalHost, "add", "edge6", extra, "--external")
 	t.Cleanup(func() {
@@ -197,12 +206,11 @@ spec: { type: Host, hostAddress: edge6, family: IPv6 }
 ---
 apiVersion: kevaso/v1
 kind: Silo
-metadata: { name: kept, namespace: %s }
+metadata: { name: kept, namespace: %s, labels: { egress: six } }
 spec:
   runtime: docker
   container: { image: docker.io/library/python:3.12-slim, command: %s }
   resources: { requests: { cpu: 1, memory: 256Mi } }
-  grants: [net6]
   ports: [{ name: web, port: 18151 }]
   network: { egress: { source: { ip: edge6 } } }
   services:
