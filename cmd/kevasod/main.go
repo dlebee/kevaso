@@ -344,6 +344,9 @@ func runWorker(ctx context.Context, args []string) error {
 		runtimes = nil
 	}
 	logger := log.New(os.Stderr, "", log.LstdFlags)
+	if runtime.GOOS == "linux" { // before anything dials: see hostfirewall.Track
+		hostfirewall.Track(ctx, nftables.Driver{}, jc.DataDir, logger.Printf)
+	}
 	var c *client.Client
 	for { // the control plane may not be reachable yet: keep trying
 		var err error
@@ -381,7 +384,7 @@ func runWorker(ctx context.Context, args []string) error {
 		}()
 	}
 	if runtime.GOOS == "linux" {
-		fw := &hostfirewall.Agent{Client: c, HostName: jc.HostName, DataDir: jc.DataDir, Log: logger.Printf, Driver: nftables.Driver{}}
+		fw := &hostfirewall.Agent{Client: c, HostName: jc.HostName, DataDir: jc.DataDir, Log: logger.Printf, Driver: nftables.Driver{}, Tracked: true}
 		go func() {
 			if err := fw.Run(ctx); err != nil {
 				logger.Printf("hostfirewall: %v", err)

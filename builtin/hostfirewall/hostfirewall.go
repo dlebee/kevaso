@@ -13,6 +13,7 @@
 //   - the API (6443) on a system node, and etcd's peer port (2380) from the other system nodes;
 //   - what reaches the host from inside (Spec.Inside): each filtered by its own rules;
 //   - the ICMP that keeps a network working and a DHCP client's replies;
+//   - Open (Track, at start): everything let in, but connections tracked;
 //   - forwarded: a new connection from outside that no DNAT made is dropped (a HostPort Service's
 //     port is DNAT'd to its silo by kni, on the worker the silo runs on; a LoadBalancer Service's
 //     only on its own address, never the host's).
@@ -61,6 +62,12 @@ type Spec struct {
 	// address no Host says, so the mesh port is open from anywhere.
 	MeshPeers   []netip.Addr
 	AnyMeshPeer bool
+	// Open: nothing filtered yet, every packet let in, but each connection tracked from its first
+	// packet (Track, at kevasod's start). A connection made before tracking began is picked up
+	// mid-stream as a new one when the real rules load, and its replies are dropped: a host's own
+	// connections out (an etcd member's to its peers) would hang until redialled. The other fields
+	// still say the SSH port (a driver refuses a spec without one).
+	Open bool
 	// SystemNode: this host serves the API (6443, from anywhere) and is an etcd member (2380, from
 	// EtcdPeers: the other system nodes).
 	SystemNode bool

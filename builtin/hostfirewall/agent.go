@@ -28,6 +28,31 @@ func On(h *v1.Host) bool { return h.FirewallIsOn() }
 // that reboots while cut off is not left open.
 func KeptFile(d Driver) string { return "hostfirewall." + d.Name() }
 
+// Track is the firewall's first step, at kevasod's start before it dials anything or opens its
+// store: the rules last kept (KeptFile), or, with none, an Open table that drops nothing but makes
+// the kernel track every connection from its first packet. Without it, the rules applied once the
+// Hosts are known would meet connections made in the meantime (a joining etcd member's to its
+// peers) mid-stream: their replies would read as new connections and be dropped until the
+// connection is made again. A host turned off loses the table on the agent's first pass.
+func Track(ctx context.Context, d Driver, dataDir string, log func(string, ...any)) {
+	if dataDir != "" {
+		if b, err := os.ReadFile(filepath.Join(dataDir, KeptFile(d))); err == nil && len(b) > 0 {
+			if err := d.Load(ctx, string(b)); err == nil {
+				return
+			} else if log != nil {
+				log("hostfirewall: the last rules again: %v", err)
+			}
+		}
+	}
+	rules, err := d.Render(Spec{Open: true, SSHPorts: []int{SSHPort}})
+	if err == nil {
+		err = d.Load(ctx, rules)
+	}
+	if err != nil && log != nil {
+		log("hostfirewall: tracking connections from the start: %v", err)
+	}
+}
+
 // SpecFor is self's firewall, from every Host: SSH (22 and the port self's SSH annotation says),
 // the mesh port from the other hosts' addresses (from anywhere when one is behind NAT), the API and
 // etcd's peer port on a system node (etcd's from the other system nodes). Pure.
@@ -88,13 +113,24 @@ func hostAddrs(h *v1.Host) []netip.Addr {
 
 // Agent keeps one host's firewall: applied whenever a Host changes (and every 30s, to repair
 // drift), said in the host's HostFirewall condition.
+//
+// It reads the Hosts through Client (an informer), or, on a host with no API (a db-only system
+// node), through Hosts every Poll, saying how it went through Report.
 type Agent struct {
-	Client   *client.Client
+	Client *client.Client
+	// Hosts and Report stand in for Client on a host with no API: the Hosts as its own store has
+	// them, and the HostFirewall condition written there.
+	Hosts  func(context.Context) ([]*v1.Host, error)
+	Report func(ctx context.Context, status meta.ConditionStatus, reason, msg string) error
+	Poll   time.Duration // how often Hosts is read (default 10s)
+
 	HostName string
 	DataDir  string // where KeptFile is kept ("": nowhere)
 	Log      func(string, ...any)
 	// Driver is the kind of firewall the host gets (hostfirewall/nftables).
 	Driver Driver
+	// Tracked: the caller ran Track at its start already (Run does it otherwise).
+	Tracked bool
 }
 
 // Run runs until ctx ends.
@@ -105,34 +141,51 @@ func (a *Agent) Run(ctx context.Context) error {
 	if a.Log == nil {
 		a.Log = func(string, ...any) {}
 	}
-	if a.DataDir != "" { // what was last applied, before anything is heard
-		if b, err := os.ReadFile(filepath.Join(a.DataDir, KeptFile(a.Driver))); err == nil && len(b) > 0 {
-			if err := a.Driver.Load(ctx, string(b)); err != nil {
-				a.Log("hostfirewall: the last rules again: %v", err)
+	if !a.Tracked { // what was last applied (or tracking only), before anything is heard
+		Track(ctx, a.Driver, a.DataDir, a.Log)
+	}
+	list, report := a.Hosts, a.Report
+	var changed chan struct{}
+	every := 30 * time.Second
+	switch {
+	case a.Client != nil:
+		hosts := informer.New(a.Client, "Host")
+		changed = make(chan struct{}, 1)
+		hosts.AddHandler(func(informer.Key) {
+			select {
+			case changed <- struct{}{}:
+			default:
 			}
+		})
+		go hosts.Run(ctx)
+		if !hosts.WaitSynced(ctx) {
+			return ctx.Err()
 		}
-	}
-	hosts := informer.New(a.Client, "Host")
-	changed := make(chan struct{}, 1)
-	hosts.AddHandler(func(informer.Key) {
-		select {
-		case changed <- struct{}{}:
-		default:
+		list = func(context.Context) ([]*v1.Host, error) {
+			var hs []*v1.Host
+			for _, o := range hosts.List() {
+				hs = append(hs, o.(*v1.Host))
+			}
+			return hs, nil
 		}
-	})
-	go hosts.Run(ctx)
-	if !hosts.WaitSynced(ctx) {
-		return ctx.Err()
+		report = a.report
+	case a.Hosts != nil && a.Report != nil:
+		if every = a.Poll; every <= 0 {
+			every = 10 * time.Second
+		}
+	default:
+		return errors.New("no Client, and no Hosts and Report")
 	}
-	tick := time.NewTicker(30 * time.Second)
+	tick := time.NewTicker(every)
 	defer tick.Stop()
 	var last string
 	for {
-		var hs []*v1.Host
+		hs, err := list(ctx)
+		if err != nil && ctx.Err() == nil {
+			a.Log("hostfirewall: the hosts: %v", err)
+		}
 		var self *v1.Host
-		for _, o := range hosts.List() {
-			h := o.(*v1.Host)
-			hs = append(hs, h)
+		for _, h := range hs {
 			if h.Name == a.HostName {
 				self = h
 			}
@@ -143,7 +196,7 @@ func (a *Agent) Run(ctx context.Context) error {
 				a.Log("hostfirewall: %s", msg)
 				last = msg
 			}
-			if err := a.report(ctx, status, reason, msg); err != nil && ctx.Err() == nil {
+			if err := report(ctx, status, reason, msg); err != nil && ctx.Err() == nil {
 				a.Log("hostfirewall: condition: %v", err)
 			}
 		}

@@ -40,10 +40,16 @@ mesh, and it needs nothing from the operator.
   and the opening follows the silo when it moves. A LoadBalancer Service is DNAT'd on its own
   address only, never the host's. A silo's port with no Service is reached by nothing outside.
 - **Kept current.** The agent applies it whenever a Host changes and every 30 seconds (repairing
-  drift), in one step (one `nft -f` transaction for nftables), and keeps the rules it last applied in the data folder
+  drift; a db-only system node, which has no API, reads the Hosts from its own store every 10
+  seconds and writes its condition there), in one step (one `nft -f` transaction for nftables), and keeps the rules it last applied in the data folder
   (`hostfirewall.<driver>`, so `hostfirewall.nftables`, 0600). A start applies those before it hears from the control plane, so a
-  host that reboots while cut off is not left open. `kvoadm reset` removes the table with Kevaso's
-  others.
+  host that reboots while cut off is not left open. With none kept (a fresh or reset host), a start
+  loads an open table first (`hostfirewall.Track`, before the join and the store): it drops nothing,
+  but its conntrack rule makes the kernel track every connection from its first packet. Without
+  it, a connection made before the rules (a joining etcd member's to its peers) is met mid-stream
+  when they load: its replies look like new connections and are dropped until it is made again,
+  which showed as a store that didn't answer for a while right after a system node rejoined.
+  `kvoadm reset` removes the table with Kevaso's others.
 - **Said on the Host.** The `HostFirewall` condition: `True Applied`, or `False` with `Conflict`,
   `Failed` (nft refused it) or `Off`. `kvo describe host` shows it on a `Firewall:` line.
 - **Off for one host.** The Host's `spec.firewall: off` (on when absent; `on` says so) turns it

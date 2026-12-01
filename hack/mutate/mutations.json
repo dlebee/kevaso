@@ -5873,5 +5873,17 @@
    "./internal/agent"
   ],
   "protects": "a macOS silo's secrets never reach its disk"
+ },
+ {
+  "id": "G-1022",
+  "guard": "the open table at start tracks connections (its ct rule)",
+  "file": "builtin/hostfirewall/nftables/nftables.go",
+  "find": "\t\tw(\"    ct state established,related accept\")\n\t\tw(\"  }\")",
+  "replace": "\t\tw(\"  }\")",
+  "mutation": "an open table that tracks nothing",
+  "packages": [
+   "./builtin/hostfirewall/nftables"
+  ],
+  "protects": "connections made before the real rules load are tracked from their first packet, so their replies aren't dropped as new"
  }
 ]

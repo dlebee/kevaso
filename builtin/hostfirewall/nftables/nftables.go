@@ -94,6 +94,14 @@ func Rules(s hostfirewall.Spec) (string, error) {
 	w("table inet %s", Table)
 	w("delete table inet %s", Table)
 	w("table inet %s {", Table)
+	if s.Open { // tracking only: the ct rule is what makes the kernel track this namespace's connections
+		w("  chain input {")
+		w("    type filter hook input priority filter - 1; policy accept;")
+		w("    ct state established,related accept")
+		w("  }")
+		w("}")
+		return b.String(), nil
+	}
 	w("  chain input {")
 	w("    type filter hook input priority filter - 1; policy drop;")
 	w("    ct state established,related accept")

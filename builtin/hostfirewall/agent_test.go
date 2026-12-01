@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
@@ -117,6 +118,9 @@ type fakeDriver struct {
 
 func (*fakeDriver) Name() string { return "fake" }
 func (*fakeDriver) Render(s Spec) (string, error) {
+	if s.Open {
+		return fmt.Sprintf("open ssh=%v", s.SSHPorts), nil
+	}
 	return fmt.Sprintf("ssh=%v mesh=%v peers=%v system=%v", s.SSHPorts, s.MeshPorts, s.MeshPeers, s.SystemNode), nil
 }
 func (d *fakeDriver) Load(_ context.Context, r string) error { return d.load(r) }
@@ -133,5 +137,77 @@ func TestOn(t *testing.T) {
 		if On(h) != want {
 			t.Errorf("%q: %v", v, On(h))
 		}
+	}
+}
+
+// Track, at kevasod's start: the kept rules when there are some, else (none, or they no longer
+// load) an open table that only makes the kernel track connections from their first packet, so
+// the rules applied later never meet a connection mid-stream (a rejoining etcd member's own
+// connections to its peers, whose replies would be dropped as new).
+func TestTrack(t *testing.T) {
+	for _, tc := range []struct {
+		name, kept string
+		keptFails  bool
+		want       []string
+	}{
+		{name: "nothing kept", want: []string{"open ssh=[22]"}},
+		{name: "kept", kept: "the last rules", want: []string{"the last rules"}},
+		{name: "kept, refused", kept: "the last rules", keptFails: true, want: []string{"the last rules", "open ssh=[22]"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			d := &fakeDriver{}
+			if tc.kept != "" {
+				if err := os.WriteFile(filepath.Join(dir, KeptFile(d)), []byte(tc.kept), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var loaded []string
+			d.load = func(r string) error {
+				loaded = append(loaded, r)
+				if tc.keptFails && r == tc.kept {
+					return errors.New("refused")
+				}
+				return nil
+			}
+			Track(context.Background(), d, dir, t.Logf)
+			if !slices.Equal(loaded, tc.want) {
+				t.Errorf("loaded %q, want %q", loaded, tc.want)
+			}
+		})
+	}
+}
+
+// A host with no API (a db-only system node): the agent reads the Hosts through Hosts every Poll
+// and says how it went through Report, and keeps the same firewall as one with an API.
+func TestRunFromHostsAndReport(t *testing.T) {
+	self := host("db-4", "10.0.0.4", "", true, false)
+	peer := host("cp-1", "10.0.0.1", "", true, false)
+	loads := make(chan string, 10)
+	d := &fakeDriver{load: func(r string) error { loads <- r; return nil }, conflicts: func() string { return "" }}
+	type report struct{ status, reason string }
+	reports := make(chan report, 10)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a := &Agent{HostName: "db-4", Driver: d, Tracked: true, Poll: 10 * time.Millisecond,
+		Hosts: func(context.Context) ([]*v1.Host, error) { return []*v1.Host{self, peer}, nil },
+		Report: func(_ context.Context, s meta.ConditionStatus, reason, _ string) error {
+			reports <- report{string(s), reason}
+			return nil
+		}}
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	if got := <-loads; !strings.Contains(got, "system=true") || !strings.Contains(got, "10.0.0.1") {
+		t.Errorf("loaded %q: want a system node's rules with cp-1 as a peer", got)
+	}
+	if r := <-reports; r != (report{"True", "Applied"}) {
+		t.Errorf("reported %v", r)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("Run: %v", err)
+	}
+	if err := (&Agent{HostName: "x", Driver: d, Tracked: true}).Run(context.Background()); err == nil {
+		t.Error("an agent with no Client and no Hosts ran")
 	}
 }

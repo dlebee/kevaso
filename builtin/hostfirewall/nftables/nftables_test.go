@@ -148,6 +148,7 @@ func TestRealNFTTakesTheFirewall(t *testing.T) {
 		"system":  {SSHPorts: []int{22, 2222}, MeshPorts: []int{51820}, AnyMeshPeer: true, SystemNode: true, EtcdPeers: addrs("203.0.113.11", "2001:db8::11")},
 		"bare":    {SSHPorts: []int{22}},
 		"onepeer": {SSHPorts: []int{22}, MeshPorts: []int{51820}, SystemNode: true},
+		"open":    {SSHPorts: []int{22}, Open: true},
 	} {
 		text, err := Rules(s)
 		if err != nil {
@@ -183,5 +184,27 @@ func TestDriver(t *testing.T) {
 	}
 	if why, err := d.Conflicts(context.Background()); err != nil || !strings.Contains(why, "firewalld is active") {
 		t.Fatalf("conflicts: %q %v", why, err)
+	}
+}
+
+// Open (hostfirewall.Track, at start): the table drops nothing, and its ct rule is what makes the
+// kernel track every connection from its first packet; the real rules replace it in one step.
+func TestOpenRules(t *testing.T) {
+	text, err := Rules(hostfirewall.Spec{Open: true, SSHPorts: []int{22}, SystemNode: true, EtcdPeers: addrs("203.0.113.11")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"delete table inet " + Table, "policy accept;", "ct state established,related accept"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in:\n%s", want, text)
+		}
+	}
+	for _, not := range []string{"policy drop", "drop", "forward", "2380"} {
+		if strings.Contains(text, not) {
+			t.Errorf("%q in the open table:\n%s", not, text)
+		}
+	}
+	if _, err := Rules(hostfirewall.Spec{Open: true}); err == nil {
+		t.Error("an open spec with no SSH port was rendered")
 	}
 }

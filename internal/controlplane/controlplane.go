@@ -197,6 +197,9 @@ func Start(ctx context.Context, cfg Config) (*Running, error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, err
 	}
+	if cfg.HostFirewall { // before the join dials and the store's peers connect: see hostfirewall.Track
+		hostfirewall.Track(ctx, nftables.Driver{}, cfg.DataDir, cfg.Log)
+	}
 	if err := prepareJoin(ctx, &cfg); err != nil {
 		return nil, err
 	}
@@ -353,7 +356,7 @@ func Start(ctx context.Context, cfg Config) (*Running, error) {
 		runControllers(ctx, admin, cfg, certDeps{store: st, kms: localKMS, ca: ca, internal: internalCA, dialDriver: srv.DialDriver})
 	})
 	if cfg.HostFirewall {
-		fw := &hostfirewall.Agent{Client: admin, HostName: cfg.HostName, DataDir: cfg.DataDir, Log: cfg.Log, Driver: nftables.Driver{}}
+		fw := &hostfirewall.Agent{Client: admin, HostName: cfg.HostName, DataDir: cfg.DataDir, Log: cfg.Log, Driver: nftables.Driver{}, Tracked: true}
 		go func() {
 			if err := fw.Run(hbCtx); err != nil {
 				cfg.Log("hostfirewall: %v", err)

@@ -43,10 +43,17 @@ import (
 //   - a reboot comes back with the firewall on, and so does an upgrade;
 //
 //   - a host turned off (--firewall=off) keeps no table, even through a restart, and kvo describe
-//     host says so; turned on again, it is back.
+//     host says so; turned on again, it is back;
+//
+//   - system nodes joining (and one taken out, reset and added again, as after a wipe): each one's
+//     store answers from the moment it's a voter, with no peer stream of its etcd lost when its
+//     firewall goes on (hostfirewall.Track: connections are tracked from kevasod's start, so the
+//     rules never meet one mid-stream and drop its replies).
 //
 //     cp-1    system node + worker (docker)
 //     w-2     worker (docker)
+//     cp-3    at the end, a system node
+//     db-4    at the end, a db-only system node
 //     client  "the internet": dials the hosts
 func TestHostFirewall(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
@@ -71,6 +78,8 @@ func TestHostFirewall(t *testing.T) {
 		"cp":     {Role: "cp", CPUs: 4, Memory: "4GiB", Disk: "30GiB", Shared: true},
 		"w2":     {Role: "w2", CPUs: 2, Memory: "3GiB", Disk: "30GiB", Shared: true},
 		"client": {Role: "client", CPUs: 1, Memory: "1GiB", Disk: "10GiB", Shared: true},
+		"cp3":    {Role: "cp3", CPUs: 2, Memory: "3GiB", Disk: "20GiB", Shared: true},
+		"db4":    {Role: "db4", CPUs: 1, Memory: "2GiB", Disk: "20GiB", Shared: true},
 	}
 	machines := map[string]testbed.Machine{}
 	var mu sync.Mutex
@@ -119,7 +128,7 @@ func TestHostFirewall(t *testing.T) {
 		}
 		return strings.TrimSpace(out)
 	}
-	cpIP, w2IP, clientIP := addrOf("cp"), addrOf("w2"), addrOf("client")
+	cpIP, w2IP, clientIP, cp3IP, db4IP := addrOf("cp"), addrOf("w2"), addrOf("client"), addrOf("cp3"), addrOf("db4")
 	t.Logf("cp-1 %s, w-2 %s, client %s", cpIP, w2IP, clientIP)
 	// reaches says whether a TCP connection from machine from to addr:port opens (a fresh one).
 	reaches := func(from, addr string, port int) bool {
@@ -405,4 +414,80 @@ spec:
 	if !reaches("client", cpIP, 22) {
 		t.Fatal("SSH to cp-1 closed after a host left")
 	}
+
+	// 7. System nodes joining: cp-3 (full) and db-4 (db-only) together, then cp-3 taken out,
+	// reset and added again (as after a wipe). A joining member's etcd dials its peers before its
+	// firewall knows the Hosts; the rules that go on a few seconds later must not cut those
+	// connections (hostfirewall.Track), so its store answers every read from then on.
+	hostKey := func(name string) string {
+		out, err := d.Exec(ctx, machines[name], "ssh-keygen", "-lf", "/etc/ssh/ssh_host_ed25519_key.pub")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Fields(out)[1]
+	}
+	hostSpec := func(name, machine, ip, kind string) string {
+		info, err := sshd.SSH(ctx, machines[machine])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("%s=%s@%s:%d,%s,internal-ip=%s,host-key=%s", name, info.User, info.Host, info.Port, kind, ip, hostKey(machine))
+	}
+	reset := func(machine string) {
+		info, err := sshd.SSH(ctx, machines[machine])
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("%s", must(kvoadm.Run, "", "reset", info.User+"@"+info.Host, "--ssh-port", strconv.Itoa(info.Port), "--ssh-key", info.KeyFile,
+			"--host-key", hostKey(machine), "--yes", "--force"))
+	}
+	// storeAnswers: reads through the node's own admin socket (its own store), every 2s for 40s,
+	// right after it joined; and nothing in its etcd's journal about a peer stream lost.
+	now := func(machine string) string {
+		out, err := sh(machine, "date +%s")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(out)
+	}
+	storeAnswers := func(step, machine, since string, reads bool) {
+		t.Helper()
+		var failed []string
+		for i := 0; reads && i < 20; i++ { // a db-only node serves no API: its etcd and firewall only
+			if out, err := sh(machine, "timeout 10 /usr/local/bin/kevasod admin hosts >/dev/null && echo ok"); strings.TrimSpace(out) != "ok" {
+				failed = append(failed, fmt.Sprintf("%ds: %s %v", 2*i, firstLine(out), err))
+			}
+			time.Sleep(2 * time.Second)
+		}
+		if len(failed) > 0 {
+			t.Errorf("%s: %s's store didn't answer %d of 20 reads: %s", step, machine, len(failed), strings.Join(failed, "; "))
+		}
+		lost, _ := sh(machine, "journalctl -u kevasod --since @"+since+" --no-pager | grep -iE 'lost TCP streaming|became inactive' | tail -5")
+		if strings.TrimSpace(lost) != "" {
+			t.Errorf("%s: %s's etcd lost peer streams:\n%s", step, machine, lost)
+		}
+		if r := table(machine); !strings.Contains(r, "policy drop") || !strings.Contains(r, "2380") {
+			t.Errorf("%s: %s's firewall isn't on with etcd's peers:\n%s", step, machine, r)
+		}
+		t.Logf("%s: %s: every read answered (%v), no peer stream lost, its firewall on", step, machine, reads)
+	}
+	since := now("cp3")
+	t.Logf("%s", must(kvoadm.Run, "", "system", "add", "--host", hostSpec("cp-3", "cp3", cp3IP, "full"),
+		"--host", hostSpec("db-4", "db4", db4IP, "db-only"), "--ssh-key", keyFile, "--kevasod", ubin))
+	storeAnswers("joined", "cp3", since, true)
+	storeAnswers("joined", "db4", since, false)
+	eventually("cp-3: HostFirewall Applied", 3*time.Minute, applied("cp-3"))
+	if r := table("cp"); !strings.Contains(r, cp3IP) || !strings.Contains(r, db4IP) {
+		t.Errorf("cp-1's rules don't have the new system nodes:\n%s", r)
+	}
+
+	if _, err := sh("cp3", "systemctl stop kevasod"); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%s", must(kvoadm.Run, "", "host", "remove", "cp-3", "--confirm-off"))
+	reset("cp3")
+	since = now("cp3")
+	t.Logf("%s", must(kvoadm.Run, "", "system", "add", "--host", hostSpec("cp-3", "cp3", cp3IP, "full"), "--ssh-key", keyFile, "--kevasod", ubin))
+	storeAnswers("added again", "cp3", since, true)
+	sshOpen("system nodes joined")
 }
