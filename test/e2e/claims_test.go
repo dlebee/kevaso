@@ -74,9 +74,11 @@ spec:
   drivers: [ksi]
   config: { root: /srv/hostdir }
   nodeSide:
+    runtime: process
     needs: { root: true, capabilities: [CAP_SYS_ADMIN], hostMounts: true }
     sources: [`+source+`]
   controllerSide:
+    runtime: process
     placement: { on: workers }
     needs: { root: true, capabilities: [CAP_DAC_OVERRIDE, CAP_FOWNER], writePaths: [/srv/hostdir] }
     sources: [`+source+`]
