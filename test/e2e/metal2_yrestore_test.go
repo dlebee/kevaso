@@ -60,12 +60,13 @@ func TestMetal2RestoreDeletesWhatItDoesntKnow(t *testing.T) {
 	lvs := func(pattern string) string {
 		return strings.TrimSpace(p.c2.mustSh("lvs --noheadings -o lv_name kevaso | tr -d ' ' | grep -x '" + pattern + "' | sort | tr '\\n' ' ' || true"))
 	}
-	root, vols := lvs(n.LV), lvs(n.LV+"-.*")
+	volLV := c.localVolumeLV(ns, "late-data") // the claim's Volume's (kvl-VOLUME), not the silo's
+	root, vols := lvs(n.LV), lvs(volLV)
 	if root == "" || vols == "" {
 		t.Fatalf("before the restore: root disk %q, volumes %q", root, vols)
 	}
 	t.Cleanup(func() { // the volume stays on purpose: removed by hand here
-		_, _ = p.c2.sh("for lv in $(lvs --noheadings -o lv_name kevaso | tr -d ' ' | grep '^" + n.LV + "'); do lvremove -q -y kevaso/$lv; done; true")
+		_, _ = p.c2.sh("for lv in $(lvs --noheadings -o lv_name kevaso | tr -d ' ' | grep -E '^(" + n.LV + "|" + volLV + ")$'); do lvremove -q -y kevaso/$lv; done; true")
 	})
 
 	// Machine 1's control plane, reset and restored from the backup.
@@ -92,10 +93,10 @@ func TestMetal2RestoreDeletesWhatItDoesntKnow(t *testing.T) {
 		r := lvs(n.LV)
 		return active != "active" && file == "" && r == "", "unit " + active + " " + file + "; root disk " + r
 	})
-	if now := lvs(n.LV + "-.*"); now != vols {
+	if now := lvs(volLV); now != vols {
 		t.Errorf("its local volume: %q before, %q after (local volumes stay)", vols, now)
 	}
-	got := p.c2.mustSh("d=$(mktemp -d); mount -o ro /dev/kevaso/" + strings.Fields(vols)[0] + " $d && cat $d/marker; umount $d 2>/dev/null; rmdir $d")
+	got := p.c2.mustSh("d=$(mktemp -d); mount -o ro /dev/kevaso/" + volLV + " $d && cat $d/marker; umount $d 2>/dev/null; rmdir $d")
 	c.expect("the kept volume has its data", got, "kept")
 	if k := meta.FindCondition(c.hostNamed(metalHost2).Status.Conditions, agent.ConditionKeptSilos); k != nil && strings.Contains(k.Message, ns+"/late") {
 		t.Errorf("machine 2 still lists it as kept: %s", k.Message)
