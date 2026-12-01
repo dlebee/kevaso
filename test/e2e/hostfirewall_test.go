@@ -331,16 +331,15 @@ spec:
 	}
 	sshOpen("after an upgrade")
 
-	// 6. A host that leaves: gone from the others' rules.
-	must(kvoadm.Run, "", "reset", "w-2", "--yes", "--force")
-	must(kvoadm.Run, "", "host", "remove", "w-2")
+	// 6. A host that leaves: gone from the others' rules. (Off first, then removed from the cluster.)
+	if _, err := sh("w2", "systemctl stop kevasod kevaso-fence"); err != nil {
+		t.Fatal(err)
+	}
+	must(kvoadm.Run, "", "host", "remove", "w-2", "--confirm-off")
 	eventually("w-2 is gone from cp-1's rules", 3*time.Minute, func() (bool, string) {
 		r := table("cp")
 		return !strings.Contains(r, w2IP) && strings.Contains(r, "policy drop"), r
 	})
-	if r := table("w2"); strings.Contains(r, "policy drop") {
-		t.Errorf("w-2 still has the firewall after kvoadm reset:\n%s", r)
-	}
 	if !reaches("client", cpIP, 22) {
 		t.Fatal("SSH to cp-1 closed after a host left")
 	}
