@@ -5648,5 +5648,29 @@
    "./internal/agent"
   ],
   "protects": "a deliberate restore keeps the data of local Volumes made after the backup"
+ },
+ {
+  "id": "G-996",
+  "guard": "sshboot: only a failure of the connection itself, before any login, is tried again",
+  "file": "internal/sshboot/sshboot.go",
+  "find": "\t\t\treturn \"connection cut during the handshake\"\n\t\t}\n\t}\n\treturn \"\"",
+  "replace": "\t\t\treturn \"connection cut during the handshake\"\n\t\t}\n\t}\n\treturn \"anything\"",
+  "mutation": "a refused login or an untrusted host key is tried again",
+  "packages": [
+   "./internal/sshboot"
+  ],
+  "protects": "a wrong password or host key is never sent again and again"
+ },
+ {
+  "id": "G-997",
+  "guard": "sshboot: the password is read once, even when the connection is tried again",
+  "file": "internal/sshboot/sshboot.go",
+  "find": "once.Do(func() { pw, pwErr = auth.Password() })",
+  "replace": "_ = &once; pw, pwErr = auth.Password()",
+  "mutation": "a retried connection asks for the password again",
+  "packages": [
+   "./internal/sshboot"
+  ],
+  "protects": "the password is asked for once"
  }
 ]

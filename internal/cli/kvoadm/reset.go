@@ -21,7 +21,7 @@ type ResetOptions struct {
 	WipeStorage bool // remove the volume group and its volumes even on a real disk, or with no silo using them
 }
 
-const resetUsage = "usage: kvoadm reset [USER@]ADDRESS [--host-key SHA256:…] [--ssh-port N] [--dry-run] [--yes] [--force] [--wipe-storage]"
+const resetUsage = "usage: kvoadm reset [USER@]ADDRESS [--host-key SHA256:…] [--ssh-port N] [--ssh-wait D] [--dry-run] [--yes] [--force] [--wipe-storage]"
 
 func parseReset(args []string) (ResetOptions, error) {
 	var o ResetOptions

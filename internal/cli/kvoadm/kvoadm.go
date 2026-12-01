@@ -256,6 +256,12 @@ const usage = `usage:
   kvoadm reset HOST|[USER@]ADDRESS [--host-key SHA256:…] [--dry-run] [--yes] [--force] [--wipe-storage]
   kvoadm restore status [--cluster NAME]
 
+Every command that logs in to a machine takes --ssh-key PATH, --ssh-port N, --host-key SHA256:…
+and --ssh-wait D: how long to keep trying a machine whose SSH isn't answering yet (refused, reset,
+or dropped mid-handshake, as a fresh machine restarting sshd does; default 60s, 0 tries once). It
+says "waiting for SSH on HOST (ADDRESS): why" meanwhile; a refused login or an untrusted host key
+is never tried again.
+
 Start with kvoadm init: it makes the cluster's folder and records your SSH key there, so no later
 command needs --ssh-key (the flag stays, to use another key once). The folder holds two files:
 cluster.yaml, the team's, to commit (the API and CA, the admins and their public keys, and every
@@ -313,6 +319,10 @@ type InitOptions struct {
 	Runtimes               []string // worker runtimes (default cloud-hypervisor)
 	GatewayScope           string   // OpenShell: host | namespace | silo
 	Password               bool     // log in with a password once (no --ssh-key): kvoadm then adds its own key
+	// SSHWait is --ssh-wait: how long to keep trying a machine whose SSH isn't answering yet
+	// (refused, reset, dropped mid-handshake: a fresh machine restarting sshd). nil:
+	// sshboot.DefaultWait; 0: one attempt. Derived options carry it (copy the field).
+	SSHWait *time.Duration
 	// Extra hardening, only when asked for (flags, or a question in a terminal).
 	DisablePasswordLogin bool
 	ChangeRootPassword   bool
@@ -416,14 +426,16 @@ func parseTarget(args []string) (InitOptions, error) {
 			return args[i], nil
 		}
 		var err error
+		if handled, err := sshFlag(&o, a, next); handled {
+			if err != nil {
+				return o, err
+			}
+			continue
+		}
 		switch a {
 		case "--name":
 			o.Name, err = next()
 			o.nameGiven = true
-		case "--ssh-key":
-			o.SSHKey, err = next()
-		case "--host-key":
-			o.HostKey, err = next()
 		case "--kevasod":
 			o.Kevasod, err = next()
 		case "--api-server":
@@ -436,11 +448,6 @@ func parseTarget(args []string) (InitOptions, error) {
 		case "--user":
 			o.UserName, err = next()
 			o.userGiven = true
-		case "--ssh-port":
-			var v string
-			if v, err = next(); err == nil {
-				o.SSHPort, err = strconv.Atoi(v)
-			}
 		case "--password":
 			o.Password = true
 		case "--disable-password-login":
@@ -1212,7 +1219,7 @@ func dialHostUsed(ctx context.Context, o InitOptions, in *bufio.Reader, stdin io
 		}
 	}
 	addr := net.JoinHostPort(o.Address, strconv.Itoa(o.SSHPort))
-	conn, err := sshboot.Connect(ctx, sshboot.Target{Addr: addr, User: o.User}, policy, auth)
+	conn, err := sshboot.Connect(ctx, o.sshTarget(addr, out), policy, auth)
 	if err != nil {
 		return nil, o, false, err
 	}

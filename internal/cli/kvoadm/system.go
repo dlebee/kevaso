@@ -818,7 +818,7 @@ func joinHeld(ctx context.Context, c *client.Client, kc *admconfig.Config, h Sys
 // control-plane component, held a learner, and its unit is rewritten to join the store, its
 // worker part, runtimes and storage kept. kvoadm reaches it as it does every host of the folder.
 func convertHeld(ctx context.Context, c *client.Client, kc *admconfig.Config, h SystemHost, servers []string, stdin io.Reader, out io.Writer, say func(string, ...any)) error {
-	login := InitOptions{SSHKey: h.SSHKey, Password: h.Password, HostKeyFirstUse: h.HostKeyFirstUse, keys: kc.Folder()}
+	login := InitOptions{SSHKey: h.SSHKey, Password: h.Password, HostKeyFirstUse: h.HostKeyFirstUse, SSHWait: h.SSHWait, keys: kc.Folder()}
 	conn, used, err := dialHostAt(ctx, kc, h.worker, login, stdin, out)
 	if err != nil {
 		return err
@@ -954,7 +954,7 @@ func ensureEtcd(ctx context.Context, c *client.Client, kc *admconfig.Config, clu
 			continue
 		}
 		say("cluster %s keeps its state in %s on %s, with no peer listener: moving it to etcd first (the API restarts once; silos keep running)", kc.Cluster(), cp.Store, h.Name)
-		login := InitOptions{SSHKey: base.SSHKey, Password: base.Password, HostKeyFirstUse: base.HostKeyFirstUse, keys: kc.Folder()}
+		login := InitOptions{SSHKey: base.SSHKey, Password: base.Password, HostKeyFirstUse: base.HostKeyFirstUse, SSHWait: base.SSHWait, keys: kc.Folder()}
 		conn, used, err := dialHostAt(ctx, kc, h, login, stdin, out)
 		if err != nil {
 			return fmt.Errorf("moving %s's store to etcd: %w", h.Name, err)

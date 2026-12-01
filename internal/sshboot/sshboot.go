@@ -19,6 +19,8 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -46,6 +48,85 @@ type Auth struct {
 type Target struct {
 	Addr string // host:port
 	User string // default root
+	// Wait is how long a connection is tried again while it fails before authentication (refused,
+	// reset, dropped mid-handshake, no answer: a fresh machine's sshd restarting during
+	// cloud-init): 0 is DefaultWait, negative is one attempt. A failed login or an untrusted host
+	// key is final at once.
+	Wait time.Duration
+	// Waiting, when set, hears why it waits (once, then about every WaitingEvery).
+	Waiting func(reason string)
+}
+
+// DefaultWait is how long Connect keeps trying a machine whose SSH isn't answering yet.
+const DefaultWait = 60 * time.Second
+
+// WaitingEvery is how often Waiting hears that it still waits.
+var WaitingEvery = 15 * time.Second
+
+// backoff is the pause before each retry: 1, 2, 4, 8, then 10 s.
+var backoff = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 10 * time.Second}
+
+// transient says why err is worth another try (the machine's SSH isn't answering yet), "" when
+// it isn't: only failures of the connection itself, before any authentication, are; a refused
+// login, an untrusted host key, or anything else is final.
+func transient(err error) string {
+	var ne net.Error
+	switch {
+	case err == nil, errors.Is(err, ErrHostKey), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return ""
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection refused"
+	case errors.Is(err, syscall.ECONNRESET):
+		return "connection reset"
+	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH):
+		return "no route to it"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "connection closed during the handshake"
+	case errors.As(err, &ne) && ne.Timeout():
+		return "no answer in time"
+	}
+	// Elsewhere (Windows) the socket's own codes differ: any failure of the connection itself.
+	var op *net.OpError
+	if errors.As(err, &op) {
+		switch op.Op {
+		case "dial":
+			return "not accepting connections"
+		case "read", "write":
+			return "connection cut during the handshake"
+		}
+	}
+	return ""
+}
+
+// retry runs attempt until it succeeds, fails for good, or t.Wait is spent: between attempts it
+// pauses (backoff) and tells t.Waiting why, once, then about every WaitingEvery.
+func retry(ctx context.Context, t Target, attempt func() error) error {
+	wait := t.Wait
+	if wait == 0 {
+		wait = DefaultWait
+	}
+	start := time.Now()
+	var said time.Time
+	for n := 0; ; n++ {
+		err := attempt()
+		why := transient(err)
+		if why == "" || ctx.Err() != nil {
+			return err
+		}
+		pause := backoff[min(n, len(backoff)-1)]
+		if wait < 0 || time.Since(start)+pause > wait {
+			return err
+		}
+		if t.Waiting != nil && (said.IsZero() || time.Since(said) >= WaitingEvery) {
+			t.Waiting(why)
+			said = time.Now()
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(pause):
+		}
+	}
 }
 
 // Conn is an SSH connection to the machine being set up.
@@ -119,22 +200,17 @@ func Connect(ctx context.Context, t Target, policy HostKeyPolicy, auth Auth) (*C
 				return errors.New("probe only")
 			},
 		}
-		// A freshly booted machine's sshd may drop the first connections: try a few times.
-		var lastErr error
-		for attempt := 0; attempt < 4 && seen == nil; attempt++ {
-			if attempt > 0 {
-				select {
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				case <-time.After(3 * time.Second):
-				}
-			}
+		// A freshly booted machine's sshd may drop the first connections: tried again (retry).
+		lastErr := retry(ctx, t, func() error {
 			c, err := dial(ctx, t.Addr, probe)
 			if err == nil {
 				_ = c.Close()
 			}
-			lastErr = err
-		}
+			if seen != nil {
+				return nil
+			}
+			return err
+		})
 		if seen == nil {
 			return nil, fmt.Errorf("couldn't read the host key of %s: %v", t.Addr, lastErr)
 		}
@@ -148,17 +224,29 @@ func Connect(ctx context.Context, t Target, policy HostKeyPolicy, auth Auth) (*C
 	case auth.Signer != nil:
 		methods = append(methods, ssh.PublicKeys(auth.Signer))
 	case auth.Password != nil:
-		// Read lazily: only after the host key passed the callback for THIS connection.
-		methods = append(methods, ssh.PasswordCallback(auth.Password))
+		// Read lazily: only after the host key passed the callback for THIS connection; and once,
+		// so a connection tried again (retry) never asks again.
+		var once sync.Once
+		var pw string
+		var pwErr error
+		methods = append(methods, ssh.PasswordCallback(func() (string, error) {
+			once.Do(func() { pw, pwErr = auth.Password() })
+			return pw, pwErr
+		}))
 	default:
 		return nil, errors.New("no SSH key and no password")
 	}
-	c, err := dial(ctx, t.Addr, &ssh.ClientConfig{
+	cfg := &ssh.ClientConfig{
 		User:              t.User,
 		Auth:              methods,
 		HostKeyCallback:   pinned(fp),
 		HostKeyAlgorithms: []string{policy.algorithm()},
 		Timeout:           15 * time.Second,
+	}
+	var c *ssh.Client
+	err := retry(ctx, t, func() (err error) {
+		c, err = dial(ctx, t.Addr, cfg)
+		return err
 	})
 	if err != nil {
 		return nil, err

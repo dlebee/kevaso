@@ -281,7 +281,7 @@ func reconnectWorkers(ctx context.Context, o InitOptions, kc *admconfig.Config, 
 			missed = append(missed, miss{h.Name, "no host key recorded", cmd})
 			continue
 		}
-		wo := InitOptions{SSHKey: o.SSHKey, Password: o.Password, keys: kc.Folder()}
+		wo := InitOptions{SSHKey: o.SSHKey, Password: o.Password, SSHWait: o.SSHWait, keys: kc.Folder()}
 		conn, _, err := dialHostAt(ctx, kc, h, wo, strings.NewReader(""), io.Discard)
 		if err != nil {
 			missed = append(missed, miss{h.Name, firstLine(err.Error()), cmd})

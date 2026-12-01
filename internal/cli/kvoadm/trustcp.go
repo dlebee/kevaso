@@ -14,7 +14,7 @@ import (
 	"kevaso.com/core/internal/agent"
 )
 
-const trustUsage = "usage: kvoadm host trust-control-plane [USER@]ADDRESS [--host-key SHA256:…] [--ssh-port N] [--data DIR] [--yes]"
+const trustUsage = "usage: kvoadm host trust-control-plane [USER@]ADDRESS [--host-key SHA256:…] [--ssh-port N] [--ssh-wait D] [--data DIR] [--yes]"
 
 // WatermarkFile is a worker's record of its control plane, under its data folder (kevasod --data).
 const WatermarkFile = "control-plane-watermark.json"

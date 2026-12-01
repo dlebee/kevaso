@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 
 	"kevaso.com/core/api/client"
@@ -17,14 +16,14 @@ import (
 // kmsCmd: the master key for secrets, on a control-plane host, over SSH (the KMS is managed only
 // through the host's root-only admin socket, never over the API):
 //
-//	kvoadm kms rotate HOST|[USER@]ADDRESS [--ssh-port N] [--host-key SHA256:…] [--new-recovery-key]
+//	kvoadm kms rotate HOST|[USER@]ADDRESS [--ssh-port N] [--ssh-wait D] [--host-key SHA256:…] [--new-recovery-key]
 //
 // rotate makes a new master key, re-wraps every secret's data key (values aren't re-encrypted) and
 // retires the old key; the recovery key stays the same. --new-recovery-key also replaces the
 // recovery key, for when it leaked: the new master key is escrowed only to the new one, so the
 // leaked key opens nothing backed up from then on.
 func kmsCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
-	usage := errors.New("usage: kvoadm kms rotate HOST|[USER@]ADDRESS [--ssh-port N] [--host-key SHA256:…] [--new-recovery-key]")
+	usage := errors.New("usage: kvoadm kms rotate HOST|[USER@]ADDRESS [--ssh-port N] [--ssh-wait D] [--host-key SHA256:…] [--new-recovery-key]")
 	if len(args) < 2 || args[0] != "rotate" {
 		return usage
 	}
@@ -41,16 +40,13 @@ func kmsCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer) 
 			return args[i], nil
 		}
 		var err error
-		switch a {
-		case "--ssh-key":
-			o.SSHKey, err = next()
-		case "--host-key":
-			o.HostKey, err = next()
-		case "--ssh-port":
-			var v string
-			if v, err = next(); err == nil {
-				o.SSHPort, err = strconv.Atoi(v)
+		if handled, err := sshFlag(&o, a, next); handled {
+			if err != nil {
+				return err
 			}
+			continue
+		}
+		switch a {
 		case "--new-recovery-key":
 			newRK = true
 		default:

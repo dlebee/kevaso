@@ -28,6 +28,11 @@ type fakeHost struct {
 	conns   atomic.Int32
 	allowed ssh.PublicKey // client key accepted after Harden
 	handler func(cmd string, stdin []byte) (string, int)
+	// drop: that many connections are closed before SSH starts (rst: reset, not closed);
+	// cutAtPassword: that many are cut once the password arrives, before answering it.
+	drop, cutAtPassword atomic.Int32
+	rst                 bool
+	accepted            atomic.Int32 // every connection, dropped ones too
 
 	mu       sync.Mutex
 	commands []string
@@ -69,6 +74,13 @@ func startFakeHost(t *testing.T, keys ...ssh.Signer) *fakeHost {
 
 func (h *fakeHost) serve(nc net.Conn) {
 	defer func() { _ = nc.Close() }()
+	h.accepted.Add(1)
+	if h.drop.Add(-1) >= 0 {
+		if tc, ok := nc.(*net.TCPConn); ok && h.rst {
+			_ = tc.SetLinger(0)
+		}
+		return
+	}
 	n := int(h.conns.Add(1)) - 1
 	if n >= len(h.keys) {
 		n = len(h.keys) - 1
@@ -78,6 +90,10 @@ func (h *fakeHost) serve(nc net.Conn) {
 			h.mu.Lock()
 			h.authSeen = append(h.authSeen, "password:"+string(pw))
 			h.mu.Unlock()
+			if h.cutAtPassword.Add(-1) >= 0 {
+				_ = nc.Close()
+				return nil, errors.New("cut")
+			}
 			if string(pw) == rootPassword {
 				return nil, nil
 			}

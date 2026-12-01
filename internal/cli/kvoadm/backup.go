@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -22,7 +21,7 @@ import (
 
 // backupCmd: a backup of a control plane, over SSH, to a file here:
 //
-//	kvoadm backup HOST|[USER@]ADDRESS --output FILE [--ssh-port N] [--host-key SHA256:…]
+//	kvoadm backup HOST|[USER@]ADDRESS --output FILE [--ssh-port N] [--ssh-wait D] [--host-key SHA256:…]
 //
 // The file is sealed to the recovery key: it opens nothing without it, so it can sit in ordinary
 // storage. kvoadm system install --restore FILE puts it on a fresh machine.
@@ -131,7 +130,7 @@ func prepareRestore(o *InitOptions, stdin io.Reader, out io.Writer) ([]byte, err
 // parseBackup reads kvoadm backup's arguments: the target (its login, root by default), the
 // output file (which must not exist) and the SSH options.
 func parseBackup(args []string) (InitOptions, string, error) {
-	usage := errors.New("usage: kvoadm backup HOST|[USER@]ADDRESS --output FILE [--ssh-port N] [--host-key SHA256:…]")
+	usage := errors.New("usage: kvoadm backup HOST|[USER@]ADDRESS --output FILE [--ssh-port N] [--ssh-wait D] [--host-key SHA256:…]")
 	o := InitOptions{SSHPort: 22}
 	var target, output string
 	for i := 0; i < len(args); i++ {
@@ -144,18 +143,15 @@ func parseBackup(args []string) (InitOptions, string, error) {
 			return args[i], nil
 		}
 		var err error
+		if handled, err := sshFlag(&o, a, next); handled {
+			if err != nil {
+				return o, "", err
+			}
+			continue
+		}
 		switch a {
 		case "--output", "-o":
 			output, err = next()
-		case "--ssh-key":
-			o.SSHKey, err = next()
-		case "--host-key":
-			o.HostKey, err = next()
-		case "--ssh-port":
-			var v string
-			if v, err = next(); err == nil {
-				o.SSHPort, err = strconv.Atoi(v)
-			}
 		case "--accept-host-key-on-first-use":
 			o.HostKeyFirstUse = true
 		default:
