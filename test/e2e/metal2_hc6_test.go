@@ -73,7 +73,10 @@ func TestMetal2UnreadableStateMove(t *testing.T) {
 	}
 	if f := strings.Fields(released); len(f) > 0 {
 		fin := strings.TrimSpace(p.c2.mustSh("docker inspect -f '{{.State.FinishedAt}}' " + n.Main + " 2>/dev/null || true"))
-		at, err1 := time.Parse(time.RFC3339Nano, f[0])
+		at, err1 := time.Parse(time.RFC3339Nano, f[0]) // journald writes +00:00 or, on older systemd, +0000
+		if err1 != nil {
+			at, err1 = time.Parse("2006-01-02T15:04:05.999999999-0700", f[0])
+		}
 		stopped, err2 := time.Parse(time.RFC3339Nano, fin)
 		switch {
 		case err1 != nil || err2 != nil:
