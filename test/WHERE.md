@@ -64,7 +64,7 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestMetal2IngressRecordDeleted | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2InitStepUnderACut | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2ResetTakenBackDuringThePull | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
-| TestMetal2RootDiskKeptOverAConfirmedMove | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
+| TestMetal2RootDiskGoesAfterAConfirmedMove | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2StartClaimFreshThroughSlowInit | test/e2e/metal2_hc2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2StuckStopIsNotStopped | test/e2e/metal2_hc2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2UnreadableWatermarkClearsItself | test/e2e/metal2_hc2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
