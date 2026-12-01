@@ -250,12 +250,14 @@ func (k *knownLocal) writeLocked() error {
 }
 
 // knowHeld records the held local Volumes the store has placed on this host, under the history
-// trusted now, and forgets the ones no longer held.
-func (a *Agent) knowHeld(held []string) {
-	hist := a.watermark().history()
+// trusted now, and forgets the ones no longer held. A Volume is recorded under a history only once
+// the store, answering under that history, has it placed here: the cache alone can still list a
+// Volume of the history before a restore (it is relisted after the switch), and recording that one
+// under the restored history would make its data look deleted under it, so wiped (the restore's
+// "local volume data kept" broken).
+func (a *Agent) knowHeld(ctx context.Context, held []string) {
 	k := &a.knownLocal
 	k.mu.Lock()
-	defer k.mu.Unlock()
 	k.loadLocked(a)
 	changed := false
 	for name := range k.entries {
@@ -264,6 +266,9 @@ func (a *Agent) knowHeld(held []string) {
 			changed = true
 		}
 	}
+	m := a.watermark().mark()
+	hist := a.watermark().history()
+	var check []string
 	for _, name := range held {
 		o, ok := a.volumes.Get("", name)
 		if !ok || o.(*v1.StorageVolume).Status.Host != a.HostName {
@@ -272,7 +277,22 @@ func (a *Agent) knowHeld(held []string) {
 		if was, known := k.entries[name]; known && was == hist {
 			continue
 		}
-		k.entries[name], changed = hist, true
+		check = append(check, name)
+	}
+	k.mu.Unlock()
+	var confirmed []string
+	for _, name := range check { // asked of the store, not under the lock
+		var vol v1.StorageVolume
+		if err := a.Client.Get(ctx, "Volume", "", name, &vol); err == nil && vol.Status.Host == a.HostName {
+			confirmed = append(confirmed, name)
+		}
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if a.watermark().acceptedSince(m) { // the answers are of hist: nothing switched or was refused since
+		for _, name := range confirmed {
+			k.entries[name], changed = hist, true
+		}
 	}
 	if changed {
 		if err := k.writeLocked(); err != nil {
@@ -298,7 +318,7 @@ func (a *Agent) wipeGoneVolumes(ctx context.Context) {
 	for _, ids := range held {
 		all = append(all, ids...)
 	}
-	a.knowHeld(all)
+	a.knowHeld(ctx, all)
 	hist := a.watermark().history()
 	k := &a.knownLocal
 	for name, ids := range held {

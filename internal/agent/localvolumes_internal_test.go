@@ -122,10 +122,23 @@ func TestAReturningHostWipesTheDataOfAGoneVolumeOnly(t *testing.T) {
 	rt := fake.New()
 	g := newGuardRig(t, rt, func(a *Agent) { a.WatermarkFile = dir + "/watermark.json" })
 	rt.HoldLocal("vol-gone", "vol-there", "vol-never", "vol-older", "vol-uncached")
-	inStore := localVol("vol-uncached", "dev", "e", "hv1", nil) // in the store, missing from a cache behind
-	inStore.Spec.ClaimRef = nil
-	if err := g.c.Create(g.ctx, inStore); err != nil {
-		t.Fatal(err)
+	// In the store at the first look (a host records only what the store has placed on it);
+	// vol-uncached is also missing from a cache behind.
+	for _, v := range []*v1.StorageVolume{
+		localVol("vol-gone", "dev", "a", "hv1", nil),
+		localVol("vol-there", "dev", "b", "hv1", nil),
+		localVol("vol-older", "dev", "d", "hv1", nil),
+		localVol("vol-uncached", "dev", "e", "hv1", nil),
+	} {
+		v.Spec.ClaimRef = nil
+		st := v.Status
+		if err := g.c.Create(g.ctx, v); err != nil {
+			t.Fatal(err)
+		}
+		v.Status = st // placed on hv1
+		if err := g.c.UpdateStatus(g.ctx, v); err != nil {
+			t.Fatal(err)
+		}
 	}
 	seedVolumes(g,
 		localVol("vol-gone", "dev", "a", "hv1", nil),
@@ -148,11 +161,39 @@ func TestAReturningHostWipesTheDataOfAGoneVolumeOnly(t *testing.T) {
 	g.a.knownLocal.loadLocked(g.a)
 	g.a.knownLocal.entries["vol-older"] = "cluster/an-older-history"
 	g.a.knownLocal.mu.Unlock()
+	for _, name := range []string{"vol-gone", "vol-older"} {
+		if err := g.c.Delete(g.ctx, "Volume", "", name); err != nil {
+			t.Fatal(err)
+		}
+	}
 	seedVolumes(g, localVol("vol-there", "dev", "b", "hv1", nil))
 	g.a.wipeGoneVolumes(g.ctx)
 	held, _ := rt.ListLocalVolumes(g.ctx)
 	if want := []string{"vol-never", "vol-older", "vol-there", "vol-uncached"}; !slices.Equal(held, want) {
 		t.Fatalf("held %v, want %v (only the gone Volume's data wiped)", held, want)
+	}
+}
+
+// Right after a deliberate restore, the cache can still list a Volume made after the backup (it
+// is relisted after the switch): the host doesn't take that for the store having it under the
+// restored history, so once the cache drops it its data is kept, as the restore says, not wiped as
+// a Volume deleted under that history.
+func TestARestoreKeepsTheDataOfAVolumeOnlyAStaleCacheListed(t *testing.T) {
+	dir := t.TempDir()
+	rt := fake.New()
+	g := newGuardRig(t, rt, func(a *Agent) { a.WatermarkFile = dir + "/watermark.json" })
+	rt.HoldLocal("vol-late")
+	g.a.knownLocal.mu.Lock()
+	g.a.knownLocal.loadLocked(g.a)
+	g.a.knownLocal.entries["vol-late"] = "cluster/before-the-restore"
+	g.a.knownLocal.mu.Unlock()
+	seedVolumes(g, localVol("vol-late", "ha-f", "late-data", "hv1", nil)) // the cache, not yet relisted
+	g.a.wipeGoneVolumes(g.ctx)
+	seedVolumes(g) // relisted: the restored store never had it
+	g.a.wipeGoneVolumes(g.ctx)
+	g.a.wipeGoneVolumes(g.ctx)
+	if held, _ := rt.ListLocalVolumes(g.ctx); !slices.Equal(held, []string{"vol-late"}) {
+		t.Fatalf("held %v: the data of a Volume the restored store never had was wiped", held)
 	}
 }
 

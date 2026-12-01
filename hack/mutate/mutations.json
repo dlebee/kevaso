@@ -5636,5 +5636,17 @@
    "./internal/controllers/provider"
   ],
   "protects": "a person sees the grow waits for a restart"
+ },
+ {
+  "id": "G-991",
+  "guard": "agent: a held local Volume is recorded under a history only once the store, answering under it, has it placed here",
+  "file": "internal/agent/localvolumes.go",
+  "find": "if err := a.Client.Get(ctx, \"Volume\", \"\", name, &vol); err == nil && vol.Status.Host == a.HostName {",
+  "replace": "if _ = a.Client.Get(ctx, \"Volume\", \"\", name, &vol); true {",
+  "mutation": "a Volume only a stale cache lists after a restore is recorded under the restored history",
+  "packages": [
+   "./internal/agent"
+  ],
+  "protects": "a deliberate restore keeps the data of local Volumes made after the backup"
  }
 ]
