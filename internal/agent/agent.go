@@ -124,6 +124,10 @@ type Agent struct {
 	// EndpointListen, if set, is where the agent serves its silos' local endpoint (ADR 0009:
 	// 169.254.42.1:80 on the silo bridge).
 	EndpointListen string
+	// ProxyListen, if set, is where the endpoint serves the egress proxy itself, through ProxyAs
+	// (a Mac: 169.254.42.1:3128, where no egress gate runs). The endpoint's /proxy/HOST/… goes
+	// through ProxyAs too whenever it is set.
+	ProxyListen string
 	// Host runs commands on the host, for provider volumes (format once, mount); nil: this host
 	// can't mount them. VolumesDir is where they go (default DefaultVolumesDir).
 	Host       hostexec.Runner
@@ -395,6 +399,12 @@ func (a *Agent) Run(ctx context.Context) {
 	a.panes = &PaneInbox{Client: a.Client, HostName: a.HostName, Clock: a.Clock, Silo: a.paneSilo, OnState: a.paneState}
 	a.endpoint = &Endpoint{Client: a.Client, HostName: a.HostName, Log: a.Log, Bound: a.Bound, Held: a.ControlPlaneHeld,
 		API: a.siloAPI(), APIFor: a.runsAsAccount, Panes: a.panes}
+	if a.ProxyAs != nil && a.ProxyListen != "" {
+		a.endpoint.Proxy = func(w http.ResponseWriter, r *http.Request, id kri.ID, host string) {
+			a.ProxyAs(w, r, id.Namespace, id.Name, host)
+		}
+		go a.endpoint.ServeProxy(ctx, a.ProxyListen)
+	}
 	if a.EndpointListen != "" {
 		go a.endpoint.ServeEndpoint(ctx, a.EndpointListen)
 	}
@@ -2126,6 +2136,14 @@ var _ engine.Controller = (*Agent)(nil)
 // need it says so in LocalEndpoint.
 func (a *Agent) keepEndpoint(ctx context.Context, rt kri.Runtime, s *v1.Silo, address string) error {
 	needs := v1.NeedsEndpoint(s)
+	if la, ok := rt.(kri.LocalAddress); ok { // a macOS guest: known by its address on the Mac's NAT
+		needs = needsSandboxEndpoint(s) // its proxy is the endpoint's too (no gate on a Mac)
+		if needs {
+			if local, lerr := la.LocalAddress(ctx, idOf(s)); lerr == nil && local != "" {
+				address = local
+			}
+		}
+	}
 	addr, err := netip.ParseAddr(address)
 	_, policied := rt.(kri.Policied)
 	if policied {

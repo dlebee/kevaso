@@ -17,11 +17,11 @@ func TestMacSiloProblems(t *testing.T) {
 	}
 	bad := *ok
 	bad.Spec.ServiceAccount = "app"
-	bad.Spec.Secrets = []v1.SiloSecret{{Name: "github", Deliver: v1.DeliverFile}, {Name: "db", Key: "pw"}}
+	bad.Spec.Secrets = []v1.SiloSecret{{Name: "github", Deliver: v1.DeliverFile}, {Name: "db", Key: "pw", Deliver: v1.DeliverIntercept, To: &v1.InjectTarget{Host: "api.example.com"}}}
 	bad.Spec.Services = []v1.SiloService{{}}
 	all := append(slices.Clone(other), &v1.EgressPolicy{ObjectMeta: meta.ObjectMeta{Name: "all", Namespace: "dev"}})
 	p := strings.Join(macSiloProblems(&bad, all), "|")
-	for _, want := range []string{"secret db: deliver broker isn't on macOS silos yet", "cluster address", "egress policy all selects", "can't restrict its egress"} {
+	for _, want := range []string{"secret db: deliver intercept isn't on macOS silos yet", "cluster address", "egress policy all selects", "can't restrict its egress"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("missing %q in %q", want, p)
 		}
@@ -31,7 +31,8 @@ func TestMacSiloProblems(t *testing.T) {
 	}
 	// file, once and env: written into the guest's RAM disk.
 	fine := *ok
-	fine.Spec.Secrets = []v1.SiloSecret{{Name: "github", Deliver: v1.DeliverFile}, {Name: "seed", Key: "v", Deliver: v1.DeliverOnce}}
+	fine.Spec.Secrets = []v1.SiloSecret{{Name: "github", Deliver: v1.DeliverFile}, {Name: "seed", Key: "v", Deliver: v1.DeliverOnce},
+		{Name: "db", Key: "pw"}, {Name: "signer", Deliver: v1.DeliverSign}, {Name: "ai", Key: "t", Deliver: v1.DeliverProxy, To: &v1.InjectTarget{Host: "api.anthropic.com"}}}
 	fine.Spec.Env = []v1.EnvVar{{Name: "TOKEN", ValueFrom: v1.EnvVarSource{SecretKeyRef: &v1.SecretKeySelector{Name: "github", Key: "token"}}}}
 	if p := macSiloProblems(&fine, other); len(p) != 0 {
 		t.Fatalf("file, once and env on a macOS silo: %v", p)

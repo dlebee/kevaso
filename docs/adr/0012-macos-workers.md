@@ -50,8 +50,18 @@ spec:
 
 - Declare `ports` or a `service`: it has no cluster address (the Mac's mesh address is the Mac's, and
   no rule maps a silo to it).
-- Take `broker`, `sign`, `proxy` or `intercept` secrets, or be selected by an EgressPolicy: they
-  need the local endpoint or the egress gate on the Mac. Refused for now.
+- Take `intercept` secrets, or be selected by an EgressPolicy: they need the egress gate on the
+  Mac. Refused for now.
+
+`broker`, `sign` and `proxy` it takes, at the same address as every silo: the Mac serves the local
+endpoint at `169.254.42.1` (port 80) and the egress proxy at `169.254.42.1:3128`. The address is an
+alias the runtime keeps on the bridge the guests are on (vmnet's `bridge100`, which macOS makes
+with the first running guest and removes, alias and all, with the last), and softnet is started
+with `--net-softnet-allow=169.254.42.1/32` (it drops anything local otherwise). The endpoint knows
+a guest by its address on the Mac's NAT (`tart ip`; softnet gives each guest a network of its own
+and keeps it from forging another's), never reported to the control plane. The proxy takes the
+same three forms as on Linux (`HTTP_PROXY`, a base URL `/proxy/HOST`, `Host: HOST`).
+Proven on a real Mac and guest (`TestLiveMacSilo`, tag `tartlive`).
 
 `file`, `once` and `env` secrets it takes. macOS has no tmpfs, so the agent makes a RAM disk in the
 guest (`hdiutil attach ram://`, 32 MiB, as the guest's user, through `tart exec`) at

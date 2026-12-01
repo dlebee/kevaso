@@ -410,7 +410,9 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 			}
 		}(name, rt)
 	}
-	if sandbox != nil && !slices.ContainsFunc(slices.Collect(maps.Values(rts)), usesBridge) {
+	_, hasTart := rts[v1.RuntimeTart]
+	macProxy := runtime.GOOS == "darwin" && hasTart
+	if (sandbox != nil || macProxy) && !slices.ContainsFunc(slices.Collect(maps.Values(rts)), usesBridge) {
 		// No silo bridge, so no network to run the egress proxy: it runs on its own, for the
 		// sandbox endpoint's /proxy/HOST/….
 		go RunProxyOnly(ctx, c, cfg.HostName, cfg.Log, cas, upstream, held, proxy)
@@ -461,6 +463,11 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 	}
 	if sandbox != nil {
 		a.SandboxEndpointTLS, a.IdentityKey, a.ProxyAs = sandbox.tls, sandbox.key, proxy.Serve
+	}
+	if macProxy { // a Mac: the local endpoint and the egress proxy on the guests' NAT (ADR 0012)
+		a.EndpointListen = net.JoinHostPort(v1.EndpointAddress, strconv.Itoa(v1.EndpointPort))
+		a.ProxyListen = net.JoinHostPort(v1.ProxyAddress, strconv.Itoa(v1.ProxyPort))
+		a.ProxyAs = proxy.Serve
 	}
 	for _, rt := range rts {
 		if usesBridge(rt) && runtime.GOOS == "linux" { // the local endpoint, on the silo bridge (ADR 0009)

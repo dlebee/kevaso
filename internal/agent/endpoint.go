@@ -602,3 +602,72 @@ func (e *Endpoint) serveAPI(w http.ResponseWriter, r *http.Request, id kri.ID) {
 		}
 	}
 }
+
+// ServeProxy serves the egress proxy (deliver: proxy) at addr for silos the endpoint knows by
+// their address (a macOS guest: v1.ProxyAddress:v1.ProxyPort on the Mac, where no gate runs),
+// until ctx ends. The same three ways as the gate's: a forward proxy (an absolute http://HOST/…
+// request), a base URL with Host: HOST, or a base URL with the host in its path (/proxy/HOST/…).
+func (e *Endpoint) ServeProxy(ctx context.Context, addr string) {
+	srv := &http.Server{Handler: http.HandlerFunc(e.serveProxy), MaxHeaderBytes: 64 << 10, ReadHeaderTimeout: 30 * time.Second}
+	go func() { <-ctx.Done(); _ = srv.Close() }()
+	for ctx.Err() == nil {
+		var lc net.ListenConfig
+		l, err := lc.Listen(ctx, "tcp4", addr)
+		if err != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+				continue
+			}
+		}
+		e.log("egress proxy for silos on %s", addr)
+		if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			e.log("egress proxy: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func (e *Endpoint) serveProxy(w http.ResponseWriter, r *http.Request) {
+	identify := e.Identify
+	if identify == nil {
+		identify = e.BySource
+	}
+	id, ok := identify(r)
+	if !ok || e.Proxy == nil {
+		http.Error(w, "egress proxy: not a silo of this host", http.StatusForbidden)
+		return
+	}
+	if r.Method == http.MethodConnect {
+		http.Error(w, "egress proxy: CONNECT tunnels TLS the proxy can't add a secret to: send plain http://HOST requests (the proxy calls https://HOST)", http.StatusMethodNotAllowed)
+		return
+	}
+	host := proxyHostOf(r.Host)
+	switch {
+	case r.URL.IsAbs():
+		if r.URL.Scheme != "http" {
+			http.Error(w, "egress proxy: send http://"+r.URL.Host+" (the proxy calls https itself)", http.StatusBadRequest)
+			return
+		}
+		host = proxyHostOf(r.URL.Host)
+	case host == v1.ProxyAddress && strings.HasPrefix(r.URL.Path, "/proxy/"):
+		rest := strings.TrimPrefix(r.URL.Path, "/proxy/")
+		var path string
+		host, path, _ = strings.Cut(rest, "/")
+		host, r.URL.Path, r.URL.RawPath = proxyHostOf(host), "/"+path, ""
+	}
+	e.Proxy(w, r, id, host)
+}
+
+// proxyHostOf is a Host header's name, lower case, with no port or trailing dot.
+func proxyHostOf(h string) string {
+	h = strings.ToLower(h)
+	if hh, _, err := net.SplitHostPort(h); err == nil {
+		h = hh
+	}
+	return strings.TrimSuffix(h, ".")
+}

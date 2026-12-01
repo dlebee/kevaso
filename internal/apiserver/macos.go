@@ -22,10 +22,9 @@ func macSiloProblems(silo *v1.Silo, egress []*v1.EgressPolicy) []string {
 	if len(silo.Spec.Ports) > 0 || len(silo.Spec.Services) > 0 {
 		out = append(out, "tart: a macOS silo has no cluster address yet (a Mac isn't on the mesh), so it can't declare ports or a service; reach it with kvo exec, kvo ssh and kvo cp")
 	}
-	for _, e := range silo.Spec.Secrets { // file, once and env are written into the guest's RAM disk
-		switch d := e.Delivery(); d {
-		case v1.DeliverBroker, v1.DeliverSign, v1.DeliverProxy, v1.DeliverIntercept:
-			out = append(out, "tart: secret "+e.Name+": deliver "+d+" isn't on macOS silos yet (it needs the local endpoint or the egress gate on the Mac): deliver it as a file, once or env")
+	for _, e := range silo.Spec.Secrets { // file, once, env on a RAM disk; broker, sign, proxy at the endpoint
+		if d := e.Delivery(); d == v1.DeliverIntercept {
+			out = append(out, "tart: secret "+e.Name+": deliver "+d+" isn't on macOS silos yet (it needs the egress gate on the Mac): use proxy, broker, file or env")
 		}
 	}
 	if eg := v1.EgressOf(silo, egress); eg.Restricted {

@@ -180,6 +180,13 @@ type HostSecrets interface {
 	SetSecrets(ctx context.Context, id ID, s Secrets) (pending string, err error)
 }
 
+// LocalAddress is a runtime whose silos have an address only this host sees them by (a macOS
+// guest on the Mac's own NAT, which is no cluster address and is never reported): the agent's
+// local endpoint knows the silo by it. "" when it has none yet.
+type LocalAddress interface {
+	LocalAddress(ctx context.Context, id ID) (string, error)
+}
+
 // CreateEnv is a runtime whose silos get their env secrets only when the runtime makes them
 // (OpenShell: a sandbox's environment is set at create and never changed after). The agent calls
 // StageEnv before every Start and whenever the values change; the runtime keeps them in memory
