@@ -316,9 +316,10 @@ func TestMetal2DrainDuringAMove(t *testing.T) {
 
 // TestMetal2IngressRecordDeleted is ingress-3's IB-1 on a real nginx class (K-089, K-090): a
 // class of the test's own (ib), its controller on machine 1, Ingresses a, b and new served, one
-// held at its last good version (broken). A request loop on machine 1 asks every served host
-// five times a second throughout. The applied record deleted from the controller and kevasod
-// restarted: nginx's config is unchanged, no answer changed, the class says it's held and why.
+// held at its last good version (broken). A request loop on machine 1, in the controller's
+// network namespace, asks every served host five times a second throughout. The applied record
+// deleted from the controller and kevasod restarted: nginx's config is unchanged, no answer
+// changed, the class says it's held and why.
 // Then the broken Ingress fixed: the class applies, the record is back (0600), still all 200.
 //
 // Listens on nothing outside (the class's ports are internal).
@@ -376,12 +377,16 @@ spec:
 	c.waitRunning("kevaso-system", 10*time.Minute, "ingress-ib")
 	c.waitRunning(ns, 10*time.Minute, "app")
 	c.apply(ing("new", "new.ib.test", ""))
-	ip := c.silo("kevaso-system", "ingress-ib").Status.SiloIP
+	// The requests are made in the controller's own network namespace (nsenter), to nginx on
+	// 127.0.0.1: a process on the host doesn't reach a silo's address (kni's hostout drops a new
+	// connection onto the bridge unless it is the agent's), and what IB-1 watches is what nginx
+	// serves, not the bridge.
 	ctl := "docker ps -q --filter label=kevaso.com/name=ingress-ib | head -1"
+	inCtl := "nsenter -t $(docker inspect -f '{{.State.Pid}}' $(" + ctl + ")) -n "
 	hosts := []string{"a.ib.test", "b.ib.test", "broken.ib.test", "new.ib.test"}
 	c.eventually("every served host answers 200", 3*time.Minute, func() (bool, string) {
 		for _, h := range hosts {
-			if out, _ := p.c1.sh("curl -s -o /dev/null -w '%{http_code}' -H 'Host: " + h + "' http://" + ip + "/"); out != "200" {
+			if out, _ := p.c1.sh(inCtl + "curl -s -o /dev/null -w '%{http_code}' -H 'Host: " + h + "' http://127.0.0.1/"); out != "200" {
 				return false, h + " " + out
 			}
 		}
@@ -395,7 +400,7 @@ spec:
 	})
 	// The loop: every answer that isn't 200, with its time.
 	loop := `mkdir -p /var/lib/kvt-ib; : > /var/lib/kvt-ib/answers.log
-systemd-run --unit=kvt-ib-loop sh -c 'while :; do for h in ` + strings.Join(hosts, " ") + `; do c=$(curl -s -m 2 -o /dev/null -w "%{http_code}" -H "Host: $h" http://` + ip + `/); [ "$c" = 200 ] || echo "$(date +%T.%N) $h $c" >> /var/lib/kvt-ib/answers.log; done; sleep 0.2; done' >/dev/null`
+systemd-run --unit=kvt-ib-loop sh -c 'while :; do pid=$(docker inspect -f "{{.State.Pid}}" $(` + ctl + `)); for h in ` + strings.Join(hosts, " ") + `; do c=$(nsenter -t "$pid" -n curl -s -m 2 -o /dev/null -w "%{http_code}" -H "Host: $h" http://127.0.0.1/); [ "$c" = 200 ] || echo "$(date +%T.%N) $h $c" >> /var/lib/kvt-ib/answers.log; done; sleep 0.2; done' >/dev/null`
 	p.c1.mustSh(loop)
 	changed := func() string { return strings.TrimSpace(p.c1.mustSh("cat /var/lib/kvt-ib/answers.log")) }
 
