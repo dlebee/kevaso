@@ -342,7 +342,9 @@ func RunNetworkWith(ctx context.Context, c *client.Client, hostName string, log 
 				// Remember every allowFrom this host has loaded, not only the latest table. The
 				// next table still resets a flow that is no longer allowed; a reload that dropped
 				// the reset would let the established connection resume. Egress is not remembered.
-				opened = kni.Remember(opened, base)
+				// A silo gone from a view this host trusts whole (every list synced, not held:
+				// what it saves as its last state too) is forgotten; never on a partial one.
+				opened = kni.Remember(opened, base, synced && !isHeld)
 				haveOpened = true
 			}
 		}

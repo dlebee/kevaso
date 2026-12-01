@@ -250,7 +250,7 @@ func TestIPv6NoSiloToSiloAndRevokesStayIPv4(t *testing.T) {
 	cdb := db
 	cdb.Spec = v1.SiloSpec{Ports: db.Spec.Ports, Services: []v1.SiloService{{Ports: []v1.ServicePort{{Port: "pg"}}}}}
 	cur.Local, cur.All = []Silo{cdb, w}, []Silo{cdb, w}
-	rp := Remember(prev, cur)
+	rp := Remember(prev, cur, true)
 	cur.Revoke = &rp
 	text := noProblems(t, cur)
 	has(t, text, "ip saddr 10.64.2.2 ip daddr 10.64.2.4 tcp dport 5432 reject with tcp reset")

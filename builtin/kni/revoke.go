@@ -15,11 +15,39 @@ import (
 // drop that reset on the next reload and the established connection would resume. Egress is not
 // kept: a removed or narrowed EgressPolicy adds no cut, and new connections follow the policies
 // loaded now.
-func Remember(prev, cur Host) Host {
+//
+// forget: cur is a complete view the host trusts (every list synced, not held), so a silo it
+// doesn't have is gone, not unseen: its remembered entries are dropped. The table cur goes into
+// still resets its flows (that table's Revoke is the memory from before); after that, a deleted
+// silo has no tap and no address for a flow to resume on, and a cut kept forever grows the table
+// with every silo ever deleted. Never with
+// a partial view: a silo missing from it may still exist, with an idle connection its revoked
+// allowFrom must keep cut.
+func Remember(prev, cur Host, forget bool) Host {
 	out := cur
 	out.Revoke = nil
+	if forget {
+		present := map[string]bool{}
+		for _, l := range [][]Silo{cur.All, cur.Local} {
+			for _, s := range l {
+				present[s.Key] = true
+			}
+		}
+		prev.Local, prev.All = keepPresent(prev.Local, present), keepPresent(prev.All, present)
+	}
 	out.Local = unionSilos(prev.Local, cur.Local)
 	out.All = unionSilos(prev.All, cur.All)
+	return out
+}
+
+// keepPresent is l without the silos present doesn't name.
+func keepPresent(l []Silo, present map[string]bool) []Silo {
+	var out []Silo
+	for _, s := range l {
+		if present[s.Key] {
+			out = append(out, s)
+		}
+	}
 	return out
 }
 
