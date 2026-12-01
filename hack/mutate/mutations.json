@@ -5767,7 +5767,7 @@
   "protects": "a read-once file, once read, is gone until the silo's next start"
  },
  {
-  "id": "G-1000",
+  "id": "G-1012",
   "guard": "an intercept CA excludes the names under its hosts",
   "file": "internal/gate/siloca.go",
   "find": "\t\tExcludedDNSDomains:          excludedUnder(hosts),",
@@ -5779,7 +5779,7 @@
   "protects": "a silo's intercept CA signs for exactly its intercepted hosts"
  },
  {
-  "id": "G-1001",
+  "id": "G-1013",
   "guard": "the egress proxy serves only hosts the silo proxies a secret for",
   "file": "internal/gate/inject.go",
   "find": "\tif !p.Proxy[host] {",
@@ -5791,7 +5791,7 @@
   "protects": "the egress proxy reaches only the hosts the silo's proxy entries name"
  },
  {
-  "id": "G-1002",
+  "id": "G-1014",
   "guard": "an intercepted connection serves only requests for its TLS name",
   "file": "internal/gate/inject.go",
   "find": "\t\tif hostOf(r.Host) != sni {",
@@ -5803,7 +5803,7 @@
   "protects": "an intercepted secret goes only to its host"
  },
  {
-  "id": "G-1003",
+  "id": "G-1015",
   "guard": "a silo no EgressPolicy selects still never reaches link-local",
   "file": "builtin/kni/rules.go",
   "find": "ip daddr 169.254.0.0/16 drop\", h.Bridge, s.IP),",
@@ -5815,7 +5815,7 @@
   "protects": "no silo reaches a cloud's metadata or other link-local addresses"
  },
  {
-  "id": "G-1004",
+  "id": "G-1016",
   "guard": "the host firewall is never written without an SSH port",
   "file": "builtin/hostfirewall/nftables/nftables.go",
   "find": "\tif len(ssh) == 0 {\n\t\treturn \"\", fmt.Errorf(\"hostfirewall: no SSH port: a firewall without one would lock its operator out\")\n\t}",
@@ -5827,7 +5827,7 @@
   "protects": "an operator is never locked out of a host by its own firewall"
  },
  {
-  "id": "G-1005",
+  "id": "G-1017",
   "guard": "the host firewall's input drops what it doesn't let in",
   "file": "builtin/hostfirewall/nftables/nftables.go",
   "find": "type filter hook input priority filter - 1; policy drop;",
@@ -5839,7 +5839,7 @@
   "protects": "a host's own listeners are not reachable from outside unless allowed"
  },
  {
-  "id": "G-1007",
+  "id": "G-1019",
   "guard": "env values go to openshell in its environment, never on its command line",
   "file": "builtin/kri/openshell/env.go",
   "find": "\t\targs = append(args, \"--env-from\", e.Name+\"=\"+from)",
@@ -5851,7 +5851,7 @@
   "protects": "a secret's value never appears in a process listing on the host"
  },
  {
-  "id": "G-1008",
+  "id": "G-1020",
   "guard": "a rotated env secret on a made sandbox is reported pending",
   "file": "builtin/kri/openshell/env.go",
   "find": "\t\treturn envPending(s.Env, envMade(env)), nil",
@@ -5863,7 +5863,7 @@
   "protects": "kvo describe tells the truth about which env value a sandbox has"
  },
  {
-  "id": "G-1009",
+  "id": "G-1021",
   "guard": "secrets on a macOS silo go on a RAM disk only",
   "file": "internal/agent/deliveries.go",
   "find": "\tif root == v1.TartRoot && len(ds) > 0 { // a macOS guest: its RAM disk first (gone with each boot)",
