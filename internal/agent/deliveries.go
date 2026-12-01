@@ -44,9 +44,33 @@ const (
 )
 
 // The scripts run as root in the silo. R and M only exist for tests (a folder standing in for the
-// silo's root, and its mount table); in a silo they're empty and /proc/mounts.
+// silo's root, and its mount table); in a silo they're empty and /proc/mounts. A macOS guest has
+// no /proc/mounts: its table is made from hdiutil's, a RAM disk's type "ramfs" (the only kind of
+// volume there whose contents never reach a disk), anything else's "disk".
 const scriptEnv = `R=${KEVASO_TEST_ROOT:-}; M=${KEVASO_TEST_MOUNTS:-/proc/mounts}
+if [ ! -r "$M" ] && command -v hdiutil >/dev/null 2>&1; then
+  M=$(mktemp -t kevaso-mounts); trap 'rm -f "$M"' EXIT
+  hdiutil info | awk '/^image-path/ {ram = ($3 ~ /^ram:/)} /^\/dev\/disk/ && NF >= 2 && $NF ~ /^\// {print $1, $NF, (ram ? "ramfs" : "disk")}' > "$M"
+fi
 `
+
+// ramdiskScript makes a macOS silo's secrets root (v1.TartRoot): a RAM disk ($2 sectors of 512
+// bytes) mounted at $1, unless one is there already. Anything else mounted there is refused.
+// It runs as the guest's own user (tart exec's), who can attach a RAM disk and owns the volume.
+const ramdiskScript = `set -e
+r=$1
+if hdiutil info | awk -v r="$r" '/^image-path/ {ram = ($3 ~ /^ram:/)} ram && $NF == r {f = 1} END {exit !f}'; then exit 0; fi
+if mount | grep -q " on $r ("; then echo "kevaso: $r is mounted and isn't a RAM disk: no secret is written there" >&2; exit 4; fi
+dev=$(hdiutil attach -nomount "ram://$2" | awk 'NR == 1 {print $1}')
+[ -n "$dev" ] || { echo "kevaso: no RAM disk" >&2; exit 4; }
+if ! diskutil erasevolume HFS+ "${r##*/}" "$dev" >/dev/null; then hdiutil detach "$dev" >/dev/null 2>&1 || true; exit 4; fi
+[ -d "$r" ] || { echo "kevaso: the RAM disk isn't at $r" >&2; hdiutil detach "$dev" >/dev/null 2>&1 || true; exit 4; }
+chmod 0755 "$r"
+`
+
+// ramdiskSectors is a macOS silo's RAM disk size: 32 MiB in 512-byte sectors (memory only as it's
+// used).
+const ramdiskSectors = "65536"
 
 // fsTypeFn prints the filesystem type of the folder $1 (from the mount table: the longest mount
 // point above it).
@@ -237,6 +261,15 @@ func envFileText(env map[string][]byte) []byte {
 	}
 	return b.Bytes()
 }
+
+// envHookScript makes the login shells of a macOS guest's user (zsh, bash) source the env file $1,
+// with one line in each profile (the line only: the values stay on the RAM disk).
+const envHookScript = `set -e
+line="[ -r $1 ] && { set -a; . $1; set +a; } # Kevaso: secrets delivered as environment variables"
+for f in "$HOME/.zprofile" "$HOME/.bash_profile"; do
+  grep -qF "$line" "$f" 2>/dev/null || printf '%s\n' "$line" >> "$f"
+done
+`
 
 const envProfileText = "# Kevaso: secrets delivered as environment variables (root only)\n[ -r " + EnvFile + " ] && { set -a; . " + EnvFile + "; set +a; }\n"
 
@@ -549,6 +582,11 @@ func (a *Agent) setHostSecrets(ctx context.Context, hs kri.HostSecrets, s *v1.Si
 // writeDeliveries does the writing; note is the condition's message.
 func (a *Agent) writeDeliveries(ctx context.Context, rt kri.Runtime, id kri.ID, root string, ds []client.Delivery, ask func(string) (client.BrokerResponse, error)) (string, error) {
 	sc := func(script string) string { return forRoot(script, root) }
+	if root == v1.TartRoot && len(ds) > 0 { // a macOS guest: its RAM disk first (gone with each boot)
+		if _, err := execIn(ctx, rt, id, nil, ramdiskScript, root, ramdiskSectors); err != nil {
+			return "", fmt.Errorf("the RAM disk for secrets at %s: %w", root, err)
+		}
+	}
 	var written []string
 	files, envs := 0, 0
 	if len(ds) > 0 {
@@ -597,9 +635,14 @@ func (a *Agent) writeDeliveries(ctx context.Context, rt kri.Runtime, id kri.ID, 
 				return "", fmt.Errorf("env secrets: %w", err)
 			}
 			written = append(written, forRoot(EnvFile, root))
-			if root == "/run" { // a login shell sources it (an OpenShell sandbox's /etc is read-only)
+			switch root {
+			case "/run": // a login shell sources it (an OpenShell sandbox's /etc is read-only)
 				if _, err := execIn(ctx, rt, id, []byte(envProfileText), writeScript, EnvProfile, "0644", "plain"); err != nil {
 					return "", fmt.Errorf("env secrets' profile script: %w", err)
+				}
+			case v1.TartRoot: // a macOS login shell of the guest's user sources it
+				if _, err := execIn(ctx, rt, id, nil, envHookScript, forRoot(EnvFile, root)); err != nil {
+					return "", fmt.Errorf("env secrets' hook in the login shells' profiles: %w", err)
 				}
 			}
 		}

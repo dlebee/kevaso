@@ -50,8 +50,16 @@ spec:
 
 - Declare `ports` or a `service`: it has no cluster address (the Mac's mesh address is the Mac's, and
   no rule maps a silo to it).
-- Take secrets, or be selected by an EgressPolicy: secret delivery and the egress gate are Linux
-  host features. Both are refused for now.
+- Take `broker`, `sign`, `proxy` or `intercept` secrets, or be selected by an EgressPolicy: they
+  need the local endpoint or the egress gate on the Mac. Refused for now.
+
+`file`, `once` and `env` secrets it takes. macOS has no tmpfs, so the agent makes a RAM disk in the
+guest (`hdiutil attach ram://`, 32 MiB, as the guest's user, through `tart exec`) at
+`/Volumes/kevaso` and writes there (default `/Volumes/kevaso/secrets/NAME/KEY`; a `path` must be
+under it). Nothing on it reaches the guest's disk, and a reboot of the guest empties it: the agent
+sees that and writes them again. The scripts check the volume is a RAM disk (from `hdiutil info`)
+before they write. `once` is a FIFO served once, as on microVMs. `env` goes in a file there, and
+the guest user's login profiles (`~/.zprofile`, `~/.bash_profile`) get one line that sources it.
 - Have volumes.
 
 On the Mac host: `kvoadm host add` installs two launchd daemons, kevasod (`com.kevaso.kevasod`) and

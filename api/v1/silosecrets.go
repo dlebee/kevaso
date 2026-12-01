@@ -88,13 +88,20 @@ func (e SiloSecret) Keys(have []string) []string {
 
 // TmpfsRoot is where a runtime's silos have a tmpfs the host can write secrets on: /run, except
 // an OpenShell sandbox, whose /run its own user can't write (Kevaso writes as that user there):
-// /dev/shm.
+// /dev/shm; and a macOS silo, which has no tmpfs: TartRoot.
 func TmpfsRoot(runtime string) string {
-	if runtime == "openshell" || runtime == "openshell-container" {
+	switch runtime {
+	case "openshell", "openshell-container":
 		return "/dev/shm"
+	case RuntimeTart:
+		return TartRoot
 	}
 	return "/run"
 }
+
+// TartRoot is a macOS silo's secrets root: a RAM disk the host makes in the guest (macOS has no
+// tmpfs), mounted at /Volumes/kevaso. Nothing on it reaches the guest's disk.
+const TartRoot = "/Volumes/kevaso"
 
 // FilePath is where key k is written (file, once) on most runtimes: FilePathOn("", k).
 func (e SiloSecret) FilePath(k string) string { return e.FilePathOn("", k) }

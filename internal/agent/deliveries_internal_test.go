@@ -297,3 +297,40 @@ func TestDeliveriesOnDevShm(t *testing.T) {
 		t.Fatalf("once kept: %v", err)
 	}
 }
+
+// A macOS silo (tart): its RAM disk is made before anything is written, paths and lists are under
+// v1.TartRoot, and env secrets get a hook in the guest user's login profiles, not /etc/profile.d.
+func TestDeliveriesOnTart(t *testing.T) {
+	ctx := context.Background()
+	rt := fake.New()
+	var scripts []string
+	rt.Program = func(_ context.Context, _ kri.ID, req kri.ExecRequest) int {
+		if len(req.Command) > 2 {
+			scripts = append(scripts, req.Command[2])
+		}
+		return 0
+	}
+	id := kri.ID{Namespace: "n", Name: "mac", UID: "u"}
+	_ = rt.Create(ctx, kri.Spec{ID: id})
+	_ = rt.Start(ctx, id)
+	f := client.Delivery{Name: "tls", Key: "crt", Mode: v1.DeliverFile, Path: v1.TartRoot + "/secrets/tls/crt", Version: 1, Value: []byte("CRT")}
+	e := client.Delivery{Name: "db", Key: "pw", Mode: v1.DeliverEnv, Env: "DB_PW", Version: 1, Value: []byte("pw")}
+	if _, err := (&Agent{}).writeDeliveries(ctx, rt, id, v1.TartRoot, []client.Delivery{f, e}, values(f, e)); err != nil {
+		t.Fatal(err)
+	}
+	if len(scripts) == 0 || !strings.Contains(scripts[0], "hdiutil attach") {
+		t.Fatalf("the RAM disk isn't made first: %q", scripts)
+	}
+	all := strings.Join(scripts, "\n")
+	for _, want := range []string{"case \"$p\" in " + v1.TartRoot + "/*)", ".zprofile", v1.TartRoot + "/kevaso/delivered"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Contains(all, EnvProfile) && !strings.Contains(all, "rm -f \"$R"+EnvProfile) {
+		t.Error("env's /etc/profile.d script written on macOS")
+	}
+	if got := (v1.SiloSecret{Name: "tls", Key: "crt"}).FilePathOn(v1.RuntimeTart, "crt"); got != v1.TartRoot+"/secrets/tls/crt" {
+		t.Errorf("default path on tart: %s", got)
+	}
+}
