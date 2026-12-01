@@ -170,7 +170,7 @@ func TestMetal2StuckStopIsNotStopped(t *testing.T) {
 		if r := meta.FindCondition(cur.Status.Conditions, "Ready"); r != nil && (strings.Contains(r.Message, "Stopped") || strings.Contains(r.Message, "stopped")) {
 			t.Fatalf("counted stopped while its VMM runs (%s): %s", show(), r.Message)
 		}
-		if out := strings.TrimSpace(host.mustSh("pgrep -fc -- '[c]loud-hypervisor.*" + n.Socket + "' || true")); out != "1" {
+		if out := strings.TrimSpace(host.mustSh(vmmCount(n.Socket))); out != "1" {
 			t.Fatalf("%s VMMs of it while its stop is stuck", out)
 		}
 	}

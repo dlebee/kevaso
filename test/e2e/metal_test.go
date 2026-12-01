@@ -891,3 +891,12 @@ func (c *mt) approve(ns, name string) string {
 func metalAdminKvo(home, cluster string) string {
 	return filepath.Join(home, ".kevaso", "clusters", cluster, "kvo-admin.yaml")
 }
+
+// vmmCount is a shell line printing how many VMM processes serve the API socket sock: processes
+// whose program is the cloud-hypervisor binary, started with that socket. Anchored on the
+// program, it doesn't count the shell and sudo running it, nor the VMM's serial pump (a /bin/sh
+// child whose command line names the binary's folder and the socket too: counted as a second VMM
+// on the OVH bare metal, PR #70's run).
+func vmmCount(sock string) string {
+	return "pgrep -f -c -- '^[^ ]*/cloud-hypervisor --api-socket " + sock + "( |$)' || true"
+}
