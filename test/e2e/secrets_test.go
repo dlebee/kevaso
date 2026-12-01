@@ -309,8 +309,14 @@ spec:
 	// besides --cacert unless told another directory.)
 	in("agent", fmt.Sprintf("mkdir -p /root/nocapath && printf '%%s' '%s' > /root/inet-ca.pem", strings.TrimSpace(inetCA)))
 	fails("intercept, to a client with its own CA list", curl("agent", "api.allowed.test", "203.0.113.9", "--cacert /root/inet-ca.pem --capath /root/nocapath"))
-	if j, _ := sh("metal", "journalctl -u kevasod --no-pager -n 400 | grep -F 'refused Kevaso' | tail -1"); !strings.Contains(j, gate.PinningHint) {
-		t.Errorf("no pinning hint in kevasod's journal: %q", j)
+	var j string
+	for i := 0; i < 5 && !strings.Contains(j, gate.PinningHint); i++ {
+		time.Sleep(2 * time.Second)
+		j, _ = sh("metal", "journalctl -u kevasod --no-pager --since '-5min' | grep -F 'refused Kevaso' | tail -1")
+	}
+	if !strings.Contains(j, gate.PinningHint) {
+		g, _ := sh("metal", "journalctl -u kevasod --no-pager --since '-5min' | grep -F 'api.allowed.test' | tail -5")
+		t.Errorf("no pinning hint in kevasod's journal: %q; the gate's lines for the host:\n%s", j, g)
 	} else {
 		t.Log("the pinning hint is in kevasod's journal")
 	}

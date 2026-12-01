@@ -321,3 +321,20 @@ func TestTheGatesDialFollowsTheSilosFloor(t *testing.T) {
 		t.Error("a selected silo's name led to a private address no policy names")
 	}
 }
+
+// A client's refusal of the intercept certificate, as each kind of client says it: an alert Go
+// reads (a Go client, OpenSSL on TLS 1.2), and OpenSSL on TLS 1.3, whose alert comes in the clear
+// and reads as "bad record MAC". Anything else in a handshake isn't a refusal.
+func TestIsCertRefused(t *testing.T) {
+	for err, want := range map[error]bool{
+		errors.New("remote error: tls: unknown certificate authority"): true,
+		errors.New("remote error: tls: bad certificate"):               true,
+		errors.New("local error: tls: bad record MAC"):                 true, // curl on TLS 1.3, seen on Lima
+		errors.New("EOF"): false,
+		errors.New("tls: client offered only unsupported versions"): false,
+	} {
+		if got := isCertRefused(err); got != want {
+			t.Errorf("%v: %v, want %v", err, got, want)
+		}
+	}
+}

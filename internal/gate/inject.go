@@ -154,7 +154,10 @@ func (g *Gate) intercept(ctx context.Context, c net.Conn, hello []byte, p Policy
 }
 
 // isCertRefused reports a client's TLS alert for a certificate it won't accept (bad, unknown CA,
-// unsupported), what a pinning client or one with its own trust store sends.
+// unsupported), what a pinning client or one with its own trust store sends. An OpenSSL client on
+// TLS 1.3 (curl) refuses the certificate before it encrypts anything of its own, so its alert
+// arrives in the clear, where the handshake expects an encrypted record: Go reads it as "bad
+// record MAC". In the handshake, that is the same refusal.
 func isCertRefused(err error) bool {
 	var a tls.AlertError
 	if errors.As(err, &a) {
@@ -164,7 +167,8 @@ func isCertRefused(err error) bool {
 		}
 	}
 	s := err.Error()
-	return strings.Contains(s, "bad certificate") || strings.Contains(s, "unknown certificate authority") || strings.Contains(s, "certificate unknown")
+	return strings.Contains(s, "bad certificate") || strings.Contains(s, "unknown certificate authority") || strings.Contains(s, "certificate unknown") ||
+		strings.Contains(s, "bad record MAC")
 }
 
 // hostOf is a Host header's host, lower-case, without its port.
