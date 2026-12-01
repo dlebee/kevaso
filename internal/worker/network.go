@@ -376,15 +376,7 @@ func RunNetworkWith(ctx context.Context, c *client.Client, hostName string, log 
 		dnsOn.keep(ctx, DNSListeners(me), func(addr string, from names.Asker) *DNS {
 			return &DNS{Listen: addr, From: from, View: nameView, Log: log,
 				SiloNamespace: func(a netip.Addr) (string, bool) { return boundNamespace(hostName, current(), loaded, a) },
-				Reaches: func(a netip.Addr) bool {
-					for _, s := range current() {
-						if s.Status.SiloIP == a.String() && s.DeletionTimestamp == nil {
-							eg := v1.EgressOf(s, currentPolicies())
-							return !eg.Restricted || len(eg.Rules) > 0 || len(s.Spec.InterceptHosts()) > 0 // its intercepted hosts it resolves itself
-						}
-					}
-					return false
-				}}
+				Reaches:       func(a netip.Addr) bool { return reachesOutside(hostName, current(), currentPolicies(), loaded, a) }}
 		})
 		if !isHeld { // no address added or removed either
 			lo := syncHostAddresses(ctx, hostName, me, all, st.ips, log)
@@ -688,4 +680,16 @@ func cgroupV2Path(raw []byte) string {
 		}
 	}
 	return ""
+}
+
+// reachesOutside says whether the silo the loaded rules bind a to may have names outside the
+// cluster forwarded: no EgressPolicy selects it, or the ones that do open something, or it
+// intercepts a host (which it resolves itself). An address no rule binds: no.
+func reachesOutside(hostName string, silos []*v1.Silo, policies []*v1.EgressPolicy, l *loadedBindings, a netip.Addr) bool {
+	s, ok := boundSilo(hostName, silos, l, a)
+	if !ok {
+		return false
+	}
+	eg := v1.EgressOf(s, policies)
+	return !eg.Restricted || len(eg.Rules) > 0 || len(s.Spec.InterceptHosts()) > 0
 }

@@ -164,3 +164,30 @@ func TestWatchBindingsPokesOnAChange(t *testing.T) {
 		t.Fatal("a new state file didn't poke")
 	}
 }
+
+// Whether a silo's names outside the cluster are forwarded goes by the silo the loaded rules bind
+// the asking address to, as its namespace does: a container asks within its first second, before
+// its status says its address, and must not be refused then; a status that claims an address
+// proves nothing.
+func TestDNSForwardGoesByTheBoundSilo(t *testing.T) {
+	open, closed := initSilo("open"), initSilo("closed") // no status.siloIP yet (init running)
+	closed.Labels = map[string]string{"egress": "none"}
+	none := &v1.EgressPolicy{ObjectMeta: meta.ObjectMeta{Name: "none", Namespace: "dev"}, Spec: v1.EgressPolicySpec{SiloSelector: map[string]string{"egress": "none"}}}
+	silos, policies := []*v1.Silo{open, closed}, []*v1.EgressPolicy{none}
+	x, y := netip.MustParseAddr("10.64.0.2"), netip.MustParseAddr("10.64.0.3")
+	l := &loadedBindings{}
+	if reachesOutside("hv1", silos, policies, l, x) {
+		t.Fatal("an address no rule binds was forwarded")
+	}
+	l.set([]kni.Binding{{Tap: cloudhypervisor.NamesFor(idOfSilo(open)).Tap, IP: x}, {Tap: cloudhypervisor.NamesFor(idOfSilo(closed)).Tap, IP: y}})
+	if !reachesOutside("hv1", silos, policies, l, x) {
+		t.Error("a silo no policy selects, its status not yet saying its address, was refused forwarding")
+	}
+	if reachesOutside("hv1", silos, policies, l, y) {
+		t.Error("a silo an empty policy selects was forwarded")
+	}
+	closed.Status.SiloIP = x.String() // a status claiming the open silo's address changes nothing
+	if !reachesOutside("hv1", silos, policies, l, x) {
+		t.Error("a status claim decided the forward")
+	}
+}
