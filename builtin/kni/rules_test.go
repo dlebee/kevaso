@@ -266,7 +266,7 @@ func TestDefaultsAndIsolation(t *testing.T) {
 	}
 }
 
-// Default-deny egress: a silo reaches outside the cluster only what its grants open (example 03's
+// Default-deny egress: a silo reaches outside the cluster only what its egress rules open (example 03's
 // p2p-anywhere), while other silos over the mesh and replies always pass.
 func TestEgressGrants(t *testing.T) {
 	parse := func(r v1.EgressRule) v1.ParsedEgress {
@@ -307,7 +307,7 @@ func TestEgressGrants(t *testing.T) {
 	}
 }
 
-// Grants by host name and injected secrets: the silo's TLS to outside the cluster goes to the gate.
+// Egress by host name and intercepted secrets: the silo's TLS to outside the cluster goes to the gate.
 func TestGateRedirect(t *testing.T) {
 	s := Silo{Key: "dev/claude-1", IP: a("10.64.2.2"), GatePorts: []v1.PortRange{{From: 443, To: 443}, {From: 8443, To: 8443}}}
 	plain := Silo{Key: "dev/plain", IP: a("10.64.2.3")}

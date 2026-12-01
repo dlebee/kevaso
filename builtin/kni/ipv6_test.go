@@ -70,7 +70,7 @@ func mirrorSources(items []string) []string {
 	return out
 }
 
-// The IPv4 kept IP and grants a generated silo may have, beyond genClusterOf's.
+// The IPv4 kept IP and egress rules a generated silo may have, beyond genClusterOf's.
 var (
 	propKept   = a("198.51.100.30")
 	propGrants = []string{"0.0.0.0/0", "203.0.113.0/24", "192.0.2.7/32", "198.51.100.0/25", "10.0.0.0/8"}
@@ -78,7 +78,7 @@ var (
 	propOut = []netip.Addr{a("203.0.113.4"), a("192.0.2.7"), a("198.51.100.99"), a("10.0.0.9"), v4Nowhere}
 )
 
-// v6Cluster is a generated cluster (IPv4 only, with a kept IP and grants added) and its IPv6
+// v6Cluster is a generated cluster (IPv4 only, with a kept IP and egress rules added) and its IPv6
 // twin: the same host given IPv6 where the mirror says, some silos left without.
 func v6Cluster(r *rand.Rand) (base, h6 Host) {
 	g := portCluster(r)
@@ -306,7 +306,7 @@ func TestPropertyNothingOverIPv6ThatIPv4WouldNotAllow(t *testing.T) {
 						out6, gate6 := rs.outFrom(t, h, pkt{iif: s.Tap, oif: "eth0", ether: s.MAC, saddr: s.IP6, daddr: dst, proto: proto, dport: port})
 						out4, gate4 := rs.outFrom(t, h, pkt{iif: s.Tap, oif: "eth0", ether: s.MAC, saddr: s.IP, daddr: dst4, proto: proto, dport: port})
 						// The gate is IPv4 only: an IPv6 connection it would have taken goes by the
-						// grants alone (fewer, never more, than IPv4 with the gate).
+						// egress rules alone (fewer, never more, than IPv4 with the gate).
 						if gate6 || (out6 && !out4 && !gate4) || (out4 && !out6) {
 							t.Fatalf("seed %d: %s %s→%s:%d out %v (gate %v); IPv4 %s→%s out %v (gate %v)\n%s", seed, s.Key, proto, dst, port, out6, gate6, s.IP, dst4, out4, gate4, text)
 						}

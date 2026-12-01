@@ -136,7 +136,7 @@ the silo's identity from the arrival point; the control plane decides, audits, a
 |---|---|
 | `cloud-hypervisor` | `169.254.42.1` over the silo's tap on the bridge |
 | `docker`, `podman` | `169.254.42.1` over the silo's veth on the bridge (named like a tap: the same rules) |
-| `openshell` (VM driver), `openshell-container` (docker driver) | **not served.** Their sandboxes have no ordinary network: everything leaves through OpenShell's proxy under the sandbox's policy. They take only `file` and `once` secrets, which need no endpoint (`broker` and `sign` are refused at apply). The agent marks such a silo `LocalEndpoint=False NotSupported` |
+| `openshell` (VM driver), `openshell-container` (docker driver) | **the sandbox endpoint**, `https://10.66.0.1:15443`. Their sandboxes have no ordinary network and OpenShell never lets them reach link-local: everything leaves through OpenShell's proxy under the sandbox's policy. The host puts `10.66.0.1` on a dummy interface of its own (`kvo-sandbox`; the firewall drops it from anywhere but this host) and serves the same endpoint there over TLS, with a per-host CA name-constrained to that address. A silo that needs it gets that address in its OpenShell policy and an OpenShell provider holding its identity token (`HMAC(host key, silo UID)`): programs send `Kevaso-Token: $KEVASO_TOKEN`, the sandbox holds only OpenShell's placeholder, and OpenShell's proxy swaps in the token on the way out. Same routes, plus the egress proxy at `/proxy/HOST/…`. `env` and `intercept` are refused at apply. A host that serves no sandbox endpoint marks the silo `LocalEndpoint=False NotSupported` |
 
 ### 2. `file` and `env` secrets: written by the host
 
@@ -338,8 +338,25 @@ OpenShell now takes `file` and `once`. The agent writes them through exec, as th
 user, into `/dev/shm` (a tmpfs that user can write; `/run` it can't). The default paths are
 `/dev/shm/secrets/NAME/KEY`, and a `path` must be under `/dev/shm/`. Kevaso's base policy adds
 `/dev/shm` to the sandbox's `read_write`. A `once` file is a FIFO served once, as on microVMs.
-`env`, `envFrom`, `broker`, `sign`, `proxy` and `intercept` are refused at apply for now, saying
-why.
+
+## Addendum: the sandbox endpoint (`broker`, `sign`, `proxy` on OpenShell)
+
+An OpenShell sandbox can't reach `169.254.42.1`: it has no network card, and OpenShell's proxy never
+allows link-local. The host serves the same endpoint at `https://10.66.0.1:15443` instead, on a dummy
+interface of its own (`kvo-sandbox`); its firewall drops that address from anywhere but this host,
+so only local processes (OpenShell's proxy among them) reach it. The certificate comes from a
+per-host CA (in the worker's data folder) name-constrained to that one address, and OpenShell's
+proxy trusts it through its extra CA bundle.
+
+Who is asking is a token, not an address: `HMAC(host key, silo UID)`, the same after a restart and
+different per host and per silo. It lives in an OpenShell provider of the silo's own, bound to the
+endpoint's address and port. The sandbox's `$KEVASO_TOKEN` holds only OpenShell's placeholder;
+programs send `Kevaso-Token: $KEVASO_TOKEN` and OpenShell's proxy puts the real token in on the
+way out. A request without it, or with an unswapped placeholder, is no silo. The routes are the
+local endpoint's (`Kevaso-Local: 1` included), plus the egress proxy at `/proxy/HOST/PATH`, which
+adds the `proxy` secret's header and calls `https://HOST` itself; the token never goes on. A
+silo's policy lists the endpoint only when it needs it. `env`, `envFrom` and `intercept` are still
+refused at apply, saying why.
 
 ## History
 

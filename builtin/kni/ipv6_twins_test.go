@@ -149,7 +149,7 @@ func hasProblem(ps []Problem, owner, reason string) bool {
 	return false
 }
 
-// Outgoing IPv6: what its grants open (IPv6 ranges), from its IPv6 address only, after the
+// Outgoing IPv6: what its egress rules open (IPv6 ranges), from its IPv6 address only, after the
 // closed ranges and the host's own addresses; NAT66 masquerade to the host's address, or SNAT to
 // its kept IPv6 IP's.
 func TestIPv6Egress(t *testing.T) {
@@ -207,7 +207,7 @@ func TestIPv6Egress(t *testing.T) {
 	s.EgressIPv6 = a("2001:db8:e::30")
 	has(t, noProblems(t, host6(s)), `ip6 saddr fd00:aa:bb:2::2 oifname != "kvbr0" snat ip6 to 2001:db8:e::30`)
 
-	// A silo without an IPv6 address: its IPv6 grants open nothing, and that is no problem.
+	// A silo without an IPv6 address: its IPv6 egress rules open nothing, and that is no problem.
 	s.IP6, s.EgressIPv6 = netip.Addr{}, netip.Addr{}
 	text = noProblems(t, host6(s))
 	hasNot(t, text, "ip6 daddr ::/0", "2001:db8:9::/48")

@@ -94,7 +94,7 @@ func TestCheck(t *testing.T) {
 func TestEgressAndOpenShellPoliciesAreOneFile(t *testing.T) {
 	s := &v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "box"},
 		Spec: v1.SiloSpec{Runtime: "openshell", Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}, OpenShellPolicies: []string{"b", "gone", "a"}}}
-	grants := []*v1.EgressPolicy{egress("web", nil, v1.EgressRule{To: "b.example.com"}, v1.EgressRule{To: "a.example.com"})}
+	egress := []*v1.EgressPolicy{egress("web", nil, v1.EgressRule{To: "b.example.com"}, v1.EgressRule{To: "a.example.com"})}
 	policies := []*v1.OpenShellPolicy{
 		{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "a"}, Spec: v1.OpenShellPolicySpec{NetworkPolicies: []v1.OpenShellNetworkPolicy{{
 			Name: "web", Endpoints: []v1.OpenShellEndpoint{{Host: "example.com", Port: 443, Protocol: "rest", Path: "/", Access: v1.AccessReadOnly}},
@@ -105,7 +105,7 @@ func TestEgressAndOpenShellPoliciesAreOneFile(t *testing.T) {
 		}}},
 		{ObjectMeta: meta.ObjectMeta{Namespace: "other", Name: "b"}},
 	}
-	p, problems := For(s, grants, policies)
+	p, problems := For(s, egress, policies)
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}

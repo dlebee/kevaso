@@ -617,8 +617,8 @@ func (r *Runtime) Create(ctx context.Context, spec kri.Spec) error {
 		// and its providers stay known, to be revoked by the next policy.
 		s.ResetPending, s.Providers = old.Created || old.ResetPending, old.Providers
 	}
-	// Deny-all until the agent stages the silo's grants (StagePolicy), which it does before Start
-	// creates the sandbox. A silo with no grants stays this file: nothing outside.
+	// Deny-all until the agent stages the silo's policy (StagePolicy), which it does before Start
+	// creates the sandbox. A silo no EgressPolicy selects stays this file: nothing outside.
 	if err := r.Host.WriteFile(policyPath(spec.ID), []byte(basePolicy), 0o600); err != nil {
 		return err
 	}
@@ -1324,7 +1324,7 @@ func orDiscard(w io.Writer) io.Writer {
 
 // ── policy and credentials ───────────────────────────────────────────────────
 
-// SetPolicy implements kri.Policied: the silo's grants as OpenShell's policy (replaced whole), and
+// SetPolicy implements kri.Policied: the silo's egress as OpenShell's policy (replaced whole), and
 // one provider per injected credential, created, rotated, attached and removed as needed. Values go
 // to the CLI through its environment, never its arguments.
 func (r *Runtime) SetPolicy(ctx context.Context, id kri.ID, p kri.Policy) (err error) {

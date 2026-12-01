@@ -109,9 +109,12 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   its gateways under their own users in locked-down units, one per host, namespace or silo
   (`--openshell-gateway-scope`). The EgressPolicies that select a silo (and its OpenShellPolicies)
   become OpenShell's policy. Egress is denied by default: with no policy, a sandbox reaches nothing
-  outside (OpenShell v0.1.8 can't allow all). Secrets: `file` and `once` only, written by the host as
-  the sandbox's user into its `/dev/shm` (default `/dev/shm/secrets/NAME/KEY`). The other modes are
-  refused for now. What OpenShell can't do (services, address ranges, UDP, those secrets) is refused
+  outside (OpenShell v0.1.8 can't allow all). Secrets: `file` and `once`, written by the host as the
+  sandbox's user into its `/dev/shm` (default `/dev/shm/secrets/NAME/KEY`); `broker`, `sign` and
+  `proxy` through the host's sandbox endpoint (`https://10.66.0.1:15443`, header
+  `Kevaso-Token: $KEVASO_TOKEN`: OpenShell's proxy swaps in the silo's identity token, which the
+  sandbox never holds). `env`, `envFrom` and `intercept` are refused for now. What OpenShell can't
+  do (services, address ranges, UDP, those secrets) is refused
   when you apply, and so is an EgressPolicy with a rule it can't take;
 - container runtimes: `runtime: docker` / `podman` on the same silo bridge as the VMs (firewall,
   egress policies, exposure and the egress gate apply unchanged), init steps as init containers,

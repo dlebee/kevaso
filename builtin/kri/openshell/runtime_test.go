@@ -227,7 +227,7 @@ func TestUnitAndProfile(t *testing.T) {
 		t.Errorf("bearer profile parsed as %+v", prof)
 	}
 	if PolicyYAML(kri.Policy{}) != basePolicy || strings.Contains(PolicyYAML(kri.Policy{}), "network_policies") {
-		t.Error("no grants must mean no network")
+		t.Error("no egress rules must mean no network")
 	}
 	for in, want := range map[string]kri.State{"Ready": kri.Running, "Stopped": kri.Stopped, "Provisioning": kri.Running, "Error": kri.Failed} {
 		if Phase(in) != want {

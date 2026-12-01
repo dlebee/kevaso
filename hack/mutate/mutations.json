@@ -2034,7 +2034,7 @@
  },
  {
   "id": "G-420",
-  "guard": "an OpenShell sandbox is created with the policy file staged from its grants",
+  "guard": "an OpenShell sandbox is created with the policy file staged from its egress policies",
   "file": "internal/agent/agent.go",
   "find": "if err := a.stagePolicy(ctx, rt, s); err != nil { // the policy file is current before the sandbox is created or started\n\t\treturn err\n\t}",
   "replace": "if err := error(nil); err != nil { // the policy file is current before the sandbox is created or started\n\t\treturn err\n\t}",
@@ -2042,7 +2042,7 @@
   "packages": [
    "./builtin/kri/openshell"
   ],
-  "protects": "a sandbox is created with its silo's grants"
+  "protects": "a sandbox is created with its silo's egress policy"
  },
  {
   "id": "G-421",
@@ -2102,7 +2102,7 @@
   "packages": [
    "./builtin/kri/openshell"
   ],
-  "protects": "a silo's grants are reported applied only after a push succeeds"
+  "protects": "a silo's egress policy is reported applied only after a push succeeds"
  },
  {
   "id": "G-430",

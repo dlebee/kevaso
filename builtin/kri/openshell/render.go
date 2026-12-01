@@ -2,7 +2,7 @@
 // an NVIDIA OpenShell sandbox, on its VM driver (a microVM with no network card: egress only through
 // OpenShell's policy, research E004, E007) or its Docker driver (no KVM needed, E035). Kevaso owns
 // placement, namespaces and the API; OpenShell owns the sandbox, its policy engine and credential
-// injection (E026). A silo's grants become an OpenShell policy and providers (E037).
+// injection (E026). The EgressPolicies selecting a silo become an OpenShell policy and providers (E037).
 //
 // OpenShell's gateway runs under a dedicated user in a locked-down unit (E028), one per host,
 // namespace or silo (gatewayScope): sandboxes of one gateway share its user, so the scope is how far
