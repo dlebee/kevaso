@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -408,6 +409,11 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 				}
 			}
 		}(name, rt)
+	}
+	if sandbox != nil && !slices.ContainsFunc(slices.Collect(maps.Values(rts)), usesBridge) {
+		// No silo bridge, so no network to run the egress proxy: it runs on its own, for the
+		// sandbox endpoint's /proxy/HOST/….
+		go RunProxyOnly(ctx, c, cfg.HostName, cfg.Log, cas, upstream, held, proxy)
 	}
 	go func() { // keep allocatable and runtime states fresh
 		t := time.NewTicker(30 * time.Second)

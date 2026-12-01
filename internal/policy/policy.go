@@ -94,18 +94,16 @@ func For(s *v1.Silo, egress []*v1.EgressPolicy, policies []*v1.OpenShellPolicy) 
 	return p, problems
 }
 
-// SecretProblems are the silo's secrets a runtime that enforces egress itself can't deliver yet.
+// SecretProblems are the silo's secrets a runtime that enforces egress itself can't deliver.
 // file and once are written through exec into the sandbox's /dev/shm, as its own user
-// (v1.TmpfsRoot); broker, sign and proxy go through its host's sandbox endpoint (its identity token
-// added by OpenShell); env and intercept are not built on OpenShell yet. Pure.
+// (v1.TmpfsRoot); env and envFrom go with the sandbox's create; broker, sign and proxy go through
+// its host's sandbox endpoint (its identity token added by OpenShell). intercept is the one it
+// can't: OpenShell's own proxy terminates the sandbox's TLS, so Kevaso's gate never sees it. Pure.
 func SecretProblems(s *v1.Silo) []string {
 	var out []string
-	if len(s.Spec.Env) > 0 || len(s.Spec.EnvFrom) > 0 {
-		out = append(out, fmt.Sprintf("%s can't deliver env or envFrom secrets yet", s.Spec.Runtime))
-	}
 	for _, e := range s.Spec.Secrets {
 		if e.Delivery() == v1.DeliverIntercept {
-			out = append(out, fmt.Sprintf("secret %s: %s can't deliver intercept yet (proxy it can)", e.Name, s.Spec.Runtime))
+			out = append(out, fmt.Sprintf("secret %s: deliver: intercept is not supported by this runtime (%s): use proxy, broker or env instead", e.Name, s.Spec.Runtime))
 		}
 	}
 	return out

@@ -32,7 +32,8 @@ import (
 // once file read once, then gone); broker and proxy go to the host's sandbox endpoint
 // (https://10.66.0.1:15443), where OpenShell's proxy puts the silo's identity token in place of
 // the placeholder in $KEVASO_TOKEN (the sandbox never holds the token, and without it the endpoint
-// knows no silo); env, envFrom and intercept are refused at apply.
+// knows no silo); env is set when the sandbox is made, so a rotated value waits (SecretsDelivered
+// and kvo describe say so) until kvo reset silo makes it again; intercept is refused at apply.
 //
 //	metal-1  control plane + worker with openshell and openshell-container
 //	client   "the internet": HTTPS for api.*, pass.* and other.* (names from sslip.io)
@@ -151,7 +152,8 @@ func TestOpenShellSilos(t *testing.T) {
 	shm, shmOnce := randomToken(t), randomToken(t)
 	must(kvo.Run, shm, "create", "secret", "shm", "-n", "agents", "--from-file", "token=-")
 	must(kvo.Run, shmOnce, "create", "secret", "shm-once", "-n", "agents", "--from-file", "token=-")
-	brk, prx := randomToken(t), randomToken(t)
+	brk, prx, envVal := randomToken(t), randomToken(t), randomToken(t)
+	must(kvo.Run, envVal, "create", "secret", "envs", "-n", "agents", "--from-file", "token=-")
 	must(kvo.Run, brk, "create", "secret", "brk", "-n", "agents", "--from-file", "token=-")
 	must(kvo.Run, prx, "create", "secret", "prx", "-n", "agents", "--from-file", "token=-")
 	osSilo := func(name, runtime string) string {
@@ -163,6 +165,7 @@ spec:
   runtime: %s
   container: { image: ubuntu-24.04 }
   resources: { requests: { cpu: 1, memory: 1Gi } }
+  env: [{ name: SECRET_ENV, valueFrom: { secretKeyRef: { name: envs, key: token } } }]
   secrets:
     - { name: shm, key: token, deliver: file }
     - { name: shm-once, key: token, deliver: once }
@@ -170,21 +173,13 @@ spec:
     - { name: prx, key: token, deliver: proxy, to: { host: %s } }
 `, name, runtime, apiHost)
 	}
-	// What OpenShell can't do yet is refused at apply, saying why.
+	// intercept is the one way in OpenShell can't take: refused at apply, saying what to use instead.
 	for _, rt := range []string{"openshell", "openshell-container"} {
-		for mode, entry := range map[string]string{
-			"intercept": "{ name: shm, key: token, deliver: intercept, to: { host: " + apiHost + " } }",
-		} {
-			m := fmt.Sprintf("apiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: refused, namespace: agents }\nspec:\n  runtime: %s\n  container: { image: ubuntu-24.04 }\n  resources: { requests: { cpu: 1, memory: 1Gi } }\n  secrets: [%s]\n", rt, entry)
-			if out, code := kvoRun(ctx, m, "apply", "-f", "-"); code == 0 || !strings.Contains(out, rt+" can't deliver "+mode+" yet") {
-				t.Errorf("%s, deliver %s: exit %d %s", rt, mode, code, out)
-			} else {
-				t.Logf("%s, deliver %s: refused (%s)", rt, mode, firstLine(out))
-			}
-		}
-		m := fmt.Sprintf("apiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: refused, namespace: agents }\nspec:\n  runtime: %s\n  container: { image: ubuntu-24.04 }\n  resources: { requests: { cpu: 1, memory: 1Gi } }\n  env: [{ name: X, valueFrom: { secretKeyRef: { name: shm, key: token } } }]\n", rt)
-		if out, code := kvoRun(ctx, m, "apply", "-f", "-"); code == 0 || !strings.Contains(out, "can't deliver env or envFrom secrets yet") {
-			t.Errorf("%s, env: exit %d %s", rt, code, out)
+		m := fmt.Sprintf("apiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: refused, namespace: agents }\nspec:\n  runtime: %s\n  container: { image: ubuntu-24.04 }\n  resources: { requests: { cpu: 1, memory: 1Gi } }\n  secrets: [{ name: shm, key: token, deliver: intercept, to: { host: %s } }]\n", rt, apiHost)
+		if out, code := kvoRun(ctx, m, "apply", "-f", "-"); code == 0 || !strings.Contains(out, "not supported by this runtime ("+rt+"): use proxy, broker or env instead") {
+			t.Errorf("%s, deliver intercept: exit %d %s", rt, code, out)
+		} else {
+			t.Logf("%s, deliver intercept: refused (%s)", rt, firstLine(out))
 		}
 	}
 	manifest := osSilo("vm", "openshell") + osSilo("ct", "openshell-container")
@@ -245,7 +240,7 @@ spec:
 			// No EgressPolicy: OpenShell allows nothing outside.
 			refused(t, "no policy: a name", in(s, `/sandbox/hget https://`+passHost+`/`))
 			// file and once, in /dev/shm, written as the sandbox's user.
-			if got := in(s, "cat /dev/shm/secrets/shm/token; echo; stat -c %U /dev/shm/secrets/shm/token; grep ' /dev/shm ' /proc/mounts | awk '{print $3}'"); got != shm+"\n"+in(s, "id -un")+"\ntmpfs" {
+			if got := in(s, "cat /dev/shm/secrets/shm/token; echo; stat -c %U /dev/shm/secrets/shm/token; grep ' /dev/shm ' /proc/mounts | awk '{print $3}' | sort -u"); got != shm+"\n"+in(s, "id -un")+"\ntmpfs" {
 				t.Errorf("a file secret in /dev/shm: %q", got)
 			} else {
 				t.Log("a file secret in /dev/shm (tmpfs), the sandbox user's")
@@ -262,6 +257,11 @@ spec:
 				t.Errorf("a once secret, after its first read: %q", gone)
 			} else {
 				t.Log("a once secret: read once, then gone")
+			}
+			if got := in(s, "echo $SECRET_ENV"); got != envVal {
+				t.Errorf("an env secret, set when the sandbox was made: %q", got)
+			} else {
+				t.Log("an env secret: in the sandbox's environment")
 			}
 			// broker and proxy: the sandbox endpoint, the identity token added on the way.
 			ep := fmt.Sprintf("https://%s:%d", v1.SandboxEndpointAddress, v1.SandboxEndpointPort)
@@ -326,6 +326,51 @@ spec:
 			refused(t, "a name the policy doesn't list", in(s, `/sandbox/hget https://`+otherHost+`/`))
 			refused(t, "another name on the same address", in(s, `/sandbox/hget https://`+apiHost+`/`))
 		})
+	}
+
+	// An env secret rotated: the running sandboxes keep the value they were made with, and say so;
+	// kvo reset silo makes them again with the new one. Nothing makes them again by itself.
+	env2 := randomToken(t)
+	must(kvo.Run, env2, "secret", "set", "envs", "-n", "agents", "--from-file", "token=-")
+	for _, s := range []string{"vm", "ct"} {
+		desc := ""
+		for i := 0; i < 60 && !strings.Contains(desc, v1.ReasonEnvResetPending); i++ {
+			desc = must(kvo.Run, "", "describe", "silo", s, "-n", "agents")
+			time.Sleep(2 * time.Second)
+		}
+		if !strings.Contains(desc, v1.ReasonEnvResetPending) || !strings.Contains(desc, "Pending:") || !strings.Contains(desc, "kvo reset silo "+s+" -n agents") {
+			t.Errorf("%s: the rotated env secret isn't shown as pending:\n%s", s, desc)
+		} else {
+			t.Logf("%s: the rotated env secret waits for a reset (describe says so)", s)
+		}
+		if got := in(s, "echo $SECRET_ENV"); got != envVal {
+			t.Errorf("%s: the sandbox's env changed without a reset: %q", s, got)
+		}
+	}
+	for _, s := range []string{"vm", "ct"} {
+		must(kvo.Run, "", "reset", "silo", s, "-n", "agents")
+	}
+	for _, s := range []string{"vm", "ct"} {
+		got := ""
+		for i := 0; i < 120 && got != env2; i++ {
+			got = in(s, "echo $SECRET_ENV")
+			time.Sleep(5 * time.Second)
+		}
+		if got != env2 {
+			t.Errorf("%s: after kvo reset silo, the env secret: %q", s, got)
+			continue
+		}
+		t.Logf("%s: after kvo reset silo, the new env value", s)
+		desc := ""
+		for i := 0; i < 30; i++ {
+			if desc = must(kvo.Run, "", "describe", "silo", s, "-n", "agents"); !strings.Contains(desc, v1.ReasonEnvResetPending) {
+				break
+			}
+			time.Sleep(2 * time.Second)
+		}
+		if strings.Contains(desc, v1.ReasonEnvResetPending) {
+			t.Errorf("%s: still pending after the reset:\n%s", s, desc)
+		}
 	}
 
 	// On the host: each driver's gateway runs as its own user, locked down.

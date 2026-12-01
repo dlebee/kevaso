@@ -82,3 +82,33 @@ func TestDescribeSecretKeys(t *testing.T) {
 		}
 	}
 }
+
+// On OpenShell, describe names the sandbox endpoint for broker and proxy, and a rotated env secret
+// waiting for a reset is shown on a line of its own.
+func TestDescribeOpenShellSiloSecrets(t *testing.T) {
+	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "agent", Namespace: "dev"},
+		Spec: v1.SiloSpec{Runtime: "openshell",
+			Env: []v1.EnvVar{{Name: "DB", ValueFrom: v1.EnvVarSource{SecretKeyRef: &v1.SecretKeySelector{Name: "db", Key: "pw"}}}},
+			Secrets: []v1.SiloSecret{
+				{Name: "db", Key: "pw"},
+				{Name: "ai", Key: "t", Deliver: v1.DeliverProxy, To: &v1.InjectTarget{Host: "api.example.com"}},
+			}},
+		Status: v1.SiloStatus{Conditions: []meta.Condition{{Type: "SecretsDelivered", Status: meta.ConditionTrue, Reason: v1.ReasonEnvResetPending,
+			Message: "environment variables DB changed; the sandbox keeps the values it was made with until a reset (kvo reset silo) makes it again"}}}}
+	var b bytes.Buffer
+	if err := describeObject(&b, s); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	for _, want := range []string{
+		`db (key pw): broker: the silo fetches it when needed (curl -fsS -H 'Kevaso-Local: 1' -H "Kevaso-Token: $KEVASO_TOKEN" https://10.66.0.1:15443/v1/secrets/db/pw)`,
+		"ai (key t): proxy: requests to https://10.66.0.1:15443/proxy/api.example.com/PATH (header Kevaso-Token: $KEVASO_TOKEN)",
+		"Pending:",
+		"kvo reset silo agent -n dev",
+		v1.ReasonEnvResetPending,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}

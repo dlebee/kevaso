@@ -61,20 +61,17 @@ func TestCheck(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-	for _, sp := range []v1.SiloSpec{
-		{Env: []v1.EnvVar{{Name: "A", ValueFrom: v1.EnvVarSource{SecretKeyRef: &v1.SecretKeySelector{Name: "x", Key: "k"}}}}},
-		{EnvFrom: []v1.EnvFromSource{{SecretRef: &v1.SecretReference{Name: "x"}}}},
-		{Secrets: []v1.SiloSecret{{Name: "k", Key: "t", Deliver: v1.DeliverIntercept, To: &v1.InjectTarget{Host: "api.github.com"}}}},
-	} {
-		s := osSilo("agent", nil)
-		s.Spec.Env, s.Spec.EnvFrom, s.Spec.Secrets = sp.Env, sp.EnvFrom, sp.Secrets
-		if got := Check(s, nil, nil); len(got) != 1 || !strings.Contains(got[0], "can't deliver") {
-			t.Errorf("%+v: %v", sp, got)
-		}
+	// intercept is the one mode OpenShell can't take: refused, naming what to use instead.
+	ic := osSilo("agent", nil)
+	ic.Spec.Secrets = []v1.SiloSecret{{Name: "k", Key: "t", Deliver: v1.DeliverIntercept, To: &v1.InjectTarget{Host: "api.github.com"}}}
+	if got := Check(ic, nil, nil); len(got) != 1 || !strings.Contains(got[0], "not supported by this runtime") || !strings.Contains(got[0], "proxy, broker or env") {
+		t.Errorf("intercept on OpenShell: %v", got)
 	}
-	// file and once (exec into the sandbox's /dev/shm), broker, sign and proxy (its host's sandbox
-	// endpoint).
+	// file and once (exec into the sandbox's /dev/shm), env and envFrom (set at create), broker,
+	// sign and proxy (its host's sandbox endpoint).
 	ok := osSilo("agent", nil)
+	ok.Spec.Env = []v1.EnvVar{{Name: "A", ValueFrom: v1.EnvVarSource{SecretKeyRef: &v1.SecretKeySelector{Name: "x", Key: "k"}}}}
+	ok.Spec.EnvFrom = []v1.EnvFromSource{{SecretRef: &v1.SecretReference{Name: "x"}}}
 	ok.Spec.Secrets = []v1.SiloSecret{{Name: "tls", Deliver: v1.DeliverFile}, {Name: "seed", Key: "v", Deliver: v1.DeliverOnce},
 		{Name: "db"}, {Name: "signer", Deliver: v1.DeliverSign}, {Name: "ai", Key: "t", Deliver: v1.DeliverProxy, To: &v1.InjectTarget{Host: "api.anthropic.com"}}}
 	if got := Check(ok, nil, nil); len(got) != 0 {

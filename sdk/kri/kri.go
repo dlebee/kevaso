@@ -180,6 +180,15 @@ type HostSecrets interface {
 	SetSecrets(ctx context.Context, id ID, s Secrets) (pending string, err error)
 }
 
+// CreateEnv is a runtime whose silos get their env secrets only when the runtime makes them
+// (OpenShell: a sandbox's environment is set at create and never changed after). The agent calls
+// StageEnv before every Start and whenever the values change; the runtime keeps them in memory
+// only, until it makes the silo. A silo already made keeps what it was made with: pending then
+// says which variables wait, until a reset makes it again. "" when nothing waits.
+type CreateEnv interface {
+	StageEnv(ctx context.Context, id ID, env []SecretEnv) (pending string, err error)
+}
+
 // EnvPath is a HostSecrets runtime that says how a silo's env secrets reach it: InEngine true when
 // the engine keeps their values in its records (inspect, its state on disk), with why.
 type EnvPath interface {

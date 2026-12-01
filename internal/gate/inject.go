@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	v1 "kevaso.com/core/api/v1"
 )
 
 // Injection is a header to set for a host (proxy or intercept).
@@ -177,8 +179,9 @@ func hostOf(h string) string {
 // ── the egress proxy (deliver: proxy) ────────────────────────────────────────
 
 // ServeProxy serves the egress proxy on l until it closes: plain HTTP from the silos on this host,
-// as a forward proxy (HTTP_PROXY: an absolute http://HOST/… request) or at a base URL (the request
-// for /…, with Host: HOST). Each request may only be for a host the silo proxies a secret for; the
+// as a forward proxy (HTTP_PROXY: an absolute http://HOST/… request), at a base URL (the request
+// for /…, with Host: HOST), or at a base URL that names the host in its path
+// (http://169.254.42.1:3128/proxy/HOST/…, what an SDK's base-URL setting can say). Each request may only be for a host the silo proxies a secret for; the
 // proxy adds it and calls https://HOST itself, verifying its certificate. No CA in the silo.
 func (g *Gate) ServeProxy(ctx context.Context, l net.Listener) error {
 	srv := &http.Server{Handler: http.HandlerFunc(g.serveProxy), ReadHeaderTimeout: 30 * time.Second,
@@ -210,6 +213,10 @@ func (g *Gate) serveProxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		host = hostOf(r.URL.Host)
+	} else if rest, ok := strings.CutPrefix(r.URL.Path, "/proxy/"); ok && host == v1.ProxyAddress {
+		var path string
+		host, path, _ = strings.Cut(rest, "/")
+		host, r.URL.Path, r.URL.RawPath = hostOf(host), "/"+path, ""
 	}
 	g.ProxyFor(w, r, p, host)
 }

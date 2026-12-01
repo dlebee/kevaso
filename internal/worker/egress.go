@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kevaso.com/core/api/client"
+	"kevaso.com/core/api/informer"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/builtin/kri/cloudhypervisor"
 	"kevaso.com/core/internal/gate"
@@ -205,4 +206,33 @@ func (h *ProxyHandle) Serve(w http.ResponseWriter, r *http.Request, namespace, n
 		return
 	}
 	fn(w, r, namespace, name, host)
+}
+
+// RunProxyOnly serves the egress proxy to the agent's sandbox endpoint on a host with no silo
+// bridge (OpenShell runtimes only), where the network, and so the gate, doesn't run: only the
+// proxy's view of the cluster's silos and EgressPolicies, kept current, and the secrets it adds,
+// fetched again when a secret or a silo changes. While held it answers from nothing (K-097: a
+// held worker keeps no trusted state here), so it refuses rather than serve a stale view.
+func RunProxyOnly(ctx context.Context, c *client.Client, hostName string, log func(string, ...any), cas *gate.SiloCAs, upstream *x509.CertPool, held func() bool, proxy *ProxyHandle) {
+	silos, policies, hosts, svcs := informer.New(c, "Silo"), informer.New(c, "EgressPolicy"), informer.New(c, "Host"), informer.New(c, "Service")
+	kept := []*informer.Informer{silos, policies, hosts, svcs}
+	sv := newServed(held, kept...)
+	eg := &egress{c: c, hostName: hostName, log: log, cas: cas, upstream: upstream, held: held,
+		silos:    func() []*v1.Silo { return sv.state().silos },
+		policies: func() []*v1.EgressPolicy { return sv.state().policies },
+		hosts:    func() []*v1.Host { return sv.state().hosts },
+		services: func() []*v1.Service { return sv.state().svcs }}
+	silos.AddHandler(func(informer.Key) { eg.invalidate() })
+	secretsInf := informer.New(c, "Secret")
+	secretsInf.AddHandler(func(informer.Key) { eg.invalidate() })
+	for _, inf := range append(kept, secretsInf) {
+		go inf.Run(ctx)
+	}
+	for _, inf := range kept {
+		if !inf.WaitReady(ctx) {
+			return
+		}
+	}
+	log("egress proxy for the sandbox endpoint (no silo bridge on this host)")
+	proxy.set(eg.proxyAs)
 }

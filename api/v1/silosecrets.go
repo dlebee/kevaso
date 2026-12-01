@@ -303,3 +303,8 @@ func (sp *SiloSpec) SecretProblems() []string {
 	}
 	return out
 }
+
+// ReasonEnvResetPending is SecretsDelivered's reason when a silo's env secrets changed and its
+// runtime sets them only when it makes the silo (OpenShell): the new values wait for
+// `kvo reset silo`.
+const ReasonEnvResetPending = "EnvResetPending"

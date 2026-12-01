@@ -816,6 +816,9 @@ func (s *Server) checkContainerFit(ctx context.Context, t target, silo *v1.Silo)
 		if policy.SelfEnforced(rt) && len(silo.Spec.Volumes) > 0 {
 			problems = append(problems, "volumes on "+rt+" come later: /sandbox is what persists")
 		}
+		if policy.SelfEnforced(rt) && (len(silo.Spec.Env) > 0 || len(silo.Spec.EnvFrom) > 0) {
+			warn(ctx, EnvOnOpenShellWarning(silo.Name, envSecrets(&silo.Spec), rt))
+		}
 	} else {
 		for _, e := range silo.Spec.Secrets {
 			if d := e.Delivery(); d == v1.DeliverFile || d == v1.DeliverOnce {
@@ -873,6 +876,14 @@ func EnvOnContainerWarning(silo string, secrets []string, rt string) string {
 	return fmt.Sprintf("silo %s: secret %s is delivered as environment variables (env, envFrom), and %s records them on that worker (its config, without Kevaso's OCI runtime): "+
 		"their values are visible in the engine's records on that worker (%s inspect, its files on disk) to anyone who can read them. "+
 		"Files don't have this weakness: deliver them as files (secrets: deliver: file) or through the local endpoint (broker)", silo, strings.Join(secrets, ", "), rt, rt)
+}
+
+// EnvOnOpenShellWarning is the warning for an env secret on OpenShell: its sandbox's environment is
+// set when the sandbox is made, so a rotation waits for a reset, which makes it afresh.
+func EnvOnOpenShellWarning(silo string, secrets []string, rt string) string {
+	return fmt.Sprintf("silo %s: secret %s is delivered as environment variables (env, envFrom), and %s sets a sandbox's environment only when it makes the sandbox: "+
+		"a rotated value waits (SecretsDelivered and kvo describe say so) until kvo reset silo %s makes the sandbox again, which wipes it, /sandbox included. "+
+		"Files and the sandbox endpoint (broker) take a rotation with no reset", silo, strings.Join(secrets, ", "), rt, silo)
 }
 
 // envSecrets are the secrets a silo spec delivers as environment variables, sorted.

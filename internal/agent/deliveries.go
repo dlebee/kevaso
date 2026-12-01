@@ -300,7 +300,22 @@ func (a *Agent) deliver(ctx context.Context, rt kri.Runtime, s *v1.Silo) error {
 		}
 		a.log("silo %s/%s lost its secrets (rebooted?): writing them again", s.Namespace, s.Name)
 	}
-	note, werr := a.writeDeliveries(ctx, rt, id, v1.TmpfsRoot(s.Spec.Runtime), list.Deliveries, ask)
+	written, envs := list.Deliveries, []client.Delivery(nil)
+	ce, createEnv := rt.(kri.CreateEnv)
+	if createEnv { // its env secrets went with its create: the rest is written in
+		written, envs = splitEnv(list.Deliveries)
+	}
+	note, werr := a.writeDeliveries(ctx, rt, id, v1.TmpfsRoot(s.Spec.Runtime), written, ask)
+	reason := "Delivered"
+	if werr == nil && createEnv {
+		var pending string
+		if pending, werr = a.stageEnvFrom(ctx, ce, s, envs, ask); werr == nil {
+			note += fmt.Sprintf("; %d environment variables (set when the sandbox was made)", len(envs))
+			if pending != "" {
+				note, reason = note+"; "+pending, v1.ReasonEnvResetPending
+			}
+		}
+	}
 	if werr == nil && (len(ca) > 0 || had) {
 		var how string
 		if how, werr = execIn(ctx, rt, id, nil, caScript, string(ca), caHash(ca)); werr != nil {
@@ -311,7 +326,7 @@ func (a *Agent) deliver(ctx context.Context, rt kri.Runtime, s *v1.Silo) error {
 			note += "; intercept CA trusted"
 		}
 	}
-	cond, reason, msg := meta.ConditionTrue, "Delivered", note
+	cond, msg := meta.ConditionTrue, note
 	if werr != nil {
 		cond, reason, msg = meta.ConditionFalse, "DeliveryFailed", werr.Error()
 	}
@@ -325,6 +340,56 @@ func (a *Agent) deliver(ctx context.Context, rt kri.Runtime, s *v1.Silo) error {
 	}
 	a.remember(s.UID, key, note, len(list.Deliveries) > 0 || len(ca) > 0)
 	return nil
+}
+
+// splitEnv separates env deliveries from the rest.
+func splitEnv(ds []client.Delivery) (rest, env []client.Delivery) {
+	for _, d := range ds {
+		if d.Mode == v1.DeliverEnv {
+			env = append(env, d)
+		} else {
+			rest = append(rest, d)
+		}
+	}
+	return rest, env
+}
+
+// stageEnv gives a CreateEnv runtime the silo's env secrets, for its next create; pending says
+// which wait for a reset of a sandbox made already.
+func (a *Agent) stageEnv(ctx context.Context, ce kri.CreateEnv, s *v1.Silo) (string, error) {
+	var envs []client.Delivery
+	ask := a.asker(ctx, s)
+	if v1.HostWrites(s) {
+		list, err := ask(client.OpDeliveries)
+		if err != nil {
+			return "", fmt.Errorf("deliveries: %w", err)
+		}
+		_, envs = splitEnv(list.Deliveries)
+	}
+	return a.stageEnvFrom(ctx, ce, s, envs, ask)
+}
+
+// stageEnvFrom is stageEnv with the env deliveries known: their values are asked for only when
+// there are some.
+func (a *Agent) stageEnvFrom(ctx context.Context, ce kri.CreateEnv, s *v1.Silo, envs []client.Delivery, ask func(string) (client.BrokerResponse, error)) (string, error) {
+	var env []kri.SecretEnv
+	if len(envs) > 0 {
+		vals, err := ask(client.OpDeliveryValues)
+		if err != nil {
+			return "", fmt.Errorf("deliveries: %w", err)
+		}
+		defer func() {
+			for _, d := range vals.Deliveries {
+				clear(d.Value)
+			}
+		}()
+		for _, d := range vals.Deliveries {
+			if d.Mode == v1.DeliverEnv {
+				env = append(env, kri.SecretEnv{Secret: d.Name, Name: d.Env, Value: d.Value, Version: d.Version})
+			}
+		}
+	}
+	return ce.StageEnv(ctx, idOf(s), env)
 }
 
 // interceptCA is what the silo must trust for its intercept entries (deliver: intercept): its own

@@ -278,6 +278,9 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 			}
 			_, _ = fmt.Fprintf(tw, "%s:\t%s\n", label, line)
 		}
+		if c := meta.FindCondition(o.Status.Conditions, "SecretsDelivered"); c != nil && c.Reason == v1.ReasonEnvResetPending {
+			kv(0, "Pending", "changed env secrets wait for a reset: kvo reset silo "+o.Name+" -n "+o.Namespace+" (makes the sandbox again, wiping it)")
+		}
 		if env != nil && env.egress != nil {
 			kv(0, "Egress", egressLine(v1.EgressOf(o, env.egress)))
 		}
@@ -751,6 +754,8 @@ func secretLines(sp *v1.SiloSpec) []string {
 			return e.FilePathOn(sp.Runtime, e.Key)
 		}
 		var how string
+		sandbox := sp.Runtime == "openshell" || sp.Runtime == "openshell-container"
+		sandboxEP := fmt.Sprintf("https://%s:%d", v1.SandboxEndpointAddress, v1.SandboxEndpointPort)
 		switch e.Delivery() {
 		case v1.DeliverBroker:
 			p := e.Name + "/" + e.Key
@@ -758,6 +763,9 @@ func secretLines(sp *v1.SiloSpec) []string {
 				p = e.Name + "/KEY or /v1/secrets/" + e.Name + "/* for every key"
 			}
 			how = "broker: the silo fetches it when needed (curl -fsS -H '" + v1.EndpointHeader + ": 1' http://" + v1.EndpointAddress + "/v1/secrets/" + p + ")"
+			if sandbox {
+				how = "broker: the silo fetches it when needed (curl -fsS -H '" + v1.EndpointHeader + ": 1' -H \"" + v1.TokenHeader + ": $" + v1.TokenEnv + "\" " + sandboxEP + "/v1/secrets/" + p + ")"
+			}
 		case v1.DeliverFile:
 			how = "file: " + file() + " (tmpfs, written by the host, rewritten on rotation)"
 		case v1.DeliverOnce:
@@ -770,10 +778,14 @@ func secretLines(sp *v1.SiloSpec) []string {
 			if e.To != nil {
 				to = *e.To
 			}
-			if e.Delivery() == v1.DeliverProxy {
-				how = fmt.Sprintf("proxy: plain HTTP to the egress proxy (HTTP_PROXY=http://%s:%d, or that base URL with Host: %s) gets %s: %s added for https://%s; never in the silo",
-					v1.ProxyAddress, v1.ProxyPort, to.Host, to.HeaderOrDefault(), to.FormatOrDefault(), to.Host)
-			} else {
+			switch {
+			case e.Delivery() == v1.DeliverProxy && sandbox:
+				how = fmt.Sprintf("proxy: requests to %s/proxy/%s/PATH (header %s: $%s) get %s: %s added and go to https://%s/PATH; never in the silo",
+					sandboxEP, to.Host, v1.TokenHeader, v1.TokenEnv, to.HeaderOrDefault(), to.FormatOrDefault(), to.Host)
+			case e.Delivery() == v1.DeliverProxy:
+				how = fmt.Sprintf("proxy: plain HTTP to the egress proxy (HTTP_PROXY=http://%[1]s:%[2]d, the base URL http://%[1]s:%[2]d/proxy/%[3]s, or http://%[1]s:%[2]d with Host: %[3]s) gets %[4]s: %[5]s added for https://%[3]s; never in the silo",
+					v1.ProxyAddress, v1.ProxyPort, to.Host, to.HeaderOrDefault(), to.FormatOrDefault())
+			default:
 				how = fmt.Sprintf("intercept: the silo's own HTTPS to %s gets %s: %s added by the egress gate (its own CA, for %s only, in the silo's trust store); never in the silo",
 					to.Host, to.HeaderOrDefault(), to.FormatOrDefault(), to.Host)
 			}

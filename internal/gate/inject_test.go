@@ -246,6 +246,35 @@ func TestProxyAddsTheHeader(t *testing.T) {
 	}
 }
 
+// A base URL that names the host in its path (http://169.254.42.1:3128/proxy/HOST/…, what an SDK's
+// base-URL setting can say) is the same as Host: HOST; another host there is refused as ever.
+func TestProxyHostInThePath(t *testing.T) {
+	r := newInjectRig(t, false)
+	get := func(path string) (int, string) {
+		req, _ := http.NewRequest(http.MethodGet, "http://"+r.proxy+path, nil)
+		req.Host = "169.254.42.1:3128"
+		resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		if err != nil {
+			return 0, err.Error()
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	if code, body := get("/proxy/api.proxied.test/v1/models"); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	r.up.mu.Lock()
+	last := r.up.seen[len(r.up.seen)-1]
+	r.up.mu.Unlock()
+	if last["apikey"] != "ai-456" || last["path"] != "/v1/models" {
+		t.Fatalf("the upstream got %v", last)
+	}
+	if code, _ := get("/proxy/other.blocked.test/v1/models"); code != http.StatusForbidden {
+		t.Fatalf("another host in the path: %d", code)
+	}
+}
+
 // Approval on proxy and intercept: each request is asked about, with its method, host and path,
 // and a no refuses it without the secret.
 func TestInjectionsAskFirst(t *testing.T) {

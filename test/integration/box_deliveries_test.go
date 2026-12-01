@@ -43,7 +43,8 @@ func TestContainerFileAndEnvSecrets(t *testing.T) {
 	}
 
 	// Admission: a file straight in /run is refused on a container (its folder is mounted
-	// read-only), not on a VM; OpenShell refuses env (and a file outside /dev/shm), saying why.
+	// read-only), not on a VM; OpenShell refuses a file outside /dev/shm, saying why, and takes env
+	// (set when its sandbox is made) with a warning that a rotation waits for a reset.
 	flat := flatFile(containerSilo("flat", "web3", "docker"))
 	if err := c.admin.Create(c.ctx, flat); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "not in /run itself") {
 		t.Fatalf("a file in /run on docker: %v", err)
@@ -53,8 +54,19 @@ func TestContainerFileAndEnvSecrets(t *testing.T) {
 		t.Fatalf("a file in /run on a VM: %v", err)
 	}
 	os := app(containerSilo("sandbox", "web3", "openshell-container"))
-	if err := c.admin.Create(c.ctx, os); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "can't deliver env or envFrom secrets") {
-		t.Fatalf("file on openshell: %v", err)
+	if err := c.admin.Create(c.ctx, os); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "under /dev/shm/") || strings.Contains(err.Error(), "LEGACY_TOKEN") {
+		t.Fatalf("a /run file on openshell: %v", err)
+	}
+	var osWarn []string
+	c.admin.Warnings = func(w string) { osWarn = append(osWarn, w) }
+	os = app(containerSilo("sandbox", "web3", "openshell-container"))
+	os.Spec.Secrets[0].Path = "/dev/shm/tls.pem"
+	if err := c.admin.Create(c.ctx, os); err != nil {
+		t.Fatalf("env and a /dev/shm file on openshell: %v", err)
+	}
+	c.admin.Warnings = nil
+	if len(osWarn) != 1 || !strings.Contains(osWarn[0], "kvo reset silo sandbox") {
+		t.Fatalf("env on openshell warns that a rotation waits for a reset: %q", osWarn)
 	}
 
 	// Two hosts with the fake container runtime.

@@ -89,8 +89,10 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   the silo's requests for one host, as a header (`Authorization: Bearer VALUE` by default), and the
   key never enters the silo. With `proxy`, the silo sends plain HTTP to its host's egress proxy, as a
   forward proxy (`HTTP_PROXY=http://169.254.42.1:3128` and `http://HOST/` URLs) or as a base URL
-  (`http://169.254.42.1:3128/…` with `Host: HOST`); the proxy calls `https://HOST` itself and checks
-  its certificate. Kevaso sets no variable: point the app at the proxy yourself. With `intercept`,
+  (`http://169.254.42.1:3128/proxy/HOST`, what an SDK's base-URL setting takes, or
+  `http://169.254.42.1:3128/…` with `Host: HOST`); the proxy calls `https://HOST` itself and checks
+  its certificate. Kevaso sets no variable: point the app at the proxy yourself (for example
+  `ANTHROPIC_BASE_URL=http://169.254.42.1:3128/proxy/api.anthropic.com`). With `intercept`,
   the silo's own HTTPS to the host goes through the egress gate, which ends TLS with the silo's own
   CA, put in its trust store. That CA can sign only for the silo's intercept hosts (X.509 name
   constraints), lives a week, gets a successor with 3 days left that signs from 1 day left, and is
@@ -109,12 +111,16 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   its gateways under their own users in locked-down units, one per host, namespace or silo
   (`--openshell-gateway-scope`). The EgressPolicies that select a silo (and its OpenShellPolicies)
   become OpenShell's policy. Egress is denied by default: with no policy, a sandbox reaches nothing
-  outside (OpenShell v0.1.8 can't allow all). Secrets: `file` and `once`, written by the host as the
-  sandbox's user into its `/dev/shm` (default `/dev/shm/secrets/NAME/KEY`); `broker`, `sign` and
-  `proxy` through the host's sandbox endpoint (`https://10.66.0.1:15443`, header
+  outside (OpenShell v0.1.8 can't allow all): this is the one runtime whose egress isn't allowed
+  by default. Secrets: `file` and `once`, written by the host as the sandbox's user into its
+  `/dev/shm` (default `/dev/shm/secrets/NAME/KEY`); `env` and `envFrom` set when the sandbox is
+  made (a rotated value waits, shown in `kvo describe silo`, until `kvo reset silo` makes the
+  sandbox again, which wipes it: Kevaso never does that by itself); `broker`, `sign` and `proxy`
+  through the host's sandbox endpoint (`https://10.66.0.1:15443`, header
   `Kevaso-Token: $KEVASO_TOKEN`: OpenShell's proxy swaps in the silo's identity token, which the
-  sandbox never holds). `env`, `envFrom` and `intercept` are refused for now. What OpenShell can't
-  do (services, address ranges, UDP, those secrets) is refused
+  sandbox never holds; a proxy base URL is `https://10.66.0.1:15443/proxy/HOST`). `intercept` is
+  not supported on OpenShell (its own proxy ends the sandbox's TLS) and is refused at apply. What
+  OpenShell can't do (services, address ranges, UDP, intercept) is refused
   when you apply, and so is an EgressPolicy with a rule it can't take;
 - container runtimes: `runtime: docker` / `podman` on the same silo bridge as the VMs (firewall,
   egress policies, exposure and the egress gate apply unchanged), init steps as init containers,

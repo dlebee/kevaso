@@ -355,8 +355,24 @@ programs send `Kevaso-Token: $KEVASO_TOKEN` and OpenShell's proxy puts the real 
 way out. A request without it, or with an unswapped placeholder, is no silo. The routes are the
 local endpoint's (`Kevaso-Local: 1` included), plus the egress proxy at `/proxy/HOST/PATH`, which
 adds the `proxy` secret's header and calls `https://HOST` itself; the token never goes on. A
-silo's policy lists the endpoint only when it needs it. `env`, `envFrom` and `intercept` are still
-refused at apply, saying why.
+silo's policy lists the endpoint only when it needs it.
+
+## Addendum: `env` on OpenShell, and no `intercept` there
+
+A sandbox's environment is set when OpenShell makes it and never changes after. `env` and
+`envFrom` go with the create (`openshell sandbox create --env-from NAME=KEVASO_ENV_N`): the values
+reach the openshell command in its own environment, never its command line, and Kevaso holds them
+in memory only until the sandbox is made (its state file records `secret@version`, no value). The
+agent gives them before every start; a sandbox made already keeps what it was made with. A
+rotation, or a variable added or taken away, then waits: `SecretsDelivered` says
+`EnvResetPending` and which variables, and `kvo describe silo` adds a `Pending:` line with the
+command. `kvo reset silo` makes the sandbox again with the new values; it wipes the sandbox
+(`/sandbox` included), so Kevaso never does it by itself. Apply warns about this. A value with a
+newline or NUL, or over 8 KiB, is refused (OpenShell's limits): deliver it as a file.
+
+`intercept` is refused at apply on `openshell` and `openshell-container` ("not supported by this
+runtime", suggesting `proxy`, `broker` or `env`): OpenShell's own proxy ends the sandbox's TLS,
+so Kevaso's gate never sees it. It is the one mode a runtime doesn't take.
 
 ## History
 

@@ -2087,6 +2087,11 @@ func (a *Agent) startSilo(ctx context.Context, rt kri.Runtime, s *v1.Silo) error
 	if err := a.stagePolicy(ctx, rt, s); err != nil { // the policy file is current before the sandbox is created or started
 		return err
 	}
+	if ce, ok := rt.(kri.CreateEnv); ok { // its env secrets, should Start make the sandbox
+		if _, err := a.stageEnv(ctx, ce, s); err != nil {
+			return fmt.Errorf("env secrets: %w", err)
+		}
+	}
 	return rt.Start(ctx, idOf(s))
 }
 

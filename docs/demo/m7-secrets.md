@@ -108,13 +108,22 @@ the silo.
 
 `proxy`: the silo sends plain HTTP to its host's egress proxy, `http://169.254.42.1:3128`. The proxy
 adds the header and calls `https://httpbin.org` itself. Kevaso sets no variable: you point the app
-at the proxy, as a forward proxy or as a base URL.
+at the proxy, in whichever of three ways it takes:
+
+- as a forward proxy: `HTTP_PROXY=http://169.254.42.1:3128` and `http://httpbin.org/…` URLs (plain
+  `http://`: the proxy can't add a header to a CONNECT tunnel);
+- as a base URL with the host in its path: `http://169.254.42.1:3128/proxy/httpbin.org`, what an
+  SDK's base-URL setting takes (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, a client's `base_url`);
+- as a base URL with `Host: httpbin.org`, for a client that lets you set the Host header.
+
+On OpenShell the same proxy is at `https://10.66.0.1:15443/proxy/HOST`, with the header
+`Kevaso-Token: $KEVASO_TOKEN` (OpenShell swaps in the silo's token).
 
 ```bash
-bin/kvo exec silo agent -n dev -- sh -c 'HTTP_PROXY=http://169.254.42.1:3128 curl -sS http://httpbin.org/headers; curl -sS -H "Host: httpbin.org" http://169.254.42.1:3128/headers'
+bin/kvo exec silo agent -n dev -- sh -c 'HTTP_PROXY=http://169.254.42.1:3128 curl -sS http://httpbin.org/headers; curl -sS http://169.254.42.1:3128/proxy/httpbin.org/headers; curl -sS -H "Host: httpbin.org" http://169.254.42.1:3128/headers'
 ```
 
-`"Authorization": "Bearer demo-key-123"`, twice. httpbin.org shows the header it got; a real API
+`"Authorization": "Bearer demo-key-123"`, three times. httpbin.org shows the header it got; a real API
 wouldn't. A host with no `proxy` entry gets a 403, and an `https://` URL a 400: the proxy calls
 https itself.
 

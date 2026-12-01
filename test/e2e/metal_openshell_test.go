@@ -28,8 +28,9 @@ import (
 //   - a silo of each runs: kvo exec, a terminal of the Mac's size (kvo exec -it), the name it
 //     has on its gateway;
 //   - what OpenShell can't do is refused at admission with its reason: a service (a HostPort
-//     one: it has no network card), a secret by any way but file and once (env, envFrom, broker,
-//     sign, proxy, intercept: not built on OpenShell yet), a registry pull;
+//     one: it has no network card), an intercept secret (not supported by this runtime: OpenShell's
+//     own proxy terminates the sandbox's TLS), a registry pull; env, envFrom, broker, sign and
+//     proxy are accepted (TestOpenShellSilos covers them on Lima);
 //   - file and once secrets are written into the sandbox's /dev/shm as its own user: a file
 //     there, rewritten on rotation, and a once file read once, then gone;
 //   - egress: with no EgressPolicy a sandbox reaches nothing outside (OpenShell allows only what
@@ -68,7 +69,6 @@ func TestMetalOpenShell(t *testing.T) {
 	// Refused at admission, each with its reason. The secrets allow every way, so the refusal is
 	// OpenShell's.
 	c.must("x", "create", "secret", "plain", "-n", ns, "--from-file", "token=-")
-	c.must("", "create", "secret", "signer", "-n", ns, "--type", "ed25519", "--generate", "private-key")
 	c.must("x", "create", "secret", "regcred", "-n", ns, "--type", "registry", "--server", "registry.example", "--username", "u", "--from-file", "password=-")
 	osSilo := func(name, runtime, extra string) string {
 		return fmt.Sprintf("---\napiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: %s, namespace: %s }\nspec:\n  runtime: %s\n  container: { image: ubuntu-24.04 }\n  resources: { requests: { cpu: 1, memory: 1Gi } }\n%s",
@@ -76,15 +76,10 @@ func TestMetalOpenShell(t *testing.T) {
 	}
 	for _, rt := range []string{"openshell", "openshell-container"} {
 		for what, c2 := range map[string]struct{ extra, want string }{
-			"a HostPort service":          {"  ports: [{ name: web, port: 18150 }]\n  services:\n    - type: HostPort\n      ports: [{ port: web }]\n", "no network interface, so no service"},
-			"a file outside /dev/shm":     {"  secrets: [{ name: plain, key: token, deliver: file, path: /run/secrets/plain }]\n", "must be a clean path under /dev/shm/"},
-			"an env delivery":             {"  env: [{ name: PLAIN, valueFrom: { secretKeyRef: { name: plain, key: token } } }]\n", rt + " can't deliver env or envFrom secrets yet"},
-			"an envFrom delivery":         {"  envFrom: [{ secretRef: { name: plain } }]\n", rt + " can't deliver env or envFrom secrets yet"},
-			"the local endpoint (broker)": {"  secrets: [{ name: plain, key: token }]\n", rt + " can't deliver broker yet"},
-			"signatures (sign)":           {"  secrets: [{ name: signer, deliver: sign }]\n", rt + " can't deliver sign yet"},
-			"proxy":                       {"  secrets: [{ name: plain, key: token, deliver: proxy, to: { host: " + osInetName + " } }]\n", rt + " can't deliver proxy yet"},
-			"intercept":                   {"  secrets: [{ name: plain, key: token, deliver: intercept, to: { host: " + osInetName + " } }]\n", rt + " can't deliver intercept yet"},
-			"a registry pull":             {"", "OpenShell pulls images through its own gateway"},
+			"a HostPort service":      {"  ports: [{ name: web, port: 18150 }]\n  services:\n    - type: HostPort\n      ports: [{ port: web }]\n", "no network interface, so no service"},
+			"a file outside /dev/shm": {"  secrets: [{ name: plain, key: token, deliver: file, path: /run/secrets/plain }]\n", "must be a clean path under /dev/shm/"},
+			"intercept":               {"  secrets: [{ name: plain, key: token, deliver: intercept, to: { host: " + osInetName + " } }]\n", "not supported by this runtime (" + rt + "): use proxy, broker or env instead"},
+			"a registry pull":         {"", "OpenShell pulls images through its own gateway"},
 		} {
 			m := osSilo("refused", rt, c2.extra)
 			if what == "a registry pull" {
