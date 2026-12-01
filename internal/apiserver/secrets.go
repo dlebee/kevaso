@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"path"
 	"slices"
@@ -28,7 +27,7 @@ import (
 // return it. People read a value only through GET …/secrets/NAME/value, with read-value, and never
 // for a write-only secret. A silo names any secret of its namespace (env, envFrom, secrets), as in
 // Kubernetes: the namespace is the boundary, and RBAC on secrets is for maintaining them (list,
-// write, read-value; use only for registry pull secrets).
+// write, read-value, approve).
 
 // maxSecretValue is the largest value a secret can hold.
 const maxSecretValue = 64 << 10
@@ -438,37 +437,6 @@ func person(ctx context.Context) (user string, ok bool) {
 		return "", false
 	}
 	return id.Name, true
-}
-
-// canUseSecrets checks use on each named secret in ns for the person writing (with each secret's
-// labels, for selector rules), and that each existing secret allows the delivery asked for and
-// has the key named. Registry pull secrets ask it; a silo's own secrets only checkSecretFit. what
-// names the object, for messages.
-func (s *Server) canUseSecrets(ctx context.Context, ns, what string, uses map[string][]v1.SecretUse) error {
-	user, isPerson := person(ctx)
-	var p *rbac.Policy
-	if isPerson && s.auth != nil {
-		var err error
-		if p, err = s.policy.Policy(ctx); err != nil {
-			return err
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(uses)) {
-		sec := s.secretNamed(ctx, ns, name)
-		if p != nil {
-			a := rbac.Attributes{User: user, Groups: GroupsFrom(ctx), Verb: v1.VerbUse, Resource: "secrets", Namespace: ns, Name: name}
-			if sec != nil {
-				a.Labels = sec.Labels
-			}
-			if d := p.Authorize(a); !d.Allowed {
-				return errf(http.StatusForbidden, "Forbidden", "%s%s may not use secret %s (needs use on secrets): %s", pre(what), user, name, d.Reason)
-			}
-		}
-		if err := secretFits(sec, name, what, uses[name]); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // secretFits: an existing secret allows each delivery asked for and has each key named (no value

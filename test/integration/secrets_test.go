@@ -318,11 +318,10 @@ func TestOpenShellAdmission(t *testing.T) {
 		{"file", func(s *v1.Silo) {
 			s.Spec.ServiceAccount = "app"
 			s.Spec.Secrets = []v1.SiloSecret{{Name: "db-password", Key: "token", Deliver: v1.DeliverFile, Path: "/run/secrets/db"}}
-		}, "can't deliver secrets"},
+		}, "must be a clean path under /dev/shm/"},
 		{"broker", func(s *v1.Silo) {
-			s.Spec.ServiceAccount = "app"
 			s.Spec.Secrets = []v1.SiloSecret{{Name: "db-password", Key: "token"}}
-		}, "can't deliver secrets"},
+		}, "can't deliver broker yet"},
 	} {
 		if err := mk(tc.name, tc.f); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: want 422 %q, got %v", tc.name, tc.want, err)

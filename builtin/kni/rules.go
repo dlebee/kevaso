@@ -661,7 +661,7 @@ func Generate(h Host) (string, []Problem) {
 	for _, s := range local {
 		byKey[s.Key] = s
 	}
-	var redirect, dnat, snat, fwd, br, egress, cut, brCut []string
+	var redirect, dnat, snat, fwd, br, egress, open, cut, brCut []string
 	// localDnat is dnat for connections this host itself opens to its own addresses (its
 	// processes: a provider's side reaching a silo's host port): the nat output hook, since such a
 	// packet never passes prerouting. The source check is in the rule: the host's address passes
@@ -824,11 +824,14 @@ func Generate(h Host) (string, []Problem) {
 			redirect = append(redirect, fmt.Sprintf("iifname %q ip saddr %s ip daddr != { %s, %s, 10.62.0.0/16, 10.63.0.0/16 } tcp dport %s redirect to :%d",
 				h.Bridge, s.IP, silosAll, servicesAll, set(ps), h.GatePort))
 		}
-		// Outbound: anything outside (no policy selects it), or only what its policies open.
+		// Outbound: anything but link-local (no policy selects it: the other side's ingress decides),
+		// or only what its policies open.
 		if !s.Restricted {
-			egress = append(egress, fmt.Sprintf("iifname %q ip saddr %s accept", h.Bridge, s.IP))
+			open = append(open, fmt.Sprintf("iifname %q ip saddr %s ip daddr 169.254.0.0/16 drop", h.Bridge, s.IP),
+				fmt.Sprintf("iifname %q ip saddr %s accept", h.Bridge, s.IP))
 			if s.IP6.IsValid() {
-				egress = append(egress, fmt.Sprintf("iifname %q ip6 saddr %s accept", h.Bridge, s.IP6))
+				open = append(open, fmt.Sprintf("iifname %q ip6 saddr %s ip6 daddr fe80::/10 drop", h.Bridge, s.IP6),
+					fmt.Sprintf("iifname %q ip6 saddr %s accept", h.Bridge, s.IP6))
 			}
 		}
 		for _, e := range s.Egress {
@@ -1021,9 +1024,14 @@ func Generate(h Host) (string, []Problem) {
 	w("    iifname %q ct state established,related accept", h.Bridge)
 	w("    iifname %q ip daddr %s drop", h.Bridge, siloGatewaySet()) // a silo reaches no host's own address on the silo network
 	w("    iifname %q ip daddr %s accept", h.Bridge, silosAll)
-	// An egress accept can be as wide as anything (a silo no policy selects). These drops are first, so that still means
-	// the internet: not a closed range, not link-local, not this host's own addresses. Silo
-	// traffic was accepted on the line above; Services are already translated to a silo address.
+	// A silo no EgressPolicy selects reaches anything but link-local (the local endpoint is this
+	// host's, in input): the other side's ingress decides. Silo traffic was accepted on the line
+	// above; Services are already translated to a silo address.
+	for _, r := range open {
+		w("    %s", r)
+	}
+	// A selected silo's rules can be as wide as 0.0.0.0/0. These drops are first, so that still
+	// means the internet: not a closed range, not link-local, not this host's own addresses.
 	for _, r := range closedRangeDrops(h) { // egress never reaches a closed range
 		w("    %s", r)
 	}

@@ -150,11 +150,9 @@ func TestSecretRules(t *testing.T) {
 		{"dev", "update", "infura-key", normal, false},
 		{"ed", "create", "", nil, true}, // write covers create, update, delete
 		{"ed", "delete", "db-root", critical, true},
-		{"ed", "use", "db-root", critical, true},
 		{"ed", "read-value", "db-root", critical, false},
 		{"ada", "read-value", "db-root", critical, true},
 		{"vic", "list", "", nil, true},
-		{"vic", "use", "infura-key", normal, false},
 		{"vic", "get", "x", nil, true},
 	} {
 		a := Attributes{User: c.who, Verb: c.verb, Resource: "secrets", Namespace: "web3", Name: c.name, Labels: c.labels}

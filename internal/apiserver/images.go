@@ -3,10 +3,8 @@ package apiserver
 import (
 	"context"
 	"fmt"
-	"maps"
 	"net/http"
 	"slices"
-	"strings"
 
 	"kevaso.com/core/api/client"
 	"kevaso.com/core/api/meta"
@@ -127,20 +125,15 @@ func (s *Server) checkSiloImage(ctx context.Context, ns, what string, spec v1.Si
 	if _, err := v1.ParseImageRef(v1.PullRef(spec.From())); err != nil {
 		return errf(http.StatusUnprocessableEntity, "Invalid", "%s: container.pull: %v", what, err)
 	}
-	uses := map[string][]v1.SecretUse{}
+	// A pull secret of the namespace is named freely, as in Kubernetes (the namespace is the
+	// boundary); it must be a registry secret.
 	for _, n := range pull.Secrets {
+		if slices.Contains(had, n) { // named already: the writer changes something else
+			continue
+		}
 		if err := s.registrySecretNamed(ctx, ns, what, "container.pull.secrets", n); err != nil {
 			return err
 		}
-		if !slices.Contains(had, n) { // named already: the writer changes something else
-			uses[n] = nil
-		}
-	}
-	if len(uses) == 0 {
-		return nil
-	}
-	if err := s.canUseSecrets(ctx, ns, "", uses); err != nil {
-		return fmt.Errorf("%s: pulling with %s: %w", what, strings.Join(slices.Sorted(maps.Keys(uses)), ", "), err)
 	}
 	return nil
 }

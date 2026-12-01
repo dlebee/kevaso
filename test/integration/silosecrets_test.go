@@ -149,7 +149,7 @@ func TestSiloSecretModes(t *testing.T) {
 
 // A silo names any secret of its namespace, as in Kubernetes: whoever may write the silo may give
 // it a secret, with no use on it, and the silo needs no service account for it (the namespace is
-// the boundary). Its deliveries and the broker give it. A registry pull secret still needs use.
+// the boundary). Its deliveries and the broker give it. So is a registry pull secret.
 func TestSiloSecretsNeedNoUse(t *testing.T) {
 	c := newCluster(t)
 	_ = c.admin.Create(c.ctx, ns("web3"))
@@ -195,7 +195,7 @@ func TestSiloSecretsNeedNoUse(t *testing.T) {
 		t.Fatalf("its file is delivered: %+v", ds)
 	}
 
-	// A registry pull secret still needs use.
+	// A registry pull secret is named freely too.
 	reg := &v1.Secret{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Secret"}, ObjectMeta: meta.ObjectMeta{Name: "pull", Namespace: "web3"},
 		Spec: v1.SecretSpec{Type: v1.SecretRegistry, Server: "ghcr.io", Username: "bot", Data: map[string][]byte{v1.PasswordKey: []byte("x")}}}
 	if err := c.admin.Create(c.ctx, reg); err != nil {
@@ -203,8 +203,8 @@ func TestSiloSecretsNeedNoUse(t *testing.T) {
 	}
 	pulled := containerSilo("pulled", "web3", "docker")
 	pulled.Spec.Container = &v1.ContainerSource{Image: "ghcr.io/acme/app:1", Pull: &v1.ImagePull{Secrets: []string{"pull"}}}
-	if err := nouse.Create(c.ctx, pulled); status(err) != http.StatusForbidden || !strings.Contains(err.Error(), "may not use secret pull") {
-		t.Fatalf("a pull secret without use: want 403, got %v", err)
+	if err := nouse.Create(c.ctx, pulled); err != nil {
+		t.Fatalf("a pull secret without use: %v", err)
 	}
 }
 

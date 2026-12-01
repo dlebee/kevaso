@@ -113,6 +113,7 @@ const (
 	Intercept            // end TLS with the silo's intercept CA, add the secret, call the host
 	PassName             // pass through to the SNI name
 	PassAddress          // pass through to the original destination
+	PassOpen             // pass through to the original destination: no policy selects the silo
 )
 
 // Decide is the gate's rule for one connection. Pure.
@@ -122,7 +123,7 @@ func (p Policy) Decide(sni string, dst netip.AddrPort) Decision {
 		return Intercept
 	}
 	if !p.Restricted {
-		return PassAddress // no policy selects the silo: anything (the redirect caught it for intercept)
+		return PassOpen // no policy selects the silo: anything but link-local (the redirect caught it for intercept)
 	}
 	if sni != "" {
 		for _, n := range p.Names {
@@ -220,6 +221,12 @@ func (g *Gate) handle(ctx context.Context, c net.Conn) {
 		g.pass(ctx, c, hello, p, net.JoinHostPort(sni, strconv.Itoa(int(dst.Port()))), true)
 	case PassAddress:
 		g.pass(ctx, c, hello, p, dst.String(), false)
+	case PassOpen:
+		if a := dst.Addr().Unmap(); a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() {
+			g.log("gate: BLOCKED %s → %s: link-local", p.Key, dst)
+			return
+		}
+		g.passOpen(ctx, c, hello, p, dst.String())
 	default:
 		g.log("gate: BLOCKED %s → %s sni=%q (no egress policy allows it)", p.Key, dst, sni)
 	}
@@ -390,6 +397,30 @@ func (g *Gate) pass(ctx context.Context, c net.Conn, hello []byte, p Policy, add
 		return
 	}
 	g.log("gate: ALLOWED %s → %s (passthrough)", p.Key, addr)
+	done := make(chan struct{}, 2)
+	go func() { _, _ = io.Copy(up, c); closeWrite(up); done <- struct{}{} }()
+	go func() { _, _ = io.Copy(c, up); closeWrite(c); done <- struct{}{} }()
+	<-done
+	<-done
+}
+
+// passOpen splices the client to addr, where it dialled, for a silo no policy selects: the other
+// side's ingress decides.
+func (g *Gate) passOpen(ctx context.Context, c net.Conn, hello []byte, p Policy, addr string) {
+	d := g.Dial
+	if d == nil {
+		var nd net.Dialer
+		d = nd.DialContext
+	}
+	up, err := d(ctx, "tcp", addr)
+	if err != nil {
+		g.log("gate: %s → %s: %v", p.Key, addr, err)
+		return
+	}
+	defer func() { _ = up.Close() }()
+	if _, err := up.Write(hello); err != nil {
+		return
+	}
 	done := make(chan struct{}, 2)
 	go func() { _, _ = io.Copy(up, c); closeWrite(up); done <- struct{}{} }()
 	go func() { _, _ = io.Copy(c, up); closeWrite(c); done <- struct{}{} }()

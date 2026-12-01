@@ -294,7 +294,9 @@ func TestEgressGrants(t *testing.T) {
 		`iifname "kvbr0" ct state established,related accept`,
 		`iifname "kvbr0" ip daddr 10.64.0.0/16 accept`,
 	)
-	hasNot(t, fwd, "10.64.2.3 ip daddr", "github")
+	// plain: no policy selects it, so anything but link-local (the other side's ingress decides).
+	has(t, fwd, `iifname "kvbr0" ip saddr 10.64.2.3 ip daddr 169.254.0.0/16 drop`, `iifname "kvbr0" ip saddr 10.64.2.3 accept`)
+	hasNot(t, fwd, "10.64.2.3 ip daddr 0.0.0.0", "github")
 	// Order: the mesh-host drop first, the default drop last.
 	if i, j := strings.Index(fwd, "ip daddr { 10.62.0.0/16, 10.63.0.0/16 } drop"), strings.Index(fwd, "0.0.0.0/0 tcp dport 30303"); i < 0 || i > j {
 		t.Error("a grant comes before the mesh-host drop: 0.0.0.0/0 would open the mesh")

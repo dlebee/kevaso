@@ -48,7 +48,7 @@ func expected() map[string]grants {
 			add([]string{"create"}, "silos/exec", "silos/move", "serviceaccounts/token", "services/expose-public", "ingresses/publish-public", "silos/ssh").
 			add([]string{"get", "create"}, "silos/files").
 			add([]string{"get", "list"}, "silos/usage").
-			add(slices.Concat(secretsMeta, secretsWrite, []string{v1.VerbUse, v1.VerbReadValue, v1.VerbApprove}), "secrets").
+			add(slices.Concat(secretsMeta, secretsWrite, []string{v1.VerbReadValue, v1.VerbApprove}), "secrets").
 			add([]string{"get", "list", "watch", "delete"}, "approvals", "panes", "leases").
 			add([]string{v1.VerbOpen, v1.VerbApprove}, v1.ResourceExposure).
 			add(append(slices.Clone(rw), v1.VerbUse), "ips", "ipsets").
@@ -59,7 +59,7 @@ func expected() map[string]grants {
 			add([]string{"create"}, "silos/exec", "silos/move", "silos/ssh").
 			add([]string{"get", "create"}, "silos/files").
 			add([]string{"get", "list"}, "silos/usage").
-			add(slices.Concat(secretsMeta, secretsWrite, []string{v1.VerbUse}), "secrets").
+			add(slices.Concat(secretsMeta, secretsWrite), "secrets").
 			add(ro, "approvals", "panes", "leases").
 			add([]string{v1.VerbOpen}, v1.ResourceExposure).
 			add(append(slices.Clone(ro), v1.VerbUse), "ips", "ipsets").
@@ -277,7 +277,7 @@ func Example_matrix() {
 		fmt.Println(v, p.Authorize(Attributes{User: "ed", Verb: v, Resource: "secrets", Namespace: "d", Name: "k", Labels: map[string]string{}}).Allowed)
 	}
 	// Output:
-	// use true
+	// use false
 	// read-value false
 	// approve false
 }

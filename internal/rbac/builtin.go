@@ -25,11 +25,11 @@ var (
 // workloads is what lives in a namespace and its users work with.
 var workloads = []string{"silos", "silosets", "services", "vmimages", "serviceaccounts", "openshellpolicies", "ingresses", "certificates", "volumeclaims"}
 
-// Secret powers by role: admins do everything a person can, editors can create and use secrets but
-// never read a value back, viewers see that they exist.
+// Secret powers by role: admins do everything a person can, editors can create secrets but never
+// read a value back, viewers see that they exist. A silo names any secret of its namespace.
 var (
-	secretsAdmin  = v1.PolicyRule{Verbs: []string{"list", v1.VerbWrite, v1.VerbUse, v1.VerbReadValue, v1.VerbApprove}, Resources: []string{"secrets"}}
-	secretsEditor = v1.PolicyRule{Verbs: []string{"list", v1.VerbWrite, v1.VerbUse}, Resources: []string{"secrets"}}
+	secretsAdmin  = v1.PolicyRule{Verbs: []string{"list", v1.VerbWrite, v1.VerbReadValue, v1.VerbApprove}, Resources: []string{"secrets"}}
+	secretsEditor = v1.PolicyRule{Verbs: []string{"list", v1.VerbWrite}, Resources: []string{"secrets"}}
 	secretsViewer = v1.PolicyRule{Verbs: []string{"list"}, Resources: []string{"secrets"}}
 )
 

@@ -43,7 +43,7 @@ func TestContainerFileAndEnvSecrets(t *testing.T) {
 	}
 
 	// Admission: a file straight in /run is refused on a container (its folder is mounted
-	// read-only), not on a VM; OpenShell still refuses file and env, saying why.
+	// read-only), not on a VM; OpenShell refuses env (and a file outside /dev/shm), saying why.
 	flat := flatFile(containerSilo("flat", "web3", "docker"))
 	if err := c.admin.Create(c.ctx, flat); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "not in /run itself") {
 		t.Fatalf("a file in /run on docker: %v", err)
@@ -53,7 +53,7 @@ func TestContainerFileAndEnvSecrets(t *testing.T) {
 		t.Fatalf("a file in /run on a VM: %v", err)
 	}
 	os := app(containerSilo("sandbox", "web3", "openshell-container"))
-	if err := c.admin.Create(c.ctx, os); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "without something of Kevaso's inside it") {
+	if err := c.admin.Create(c.ctx, os); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "can't deliver env or envFrom secrets") {
 		t.Fatalf("file on openshell: %v", err)
 	}
 

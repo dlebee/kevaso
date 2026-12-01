@@ -311,7 +311,11 @@ func TestPropertyNothingOverIPv6ThatIPv4WouldNotAllow(t *testing.T) {
 							t.Fatalf("seed %d: %s %s→%s:%d out %v (gate %v); IPv4 %s→%s out %v (gate %v)\n%s", seed, s.Key, proto, dst, port, out6, gate6, s.IP, dst4, out4, gate4, text)
 						}
 					}
-					for _, dst := range closed {
+					shut := closed
+					if !s.Restricted { // no policy selects it: only link-local is shut (the other side's ingress decides)
+						shut = []netip.Addr{a("fe80::1")}
+					}
+					for _, dst := range shut {
 						if out, gate := rs.outFrom(t, h, pkt{iif: s.Tap, oif: "eth0", ether: s.MAC, saddr: s.IP6, daddr: dst, proto: proto, dport: port}); out || gate {
 							t.Fatalf("seed %d: %s reached %s %s:%d (gate %v)\n%s", seed, s.Key, proto, dst, port, gate, text)
 						}

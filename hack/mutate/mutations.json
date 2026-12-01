@@ -1531,19 +1531,6 @@
   "known": "the transition check in guard repeats it: same behaviour"
  },
  {
-  "id": "G-169",
-  "guard": "apiserver: a person needs use on a registry pull secret",
-  "file": "internal/apiserver/secrets.go",
-  "find": "\t\tif p != nil {\n\t\t\ta := rbac.Attributes{User: user, Groups: GroupsFrom(ctx), Verb: v1.VerbUse",
-  "replace": "\t\tif false && p != nil {\n\t\t\ta := rbac.Attributes{User: user, Groups: GroupsFrom(ctx), Verb: v1.VerbUse",
-  "mutation": "check removed",
-  "packages": [
-   "./internal/apiserver",
-   "./test/integration"
-  ],
-  "protects": "a pull secret is used only by whoever may use it"
- },
- {
   "id": "G-170",
   "guard": "apiserver: a silo's secret must allow the delivery it asks for",
   "file": "internal/apiserver/secrets.go",
@@ -4116,8 +4103,8 @@
   "id": "G-782",
   "guard": "only a silo no EgressPolicy selects gets the default allow",
   "file": "builtin/kni/rules.go",
-  "find": "\t\tif !s.Restricted {\n\t\t\tegress = append(egress",
-  "replace": "\t\tif true {\n\t\t\tegress = append(egress",
+  "find": "\t\tif !s.Restricted {\n\t\t\topen = append(open",
+  "replace": "\t\tif true {\n\t\t\topen = append(open",
   "mutation": "a restricted silo is let out to anything",
   "packages": [
    "./builtin/kni"
@@ -5814,5 +5801,17 @@
    "./internal/gate"
   ],
   "protects": "an intercepted secret goes only to its host"
+ },
+ {
+  "id": "G-1003",
+  "guard": "a silo no EgressPolicy selects still never reaches link-local",
+  "file": "builtin/kni/rules.go",
+  "find": "ip daddr 169.254.0.0/16 drop\", h.Bridge, s.IP),",
+  "replace": "ip daddr 169.254.0.0/16 accept\", h.Bridge, s.IP),",
+  "mutation": "link-local opened",
+  "packages": [
+   "./builtin/kni"
+  ],
+  "protects": "no silo reaches a cloud's metadata or other link-local addresses"
  }
 ]

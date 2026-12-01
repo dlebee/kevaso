@@ -61,3 +61,24 @@ func TestWideCIDRDoesNotReachClosedRangesOrThisHost(t *testing.T) {
 		t.Fatalf("order silos %d closed %d host %d grant %d\n%s", silos, drop, hostDrop, grant, fwd)
 	}
 }
+
+// A silo no EgressPolicy selects reaches anything but link-local: the public internet, private
+// ranges, another host's address. The other side's ingress decides. Link-local (a cloud's
+// metadata at 169.254.169.254) stays shut; the local endpoint is this host's, in input.
+func TestAnUnrestrictedSiloReachesAllButLinkLocal(t *testing.T) {
+	src := Silo{Key: "dev/open", IP: a("10.64.2.2"), Tap: "kvt02", MAC: "02:00:00:00:00:02"}
+	h := host(src)
+	rs := parseNFT(t, Rules(h))
+	for _, dst := range []string{"203.0.113.9", "10.0.0.5", "192.168.1.1", "172.16.0.1", "100.64.0.1"} {
+		for _, port := range []int{22, 443, 5432} {
+			if out, gate := rs.outFrom(t, h, pkt{iif: src.Tap, oif: "eth0", ether: src.MAC, saddr: src.IP, daddr: a(dst), proto: "tcp", dport: port}); !out || gate {
+				t.Errorf("%s:%d: out %v gate %v", dst, port, out, gate)
+			}
+		}
+	}
+	for _, dst := range []string{"169.254.169.254", "169.254.1.1"} {
+		if out, _ := rs.outFrom(t, h, pkt{iif: src.Tap, oif: "eth0", ether: src.MAC, saddr: src.IP, daddr: a(dst), proto: "tcp", dport: 80}); out {
+			t.Errorf("link-local %s was forwarded", dst)
+		}
+	}
+}
