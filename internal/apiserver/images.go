@@ -16,9 +16,10 @@ import (
 // or a built-in OS image for cloud-hypervisor; container: a registry reference for the rest). A
 // pull uses the silo's own container.pull.secrets, then its service account's imagePullSecrets,
 // the first one for the image's registry (v1.PullSecretFor); none: no credentials. There is no
-// namespace default. A silo names a pull secret only with use on it, and only where Kevaso pulls
-// the image itself. The credential reaches a host's agent alone (brokerPull), for silos placed on
-// that host.
+// namespace default. Naming a pull secret takes no verb on it (the #70 design: a pull secret is
+// free): it must be a registry secret in the silo's namespace (registrySecretNamed), named only
+// where Kevaso pulls the image itself. The credential reaches a host's agent alone (brokerPull),
+// for silos placed on that host, and never the silo.
 
 // checkImages is the guard for images and pull secrets on silos, sets and service accounts.
 func (s *Server) checkImages(ctx context.Context, t target, obj meta.Object) error {
