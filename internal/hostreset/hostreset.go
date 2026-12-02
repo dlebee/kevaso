@@ -439,18 +439,80 @@ done
 rm -f ` + hostpkg.InstalledFile + `.before-*
 exit 0`
 
-// recordedPurge is a shell line setting $p to the purge list ok plus the watched packages the
-// install record names that are installed now. Only watched names are taken from the file.
-func recordedPurge(ok []string) string {
-	return `p=` + shQuote(strings.Join(ok, " ")) + `
-for x in $(cat ` + hostpkg.InstalledFile + ` 2>/dev/null); do
-  case " ` + strings.Join(Watched(), " ") + ` " in *" $x "*) ;; *) continue ;; esac
-  case " $p " in *" $x "*) continue ;; esac
-  dpkg-query -W -f '${db:Status-Abbrev}' "$x" 2>/dev/null | grep -q '^i' && p="$p $x"
-done
-p=$(echo $p)
-[ -n "$p" ] || exit 0
+// ResetPackagesFile is the package list the reset notes before its first apt step: anything
+// installed after it, during the reset, is the reset's own doing and goes again.
+const ResetPackagesFile = "/run/kevaso-reset.packages"
+
+// installedNow prints the installed packages, sorted for comm (hostpkg's, as a shell line).
+const installedNow = `dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' 2>/dev/null | awk '$1 == "ii" {print $2}' | LC_ALL=C sort -u`
+
+// notePackagesScript is the reset's first step before any apt: the package list now.
+const notePackagesScript = installedNow + ` > ` + ResetPackagesFile + `
+exit 0`
+
+// purgeScript purges, in one apt transaction, what Kevaso installed: ok (the plan's) and, with a
+// record, every package the install record names that is installed now, the dependencies apt
+// brought along included. One transaction: purging the runtimes' packages first while a recorded
+// package that depends on them (ubuntu-virt) is still there made apt install alternatives for it
+// in the middle of the reset (libasound2t64, qemu-system-common, … on the OVH hosts), which no
+// record names. Kept: a recorded package a package outside the record (the owner's) still needs,
+// and what that needs in turn; never the owner's package itself (a dry run first: a purge that
+// would take one is refused). Then anything installed since ResetPackagesFile, during the reset,
+// is purged by name, and said. No autoremove, ever: it takes the host's own orphans too.
+func purgeScript(ok []string, recorded bool, apt string) string {
+	rec := hostpkg.InstalledFile
+	s := `set -e
+p=` + shQuote(strings.Join(ok, " ")) + `
+inrec() { grep -qx "$1" ` + rec + ` 2>/dev/null; }
+has() { case " $1 " in *" $2 "*) return 0 ;; esac; return 1; }
 `
+	if recorded {
+		s += `R=""
+for x in $(cat ` + rec + ` 2>/dev/null); do
+  case "$x" in *[!A-Za-z0-9.+:_-]*) continue ;; esac
+  dpkg-query -W -f '${db:Status-Abbrev}' "$x" 2>/dev/null | grep -q '^i' && R="$R $x"
+done
+keep=""
+changed=1
+while [ -n "$changed" ]; do
+  changed=""
+  for x in $R; do
+    has "$keep" "$x" && continue
+    for r in $(apt-cache rdepends --installed --no-recommends --no-suggests --no-enhances "$x" 2>/dev/null | awk 'NR > 2 {gsub(/[|]/, ""); print $1}'); do
+      [ "$r" = "$x" ] && continue
+      # rdepends --installed still lists alternatives that provide x and aren't installed
+      # (dnsmasq-base-lua for dnsmasq-base): only an installed dependent needs x.
+      dpkg-query -W -f '${db:Status-Abbrev}' "$r" 2>/dev/null | grep -q '^ii' || continue
+      if ! inrec "$r" || has "$keep" "$r"; then keep="$keep $x"; changed=1; break; fi
+    done
+  done
+done
+for x in $R; do has "$keep" "$x" || has "$p" "$x" || p="$p $x"; done
+q=""
+for x in $p; do has "$keep" "$x" || q="$q $x"; done
+p=$(echo $q)
+[ -z "$keep" ] || echo "kept, a package outside Kevaso's install record needs them:$keep"
+`
+	}
+	s += `if [ -n "$p" ]; then
+  foreign=""
+  for x in $(apt-get -s purge $p 2>/dev/null | awk '$1 == "Purg" || $1 == "Remv" {print $2}'); do
+    has "$p" "$x" || inrec "$x" || foreign="$foreign $x"
+  done
+  if [ -n "$foreign" ]; then echo "not purged: it would take packages Kevaso didn't install:$foreign" >&2; exit 1; fi
+  ` + apt + ` purge -y -qq $p
+fi
+if [ -s ` + ResetPackagesFile + ` ]; then
+  n=$(` + installedNow + ` | LC_ALL=C comm -13 ` + ResetPackagesFile + ` - | tr '\n' ' ')
+  n=$(echo $n)
+  if [ -n "$n" ]; then
+    echo "installed during the reset, purged: $n"
+    ` + apt + ` purge -y -qq $n
+  fi
+fi
+rm -f ` + ResetPackagesFile + `
+`
+	return s
 }
 
 // Plan is the reset, in order. Pure.
@@ -585,6 +647,7 @@ rm -f `+StorageImage)
 	// stop above cut off (kevasod installing a runtime's packages when the reset killed it) is
 	// finished, or dpkg refuses every purge ("dpkg was interrupted") and the host stays half
 	// installed. Only when dpkg says one was interrupted; it waits for the lock as apt does.
+	add("note the packages installed now", notePackagesScript)
 	add("finish an interrupted package install", DpkgRepairScript)
 	var ok []string
 	for _, p := range in.Purge {
@@ -594,6 +657,9 @@ rm -f `+StorageImage)
 	}
 	// Wait for the dpkg lock as the install does: apt-daily or unattended-upgrades holding it for a
 	// minute made the purge fail at once and left the packages behind.
+	// No blanket autoremove, ever: it purges every orphan apt knows of, the host's own too (on an
+	// OVH host's stock Ubuntu: pollinate, which was orphaned before Kevaso came). Only what Kevaso's
+	// install record names goes (the owner's call).
 	apt := "DEBIAN_FRONTEND=noninteractive apt-get -o " + hostpkg.LockTimeout
 	switch {
 	case in.PurgeRecorded:
@@ -601,9 +667,9 @@ rm -f `+StorageImage)
 		if len(ok) == 0 {
 			name = "purge what Kevaso's install record names"
 		}
-		add(name, recordedPurge(ok)+apt+" purge -y -qq $p && "+apt+" autoremove --purge -y -qq")
-	case len(ok) > 0:
-		add("purge "+strings.Join(ok, " "), apt+" purge -y -qq "+strings.Join(ok, " ")+" && "+apt+" autoremove --purge -y -qq")
+		add(name, purgeScript(ok, true, apt))
+	case len(ok) > 0: // no record: what the plan names, and nothing apt would sweep along
+		add("purge "+strings.Join(ok, " "), purgeScript(ok, false, apt))
 	}
 
 	// 6. Docker's configuration, files, the tests' /etc/hosts lines, users.

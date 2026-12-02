@@ -23,7 +23,8 @@ so it proves what Lima (no real external IP) and Linode (no KVM) can't.
   and would show up first in setup or the first microVM test: the runtimes' package names
   (`qemu-utils`, `cloud-image-utils`, `lvm2`, `thin-provisioning-tools`, `nftables`,
   `iproute2`, `iputils-arping`, `virtiofsd`, `docker.io`), Docker's dependencies (the reset
-  purges the watched ones and runs autoremove; the baseline comparison names anything left),
+  purges the watched ones, and of what that leaves orphaned only what Kevaso's install record
+  names, never a blanket autoremove; the baseline comparison names anything left),
   and the kernel module `nf_conntrack_bridge`. The silos' own image stays Ubuntu 24.04
   (`ubuntu-24.04` is the guest, whatever the host runs), and TestMetalImages' inline disk is
   the 24.04 release image.
@@ -305,7 +306,9 @@ against the suite's own baseline, then the checklist, plus the suite's own files
    device on `/var/lib/kevaso-storage.img`. A volume group on a real disk is refused and left
    alone. Then it detaches the loop device and deletes the file.
 5. It purges the packages Kevaso's runtimes install that the baseline didn't have (Docker and its
-   dependencies, qemu-utils, cloud-image-utils, virtiofsd and others), then runs autoremove.
+   dependencies, qemu-utils, cloud-image-utils, virtiofsd and others), then the dependencies that
+   leaves orphaned, only those Kevaso's install record names. No blanket autoremove: it took the
+   host's own orphans (pollinate on an OVH VPS) and the next reset failed its baseline.
 6. It unmounts anything under Kevaso's paths and removes Kevaso's files: binaries, units,
    `/etc/kevaso`, `/var/lib/kevaso*`, `/opt/kevaso`, `/run/kevaso*`, Docker's directories. It also
    removes the tests' `/etc/hosts` lines (ending `# kvt-e2e`) and the `kevaso-*` users and groups.

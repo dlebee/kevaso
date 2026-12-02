@@ -76,6 +76,14 @@ for p in `+list+`; do [ "$p" = "$last" ] && { printf ii; exit 0; }; done
 exit 1
 `)
 	write("apt-get", `echo "apt-get $*" >> `+calls+"\n")
+	// apt-cache: as the real one, rdepends --installed lists an alternative that provides a package
+	// though it isn't installed (docker-ce for docker.io here; CI's runner listed one and the purge
+	// kept docker.io, the bug metal found with dnsmasq-base-lua). Never the machine's own apt-cache.
+	write("apt-cache", `last=""; for a in "$@"; do last=$a; done
+echo "$last"; echo "Reverse Depends:"
+[ "$last" = docker.io ] && echo " |docker-ce"
+exit 0
+`)
 	return dir, calls
 }
 
@@ -110,15 +118,20 @@ func TestACutOffInstallIsRecordedAndPurged(t *testing.T) {
 	if _, err := os.Stat(rec + ".before-123"); !os.IsNotExist(err) {
 		t.Errorf("the snapshot stayed: %v", err)
 	}
-	// A line the record shouldn't have: not watched, or not a package name. Neither is purged.
+	// A line the record shouldn't have: not a package name. It isn't purged.
 	if err := os.WriteFile(rec, append(got, []byte("bad;reboot\n$(reboot)\n")...), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	steps := Plan(PlanInput{Purge: []string{"docker.io"}, PurgeRecorded: true})
-	run(steps[stepIndex(t, steps, "purge docker.io")].Script)
+	out := run(steps[stepIndex(t, steps, "purge docker.io")].Script)
 	c, _ := os.ReadFile(calls)
-	if !strings.Contains(string(c), "apt-get -o "+"DPkg::Lock::Timeout=300 purge -y -qq docker.io qemu-utils virtiofsd\n") {
-		t.Fatalf("apt-get was asked: %q (want docker.io and the recorded watched ones, not somepkg)", c)
+	// Everything the record names that is installed, the dependency it brought (somepkg) too, in
+	// one transaction; nothing it doesn't name (adduser, the host's own), and never an autoremove.
+	if !strings.Contains(string(c), "apt-get -o "+"DPkg::Lock::Timeout=300 purge -y -qq docker.io qemu-utils somepkg virtiofsd\n") {
+		t.Fatalf("apt-get was asked: %q (want docker.io and every recorded package, in one purge)\nthe step said: %s", c, out)
+	}
+	if strings.Contains(string(c), "adduser") || strings.Contains(string(c), "reboot") || strings.Contains(string(c), "autoremove") {
+		t.Errorf("a package the record doesn't name was purged, or an autoremove ran: %q", c)
 	}
 	// With nothing planned and nothing recorded, nothing is purged.
 	if err := os.WriteFile(rec, nil, 0o600); err != nil {

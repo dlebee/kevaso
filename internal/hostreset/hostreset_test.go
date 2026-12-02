@@ -144,7 +144,7 @@ func TestPlanOrder(t *testing.T) {
 		"remove containers", "stop docker", "remove Kevaso's podman containers",
 		"delete links", "delete docker0", "delete Docker's iptables chains", "delete addresses", "delete the IPv6 addresses", "delete nftables tables", "restore net.ipv4.ip_forward",
 		"restore net.ipv6.conf.all.forwarding",
-		"remove volume group", "finish an interrupted package install", "purge docker.io",
+		"remove volume group", "note the packages installed now", "finish an interrupted package install", "purge docker.io",
 		"unmount what is mounted", "remove Kevaso's files", "remove the tests' /etc/hosts", "remove kevaso-* users",
 		RecordStep,
 	}
@@ -272,7 +272,7 @@ func TestPlanPurgesOnlyWhatItIsGiven(t *testing.T) {
 	}
 	steps := Plan(PlanInput{Purge: []string{"docker.io", "bad;rm -rf /"}, IPForward: "0"})
 	p := steps[stepIndex(t, steps, "purge")]
-	if !strings.Contains(p.Script, "purge -y -qq docker.io &&") || strings.Contains(p.Script, "bad") {
+	if !strings.Contains(p.Script, "p='docker.io'\n") || strings.Contains(p.Script, "bad") || strings.Contains(p.Script, "autoremove") {
 		t.Errorf("purge step: %q", p.Script)
 	}
 }
