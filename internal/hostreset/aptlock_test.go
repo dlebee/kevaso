@@ -13,15 +13,14 @@ import (
 // install does. No step ever runs a blanket autoremove: it took the host's own orphans
 // (pollinate on an OVH host).
 func TestPurgeWaitsForTheDpkgLock(t *testing.T) {
-	steps := Plan(PlanInput{Purge: []string{"qemu-utils", "virtiofsd"}, IPForward: "0"})
-	s := steps[stepIndex(t, steps, "purge")].Script
-	if want := "apt-get -o " + hostpkg.LockTimeout + " purge -y -qq qemu-utils virtiofsd"; !strings.Contains(s, want) {
-		t.Errorf("purge step lacks %q: %q", want, s)
-	}
-	steps = Plan(PlanInput{Purge: []string{"qemu-utils"}, PurgeRecorded: true, IPForward: "0"})
-	s = steps[stepIndex(t, steps, "purge")].Script
-	if want := "apt-get -o " + hostpkg.LockTimeout + " purge -y -qq $q"; !strings.Contains(s, want) {
-		t.Errorf("the recorded orphans' purge doesn't wait for the lock: %q", s)
+	for _, rec := range []bool{false, true} {
+		steps := Plan(PlanInput{Purge: []string{"qemu-utils", "virtiofsd"}, PurgeRecorded: rec, IPForward: "0"})
+		s := steps[stepIndex(t, steps, "purge")].Script
+		for _, want := range []string{"apt-get -o " + hostpkg.LockTimeout + " purge -y -qq $p", "apt-get -o " + hostpkg.LockTimeout + " purge -y -qq $n"} {
+			if !strings.Contains(s, want) {
+				t.Errorf("record %v: purge step lacks %q: %q", rec, want, s)
+			}
+		}
 	}
 	for _, in := range []PlanInput{{Purge: []string{"qemu-utils"}}, {Purge: []string{"qemu-utils"}, PurgeRecorded: true}, {PurgeRecorded: true}} {
 		for _, st := range Plan(in) {
