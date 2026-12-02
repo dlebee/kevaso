@@ -353,6 +353,7 @@ func placeDeletedHost(s *v1.Silo, st v1.SiloStatus, now time.Time, env scheduler
 		ready.Message = "recreating after " + host + " was deleted"
 		st.Init = nil
 		if st.Image != nil {
+			st.Image.Resets = st.Image.AppliedResets() // still applied ones: putting spec.reset back to one wipes nothing
 			st.Image.Running, st.Image.Reset = "", ""
 		}
 	} else if st.MovingFrom == host {
@@ -425,7 +426,7 @@ func DecideIn(s *v1.Silo, hosts []*v1.Host, silos []*v1.Silo, now time.Time, env
 		} else {
 			next := &v1.SiloImage{From: s.Spec.From(), Ref: ref}
 			if st.Image != nil {
-				next.Running, next.Reset = st.Image.Running, st.Image.Reset
+				next.Running, next.Reset, next.Resets = st.Image.Running, st.Image.Reset, st.Image.Resets
 			}
 			st.Image = next
 			imgCond.Status, imgCond.Reason, imgCond.Message = meta.ConditionTrue, "Resolved", s.Spec.From()+" → "+ref

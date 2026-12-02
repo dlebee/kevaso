@@ -5888,6 +5888,19 @@
  },
  {
   "id": "G-1023",
+  "guard": "only a new spec.reset value is a reset request",
+  "file": "api/v1/silo_reset.go",
+  "find": "return reset != \"\" && !slices.Contains(img.AppliedResets(), reset)",
+  "replace": "return reset != \"\"",
+  "mutation": "a value already applied resets again",
+  "packages": [
+   "./api/v1",
+   "./internal/agent"
+  ],
+  "protects": "spec.reset put back to a value the silo already had applied (an old manifest applied again) wipes nothing"
+ },
+ {
+  "id": "G-1024",
   "guard": "worker: a Linux worker's local endpoint asks the loaded bridge bindings which silo an address is (K-002), a Mac's doesn't (ADR 0012)",
   "file": "internal/worker/worker.go",
   "find": "\tif mac {\n\t\treturn nil\n\t}\n\treturn b.Port",

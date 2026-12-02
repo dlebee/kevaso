@@ -46,7 +46,10 @@
    `imagePull` is refused there.
 
 2. **Updating a silo is a reset, stop-first.** When `spec.image` resolves to something new, or
-   `spec.reset` changes (`kvo reset silo`), the host's agent stops the silo completely, then the
+   `spec.reset` is a new reset request (`kvo reset silo` sets a fresh time; a value the silo
+   already had applied, one of its last 8 in `status.image.reset` and `resets`, or `""`, asks for
+   nothing, so an old manifest applied again or the field put back after its reset ran wipes
+   nothing), the host's agent stops the silo completely, then the
    runtime's `Reset` (`kri.Resetter`, which every built-in runtime has) makes the disk or container
    fresh from the image, keeping the silo's name, address and volumes; `firstBoot` init steps run
    again. `status.image.running` says what it runs. A single silo's `update.strategy: StartFirst` is

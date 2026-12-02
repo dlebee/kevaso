@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1165,18 +1166,23 @@ func running(cur *v1.SiloImage, s *v1.Silo, image string) *v1.SiloImage {
 	if cur != nil && cur.Running == image {
 		next.Digest = cur.Digest // what was pulled for it (Create and Reset set a new one)
 	}
-	next.Running, next.Reset = image, s.Spec.Reset
+	if cur != nil { // the resets applied so far: a value among them is never a new request
+		next.Reset, next.Resets = cur.Reset, slices.Clone(cur.Resets)
+	}
+	next.Running = image
+	next.RecordReset(s.Spec.Reset)
 	return next
 }
 
-// update resets the silo onto image when that's due: its image changed, or spec.reset did. Always
+// update resets the silo onto image when that's due: its image changed, or spec.reset is a new
+// request (v1.SiloImage.ResetRequested: not one of the values it already had applied). Always
 // stop-first: the old copy is stopped completely before the new one exists, so two never run
 // (StartFirst needs a disk clone, which comes with moves). Volumes are kept; the disk or container
 // is fresh from the image, so firstBoot init steps run again. due says it acted (or must wait).
 func (a *Agent) update(ctx context.Context, rt kri.Runtime, s *v1.Silo, image string, vols []kri.Volume, diskPath string) (bool, error) {
 	due := func(s *v1.Silo) bool {
 		cur := s.Status.Image
-		return cur != nil && cur.Running != "" && (cur.Running != image || cur.Reset != s.Spec.Reset)
+		return cur != nil && cur.Running != "" && (cur.Running != image || cur.ResetRequested(s.Spec.Reset))
 	}
 	if !due(s) {
 		return false, nil

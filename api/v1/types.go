@@ -363,9 +363,11 @@ type SiloSpec struct {
 	// is Ready as soon as it runs. Until readiness passes it isn't Ready, so a rolling update
 	// waits, and a service with routeWhen: ready gets no traffic.
 	Probes *Probes `json:"probes,omitempty"`
-	// Reset, when it changes, puts the silo back onto its image (`kvo reset silo`): a fresh disk
-	// (or container) from the image, the same name, address and volumes. Any new value will do;
-	// kvo sets the time.
+	// Reset, set to a new value, puts the silo back onto its image (`kvo reset silo`): a fresh disk
+	// (or container) from the image, the same name, address and volumes. kvo sets the time, so
+	// each kvo reset is a new request. A value the silo already had applied (one of its last
+	// ResetsKept, status.image.reset and resets) asks for nothing: an old manifest applied again,
+	// or the field put back after its reset ran, wipes nothing. "" never resets.
 	Reset string `json:"reset,omitempty"`
 	// Restart, when it changes, restarts the silo where it is (`kvo restart silo`): the same disk
 	// or container and its volumes, stopped and started through its host's start path (its
@@ -662,6 +664,9 @@ type SiloImage struct {
 	Ref     string `json:"ref"`               // what the runtime is given
 	Running string `json:"running,omitempty"` // the ref the silo was created or last reset with
 	Reset   string `json:"reset,omitempty"`   // the spec.reset last applied
+	// Resets are the spec.reset values applied before Reset, oldest first: with Reset, at most
+	// ResetsKept. A spec.reset among them is not a new request (ResetRequested).
+	Resets []string `json:"resets,omitempty"`
 	// Digest is what the host actually pulled for Running (registry images: sha256:…), so an
 	// update shows even when a tag moved.
 	Digest string `json:"digest,omitempty"`
