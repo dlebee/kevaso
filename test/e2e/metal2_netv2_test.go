@@ -31,6 +31,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -100,7 +101,7 @@ func (p *pair) hostFirewall(v string) {
 func (p *pair) labLink() {
 	p.t.Helper()
 	m1, m2 := p.m1.cfg.ExternalIP, p.m2.cfg.ExternalIP
-	if os.Getenv("KEVASO_METAL_NETV2_FIREWALL") == "on" {
+	if netv2FirewallOn() {
 		// The firewall stays on: what a host with a real private network meets. The underlay runs
 		// over the mesh (kevaso0 is an inside interface), standing in for a private NIC with no
 		// tunnel of its own to admit, and a watch table logs each new connection on the lab link
@@ -147,6 +148,12 @@ ip link set %[1]s up
 		return err == nil, out
 	})
 }
+
+// netv2FirewallOn: NetV2 runs with the host firewall on (see labLink).
+func netv2FirewallOn() bool { return os.Getenv("KEVASO_METAL_NETV2_FIREWALL") == "on" }
+
+// synSource is the source address in a kernel log line of the watch table.
+var synSource = regexp.MustCompile(`SRC=(\S+) `)
 
 // meshAddr is a machine's mesh address (kevaso0's IPv4).
 func meshAddr(c *mt) string {
@@ -274,18 +281,39 @@ func TestMetal2NetV2(t *testing.T) {
 	}
 
 	// Egress from the IP: machine 2 answers with the address it sees.
-	p.c2.mustSh(`systemctl stop kvt-whoami 2>/dev/null || true
-systemd-run --unit=kvt-whoami python3 -c '
-import http.server as h
-class H(h.BaseHTTPRequestHandler):
-    def do_GET(s):
-        b = s.client_address[0].encode(); s.send_response(200); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
-    def log_message(s, *a): pass
-h.HTTPServer(("` + netLink2 + `", 18309), H).serve_forever()'`)
-	c.eventually("egress source ip leaves from the IP's address", 2*time.Minute, func() (bool, string) {
-		out, _ := c.in(ns, "mail", `python3 -c "import urllib.request as u; print(u.urlopen('http://`+netLink2+`:18309/', timeout=5).read().decode())" 2>&1`)
-		return strings.TrimSpace(out) == netMail, out
-	})
+	if netv2FirewallOn() {
+		// With the host firewall on, machine 2 drops a new connection to one of its own processes
+		// (a whoami listener there would be behind its policy drop), as a real outside server's
+		// host would not. The source is read where it arrives instead: the watch table logs the
+		// silo's SYN on the lab link, with its address, before the firewall's verdict. Every SYN
+		// seen must come from the IP's address.
+		since := strings.TrimSpace(p.c2.mustSh("date -u '+%Y-%m-%d %H:%M:%S'"))
+		c.eventually("egress source ip leaves from the IP's address (its SYN as it reaches machine 2)", 2*time.Minute, func() (bool, string) {
+			_, _ = c.in(ns, "mail", `python3 -c "import urllib.request as u; u.urlopen('http://`+netLink2+`:18309/', timeout=3)" 2>&1`)
+			out := p.c2.mustSh("journalctl -k --no-pager -o cat --since '" + since + "' | grep 'kvt-fw-in: ' | grep 'DST=" + netLink2 + " ' | grep 'DPT=18309 ' || true")
+			srcs := map[string]bool{}
+			for _, m := range synSource.FindAllStringSubmatch(out, -1) {
+				srcs[m[1]] = true
+			}
+			if len(srcs) == 0 {
+				return false, "no SYN to " + netLink2 + ":18309 seen on " + netLink + " yet"
+			}
+			return len(srcs) == 1 && srcs[netMail], fmt.Sprint("sources seen: ", srcs)
+		})
+	} else {
+		p.c2.mustSh(`systemctl stop kvt-whoami 2>/dev/null || true
+	systemd-run --unit=kvt-whoami python3 -c '
+	import http.server as h
+	class H(h.BaseHTTPRequestHandler):
+	    def do_GET(s):
+	        b = s.client_address[0].encode(); s.send_response(200); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
+	    def log_message(s, *a): pass
+	h.HTTPServer(("` + netLink2 + `", 18309), H).serve_forever()'`)
+		c.eventually("egress source ip leaves from the IP's address", 2*time.Minute, func() (bool, string) {
+			out, _ := c.in(ns, "mail", `python3 -c "import urllib.request as u; print(u.urlopen('http://`+netLink2+`:18309/', timeout=5).read().decode())" 2>&1`)
+			return strings.TrimSpace(out) == netMail, out
+		})
+	}
 
 	// The Internal service on the same silo: allowFrom, across the mesh.
 	c.eventually("the Internal service answers the silo allowFrom names", 2*time.Minute, func() (bool, string) {
