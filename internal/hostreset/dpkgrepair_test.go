@@ -76,9 +76,14 @@ for p in `+list+`; do [ "$p" = "$last" ] && { printf ii; exit 0; }; done
 exit 1
 `)
 	write("apt-get", `echo "apt-get $*" >> `+calls+"\n")
-	// apt-cache: no reverse dependencies. Without it the purge step asks the machine's own
-	// apt-cache (an Ubuntu CI runner has one) about its own packages, and keeps what they need.
-	write("apt-cache", "last=\"\"; for a in \"$@\"; do last=$a; done\necho \"$last\"; echo \"Reverse Depends:\"\nexit 0\n")
+	// apt-cache: as the real one, rdepends --installed lists an alternative that provides a package
+	// though it isn't installed (docker-ce for docker.io here; CI's runner listed one and the purge
+	// kept docker.io, the bug metal found with dnsmasq-base-lua). Never the machine's own apt-cache.
+	write("apt-cache", `last=""; for a in "$@"; do last=$a; done
+echo "$last"; echo "Reverse Depends:"
+[ "$last" = docker.io ] && echo " |docker-ce"
+exit 0
+`)
 	return dir, calls
 }
 
