@@ -135,21 +135,22 @@ func TestLiveTartSiloPushesAPane(t *testing.T) {
 		_, _ = rt.Exec(ctx, id, kri.ExecRequest{Command: []string{"sh", "-c", script}, Stdout: &out, Stderr: &out})
 		return strings.TrimSpace(out.String())
 	}
-	push := `curl -s -m 10 -w ' %{http_code}' -H 'Kevaso-Local: 1' -H 'Content-Type: application/json' ` +
+	// curl ends its output with HTTP=CODE (a 204 has no body: nothing comes before it).
+	push := `curl -s -m 10 -w 'HTTP=%{http_code}' -H 'Kevaso-Local: 1' -H 'Content-Type: application/json' ` +
 		`-d '{"panes":[{"pane":"build","kind":"status","state":"running","message":"from a macOS guest"}]}' http://169.254.42.1/v1/panes`
 	var got string
 	waitFor("the endpoint to answer the guest", func() bool { // it listens once the alias is up
 		got = in(push)
-		return strings.HasSuffix(got, " 204") || strings.HasSuffix(got, " 404") || strings.HasSuffix(got, " 403")
+		return strings.HasSuffix(got, "HTTP=204") || strings.HasSuffix(got, "HTTP=404") || strings.HasSuffix(got, "HTTP=403")
 	})
 	t.Logf("the guest's push: %s", got)
 	if before {
-		if !strings.Contains(got, "no Kevaso endpoint for this address") || !strings.HasSuffix(got, " 404") {
+		if !strings.Contains(got, "no Kevaso endpoint for this address") || !strings.HasSuffix(got, "HTTP=404") {
 			t.Fatalf("with the bridge's bindings the push should be refused: %q", got)
 		}
 		return
 	}
-	if got != " 204" {
+	if got != "HTTP=204" {
 		t.Fatalf("the guest's push: %q", got)
 	}
 	var p v1.Pane
