@@ -29,8 +29,11 @@ func setFirewall(ctx context.Context, c *client.Client, name, v string, say func
 		case err == nil:
 			say("host %s: Kevaso's host firewall %s", name, v)
 			return nil
-		case !client.IsConflict(err) || try >= 5:
+		case !client.IsConflict(err) || try >= client.ConflictTries-1:
 			return fmt.Errorf("host %s: firewall %s: %w", name, v, err)
+		}
+		if berr := client.BackOff(ctx, try); berr != nil {
+			return berr
 		}
 	}
 }

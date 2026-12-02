@@ -847,8 +847,11 @@ func convertHeld(ctx context.Context, c *client.Client, kc *admconfig.Config, h 
 		if err == nil {
 			break
 		}
-		if !client.IsConflict(err) || attempt > 5 {
+		if !client.IsConflict(err) || attempt >= client.ConflictTries-1 {
 			return err
+		}
+		if berr := client.BackOff(ctx, attempt); berr != nil { // its agent writes its status as it goes
+			return berr
 		}
 	}
 	say("host %s, a worker, registered as a system node too (%s)", h.Name, h.Role)
@@ -899,8 +902,11 @@ func setHold(ctx context.Context, c *client.Client, name string, hold bool) erro
 		}
 		cp.HoldAsLearner = hold
 		err := c.Update(ctx, &h)
-		if err == nil || !client.IsConflict(err) || attempt > 5 {
+		if err == nil || !client.IsConflict(err) || attempt >= client.ConflictTries-1 {
 			return err
+		}
+		if berr := client.BackOff(ctx, attempt); berr != nil { // its agent writes its status as it goes
+			return berr
 		}
 	}
 }

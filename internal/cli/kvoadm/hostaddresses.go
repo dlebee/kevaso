@@ -138,8 +138,11 @@ func editHostAddresses(ctx context.Context, c *client.Client, name, op string, m
 		if client.IsConflict(err) && errors.As(err, &e) && (strings.Contains(e.Message, "reserved") || strings.Contains(e.Message, "already") || strings.Contains(e.Message, "both")) {
 			return errors.New(e.Message) // a reserved or duplicate address: the server says which
 		}
-		if !client.IsConflict(err) || attempt > 5 {
+		if !client.IsConflict(err) || attempt >= client.ConflictTries-1 {
 			return err
+		}
+		if berr := client.BackOff(ctx, attempt); berr != nil { // its agent writes its status as it goes
+			return berr
 		}
 	}
 }
