@@ -10,10 +10,10 @@ for linux and darwin (`make vet-tags`), so tagged code cannot rot, but compiling
 
 | Tag | Where it can run | Tests | Run in CI |
 |---|---|---|---|
-| `e2e` | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | 20 | 1 |
+| `e2e` | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | 21 | 1 |
 | `metal` | bare metal (test/e2e/METAL.md) | 11 | 0 |
 | `metal` | two bare-metal machines (test/e2e/METAL.md) | 48 | 0 |
-| `metal` | one bare-metal machine (test/e2e/METAL.md) | 32 | 0 |
+| `metal` | one bare-metal machine (test/e2e/METAL.md) | 33 | 0 |
 
 CI's `e2e` job (ubuntu-latest, KVM, no SSH to itself) runs the tests in `test/e2e/ci-expected.txt`, and
 fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test below skips there.
@@ -25,6 +25,7 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestApprovals | test/e2e/approvals_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestVolumeClaimsOnAProvider | test/e2e/claims_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestContainerSilos | test/e2e/containers_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
+| TestHostFirewall | test/e2e/hostfirewall_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestIngressHTTPS | test/e2e/ingress_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestDaemonsAndUpkeep | test/e2e/keep_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
 | TestKvoadmInitMakesAReadyHost | test/e2e/kvoadm_test.go | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | skips |
@@ -50,8 +51,8 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestLabAPIHardening | test/e2e/lab_audit_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabEgressGateClosedRanges | test/e2e/lab_audit_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabEgressGateWideCIDR | test/e2e/lab_audit_test.go | bare metal (test/e2e/METAL.md) | skips |
+| TestLabClosedSiloIsNotForwarded | test/e2e/lab_forks_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabContainerDropsNetRaw | test/e2e/lab_forks_test.go | bare metal (test/e2e/METAL.md) | skips |
-| TestLabNoGrantSiloIsNotForwarded | test/e2e/lab_forks_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabOversizedDiskIsRefused | test/e2e/lab_forks_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabRemovingAllowFromResetsItsConnection | test/e2e/lab_forks_test.go | bare metal (test/e2e/METAL.md) | skips |
 | TestLabHostDelete | test/e2e/lab_hostdelete_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
@@ -63,7 +64,7 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestMetal2IngressRecordDeleted | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2InitStepUnderACut | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2ResetTakenBackDuringThePull | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
-| TestMetal2RootDiskKeptOverAConfirmedMove | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
+| TestMetal2RootDiskGoesAfterAConfirmedMove | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2StartClaimFreshThroughSlowInit | test/e2e/metal2_hc2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2StuckStopIsNotStopped | test/e2e/metal2_hc2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2UnreadableWatermarkClearsItself | test/e2e/metal2_hc2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
@@ -87,17 +88,17 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestMetal2Soak | test/e2e/metal2_more_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2Upgrade | test/e2e/metal2_more_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2EgressByNameRefusesPrivate | test/e2e/metal2_n3_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
-| TestMetal2InjectCutOff | test/e2e/metal2_n3cut_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
+| TestMetal2InterceptCutOff | test/e2e/metal2_n3cut_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2NetV2 | test/e2e/metal2_netv2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2OpenShellExperiment | test/e2e/metal2_osexp_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2Drain | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2Fence | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2HostLoss | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2Ingress | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
-| TestMetal2KeptWhenMissing | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2Mesh | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2Moves | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2NeverTwice | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
+| TestMetal2RemovedWhenMissing | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2Worker | test/e2e/metal2_tests_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2HeldServesLastState | test/e2e/metal2_yheld_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2ResetBackupRestoreWipesOnce | test/e2e/metal2_yrestore2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
@@ -125,6 +126,7 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestMetalLeases | test/e2e/metal_ops_test.go | one bare-metal machine (test/e2e/METAL.md) | skips |
 | TestMetalPanes | test/e2e/metal_ops_test.go | one bare-metal machine (test/e2e/METAL.md) | skips |
 | TestMetalVolumes | test/e2e/metal_ops_test.go | one bare-metal machine (test/e2e/METAL.md) | skips |
+| TestMetalPublicHost | test/e2e/metal_publichost_test.go | one bare-metal machine (test/e2e/METAL.md) | skips |
 | TestMetalRegistry | test/e2e/metal_registry_test.go | one bare-metal machine (test/e2e/METAL.md) | skips |
 | TestMetalRuntimeBounds | test/e2e/metal_runtimes_test.go | one bare-metal machine (test/e2e/METAL.md) | skips |
 | TestMetalSecretKeys | test/e2e/metal_secretkeys_test.go | one bare-metal machine (test/e2e/METAL.md) | skips |

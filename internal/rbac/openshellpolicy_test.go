@@ -7,9 +7,9 @@ import (
 	v1 "kevaso.com/core/api/v1"
 )
 
-// Editors create and delete OpenShellPolicies in their namespace, the same verbs as Grant.
+// Editors create and delete OpenShellPolicies in their namespace.
 // Viewers read them and do not create them.
-func TestOpenShellPoliciesFollowTheGrantRoles(t *testing.T) {
+func TestOpenShellPoliciesFollowTheEditorRoles(t *testing.T) {
 	p := builtinPolicy(
 		&v1.RoleBinding{ObjectMeta: meta.ObjectMeta{Name: "ed", Namespace: "d"},
 			RoleRef: v1.RoleRef{Kind: "ClusterRole", Name: "editor"}, Subjects: []v1.Subject{{Kind: "User", Name: "ed"}}},

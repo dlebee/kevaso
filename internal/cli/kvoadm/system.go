@@ -496,7 +496,7 @@ func lookAll(ctx context.Context, hosts []*SystemHost, stdin io.Reader, out io.W
 		if err != nil {
 			return fmt.Errorf("%s: %w\nnothing was changed on any machine", h.Name, err)
 		}
-		facts, fit, err := inspectMachine(ctx, conn, h.Kevasod, out)
+		facts, fit, err := inspectMachine(ctx, conn, h.InitOptions, out)
 		h.HostKey = conn.Fingerprint
 		_ = conn.Close()
 		if err != nil {
@@ -774,11 +774,14 @@ func joinHeld(ctx context.Context, c *client.Client, kc *admconfig.Config, h Sys
 	o.Cluster, o.keys = kc.Cluster(), kc.Folder()
 	host := &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"},
 		ObjectMeta: meta.ObjectMeta{Name: o.Name},
-		Spec: v1.HostSpec{InternalIP: o.InternalIP, ExternalIP: o.ExternalIP, Region: o.Region, Zone: o.Zone,
+		Spec: v1.HostSpec{InternalIP: o.InternalIP, ExternalIP: o.ExternalIP, Region: o.Region, Zone: o.Zone, Firewall: o.Firewall,
 			Components: v1.HostComponents{ControlPlane: &v1.ControlPlaneSpec{StateOnly: o.StateOnly, HoldAsLearner: true}}}}
 	switch err := c.Create(ctx, host); {
 	case client.IsAlreadyExists(err): // declared by a run that stopped: held all the same
 		if err := setHold(ctx, c, o.Name, true); err != nil {
+			return err
+		}
+		if err := setFirewall(ctx, c, o.Name, o.Firewall, say); err != nil {
 			return err
 		}
 	case err != nil:
@@ -837,6 +840,9 @@ func convertHeld(ctx context.Context, c *client.Client, kc *admconfig.Config, h 
 			return err
 		}
 		cur.Spec.Components.ControlPlane = &v1.ControlPlaneSpec{StateOnly: h.dbOnly(), HoldAsLearner: true}
+		if h.Firewall != "" {
+			cur.Spec.Firewall = h.Firewall
+		}
 		err := c.Update(ctx, &cur)
 		if err == nil {
 			break

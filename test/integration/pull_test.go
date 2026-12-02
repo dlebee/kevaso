@@ -168,19 +168,26 @@ func TestPrivateRegistryPull(t *testing.T) {
 	if err := ada.Call(ctx, http.MethodGet, "/apis/kevaso/v1/namespaces/web3/secrets/ghcr-pull/value", nil, &raw); status(err) != http.StatusForbidden {
 		t.Fatalf("a registry secret read back (it's write-only by default): %s %v", raw, err)
 	}
-	if err := ada.Create(ctx, grantObj("leak", v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "ghcr-pull", Key: v1.PasswordKey}}})); !client.IsInvalid(err) {
-		t.Fatalf("a grant handing a registry secret to a silo: %v", err)
+	saUses(t, ctx, c.admin, "web3", "app")
+	leak := silo("leak", "web3")
+	leak.Spec.ServiceAccount = "app"
+	leak.Spec.Secrets = []v1.SiloSecret{{Name: "ghcr-pull", Key: v1.PasswordKey}}
+	if err := ada.Create(ctx, leak); !client.IsInvalid(err) {
+		t.Fatalf("a silo given a registry secret: %v", err)
 	}
 
 	api := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "api", Namespace: "web3"},
 		Spec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "ghcr.io/acme/api:v1", Pull: &v1.ImagePull{Secrets: []string{"ghcr-pull"}}}, Resources: v1.Resources{Requests: v1.ResourceList{CPU: "1", Memory: "1Gi"}}}}
-	if err := ed.Create(ctx, api); status(err) != http.StatusForbidden || !strings.Contains(err.Error(), "may not use secret ghcr-pull") {
-		t.Fatalf("naming a pull secret without use on it: %v", err)
+	// A pull secret of the namespace is named freely, as in Kubernetes.
+	free := *api
+	free.Name = "free"
+	if err := ed.Create(ctx, &free); err != nil {
+		t.Fatalf("naming a pull secret: %v", err)
 	}
 	set := &v1.SiloSet{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "SiloSet"}, ObjectMeta: meta.ObjectMeta{Name: "pool", Namespace: "web3"},
 		Spec: v1.SiloSetSpec{Instances: 0, Template: v1.SiloTemplate{SiloSpec: api.Spec}}}
-	if err := ed.Create(ctx, set); status(err) != http.StatusForbidden {
-		t.Fatalf("a set naming a pull secret without use on it: %v", err)
+	if err := ed.Create(ctx, set); err != nil {
+		t.Fatalf("a set naming a pull secret: %v", err)
 	}
 	for what, bad := range map[string]struct {
 		spec v1.SiloSpec

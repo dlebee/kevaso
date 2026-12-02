@@ -28,10 +28,14 @@ import (
 //   - a silo of each runs: kvo exec, a terminal of the Mac's size (kvo exec -it), the name it
 //     has on its gateway;
 //   - what OpenShell can't do is refused at admission with its reason: a service (a HostPort
-//     one: it has no network card), a file or env delivery, the local endpoint (broker), a
-//     registry pull;
-//   - a secret by inject: the silo holds OpenShell's placeholder, the stand-in API sees the key,
-//     a name no grant allows is refused, the key is nowhere inside;
+//     one: it has no network card), an intercept secret (not supported by this runtime: OpenShell's
+//     own proxy terminates the sandbox's TLS), a registry pull; env, envFrom, broker, sign and
+//     proxy are accepted (TestOpenShellSilos covers them on Lima);
+//   - file and once secrets are written into the sandbox's /dev/shm as its own user: a file
+//     there, rewritten on rotation, and a once file read once, then gone;
+//   - egress: with no EgressPolicy a sandbox reaches nothing outside (OpenShell allows only what
+//     its policy lists); an EgressPolicy selecting it opens the stand-in API's name, applied to
+//     the running sandbox, and a name it doesn't list stays refused;
 //   - the gateway stopped behind Kevaso's back: the agent starts the silo again; kvo reset makes
 //     it fresh (a file written before is gone); delete leaves nothing of it on its gateway;
 //   - the runtimes are taken off again. kvoadm reset at the end of the run covers what they
@@ -42,7 +46,7 @@ import (
 func TestMetalOpenShell(t *testing.T) {
 	c := metal(t)
 	ns := "osh"
-	c.namespace(ns, "grant/api", "grant/files", "grant/vars", "grant/broker", "grant/preload", "secret/api-key", "secret/plain", "secret/regcred")
+	c.namespace(ns, "egresspolicy/api", "secret/plain", "secret/signer", "secret/shm", "secret/shm-once", "secret/regcred")
 
 	// Side by side: a microVM and a docker silo, from before the runtimes are added.
 	c.apply(vmEcho(ns, "vmside", 8080) + "---\n" + boxEcho(ns, "ctside", 8080))
@@ -62,29 +66,20 @@ func TestMetalOpenShell(t *testing.T) {
 	c.runtimeReady("openshell-container", 25*time.Minute)
 	c.expect("OpenShell's package is installed", c.mustSh("dpkg-query -W -f '${Status} ${Version}' "+openshell.Package+" 2>&1"), "install ok installed "+strings.TrimPrefix(openshell.Version, "v"))
 
-	// Refused at admission, each with its reason.
-	apiKey := randomValue(t, "sk-os-")
-	c.must(apiKey, "create", "secret", "api-key", "-n", ns, "--from-file", "token=-", "--allow", "inject", "--write-only")
+	// Refused at admission, each with its reason. The secrets allow every way, so the refusal is
+	// OpenShell's.
 	c.must("x", "create", "secret", "plain", "-n", ns, "--from-file", "token=-")
 	c.must("x", "create", "secret", "regcred", "-n", ns, "--type", "registry", "--server", "registry.example", "--username", "u", "--from-file", "password=-")
 	osSilo := func(name, runtime, extra string) string {
 		return fmt.Sprintf("---\napiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: %s, namespace: %s }\nspec:\n  runtime: %s\n  container: { image: ubuntu-24.04 }\n  resources: { requests: { cpu: 1, memory: 1Gi } }\n%s",
 			name, ns, runtime, extra)
 	}
-	grant := func(name, secret string) string {
-		return fmt.Sprintf("---\napiVersion: kevaso/v1\nkind: Grant\nmetadata: { name: %s, namespace: %s }\nspec:\n  secrets:\n    - %s\n", name, ns, secret)
-	}
-	c.apply(grant("files", "{ name: plain, key: token, deliver: file, path: /run/secrets/plain }") +
-		grant("vars", "{ name: plain, key: token, deliver: env, env: PLAIN }") + grant("broker", "{ name: plain, key: token, deliver: broker }") +
-		grant("preload", "{ name: api-key, key: token, deliver: inject, env: LD_PRELOAD, to: { host: "+osInetName+" } }"))
 	for _, rt := range []string{"openshell", "openshell-container"} {
 		for what, c2 := range map[string]struct{ extra, want string }{
-			"a HostPort service":                {"  ports: [{ name: web, port: 18150 }]\n  services:\n    - type: HostPort\n      ports: [{ port: web }]\n", "no network interface, so no service"},
-			"a file delivery":                   {"  grants: [files]\n", "can't put a file or a variable in an OpenShell sandbox"},
-			"an env delivery":                   {"  grants: [vars]\n", "can't put a file or a variable in an OpenShell sandbox"},
-			"the local endpoint (broker)":       {"  grants: [broker]\n", "can't reach the host's local endpoint"},
-			"a registry pull":                   {"", "OpenShell pulls images through its own gateway"},
-			"an inject into LD_PRELOAD (K-066)": {"  grants: [preload]\n", "LD_* variables steer"},
+			"a HostPort service":      {"  ports: [{ name: web, port: 18150 }]\n  services:\n    - type: HostPort\n      ports: [{ port: web }]\n", "no network interface, so no service"},
+			"a file outside /dev/shm": {"  secrets: [{ name: plain, key: token, deliver: file, path: /run/secrets/plain }]\n", "must be a clean path under /dev/shm/"},
+			"intercept":               {"  secrets: [{ name: plain, key: token, deliver: intercept, to: { host: " + osInetName + " } }]\n", "not supported by this runtime (" + rt + "): use proxy, broker or env instead"},
+			"a registry pull":         {"", "OpenShell pulls images through its own gateway"},
 		} {
 			m := osSilo("refused", rt, c2.extra)
 			if what == "a registry pull" {
@@ -100,26 +95,52 @@ func TestMetalOpenShell(t *testing.T) {
 		}
 	}
 
-	// A silo of each, with a key by inject. A sandbox resolves names through OpenShell's own DNS,
-	// not the host's /etc/hosts, and that refuses a name for a loopback address: the stand-in API
-	// gets a public name (sslip.io) for a private address on a link of the test's on the machine
-	// (kvt-inet0, which the reset removes), with a certificate from the stand-in internet's CA.
+	// A silo of each, labelled for the EgressPolicy below. A sandbox resolves names through
+	// OpenShell's own DNS, not the host's /etc/hosts, and that refuses a name for a loopback
+	// address: the stand-in API gets a public name (sslip.io) for a private address on a link of
+	// the test's on the machine (kvt-inet0, which the reset removes), with a certificate from the
+	// stand-in internet's CA (which OpenShell's proxy trusts through --egress-extra-ca).
 	c.mustSh(osInetSetup)
-	c.apply(`apiVersion: kevaso/v1
-kind: Grant
-metadata: { name: api, namespace: ` + ns + ` }
-spec:
-  secrets:
-    - { name: api-key, key: token, deliver: inject, env: API_KEY, to: { host: ` + osInetName + ` } }
-` + osSilo("osvm", "openshell", "  grants: [api]\n") + osSilo("osct", "openshell-container", "  grants: [api]\n"))
+	// Each with a file and a once secret, written as the sandbox's user into its /dev/shm.
+	shm, shmOnce := randomValue(t, "shm-"), randomValue(t, "once-")
+	c.must(shm, "create", "secret", "shm", "-n", ns, "--from-file", "token=-")
+	c.must(shmOnce, "create", "secret", "shm-once", "-n", ns, "--from-file", "token=-")
+	const shmSecrets = "  secrets:\n    - { name: shm, key: token, deliver: file }\n    - { name: shm-once, key: token, deliver: once }\n"
+	c.apply(withLabels(osSilo("osvm", "openshell", shmSecrets), "egress: os") + withLabels(osSilo("osct", "openshell-container", shmSecrets), "egress: os"))
 	c.waitRunning(ns, 35*time.Minute, "osvm", "osct")
 
+	// No EgressPolicy: OpenShell allows nothing outside. (OpenShell takes at most 4 MiB of piped
+	// stdin: the client compressed.)
 	hget := buildHget(t, c.arch)
 	kvoBin := buildKvo(t)
+	for _, s := range []string{"osvm", "osct"} {
+		var o bytes.Buffer
+		if code := kvo.Run(c.ctx, []string{"exec", "silo", s, "-n", ns, "--", "sh", "-c", "gunzip -c > /sandbox/hget && chmod +x /sandbox/hget"}, bytes.NewReader(hget), &o, &o); code != 0 {
+			t.Fatalf("upload hget to %s: %d %s", s, code, o.String())
+		}
+		if got, _ := c.in(ns, s, `/sandbox/hget https://`+osInetName+`/`); strings.HasPrefix(got, "200") {
+			t.Errorf("%s, no EgressPolicy: the stand-in API answered: %q", s, got)
+		} else {
+			t.Logf("%s, no EgressPolicy: the stand-in API refused (%s)", s, firstLineOf(got))
+		}
+	}
+	// An EgressPolicy selecting both opens the stand-in API's name.
+	c.apply(egressPolicy(ns, "api", "egress=os", "{ to: "+osInetName+" }"))
 	for _, s := range []string{"osvm", "osct"} {
 		t.Run(s, func(t *testing.T) {
 			c := c.with(t)
 			c.expect("kvo exec", func() string { o, _ := c.in(ns, s, "echo exec-ok"); return o }(), "exec-ok")
+			// file and once, in /dev/shm.
+			c.eventually("a file secret in /dev/shm", 2*time.Minute, func() (bool, string) {
+				o, _ := c.in(ns, s, "cat /dev/shm/secrets/shm/token")
+				return o == shm, o
+			})
+			o, _ := c.in(ns, s, "cat /dev/shm/secrets/shm-once/token")
+			c.expect("a once secret: its first read gives the value", o, shmOnce)
+			c.eventually("a once secret: gone after its first read", 30*time.Second, func() (bool, string) {
+				o, _ := c.in(ns, s, "cat /dev/shm/secrets/shm-once/token 2>/dev/null || echo gone")
+				return o == "gone", o
+			})
 			// A terminal of the Mac's size, its exit code.
 			p := startPty(t, c.ctx, kvoBin, 29, 97, "exec", "-it", "silo", s, "-n", ns, "--", "sh", "-c", `echo "tty=$(tty) size=$(stty size)"; exit 5`)
 			p.waitFor("kvo exec -it: a terminal of the Mac's size", regexp.MustCompile(`tty=/dev/pts/\d+ size=29 97`), 2*time.Minute)
@@ -134,24 +155,15 @@ spec:
 			}
 			t.Logf("its hostname inside: %s; its sandbox: %s", func() string { o, _ := c.in(ns, s, "hostname"); return o }(), name)
 
-			// The key by inject (OpenShell takes at most 4 MiB of piped stdin: the client compressed).
-			var o bytes.Buffer
-			if code := kvo.Run(c.ctx, []string{"exec", "silo", s, "-n", ns, "--", "sh", "-c", "gunzip -c > /sandbox/hget && chmod +x /sandbox/hget"}, bytes.NewReader(hget), &o, &o); code != 0 {
-				t.Fatalf("upload hget: %d %s", code, o.String())
-			}
-			env, _ := c.in(ns, s, "echo $API_KEY")
-			if !strings.HasPrefix(env, "openshell:resolve:env:") || strings.Contains(env, apiKey) {
-				t.Fatalf("API_KEY in the silo is %q, want OpenShell's placeholder", env)
-			}
-			got, _ := c.in(ns, s, `/sandbox/hget https://`+osInetName+`/v1/models "Authorization=Bearer $API_KEY"`)
-			c.expect("the placeholder became the key on the way out", got, `"auth": "`+metalHash("Bearer "+apiKey)+`"`)
+			// The EgressPolicy, applied to the running sandbox: its name answers, nothing else.
+			c.eventually("the name the EgressPolicy lists answers", 3*time.Minute, func() (bool, string) {
+				got, _ := c.in(ns, s, `/sandbox/hget https://`+osInetName+`/v1/models`)
+				return strings.HasPrefix(got, "200") && strings.Contains(got, `"auth": "none"`), got
+			})
 			if got, _ := c.in(ns, s, `/sandbox/hget https://example.com/`); strings.HasPrefix(got, "200") {
-				t.Errorf("a name no grant allows answered: %q", got)
+				t.Errorf("a name the EgressPolicy doesn't list answered: %q", got)
 			} else {
-				t.Logf("a name no grant allows: refused (%s)", firstLineOf(got))
-			}
-			if n, _ := c.in(ns, s, fmt.Sprintf("grep -rl -F -e '%s' /sandbox /tmp 2>/dev/null | wc -l; env | grep -c -F -e '%s'", apiKey, apiKey)); strings.Join(strings.Fields(n), " ") != "0 0" {
-				t.Errorf("the key is inside the silo: %q", n)
+				t.Logf("a name the EgressPolicy doesn't list: refused (%s)", firstLineOf(got))
 			}
 
 			// Its gateway stopped behind Kevaso's back: the silo is started again.
@@ -206,10 +218,10 @@ spec:
 }
 
 // osInetName is the stand-in API for OpenShell's sandboxes: a public name for 192.168.250.1.
-const osInetName = "kvt-inject.192-168-250-1.sslip.io"
+const osInetName = "kvt-api.192-168-250-1.sslip.io"
 
 // osInetSetup serves osInetName on 192.168.250.1:443 (a dummy link, kvt-inet0) like
-// metalInetSetup's server (the same CA, which the egress gate trusts), as a transient unit the
+// metalInetSetup's server (the same CA, which OpenShell's proxy trusts), as a transient unit the
 // reset stops (kvt-inet-os).
 const osInetSetup = `set -e; cd /var/lib/kvt-inet
 ip link show kvt-inet0 >/dev/null 2>&1 || { ip link add kvt-inet0 type dummy; ip link set kvt-inet0 up; }

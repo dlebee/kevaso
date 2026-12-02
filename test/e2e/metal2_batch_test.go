@@ -131,18 +131,20 @@ func TestMetal2InitStepUnderACut(t *testing.T) {
 	}
 }
 
-// TestMetal2RootDiskKeptOverAConfirmedMove is the review's root-disk claim A (K-004): a microVM
-// (no opt-in) moved off machine 2 while that one is cut off (kvo move --confirm-fenced), machine 2
-// back in contact: its root disk stays there (the unit stopped), the Host lists the silo as kept
-// ("no handoff from this host"), and a move back starts that same disk (a file written before is
-// there).
+// TestMetal2RootDiskGoesAfterAConfirmedMove is K-004 as the admin cleanup wave settled it: a
+// microVM (no opt-in) moved off machine 2 while that one is cut off (kvo move --confirm-fenced),
+// machine 2 back in contact: machine 2 deletes its copy, root disk and all, as a kubelet does (a
+// silo's root disk is ephemeral; only declared local Volumes stay, and a local claim pins its
+// silo to its host, so such a silo is never moved this way: TestMetalVolumes and
+// TestMetal2VolumeDroppedFromSpec cover a local Volume outliving its copy). Nothing is listed as
+// kept, and a move back starts afresh from the image (a file written before is gone).
 //
 // Listens on nothing outside.
-func TestMetal2RootDiskKeptOverAConfirmedMove(t *testing.T) {
+func TestMetal2RootDiskGoesAfterAConfirmedMove(t *testing.T) {
 	p := metal2(t)
 	p.ensureTwoWorkers()
 	c := p.c1
-	ns := "rootkept2"
+	ns := "rootgoes2"
 	c.namespace(ns)
 	t.Cleanup(p.uncut)
 	// The VM must start on machine 2: machine 1 is cordoned while it is placed. No hostSelector,
@@ -160,6 +162,12 @@ func TestMetal2RootDiskKeptOverAConfirmedMove(t *testing.T) {
 	}
 	s := c.silo(ns, "vm")
 	n := cloudhypervisor.NamesFor(kri.ID{Namespace: ns, Name: "vm", UID: s.UID})
+	rootLV := func() string {
+		return strings.TrimSpace(p.c2.mustSh("lvs --noheadings -o lv_name kevaso | tr -d ' ' | grep -x '" + n.LV + "' || true"))
+	}
+	if rootLV() == "" {
+		t.Fatalf("no root disk %s on machine 2 before the cut", n.LV)
+	}
 	p.cut()
 	c.eventually(metalHost2+" lost", 3*time.Minute, func() (bool, string) {
 		h := c.hostNamed(metalHost2)
@@ -175,29 +183,31 @@ func TestMetal2RootDiskKeptOverAConfirmedMove(t *testing.T) {
 		return s.Status.Host == metalHost && s.Status.Phase == "Running", s.Status.Host + " " + s.Status.Phase
 	})
 	c.eventually(metalHost2+" is Ready again", 5*time.Minute, func() (bool, string) { return c.hostReady(metalHost2) })
-	time.Sleep(time.Minute)
-	c.expect("machine 2 keeps its root disk", p.c2.mustSh("lvs --noheadings -o lv_name kevaso | tr -d ' '"), n.LV)
+	c.eventually("machine 2 deletes its copy: the root disk goes", 5*time.Minute, func() (bool, string) {
+		l := rootLV()
+		return l == "", l
+	})
 	if a := strings.TrimSpace(p.c2.mustSh("systemctl is-active " + n.Unit + " || true")); a == "active" {
 		t.Error("machine 2 runs its old copy")
 	}
-	c.eventually("machine 2 lists it as kept, with no handoff", 3*time.Minute, func() (bool, string) {
-		h := c.hostNamed(metalHost2)
-		for _, cd := range h.Status.Conditions {
-			if strings.Contains(cd.Message, ns+"/vm") && strings.Contains(cd.Message, "no handoff from this host") {
-				return true, cd.Message
-			}
+	if why := p.c2.mustSh("journalctl -u kevasod --no-pager --since '-20min' | grep 'removing " + ns + "/vm from cloud-hypervisor' | tail -1 || true"); !strings.Contains(why, "placed on") {
+		t.Errorf("machine 2 doesn't say it removed its copy for the move: %q", why)
+	} else {
+		t.Logf("machine 2: %s", strings.TrimSpace(why))
+	}
+	for _, cd := range c.hostNamed(metalHost2).Status.Conditions {
+		if strings.Contains(cd.Message, ns+"/vm") {
+			t.Errorf("machine 2 still lists the silo: %s %s", cd.Type, cd.Message)
 		}
-		return false, fmt.Sprint(h.Status.Conditions)
-	})
-	// A move back to machine 2 starts that same disk (Create never removes a root volume it
-	// didn't make: the kept one is used).
+	}
+	// A move back to machine 2 starts afresh from the image: nothing of the old copy is left.
 	c.must("", "move", "silo", "vm", "-n", ns, "--to", metalHost2, "--recreate")
 	c.eventually("it runs on machine 2 again", 15*time.Minute, func() (bool, string) {
 		s := c.silo(ns, "vm")
 		return s.Status.Host == metalHost2 && s.Status.Phase == "Running", s.Status.Host + " " + s.Status.Phase
 	})
-	got, _ := c.in(ns, "vm", "cat /root/marker 2>&1")
-	c.expect("the same disk: the file written before is there", got, "before")
+	got, _ := c.in(ns, "vm", "test -e /root/marker && echo still || echo fresh")
+	c.expect("a fresh disk: the file written before is gone", got, "fresh")
 }
 
 // TestMetal2ResetTakenBackDuringThePull is the review's reset gate (K-004): a container silo,
@@ -306,9 +316,10 @@ func TestMetal2DrainDuringAMove(t *testing.T) {
 
 // TestMetal2IngressRecordDeleted is ingress-3's IB-1 on a real nginx class (K-089, K-090): a
 // class of the test's own (ib), its controller on machine 1, Ingresses a, b and new served, one
-// held at its last good version (broken). A request loop on machine 1 asks every served host
-// five times a second throughout. The applied record deleted from the controller and kevasod
-// restarted: nginx's config is unchanged, no answer changed, the class says it's held and why.
+// held at its last good version (broken). A request loop on machine 1, in the controller's
+// network namespace, asks every served host five times a second throughout. The applied record
+// deleted from the controller and kevasod restarted: nginx's config is unchanged, no answer
+// changed, the class says it's held and why.
 // Then the broken Ingress fixed: the class applies, the record is back (0600), still all 200.
 //
 // Listens on nothing outside (the class's ports are internal).
@@ -366,12 +377,16 @@ spec:
 	c.waitRunning("kevaso-system", 10*time.Minute, "ingress-ib")
 	c.waitRunning(ns, 10*time.Minute, "app")
 	c.apply(ing("new", "new.ib.test", ""))
-	ip := c.silo("kevaso-system", "ingress-ib").Status.SiloIP
+	// The requests are made in the controller's own network namespace (nsenter), to nginx on
+	// 127.0.0.1: a process on the host doesn't reach a silo's address (kni's hostout drops a new
+	// connection onto the bridge unless it is the agent's), and what IB-1 watches is what nginx
+	// serves, not the bridge.
 	ctl := "docker ps -q --filter label=kevaso.com/name=ingress-ib | head -1"
+	inCtl := "nsenter -t $(docker inspect -f '{{.State.Pid}}' $(" + ctl + ")) -n "
 	hosts := []string{"a.ib.test", "b.ib.test", "broken.ib.test", "new.ib.test"}
 	c.eventually("every served host answers 200", 3*time.Minute, func() (bool, string) {
 		for _, h := range hosts {
-			if out, _ := p.c1.sh("curl -s -o /dev/null -w '%{http_code}' -H 'Host: " + h + "' http://" + ip + "/"); out != "200" {
+			if out, _ := p.c1.sh(inCtl + "curl -s -o /dev/null -w '%{http_code}' -H 'Host: " + h + "' http://127.0.0.1/"); out != "200" {
 				return false, h + " " + out
 			}
 		}
@@ -385,7 +400,7 @@ spec:
 	})
 	// The loop: every answer that isn't 200, with its time.
 	loop := `mkdir -p /var/lib/kvt-ib; : > /var/lib/kvt-ib/answers.log
-systemd-run --unit=kvt-ib-loop sh -c 'while :; do for h in ` + strings.Join(hosts, " ") + `; do c=$(curl -s -m 2 -o /dev/null -w "%{http_code}" -H "Host: $h" http://` + ip + `/); [ "$c" = 200 ] || echo "$(date +%T.%N) $h $c" >> /var/lib/kvt-ib/answers.log; done; sleep 0.2; done' >/dev/null`
+systemd-run --unit=kvt-ib-loop sh -c 'while :; do pid=$(docker inspect -f "{{.State.Pid}}" $(` + ctl + `)); for h in ` + strings.Join(hosts, " ") + `; do c=$(nsenter -t "$pid" -n curl -s -m 2 -o /dev/null -w "%{http_code}" -H "Host: $h" http://127.0.0.1/); [ "$c" = 200 ] || echo "$(date +%T.%N) $h $c" >> /var/lib/kvt-ib/answers.log; done; sleep 0.2; done' >/dev/null`
 	p.c1.mustSh(loop)
 	changed := func() string { return strings.TrimSpace(p.c1.mustSh("cat /var/lib/kvt-ib/answers.log")) }
 

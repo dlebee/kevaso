@@ -38,8 +38,8 @@ import (
 //   - hosts with role worker: read only what running the silos on them takes
 //     (hack/design/worker-reads.md). Hosts, Silos, Services, IngressClasses, IPs, StorageClasses,
 //     Providers and Volumes, cluster-wide;
-//     Grants, Secrets (never a value), Leases and Ingresses only for a silo placed on them or
-//     moving to or from them; nothing else. They write only their own Host's status and the status
+//     Secrets (never a value), Leases and Ingresses only for a silo placed on them or moving to
+//     or from them, EgressPolicies only of a namespace with one; nothing else. They write only their own Host's status and the status
 //     of silos placed on them (they can't move a silo elsewhere), and of the ingress controllers
 //     among them in their IngressClass;
 //   - anyone without credentials: only POST /enroll, with a join token.
@@ -363,7 +363,7 @@ func hostAuthorize(id pki.Identity, r *http.Request, t target) bool {
 			return false
 		}
 		if r.Method == http.MethodGet {
-			// Which kinds. A Grant, Secret, Lease, Ingress or OpenShellPolicy still has to belong
+			// Which kinds. An EgressPolicy, Secret, Lease, Ingress or OpenShellPolicy still has to belong
 			// to a silo on this host (authorizeRequest, which can see the stored objects).
 			return workerReadableKind(t.kind.Kind)
 		}

@@ -34,6 +34,8 @@ import (
 	"kevaso.com/core/api/client"
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
+	"kevaso.com/core/builtin/hostfirewall"
+	"kevaso.com/core/builtin/hostfirewall/nftables"
 	"kevaso.com/core/internal/etcd"
 	"kevaso.com/core/internal/kms"
 	"kevaso.com/core/internal/leader"
@@ -515,8 +517,59 @@ func startStateOnly(ctx context.Context, cfg Config, st *cpStore) (*Running, err
 		_ = st.Close()
 		close(r.done)
 	}()
+	if cfg.HostFirewall { // no API here: the firewall reads the Hosts from the store, as the heartbeat writes its own
+		fw := &hostfirewall.Agent{HostName: cfg.HostName, DataDir: cfg.DataDir, Log: cfg.Log, Driver: nftables.Driver{}, Tracked: true,
+			Hosts: func(ctx context.Context) ([]*v1.Host, error) {
+				hs, err := storeHosts(ctx, st)
+				out := make([]*v1.Host, len(hs))
+				for i := range hs {
+					out[i] = &hs[i]
+				}
+				return out, err
+			},
+			Report: func(ctx context.Context, status meta.ConditionStatus, reason, msg string) error {
+				return storeHostCondition(ctx, st, cfg, meta.Condition{Type: hostfirewall.Condition, Status: status, Reason: reason, Message: msg})
+			}}
+		go func() {
+			if err := fw.Run(ctx); err != nil {
+				cfg.Log("hostfirewall: %v", err)
+			}
+		}()
+	}
 	cfg.Log("db-only system node %s: etcd member only (peer %s), no API", cfg.HostName, st.etcd.PeerURL)
 	return r, nil
+}
+
+// storeHostCondition sets one condition on this host's Host in the store, when it changed (a
+// compare-and-swap, like the heartbeat).
+func storeHostCondition(ctx context.Context, st store.Store, cfg Config, c meta.Condition) error {
+	key := store.Key{Kind: "Host", Name: cfg.HostName}
+	for range 5 {
+		o, err := st.Get(ctx, key)
+		if err != nil {
+			return err
+		}
+		obj, _, err := v1.Decode(o.Data)
+		if err != nil {
+			return err
+		}
+		h := obj.(*v1.Host)
+		if cur := meta.FindCondition(h.Status.Conditions, c.Type); cur != nil && cur.Status == c.Status && cur.Reason == c.Reason && cur.Message == c.Message {
+			return nil
+		}
+		meta.SetCondition(&h.Status.Conditions, c, cfg.Clock.Now().UTC().Truncate(time.Second))
+		h.ResourceVersion = ""
+		data, err := json.Marshal(h)
+		if err != nil {
+			return err
+		}
+		if _, err := st.Update(ctx, key, data, o.Revision); errors.Is(err, store.ErrConflict) {
+			continue
+		} else {
+			return err
+		}
+	}
+	return errors.New("host kept changing")
 }
 
 // storeHeartbeat keeps this host's Ready condition fresh by writing its Host into the store (a

@@ -49,7 +49,7 @@ func TestNarrowingAGrantTo443StillAcceptsPort443(t *testing.T) {
 		t.Fatal(err)
 	}
 	silo := func(e v1.ParsedEgress) Silo {
-		return Silo{Key: "dev/api", IP: a("10.64.2.2"), Tap: "kvt02", MAC: "02:00:00:00:00:02", Egress: []v1.ParsedEgress{e}}
+		return Silo{Key: "dev/api", IP: a("10.64.2.2"), Tap: "kvt02", MAC: "02:00:00:00:00:02", Restricted: true, Egress: []v1.ParsedEgress{e}}
 	}
 	prev := host(silo(wide))
 	cur := host(silo(left))
@@ -81,7 +81,7 @@ func TestRememberKeepsAllowFromAndDropsGrants(t *testing.T) {
 		siloAt("dev/api", "10.64.2.2", opens(8080, v1.ServicePort{}), wide),
 		siloAt("dev/worker", "10.64.2.3", v1.SiloSpec{}),
 	}
-	got := Remember(prev, cur)
+	got := Remember(prev, cur, true)
 	api := got.Local[0]
 	if len(api.Egress) != 0 {
 		t.Fatalf("a grant was remembered: %+v", api.Egress)
@@ -230,4 +230,61 @@ func TestBridgeRejectOnlyInPreroutingOrInput(t *testing.T) {
 			t.Errorf("revoked same-host flow is not reset in bridge prerouting or input: %s", w)
 		}
 	}
+}
+
+// A deleted silo's remembered allowFrom is forgotten once a view the host trusts whole no longer
+// has it: the first table after the delete still resets its flows, and the ones after don't carry
+// its cuts forever (the soak on the OVH pair: +40 reset rules per host after 3×30 silos). A new
+// silo that reuses its address and allowFrom is accepted and not reset. A partial view forgets
+// nothing.
+func TestADeletedSilosCutIsForgottenOnATrustedView(t *testing.T) {
+	worker := siloAt("dev/worker", "10.64.2.3", v1.SiloSpec{})
+	api := siloAt("dev/api", "10.64.2.2", opens(8080, v1.ServicePort{AllowFrom: []string{"worker"}}))
+	cut := "ip saddr 10.64.2.3 ip daddr 10.64.2.2 tcp dport 8080 reject with tcp reset"
+	accept := "ip saddr 10.64.2.3 ip daddr 10.64.2.2 tcp dport 8080 accept"
+
+	h0 := host(api, worker)
+	h0.All = []Silo{api, worker}
+	m0 := Remember(Host{}, h0, true)
+
+	// api deleted: the first table after it resets its flows (its Revoke is the memory before).
+	h1 := host(worker)
+	h1.All = []Silo{worker}
+	t1 := h1
+	t1.Revoke = &m0
+	has(t, Rules(t1), cut)
+	m1 := Remember(m0, h1, true)
+	for _, l := range [][]Silo{m1.Local, m1.All} {
+		for _, s := range l {
+			if s.Key == "dev/api" {
+				t.Fatalf("a deleted silo is still remembered after a trusted view: %+v", l)
+			}
+		}
+	}
+	t2 := h1
+	t2.Revoke = &m1
+	hasNot(t, Rules(t2), cut) // nothing left to reset: no growth
+
+	// A new silo on api's address, allowing worker on 8080: accepted, never reset.
+	web := siloAt("dev/web", "10.64.2.2", opens(8080, v1.ServicePort{AllowFrom: []string{"worker"}}))
+	h3 := host(web, worker)
+	h3.All = []Silo{web, worker}
+	h3.Revoke = &m1
+	rules := Rules(h3)
+	has(t, rules, accept)
+	hasNot(t, rules, cut)
+
+	// A partial view (not every list synced, or held) doesn't have api, yet forgets nothing: api
+	// may still exist, with an idle connection its removed allowFrom must keep cut.
+	mp := Remember(m0, h1, false)
+	kept := false
+	for _, s := range mp.Local {
+		kept = kept || s.Key == "dev/api"
+	}
+	if !kept {
+		t.Fatal("a partial view forgot a silo")
+	}
+	tp := h1
+	tp.Revoke = &mp
+	has(t, Rules(tp), cut)
 }

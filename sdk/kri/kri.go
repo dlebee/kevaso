@@ -29,7 +29,7 @@ type Capabilities struct {
 	UDP             bool
 	InboundServices bool
 	Persistence     string // disk | volume
-	Injection       bool   // injects credentials outside the silo itself
+	Injection       bool   // injects credentials outside the silo itself (OpenShell: its providers)
 	Exec            bool
 	// EnvOutsideEngine: env secrets reach the silo's process without the engine keeping their
 	// values in its records (a container runtime with Kevaso's OCI runtime in front of the real
@@ -180,16 +180,35 @@ type HostSecrets interface {
 	SetSecrets(ctx context.Context, id ID, s Secrets) (pending string, err error)
 }
 
+// LocalAddress is a runtime whose silos have an address only this host sees them by (a macOS
+// guest on the Mac's own NAT, which is no cluster address and is never reported): the agent's
+// local endpoint knows the silo by it. "" when it has none yet.
+type LocalAddress interface {
+	LocalAddress(ctx context.Context, id ID) (string, error)
+}
+
+// CreateEnv is a runtime whose silos get their env secrets only when the runtime makes them
+// (OpenShell: a sandbox's environment is set at create and never changed after). The agent calls
+// StageEnv before every Start and whenever the values change; the runtime keeps them in memory
+// only, until it makes the silo. A silo already made keeps what it was made with: pending then
+// says which variables wait, until a reset makes it again. "" when nothing waits.
+type CreateEnv interface {
+	StageEnv(ctx context.Context, id ID, env []SecretEnv) (pending string, err error)
+}
+
 // EnvPath is a HostSecrets runtime that says how a silo's env secrets reach it: InEngine true when
 // the engine keeps their values in its records (inspect, its state on disk), with why.
 type EnvPath interface {
 	EnvInEngine(id ID) (inEngine bool, why string)
 }
 
-// Secrets are a silo's file and env deliveries, with their values.
+// Secrets are a silo's file, once and env deliveries, with their values.
 type Secrets struct {
 	Files []SecretFile
 	Env   []SecretEnv
+	// TrustCAs are CAs the silo trusts on top of the host's (PEM; the silo's intercept CAs,
+	// deliver: intercept): its CA bundle changes in place, with no restart.
+	TrustCAs []byte
 }
 
 // SecretFile is one secret as a file in the silo, owned by root.
@@ -199,6 +218,9 @@ type SecretFile struct {
 	Mode    uint32 // e.g. 0o400
 	Value   []byte
 	Version int64
+	// Once: written once per start and removed after its first read (deliver: once). A start
+	// writes it again; a rotation does not.
+	Once bool
 }
 
 // SecretEnv is one secret as an environment variable of the silo's command.
@@ -298,8 +320,8 @@ func ParseDiskImage(ref string) (url, sha256 string, ok bool) {
 	return ref[:i], ref[i+len("#sha256="):], true
 }
 
-// Policied is a runtime that enforces a silo's grants itself (OpenShell: its policy engine and
-// providers), instead of the host's firewall and egress gate.
+// Policied is a runtime that enforces a silo's egress itself (OpenShell: its policy engine),
+// instead of the host's firewall and egress gate.
 type Policied interface {
 	// SetPolicy makes the silo's policy exactly p. Idempotent: unchanged policy, no work.
 	SetPolicy(ctx context.Context, id ID, p Policy) error
@@ -313,7 +335,7 @@ type PolicyStager interface {
 }
 
 // Policy is what a silo may reach outside the cluster, and the credentials injected on the way.
-// Rules are the silo's OpenShellPolicies, rendered after the grant endpoints.
+// Rules are the silo's OpenShellPolicies, rendered after the egress endpoints.
 type Policy struct {
 	Egress      []Endpoint
 	Credentials []Credential
@@ -321,7 +343,7 @@ type Policy struct {
 }
 
 // NetworkRule is one OpenShell network policy, already named so it cannot collide with the kv_N
-// grant rules. Empty Binaries means every program.
+// egress rules. Empty Binaries means every program.
 type NetworkRule struct {
 	Name      string
 	Endpoints []RuleEndpoint
@@ -345,12 +367,14 @@ type Endpoint struct {
 	Port int
 }
 
-// Credential is a secret the runtime injects for requests to Host. The silo sees only a placeholder
-// in Env, which its programs send in Header; the runtime swaps the real value in.
+// Credential is a secret the runtime injects for requests to Host:Port (Port 0: 443). The silo
+// sees only a placeholder in Env, which its programs send in Header; the runtime swaps the real
+// value in. Kevaso's own use: the silo's identity token for its host's endpoint (OpenShell).
 type Credential struct {
 	Name    string // the secret's name
 	Env     string
 	Host    string
+	Port    int
 	Header  string // e.g. Authorization
 	Bearer  bool   // the header value is "Bearer <value>"
 	Value   []byte

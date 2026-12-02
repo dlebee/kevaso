@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"kevaso.com/core/api/client"
@@ -20,7 +19,7 @@ import (
 	"kevaso.com/core/internal/store"
 )
 
-// Approvals (design §8.7) on the control plane. The broker writes them when a grant says a use
+// Approvals (design §8.7) on the control plane. The broker writes them when a silo's entry says a use
 // needs a person's yes; people answer through POST …/approvals/NAME/approve or /deny, which needs
 // the verb approve on the secret (by name or label). Nobody writes them through the plain API.
 
@@ -70,7 +69,7 @@ func (s *Server) auditApproval(event, user, typ string, a *v1.Approval, allowed 
 	if s.auth == nil || s.auth.Audit == nil {
 		return
 	}
-	what := fmt.Sprintf("secret %s, grant %s", a.Spec.Secret, a.Spec.Grant)
+	what := "secret " + a.Spec.Secret
 	if a.Spec.Use == v1.ApprovalForExpose {
 		what = "port " + a.Spec.Port
 	}
@@ -79,7 +78,7 @@ func (s *Server) auditApproval(event, user, typ string, a *v1.Approval, allowed 
 		Reason: fmt.Sprintf("silo %s, %s: %s", a.Spec.Silo, what, reason)})
 }
 
-// needsYes runs a use that its grant says needs a person's yes. allow: go ahead; otherwise resp
+// needsYes runs a use that the silo's entry says needs a person's yes. allow: go ahead; otherwise resp
 // is the answer (pending, or the reason it failed).
 func (s *Server) needsYes(ctx context.Context, c approvals.Call) (allow bool, resp client.BrokerResponse, reason string) {
 	if sec := s.secretNamed(ctx, c.Namespace, c.Secret); sec != nil {
@@ -129,9 +128,9 @@ func internal(ctx context.Context) bool {
 }
 
 // approvalCall is the approvals.Call for a broker request.
-func approvalCall(call *brokerCall, req client.BrokerRequest, use, grant string) approvals.Call {
+func approvalCall(call *brokerCall, req client.BrokerRequest, use string) approvals.Call {
 	c := approvals.Call{Namespace: call.silo.Namespace, Silo: call.silo.Name, SiloUID: call.silo.UID,
-		Secret: req.Name, Use: use, Grant: grant, For: req.For, Wait: req.Wait, Poll: req.Approval}
+		Secret: req.Name, Use: use, For: req.For, Wait: req.Wait, Poll: req.Approval}
 	switch use {
 	case v1.ApprovalForSecret:
 		c.Summary = "read the value of " + req.Name
@@ -142,35 +141,11 @@ func approvalCall(call *brokerCall, req client.BrokerRequest, use, grant string)
 		h := sha256.Sum256(req.Payload)
 		c.PayloadHash = hex.EncodeToString(h[:])
 		c.Summary = fmt.Sprintf("sign %d bytes with %s", len(req.Payload), req.Name)
-		if req.Slot != nil {
-			c.Summary += fmt.Sprintf(" for slot %d", *req.Slot)
-		}
-	case v1.ApprovalForInject:
+	case v1.ApprovalForProxy, v1.ApprovalForIntercept:
 		c.Destination = &v1.ApprovalDestination{Host: req.Host, Method: req.Method, Path: req.Path}
-		c.Summary = fmt.Sprintf("add %s to %s https://%s%s", req.Name, req.Method, req.Host, req.Path)
+		c.Summary = fmt.Sprintf("add %s to %s https://%s%s (%s)", req.Name, req.Method, req.Host, req.Path, use)
 	}
 	return c
-}
-
-// askInject answers the gate: may this request to host get the secret injected?
-func (s *Server) askInject(ctx context.Context, call *brokerCall, req client.BrokerRequest) (client.BrokerResponse, string, bool) {
-	host := strings.ToLower(req.Host)
-	for _, g := range call.grants {
-		if !assured(g) {
-			continue
-		}
-		for _, gs := range g.Spec.Secrets {
-			if gs.Name != req.Name || gs.Delivery() != v1.DeliverInject || gs.To == nil || strings.ToLower(gs.To.Host) != host {
-				continue
-			}
-			if !gs.NeedsApproval() {
-				return client.BrokerResponse{}, "grant " + g.Name + " needs no approval", true
-			}
-			ok, resp, why := s.needsYes(ctx, approvalCall(call, req, v1.ApprovalForInject, g.Name))
-			return resp, why, ok
-		}
-	}
-	return client.BrokerResponse{Error: errNoSecret(req.Name).Error()}, "no grant injects this secret for " + host, false
 }
 
 // answerApproval serves POST …/approvals/NAME/approve and …/deny. RBAC (approve on the secret)

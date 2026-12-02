@@ -15,7 +15,7 @@ func TestWideCIDRDoesNotReachClosedRangesOrThisHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := Silo{Key: "dev/probe", IP: a("10.64.2.2"), Tap: "kvt02", MAC: "02:00:00:00:00:02", Egress: []v1.ParsedEgress{e}}
+	src := Silo{Key: "dev/probe", IP: a("10.64.2.2"), Tap: "kvt02", MAC: "02:00:00:00:00:02", Restricted: true, Egress: []v1.ParsedEgress{e}}
 	peer := Silo{Key: "dev/peer", IP: a("10.64.2.3"), Tap: "kvt03", MAC: "02:00:00:00:00:03",
 		Spec: v1.SiloSpec{Ports: []v1.SiloPort{{Name: "http", Port: 8080}},
 			Services: []v1.SiloService{{Ports: []v1.ServicePort{{Port: "http", AllowFrom: []string{"probe"}}}}}}}
@@ -59,5 +59,26 @@ func TestWideCIDRDoesNotReachClosedRangesOrThisHost(t *testing.T) {
 	hostDrop := strings.Index(fwd, "198.51.100.10")
 	if silos < 0 || drop < 0 || grant < 0 || hostDrop < 0 || silos >= drop || drop >= grant || hostDrop >= grant {
 		t.Fatalf("order silos %d closed %d host %d grant %d\n%s", silos, drop, hostDrop, grant, fwd)
+	}
+}
+
+// A silo no EgressPolicy selects reaches anything but link-local: the public internet, private
+// ranges, another host's address. The other side's ingress decides. Link-local (a cloud's
+// metadata at 169.254.169.254) stays shut; the local endpoint is this host's, in input.
+func TestAnUnrestrictedSiloReachesAllButLinkLocal(t *testing.T) {
+	src := Silo{Key: "dev/open", IP: a("10.64.2.2"), Tap: "kvt02", MAC: "02:00:00:00:00:02"}
+	h := host(src)
+	rs := parseNFT(t, Rules(h))
+	for _, dst := range []string{"203.0.113.9", "10.0.0.5", "192.168.1.1", "172.16.0.1", "100.64.0.1"} {
+		for _, port := range []int{22, 443, 5432} {
+			if out, gate := rs.outFrom(t, h, pkt{iif: src.Tap, oif: "eth0", ether: src.MAC, saddr: src.IP, daddr: a(dst), proto: "tcp", dport: port}); !out || gate {
+				t.Errorf("%s:%d: out %v gate %v", dst, port, out, gate)
+			}
+		}
+	}
+	for _, dst := range []string{"169.254.169.254", "169.254.1.1"} {
+		if out, _ := rs.outFrom(t, h, pkt{iif: src.Tap, oif: "eth0", ether: src.MAC, saddr: src.IP, daddr: a(dst), proto: "tcp", dport: 80}); out {
+			t.Errorf("link-local %s was forwarded", dst)
+		}
 	}
 }

@@ -59,9 +59,9 @@ tls.settimeout(0.2)
 tls.sendall(b"GET / HTTP/1.0\r\nHost: " + name.encode() + b"\r\n\r\n")
 ` + labReadUntil("HTTP/", 2)
 
-// TestLabEgressGateClosedRanges is K-124 on a worktree lab (testbed/lab): a grant cannot open a
-// silo's address, loopback, link-local or the mesh, and a name is not dialled to one of them
-// when the grant also says 0.0.0.0/0. It does not call metal(), so the metal suite's reset does
+// TestLabEgressGateClosedRanges is K-124 on a worktree lab (testbed/lab): an EgressPolicy cannot
+// open a silo's address, loopback, link-local or the mesh, and a name is not dialled to one of
+// them when the policy also says 0.0.0.0/0. It does not call metal(), so the metal suite's reset does
 // not run against the lab. Source testbed/lab/.labs/NAME/env.sh first.
 func TestLabEgressGateClosedRanges(t *testing.T) {
 	admin := labAdmin(t)
@@ -77,11 +77,11 @@ func TestLabEgressGateClosedRanges(t *testing.T) {
 		}
 		labSweep(ctx, t, admin, [][2]string{{labEgressA, "target"}, {labEgressB, "probe"}},
 			[][3]string{
-				{"grant", labEgressB, "out"},
-				{"grant", labEgressB, "closed-silo"},
-				{"grant", labEgressB, "closed-loop"},
-				{"grant", labEgressB, "closed-link"},
-				{"grant", labEgressB, "closed-mesh"},
+				{"egresspolicy", labEgressB, "out"},
+				{"egresspolicy", labEgressB, "closed-silo"},
+				{"egresspolicy", labEgressB, "closed-loop"},
+				{"egresspolicy", labEgressB, "closed-link"},
+				{"egresspolicy", labEgressB, "closed-mesh"},
 			}, []string{labEgressA, labEgressB})
 	})
 
@@ -106,11 +106,11 @@ func TestLabEgressGateClosedRanges(t *testing.T) {
 	}
 	t.Logf("target %s/%s on %s port %d, no allowFrom for %s", labEgressA, "target", siloIP, labListenPort, labEgressB)
 
-	// (a) Admission. Each rule is its own grant, so the 422 is about that one range.
-	labRefuseGrant(t, ctx, admin, labEgressB, "closed-silo", siloIP, "10.64.0.0/16")
-	labRefuseGrant(t, ctx, admin, labEgressB, "closed-loop", "127.0.0.1", "127.0.0.0/8")
-	labRefuseGrant(t, ctx, admin, labEgressB, "closed-link", "169.254.169.254", "169.254.0.0/16")
-	labRefuseGrant(t, ctx, admin, labEgressB, "closed-mesh", "10.62.0.0/16", "the mesh range")
+	// (a) Admission. Each rule is its own EgressPolicy, so the 422 is about that one range.
+	labRefuseEgress(t, ctx, admin, labEgressB, "closed-silo", siloIP, "10.64.0.0/16")
+	labRefuseEgress(t, ctx, admin, labEgressB, "closed-loop", "127.0.0.1", "127.0.0.0/8")
+	labRefuseEgress(t, ctx, admin, labEgressB, "closed-link", "169.254.169.254", "169.254.0.0/16")
+	labRefuseEgress(t, ctx, admin, labEgressB, "closed-mesh", "10.62.0.0/16", "the mesh range")
 
 	// (b) sslip.io encodes the address in the name, the same way TestMetal2EgressByNameRefusesPrivate
 	// reaches loopback and link-local. The lab's dnsmasq answers any name under LAB_NAME.lab.test
@@ -120,10 +120,11 @@ func TestLabEgressGateClosedRanges(t *testing.T) {
 	siloName := strings.ReplaceAll(siloIP, ".", "-") + ".sslip.io"
 	loopName := "127-0-0-1.sslip.io"
 	linkName := "169-254-169-254.sslip.io"
-	grant := fmt.Sprintf(`apiVersion: kevaso/v1
-kind: Grant
+	policy := fmt.Sprintf(`apiVersion: kevaso/v1
+kind: EgressPolicy
 metadata: { name: out, namespace: %s }
 spec:
+  siloSelector: { egress: out }
   egress:
     - { to: %s, ports: ["%d"] }
     - { to: %s, ports: ["%d"] }
@@ -131,15 +132,14 @@ spec:
     - { to: "0.0.0.0/0", ports: ["%d"] }
     - { to: %s }
 `, labEgressB, yamlStr(siloName), labListenPort, yamlStr(loopName), labListenPort, yamlStr(linkName), labListenPort, labListenPort, yamlStr(labPublicName))
-	labKvo(t, ctx, grant, "apply", "--context", admin, "-f", "-")
+	labKvo(t, ctx, policy, "apply", "--context", admin, "-f", "-")
 	labKvo(t, ctx, fmt.Sprintf(`apiVersion: kevaso/v1
 kind: Silo
-metadata: { name: probe, namespace: %s }
+metadata: { name: probe, namespace: %s, labels: { egress: out } }
 spec:
   runtime: docker
   container: { image: %s, command: ["python3", "-c", "import time; time.sleep(10**9)"] }
   resources: { requests: { cpu: 1, memory: 256Mi } }
-  grants: [out]
 `, labEgressB, labImage), "apply", "--context", admin, "-f", "-")
 	probe := labWaitRunning(t, ctx, admin, labEgressB, "probe", 20*time.Minute)
 	node = labDial(t, ctx, labGetHost(t, ctx, admin, probe.Status.Host), os.Getenv("KEVASO_METAL_KEY"))
@@ -152,11 +152,11 @@ spec:
 		labExpectBlocked(t, ctx, admin, node, since, c.name, c.ip)
 	}
 
-	// (c) A name the grant allows, to a public address on 443.
+	// (c) A name the policy allows, to a public address on 443.
 	labExpectOpen(t, ctx, admin, labPublicName)
 }
 
-// TestLabEgressGateWideCIDR is a grant of 0.0.0.0/0 on a worktree lab. The silo reaches a public
+// TestLabEgressGateWideCIDR is an EgressPolicy of 0.0.0.0/0 on a worktree lab. The silo reaches a public
 // address. It does not reach link-local, the host's loopback, the host's own addresses, or a
 // silo in another namespace. It does not call metal().
 func TestLabEgressGateWideCIDR(t *testing.T) {
@@ -172,7 +172,7 @@ func TestLabEgressGateWideCIDR(t *testing.T) {
 			_ = node.d.Close()
 		}
 		labSweep(ctx, t, admin, [][2]string{{labWideA, "target"}, {labWideB, "probe"}, {labWideC, "direct"}},
-			[][3]string{{"grant", labWideB, "out"}, {"grant", labWideC, "out"}}, []string{labWideA, labWideB, labWideC})
+			[][3]string{{"egresspolicy", labWideB, "out"}, {"egresspolicy", labWideC, "out"}}, []string{labWideA, labWideB, labWideC})
 	})
 
 	labNamespace(t, ctx, admin, labWideA)
@@ -186,10 +186,11 @@ func TestLabEgressGateWideCIDR(t *testing.T) {
 	loopName := "127-0-0-1.sslip.io"
 	zeroName := "0-0-0-0.sslip.io"
 	linkName := "169-254-169-254.sslip.io"
-	grant := fmt.Sprintf(`apiVersion: kevaso/v1
-kind: Grant
+	policy := fmt.Sprintf(`apiVersion: kevaso/v1
+kind: EgressPolicy
 metadata: { name: out, namespace: %s }
 spec:
+  siloSelector: { egress: out }
   egress:
     - { to: "0.0.0.0/0", ports: ["443", "%d"] }
     - { to: %s, ports: ["%d"] }
@@ -197,15 +198,14 @@ spec:
     - { to: %s, ports: ["%d"] }
     - { to: %s }
 `, labWideB, labListenPort, yamlStr(loopName), labListenPort, yamlStr(zeroName), labListenPort, yamlStr(linkName), labListenPort, yamlStr(labPublicName))
-	labKvo(t, ctx, grant, "apply", "--context", admin, "-f", "-")
+	labKvo(t, ctx, policy, "apply", "--context", admin, "-f", "-")
 	labKvo(t, ctx, fmt.Sprintf(`apiVersion: kevaso/v1
 kind: Silo
-metadata: { name: probe, namespace: %s }
+metadata: { name: probe, namespace: %s, labels: { egress: out } }
 spec:
   runtime: docker
   container: { image: %s, command: ["python3", "-c", "import time; time.sleep(10**9)"] }
   resources: { requests: { cpu: 1, memory: 256Mi } }
-  grants: [out]
 `, labWideB, labImage), "apply", "--context", admin, "-f", "-")
 	probe := labWaitRunning(t, ctx, admin, labWideB, "probe", 20*time.Minute)
 	node = labDial(t, ctx, labGetHost(t, ctx, admin, probe.Status.Host), os.Getenv("KEVASO_METAL_KEY"))
@@ -249,25 +249,25 @@ spec:
 		}
 	}
 
-	// probe's grant names hosts on every port, so its connections go to the egress gate, which
+	// probe's policy names hosts on every port, so its connections go to the egress gate, which
 	// takes the TCP handshake before it decides: what counts is whether any bytes come back.
-	// direct's grant is 0.0.0.0/0 alone, so its packets are not redirected: they meet the
+	// direct's policy is 0.0.0.0/0 alone, so its packets are not redirected: they meet the
 	// forward chain's drops, and the connect itself must fail.
 	labKvo(t, ctx, fmt.Sprintf(`apiVersion: kevaso/v1
-kind: Grant
+kind: EgressPolicy
 metadata: { name: out, namespace: %s }
 spec:
+  siloSelector: { egress: out }
   egress:
     - { to: "0.0.0.0/0", ports: ["%d"] }
 ---
 apiVersion: kevaso/v1
 kind: Silo
-metadata: { name: direct, namespace: %s }
+metadata: { name: direct, namespace: %s, labels: { egress: out } }
 spec:
   runtime: docker
   container: { image: %s, command: ["python3", "-c", "import time; time.sleep(10**9)"] }
   resources: { requests: { cpu: 1, memory: 256Mi } }
-  grants: [out]
 `, labWideC, labListenPort, labWideC, labImage), "apply", "--context", admin, "-f", "-")
 	direct := labWaitRunning(t, ctx, admin, labWideC, "direct", 20*time.Minute)
 	// What a silo on hostName must not reach: link-local, the other namespace's silo, and every
@@ -458,20 +458,21 @@ func labNamespace(t *testing.T, ctx context.Context, admin, name string) {
 		"apply", "--context", admin, "-f", "-")
 }
 
-func labRefuseGrant(t *testing.T, ctx context.Context, admin, ns, name, to, rng string) {
+func labRefuseEgress(t *testing.T, ctx context.Context, admin, ns, name, to, rng string) {
 	t.Helper()
 	body := fmt.Sprintf(`apiVersion: kevaso/v1
-kind: Grant
+kind: EgressPolicy
 metadata: { name: %s, namespace: %s }
 spec:
+  siloSelector: { egress: out }
   egress:
     - { to: %s }
 `, name, ns, yamlStr(to))
 	out, code := labKvoCode(ctx, body, "apply", "--context", admin, "-f", "-")
 	if code == 0 || !strings.Contains(out, "422") || !strings.Contains(out, rng) {
-		t.Fatalf("grant %s egress %s: exit %d, want 422 naming %s\n%s", name, to, code, rng, out)
+		t.Fatalf("egresspolicy %s egress %s: exit %d, want 422 naming %s\n%s", name, to, code, rng, out)
 	}
-	t.Logf("grant %s: %s", name, oneLine(out))
+	t.Logf("egresspolicy %s: %s", name, oneLine(out))
 }
 
 func labGetSilo(t *testing.T, ctx context.Context, admin, ns, name string) *v1.Silo {
@@ -597,7 +598,7 @@ func labExpectBlocked(t *testing.T, ctx context.Context, admin string, node *lab
 			return
 		}
 		if time.Now().After(deadline) {
-			node.fatal(t, "gate", fmt.Sprintf("no 'gate: BLOCKED … %s … resolves to %s … which a grant never opens' line (exit %d)\n%s\n%s",
+			node.fatal(t, "gate", fmt.Sprintf("no 'gate: BLOCKED … %s … resolves to %s … which an egress policy never opens' line (exit %d)\n%s\n%s",
 				name, ip, code, last, j))
 		}
 		time.Sleep(3 * time.Second)
@@ -607,7 +608,7 @@ func labExpectBlocked(t *testing.T, ctx context.Context, admin string, node *lab
 func labBlocked(j, key, name, ip string) bool {
 	want := "resolves to " + ip + " ("
 	for _, l := range strings.Split(j, "\n") {
-		if strings.Contains(l, key) && strings.Contains(l, name) && strings.Contains(l, want) && strings.Contains(l, "which a grant never opens") {
+		if strings.Contains(l, key) && strings.Contains(l, name) && strings.Contains(l, want) && strings.Contains(l, "which an egress policy never opens") {
 			return true
 		}
 	}

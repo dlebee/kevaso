@@ -42,7 +42,7 @@ func TestApprovalIsBoundToTheFullDigest(t *testing.T) {
 	ada := c.as(t, "ada")
 
 	ask := func(forv string, payload int) *v1.Approval {
-		call := approvals.Call{Namespace: "web3", Silo: "s", SiloUID: "u1", Secret: "key", Use: v1.ApprovalForSign, Grant: "g",
+		call := approvals.Call{Namespace: "web3", Silo: "s", SiloUID: "u1", Secret: "key", Use: v1.ApprovalForSign,
 			For: forv, PayloadHash: fmt.Sprintf("%016x", payload), Summary: "sign 32 bytes"}
 		a := approvals.Decide(call, nil, approvals.Limits{}, time.Now()).Store
 		a.UID, a.ResourceVersion = "approval-uid", ""
@@ -50,7 +50,7 @@ func TestApprovalIsBoundToTheFullDigest(t *testing.T) {
 		a.CreationTimestamp, a.Generation = &now, 1
 		return a
 	}
-	first, second := ask("1m", 0x12a00be), ask("12h", 0xd1d704)
+	first, second := ask("1m", 0x179fa61), ask("12h", 0x369705)
 	idFirst, idSecond := approvals.RequestID(first), approvals.RequestID(second)
 	if first.Name != second.Name || idFirst == idSecond || idFirst[:12] != idSecond[:12] {
 		t.Fatalf("the pair: names %s/%s, 48-bit forms %s/%s", first.Name, second.Name, idFirst[:12], idSecond[:12])

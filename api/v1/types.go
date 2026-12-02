@@ -70,7 +70,21 @@ type HostSpec struct {
 	// main ones): an IP of type Host reserves one by name. Names are unique in the cluster; who
 	// may reserve them is a permission (roles). kvoadm host addresses HOST add NAME ADDRESS.
 	Addresses []HostAddress `json:"addresses,omitempty"`
+	// Firewall: "off" turns Kevaso's host firewall off for this host (ADR 0015): its rules are
+	// removed and nothing is applied. On when absent ("on" says so). kvoadm's --firewall=off sets it.
+	Firewall string `json:"firewall,omitempty"`
 }
+
+// The values of HostSpec.Firewall, and the Host condition the firewall keeps (True Applied; False
+// Conflict, Failed or Off).
+const (
+	FirewallOn            = "on"
+	FirewallOff           = "off"
+	ConditionHostFirewall = "HostFirewall"
+)
+
+// FirewallIsOn: the host firewall is on for h (anything but "off").
+func (h *Host) FirewallIsOn() bool { return h.Spec.Firewall != FirewallOff }
 
 // HostAddress is one of a host's named extra addresses.
 type HostAddress struct {
@@ -322,9 +336,13 @@ type SiloSpec struct {
 	Ports    []SiloPort    `json:"ports,omitempty"`
 	Services []SiloService `json:"services,omitempty"`
 	Network  SiloNetwork   `json:"network,omitempty"`
-	// Grants are the Grant objects (in this namespace) the silo uses: what it may reach outside
-	// the cluster and which secrets it gets, and how (design §8).
-	Grants []string `json:"grants,omitempty"`
+	// Env, EnvFrom and Secrets are the secrets the silo uses and how each reaches it (design §8.5,
+	// silosecrets.go): a variable from one key, a variable per key, or a file, a file read once,
+	// the local endpoint (broker) or signatures (sign). Each needs a ServiceAccount with use on
+	// the secret. What the silo may reach outside is EgressPolicy's (egresspolicy.go).
+	Env     []EnvVar        `json:"env,omitempty"`
+	EnvFrom []EnvFromSource `json:"envFrom,omitempty"`
+	Secrets []SiloSecret    `json:"secrets,omitempty"`
 	// Protected: a SiloSet's scale-in never removes this instance (kvo protect silo NAME).
 	Protected bool `json:"protected,omitempty"`
 	// ServiceAccount is the ServiceAccount (in this namespace) the silo runs as: its identity,

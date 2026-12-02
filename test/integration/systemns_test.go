@@ -42,15 +42,13 @@ func TestSystemNamespaceIsHiddenFromEveryoneButAdmins(t *testing.T) {
 		cl.Token = func(context.Context) (string, error) { return tok.Token, nil }
 		return cl
 	}
-	grants := func(namespace, name string) *v1.Grant {
-		return &v1.Grant{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Grant"},
-			ObjectMeta: meta.ObjectMeta{Name: name, Namespace: namespace},
-			Spec:       v1.GrantSpec{Egress: []v1.EgressRule{{To: "api.linode.com"}}}}
+	policies := func(namespace, name string) *v1.EgressPolicy {
+		return egressPolicy(name, namespace, nil, v1.EgressRule{To: "api.linode.com"})
 	}
-	if err := c.admin.Create(c.ctx, grants(sys, "linode")); err != nil {
+	if err := c.admin.Create(c.ctx, policies(sys, "linode")); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.admin.Create(c.ctx, grants("web3", "app")); err != nil {
+	if err := c.admin.Create(c.ctx, policies("web3", "app")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -74,34 +72,34 @@ func TestSystemNamespaceIsHiddenFromEveryoneButAdmins(t *testing.T) {
 	ana, bot, ctl := c.as(t, "ana"), token("bot", "web3"), token("ctl", sys)
 
 	for who, cl := range map[string]*client.Client{"ana": ana, "bot (web3)": bot} {
-		var g v1.Grant
-		if err := cl.Get(c.ctx, "Grant", sys, "linode", &g); err == nil || !strings.Contains(err.Error(), "namespace kevaso-system is reserved") {
-			t.Errorf("%s: get a Grant in %s: want refused as reserved, got %v", who, sys, err)
+		var g v1.EgressPolicy
+		if err := cl.Get(c.ctx, "EgressPolicy", sys, "linode", &g); err == nil || !strings.Contains(err.Error(), "namespace kevaso-system is reserved") {
+			t.Errorf("%s: get an EgressPolicy in %s: want refused as reserved, got %v", who, sys, err)
 		}
-		if _, err := cl.List(c.ctx, "Grant", sys); err == nil {
-			t.Errorf("%s: list Grants in %s: want refused", who, sys)
+		if _, err := cl.List(c.ctx, "EgressPolicy", sys); err == nil {
+			t.Errorf("%s: list EgressPolicies in %s: want refused", who, sys)
 		}
-		if err := cl.Create(c.ctx, grants(sys, "mine")); err == nil {
-			t.Errorf("%s: create a Grant in %s: want refused", who, sys)
+		if err := cl.Create(c.ctx, policies(sys, "mine")); err == nil {
+			t.Errorf("%s: create an EgressPolicy in %s: want refused", who, sys)
 		}
-		items, err := cl.List(c.ctx, "Grant", "")
+		items, err := cl.List(c.ctx, "EgressPolicy", "")
 		if err != nil {
-			t.Fatalf("%s: list Grants everywhere: %v", who, err)
+			t.Fatalf("%s: list EgressPolicies everywhere: %v", who, err)
 		}
 		nss := namespacesOf(t, items)
 		if slices.Contains(nss, sys) || !slices.Contains(nss, "web3") {
-			t.Errorf("%s: list Grants everywhere gave namespaces %v: want web3 and never %s", who, nss, sys)
+			t.Errorf("%s: list EgressPolicies everywhere gave namespaces %v: want web3 and never %s", who, nss, sys)
 		}
 	}
 
-	var g v1.Grant
-	if err := ctl.Get(c.ctx, "Grant", sys, "linode", &g); err != nil {
+	var g v1.EgressPolicy
+	if err := ctl.Get(c.ctx, "EgressPolicy", sys, "linode", &g); err != nil {
 		t.Errorf("the namespace's own service account, bound there: %v", err)
 	}
-	if err := c.admin.Get(c.ctx, "Grant", sys, "linode", &g); err != nil {
+	if err := c.admin.Get(c.ctx, "EgressPolicy", sys, "linode", &g); err != nil {
 		t.Errorf("cluster admin: %v", err)
 	}
-	items, err := c.admin.List(c.ctx, "Grant", "")
+	items, err := c.admin.List(c.ctx, "EgressPolicy", "")
 	if err != nil {
 		t.Fatal(err)
 	}

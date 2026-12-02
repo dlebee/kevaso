@@ -127,7 +127,7 @@ func TestOneBadSiloCannotStopTheFirewall(t *testing.T) {
 	}
 	defer func() { applyRules = old }()
 	done := make(chan struct{})
-	go func() { RunNetwork(ctx, client.New(api.URL), "hv1", nil, nil, func(string, ...any) {}); close(done) }()
+	go func() { RunNetwork(ctx, client.New(api.URL), "hv1", func(string, ...any) {}); close(done) }()
 	defer func() { cancel(); <-done; api.CloseClientConnections() }()
 
 	wait := func(what string, ok func(string) bool) {

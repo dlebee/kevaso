@@ -50,7 +50,10 @@ type Runtime struct {
 	// the next SetPolicy pushes once even when the saved hash matches.
 	pushed map[string]policyPush
 	// gwGen counts, per gateway key, how many times this process has seen that gateway come up.
-	gwGen  map[string]uint64
+	gwGen map[string]uint64
+	// env is each silo's env secrets for its next create (StageEnv), by UID: in memory only, and
+	// cleared once the sandbox is made with them.
+	env    map[string][]kri.SecretEnv
 	gateMu sync.Mutex
 	// found is where each silo's usage is read (usage.go): its containers' cgroups, or its VM
 	// process's id.
@@ -80,9 +83,12 @@ type state struct {
 	ResetPending bool `json:"resetPending,omitempty"`
 	// Boot is the host's boot when Kevaso last started it: Running from an earlier boot isn't a
 	// start of this one (no claim of it applied since the reboot).
-	Boot       string           `json:"boot,omitempty"`
-	PolicyHash string           `json:"policyHash"` // last applied
-	Providers  map[string]int64 `json:"providers"`  // provider name → credential version applied
+	Boot string `json:"boot,omitempty"`
+	// Env is what the sandbox's env secrets were made with: variable → secret@version (no
+	// values). A sandbox's environment never changes after create.
+	Env        map[string]string `json:"env,omitempty"`
+	PolicyHash string            `json:"policyHash"` // last applied
+	Providers  map[string]int64  `json:"providers"`  // provider name → credential version applied
 }
 
 func (r *Runtime) wait() time.Duration {
@@ -617,8 +623,8 @@ func (r *Runtime) Create(ctx context.Context, spec kri.Spec) error {
 		// and its providers stay known, to be revoked by the next policy.
 		s.ResetPending, s.Providers = old.Created || old.ResetPending, old.Providers
 	}
-	// Deny-all until the agent stages the silo's grants (StagePolicy), which it does before Start
-	// creates the sandbox. A silo with no grants stays this file: nothing outside.
+	// Deny-all until the agent stages the silo's policy (StagePolicy), which it does before Start
+	// creates the sandbox. A silo no EgressPolicy selects stays this file: nothing outside.
 	if err := r.Host.WriteFile(policyPath(spec.ID), []byte(basePolicy), 0o600); err != nil {
 		return err
 	}
@@ -770,10 +776,19 @@ func (r *Runtime) Start(ctx context.Context, id kri.ID) error {
 	for _, p := range names {
 		args = append(args, "--provider", p)
 	}
-	if _, err := r.cli(ctx, s.Gateway, nil, nil, args...); err != nil {
+	staged := r.env[id.UID]
+	envArgs, env, err := envFrom(staged)
+	if err != nil {
 		return err
 	}
-	s.Created = true
+	args = append(args, envArgs...)
+	_, err = r.cli(ctx, s.Gateway, nil, env, args...)
+	clear(env)
+	if err != nil {
+		return err
+	}
+	s.Created, s.Env = true, envMade(staged)
+	r.dropEnv(id.UID)
 	return r.save(s)
 }
 
@@ -803,6 +818,7 @@ func canonicalImage(image string) (string, error) {
 func (r *Runtime) Stop(ctx context.Context, id kri.ID) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.dropEnv(id.UID)
 	s, ok := r.load(id)
 	if !ok {
 		return fmt.Errorf("%s: %w", id, kri.ErrNotFound)
@@ -978,6 +994,7 @@ func (r *Runtime) stopContainers(ctx context.Context, s state) error {
 func (r *Runtime) Delete(ctx context.Context, id kri.ID) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.dropEnv(id.UID)
 	s, ok := r.loadAny(id)
 	if !ok {
 		return nil
@@ -1198,7 +1215,7 @@ func (r *Runtime) ResetGated(ctx context.Context, spec kri.Spec, gate func(conte
 		}
 	}
 	s.ResetPending = s.Created && !reach
-	s.Image, s.CPU, s.Memory, s.Created, s.PolicyHash = spec.Image, kri.VCPUs(spec.CPUMilli), spec.Memory, false, ""
+	s.Image, s.CPU, s.Memory, s.Created, s.PolicyHash, s.Env = spec.Image, kri.VCPUs(spec.CPUMilli), spec.Memory, false, "", nil
 	return r.save(s)
 }
 
@@ -1324,7 +1341,7 @@ func orDiscard(w io.Writer) io.Writer {
 
 // ── policy and credentials ───────────────────────────────────────────────────
 
-// SetPolicy implements kri.Policied: the silo's grants as OpenShell's policy (replaced whole), and
+// SetPolicy implements kri.Policied: the silo's egress as OpenShell's policy (replaced whole), and
 // one provider per injected credential, created, rotated, attached and removed as needed. Values go
 // to the CLI through its environment, never its arguments.
 func (r *Runtime) SetPolicy(ctx context.Context, id kri.ID, p kri.Policy) (err error) {

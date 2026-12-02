@@ -15,12 +15,29 @@ const (
 	// EndpointHeader must be on every request, with the value "1": a browser can't send it without a
 	// CORS preflight (refused), and a URL some program is tricked into fetching doesn't carry it.
 	EndpointHeader = "Kevaso-Local"
+	// ProxyAddress and ProxyPort are where every silo reaches its host's egress proxy (deliver:
+	// proxy): plain HTTP, as a forward proxy (HTTP_PROXY=http://169.254.42.1:3128, requests for
+	// http://HOST/…) or as a base URL (http://169.254.42.1:3128/…, with Host: HOST). The proxy adds
+	// the secret and calls https://HOST itself.
+	ProxyAddress = EndpointAddress
+	ProxyPort    = 3128
+	// SandboxEndpointAddress and SandboxEndpointPort are where an OpenShell sandbox reaches its
+	// host's endpoint and proxy instead (it has no network card, and OpenShell never lets it reach
+	// link-local): HTTPS at https://10.66.0.1:15443, an address on a dummy interface of the host's
+	// own, reached through OpenShell's proxy. Who is asking is the TokenHeader OpenShell adds: the
+	// silo's own identity token, which the sandbox never holds (its TokenEnv is a placeholder
+	// OpenShell swaps for it). Routes are the local endpoint's, and /proxy/HOST/… is the egress
+	// proxy (deliver: proxy) as a base URL.
+	SandboxEndpointAddress = "10.66.0.1"
+	SandboxEndpointPort    = 15443
+	TokenHeader            = "Kevaso-Token"
+	TokenEnv               = "KEVASO_TOKEN"
 )
 
 // NeedsEndpoint reports whether a silo has anything to ask its endpoint for: a broker secret, a
 // signing key, a leased port, pane reports, or the cluster API (it runs as a service account). A
 // silo that doesn't has no endpoint at all. Pure.
-func NeedsEndpoint(s *Silo, grants []*Grant) bool {
+func NeedsEndpoint(s *Silo) bool {
 	if s.Spec.ServiceAccount != "" {
 		return true // the cluster API, through it (SiloAPIPath)
 	}
@@ -34,42 +51,23 @@ func NeedsEndpoint(s *Silo, grants []*Grant) bool {
 			}
 		}
 	}
-	for _, g := range GrantsFor(s, grants) {
-		if g.Spec.Operations != nil && g.Spec.Operations.Sign != nil {
+	for _, e := range s.Spec.Secrets {
+		if d := e.Delivery(); d == DeliverBroker || d == DeliverSign {
 			return true
 		}
-		for _, gs := range g.Spec.Secrets {
-			if gs.Delivery() == DeliverBroker {
-				return true
-			}
-		}
 	}
 	return false
 }
 
-// HostWrites reports whether the host writes secrets into the silo (file or env deliveries). Pure.
-func HostWrites(s *Silo, grants []*Grant) bool {
-	if s.Spec.ServiceAccount != "" {
+// HostWrites reports whether the host writes secrets into the silo (env, file or once deliveries,
+// its service account's identity, or its intercept CAs in its trust store). Pure.
+func HostWrites(s *Silo) bool {
+	if s.Spec.ServiceAccount != "" || len(s.Spec.Env) > 0 || len(s.Spec.EnvFrom) > 0 {
 		return true // its identity: ServiceAccountDir
 	}
-	for _, g := range GrantsFor(s, grants) {
-		for _, gs := range g.Spec.Secrets {
-			if d := gs.Delivery(); d == DeliverFile || d == DeliverEnv {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// Injects reports whether one of the silo's grants injects a secret (so it must trust its host's
-// egress CA). Pure.
-func Injects(s *Silo, grants []*Grant) bool {
-	for _, g := range GrantsFor(s, grants) {
-		for _, gs := range g.Spec.Secrets {
-			if gs.Delivery() == DeliverInject {
-				return true
-			}
+	for _, e := range s.Spec.Secrets {
+		if d := e.Delivery(); d == DeliverFile || d == DeliverOnce || d == DeliverIntercept {
+			return true
 		}
 	}
 	return false

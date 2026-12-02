@@ -34,7 +34,7 @@ func init() {
 	register(KindInfo{Kind: "IP", Plural: "ips", Scope: Namespaced, HasSpec: true, New: func() meta.Object { return &IP{} }})
 	register(KindInfo{Kind: "IPSet", Plural: "ipsets", Scope: Namespaced, HasSpec: true, New: func() meta.Object { return &IPSet{} }})
 	register(KindInfo{Kind: "Secret", Plural: "secrets", Scope: Namespaced, HasSpec: true, New: func() meta.Object { return &Secret{} }})
-	register(KindInfo{Kind: "Grant", Plural: "grants", Scope: Namespaced, HasSpec: true, New: func() meta.Object { return &Grant{} }})
+	register(KindInfo{Kind: "EgressPolicy", Plural: "egresspolicies", Scope: Namespaced, HasSpec: true, New: func() meta.Object { return &EgressPolicy{} }})
 	register(KindInfo{Kind: "OpenShellPolicy", Plural: "openshellpolicies", Scope: Namespaced, HasSpec: true, New: func() meta.Object { return &OpenShellPolicy{} }})
 	register(KindInfo{Kind: "IngressClass", Plural: "ingressclasses", Scope: Cluster, HasSpec: true, New: func() meta.Object { return &IngressClass{} }})
 	register(KindInfo{Kind: "Ingress", Plural: "ingresses", ShortNames: []string{"ing"}, Scope: Namespaced, HasSpec: true, New: func() meta.Object { return &Ingress{} }})

@@ -2,10 +2,8 @@ package gate
 
 import (
 	"context"
-	"crypto/x509"
 	"fmt"
 	"net"
-	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
@@ -16,20 +14,19 @@ import (
 	v1 "kevaso.com/core/api/v1"
 )
 
-// K-057, K-092: egress by host name. The gate resolves a granted name itself and dials what it
+// K-057, K-092: egress by host name. The gate resolves a policyed name itself and dials what it
 // resolves to, from the host. A name whose owner points it at a private address, or at the host's
 // own, would reach that address from the host, past the bridge's input drop and other silos'
-// allowFrom. Such an address is refused unless a grant of the silo names it (a CIDR rule inside
+// allowFrom. Such an address is refused unless a policy of the silo names it (a CIDR rule inside
 // that range), for every address a name resolves to, at every connection (a name that changes its
 // answer, DNS rebinding, gets no more than its first), IPv4 and IPv6 alike. The cluster's own
-// ranges, loopback and link-local are never opened even when the grant names them (K-124).
+// ranges, loopback and link-local are never opened even when the policy names them (K-124).
 
-// nameRig is a gate for one silo with grants g, whose resolver answers what answers says (one
+// nameRig is a gate for one silo with policys g, whose resolver answers what answers says (one
 // list per call, the last repeated), and whose dialer records every address it is asked for and
 // reaches the test's upstream for all of them.
 type nameRig struct {
 	gate    string
-	silo    *x509.CertPool
 	up      *upstream
 	mu      sync.Mutex
 	answers [][]netip.Addr
@@ -40,26 +37,13 @@ type nameRig struct {
 func newNameRig(t *testing.T, own []netip.Prefix, egress ...v1.EgressRule) *nameRig {
 	t.Helper()
 	up := newUpstream(t)
-	ca, err := LoadOrCreateCA(t.TempDir(), "hv1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := &nameRig{up: up, silo: x509.NewCertPool()}
-	r.silo.AppendCertsFromPEM(ca.PEM)
-	s := &v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "claude-1"}, Spec: v1.SiloSpec{Grants: []string{"g"}}}
-	g := &v1.Grant{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "g"}, Spec: v1.GrantSpec{
-		Egress:  append([]v1.EgressRule{{To: "pass.test"}}, egress...),
-		Secrets: []v1.GrantSecret{{Name: "key", Deliver: v1.DeliverInject, To: &v1.InjectTarget{Host: "api.allowed.test"}}},
-	}}
-	pol := PolicyFor(s, []*v1.Grant{g})
+	r := &nameRig{up: up}
+	s := &v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "claude-1"}}
+	pol := PolicyFor(s, policies(append([]v1.EgressRule{{To: "pass.test"}}, egress...)...))
 	gt := &Gate{
-		CA:       ca,
 		Silo:     func(ip netip.Addr) (Policy, bool) { return pol, ip.IsLoopback() },
 		Internal: func() []netip.Prefix { return own },
-		Injections: func(context.Context, string) (map[string][]Injection, error) {
-			return map[string][]Injection{"api.allowed.test": {{Header: "Authorization", Value: "Bearer sk-test-123", Secret: "key"}}}, nil
-		},
-		OrigDst: func(net.Conn) (netip.AddrPort, error) { return netip.MustParseAddrPort("203.0.113.9:443"), nil },
+		OrigDst:  func(net.Conn) (netip.AddrPort, error) { return netip.MustParseAddrPort("203.0.113.9:443"), nil },
 		Resolve: func(context.Context, string) ([]netip.Addr, error) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
@@ -77,7 +61,6 @@ func newNameRig(t *testing.T, own []netip.Prefix, egress ...v1.EgressRule) *name
 			var d net.Dialer
 			return d.DialContext(ctx, network, up.addr)
 		},
-		Upstream: up.roots,
 		Log: func(f string, a ...any) {
 			r.mu.Lock()
 			r.logged = append(r.logged, fmt.Sprintf(f, a...))
@@ -113,13 +96,6 @@ func (r *nameRig) passes() bool {
 	return err == nil && code == 200
 }
 
-// injects: a request through the gate's injection, as the silo makes it.
-func (r *nameRig) injects() (int, error) {
-	e := &env{gate: r.gate}
-	_, code, err := e.get("api.allowed.test", r.silo, "", "")
-	return code, err
-}
-
 func addrs(s ...string) []netip.Addr {
 	var out []netip.Addr
 	for _, a := range s {
@@ -143,45 +119,28 @@ var refusedTargets = []string{
 	"::127.0.0.1", "64:ff9b:1::1", "100::1", // IPv4-compatible, local NAT64, discard
 }
 
-func TestAGrantedNameNeverLeadsToAPrivateAddress(t *testing.T) {
+func TestAnAllowedNameNeverLeadsToAPrivateAddress(t *testing.T) {
 	r := newNameRig(t, nil)
 	r.answer(addrs("203.0.113.9"))
 	if !r.passes() {
 		t.Fatal("a public address was refused")
-	}
-	if code, err := r.injects(); err != nil || code != 200 {
-		t.Fatalf("a public address was refused for an injection: %d %v", code, err)
 	}
 	for _, target := range refusedTargets {
 		r.answer(addrs(target))
 		if r.passes() {
 			t.Errorf("pass.test resolving to %s was passed through", target)
 		}
-		code, err := r.injects()
-		if err == nil && code == 200 {
-			t.Errorf("api.allowed.test resolving to %s got its secret injected", target)
-		}
 		dialled, log := r.seen()
 		if len(dialled) > 0 {
 			t.Errorf("%s: the gate dialled %v", target, dialled)
 		}
-		phrase := "egress `to`"
+		phrase := "egress policy's `to`"
 		if _, why := neverOpened(netip.MustParseAddr(target)); why != "" {
-			phrase = "which a grant never opens" // cluster, loopback, link-local: naming it does not open it
+			phrase = "which an egress policy never opens" // cluster, loopback, link-local: naming it does not open it
 		}
 		if !strings.Contains(log, netip.MustParseAddr(target).String()) || !strings.Contains(log, phrase) {
 			t.Errorf("%s: the refusal doesn't name the address and what to do:\n%s", target, log)
 		}
-	}
-}
-
-// The silo gets the reason for a refused injection, not a bare error.
-func TestARefusedTargetIsExplainedToTheSilo(t *testing.T) {
-	r := newNameRig(t, nil)
-	r.answer(addrs("127.0.0.1"))
-	code, err := r.injects()
-	if err != nil || code != http.StatusBadGateway {
-		t.Fatalf("injection to a refused target: %d %v, want 502 with the reason", code, err)
 	}
 }
 
@@ -211,23 +170,15 @@ func TestARebindingNameIsRefusedAtConnectTime(t *testing.T) {
 	if dialled, _ := r.seen(); !slices.Equal(dialled, []string{"203.0.113.9"}) {
 		t.Fatalf("dialled %v", dialled)
 	}
-	// Within one injection, the upstream connection is dialled on its own answer too.
-	r.answer(addrs("127.0.0.1"))
-	if code, err := r.injects(); err == nil && code == 200 {
-		t.Fatal("an injection dialled a rebound name")
-	}
-	if dialled, _ := r.seen(); len(dialled) != 0 {
-		t.Fatalf("dialled %v", dialled)
-	}
 }
 
-// A grant that names the address itself (a CIDR rule inside the refused range, for the port)
+// A policy that names the address itself (a CIDR rule inside the refused range, for the port)
 // opens it; one wider than the range (0.0.0.0/0) does not name it.
-func TestAnAddressTheGrantNamesIsAllowed(t *testing.T) {
+func TestAnAddressThePolicyNamesIsAllowed(t *testing.T) {
 	r := newNameRig(t, nil, v1.EgressRule{To: "10.1.2.0/24", Ports: []string{"443"}}, v1.EgressRule{To: "0.0.0.0/0", Ports: []string{"443"}})
 	r.answer(addrs("10.1.2.3"))
 	if !r.passes() {
-		t.Fatal("an address the grant names was refused")
+		t.Fatal("an address the policy names was refused")
 	}
 	for _, target := range []string{"10.1.3.1", "127.0.0.1", "169.254.169.254"} {
 		r.answer(addrs(target))
@@ -244,7 +195,7 @@ func TestAnAddressTheGrantNamesIsAllowed(t *testing.T) {
 }
 
 // The host's own addresses, and others the worker knows are the cluster's (Gate.Internal), are
-// refused like private ones, and opened only when a grant names exactly that address.
+// refused like private ones, and opened only when a policy names exactly that address.
 func TestTheClustersOwnAddressesAreRefused(t *testing.T) {
 	own := []netip.Prefix{netip.MustParsePrefix("198.51.100.10/32"), netip.MustParsePrefix("2001:db8::10/128")}
 	r := newNameRig(t, own)

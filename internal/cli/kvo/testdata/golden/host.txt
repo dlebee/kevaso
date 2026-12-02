@@ -17,6 +17,7 @@ Silo subnets:       10.64.3.0/24 (no IPv6)
 Names answered on:  its silos and the mesh
 Region:             ca-central
 Zone:               -
+Firewall:           on (not reported yet)
 Components:         worker
 Taints:             -
 Allocatable:        0 CPU, - memory
@@ -42,6 +43,7 @@ Silo subnets:       10.64.2.0/24, fd12:3456:789a:2::/64
 Names answered on:  its silos and the mesh
 Region:             ca-central
 Zone:               -
+Firewall:           on (not reported yet)
 Components:         control-plane, worker
 Taints:             gpu=yes:NoSchedule
 Allocatable:        3 CPU, 4886Mi memory

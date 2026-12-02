@@ -361,6 +361,13 @@ func poll(a Ask, existing *v1.Lease, appr *v1.Approval, now time.Time) (Outcome,
 		if existing.IsOpen(a.SiloUID, now) {
 			return Outcome{Open: true, Until: *existing.Status.Until}, true
 		}
+		// The answer stores the approval first and the lease it opens next: a poll between the
+		// two finds the lease still waiting on this approval. It opens it from the approval, the
+		// same lease the answer writes (whichever lands first, the other finds nothing to do),
+		// and never answers "ended" for a lease that hasn't started.
+		if l := Answered(existing, appr, now); l != nil && l.IsOpen(a.SiloUID, now) {
+			return Outcome{Lease: l, Open: true, Until: *l.Status.Until, Event: "lease-opened"}, true
+		}
 		return Outcome{Err: ErrEnded}, true
 	case v1.ApprovalDenied:
 		err := fmt.Errorf("%w by %s", approvals.ErrDenied, appr.Status.AnsweredBy)

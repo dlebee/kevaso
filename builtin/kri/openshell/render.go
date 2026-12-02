@@ -2,7 +2,7 @@
 // an NVIDIA OpenShell sandbox, on its VM driver (a microVM with no network card: egress only through
 // OpenShell's policy, research E004, E007) or its Docker driver (no KVM needed, E035). Kevaso owns
 // placement, namespaces and the API; OpenShell owns the sandbox, its policy engine and credential
-// injection (E026). A silo's grants become an OpenShell policy and providers (E037).
+// injection (E026). The EgressPolicies selecting a silo become an OpenShell policy and providers (E037).
 //
 // OpenShell's gateway runs under a dedicated user in a locked-down unit (E028), one per host,
 // namespace or silo (gatewayScope): sandboxes of one gateway share its user, so the scope is how far
@@ -198,12 +198,14 @@ SystemCallErrorNumber=EPERM
 
 // ── policy and providers (E037) ──────────────────────────────────────────────
 
-// basePolicy is OpenShell's default filesystem policy (what `policy get --full` shows).
+// basePolicy is OpenShell's default filesystem policy (what `policy get --full` shows), with
+// /dev/shm writable: a tmpfs the sandbox's user (the one Kevaso writes file and once secrets as)
+// may write, where /run is root's and /tmp is on disk.
 const basePolicy = `version: 1
 filesystem_policy:
   include_workdir: true
   read_only: [/bin, /usr, /lib, /proc, /dev/urandom, /etc, /var/log]
-  read_write: [/tmp, /dev/null]
+  read_write: [/tmp, /dev/null, /dev/shm]
 landlock:
   compatibility: best_effort
 `
@@ -223,9 +225,9 @@ func PolicyYAML(p kri.Policy) string {
 	if len(p.Egress) == 0 && len(p.Rules) == 0 {
 		return basePolicy
 	}
-	rest := map[string]bool{}
+	rest := map[kri.Endpoint]bool{}
 	for _, c := range p.Credentials {
-		rest[strings.ToLower(c.Host)] = true
+		rest[kri.Endpoint{Host: strings.ToLower(c.Host), Port: CredentialPort(c)}] = true
 	}
 	eps := append([]kri.Endpoint(nil), p.Egress...)
 	sort.Slice(eps, func(i, j int) bool {
@@ -236,7 +238,7 @@ func PolicyYAML(p kri.Policy) string {
 	for i, e := range eps {
 		name := fmt.Sprintf("kv_%d", i)
 		fmt.Fprintf(&b, "  %s:\n    name: %s\n    endpoints:\n      - host: %q\n        port: %d\n", name, name, e.Host, e.Port)
-		if rest[strings.ToLower(e.Host)] && e.Port == 443 {
+		if rest[kri.Endpoint{Host: strings.ToLower(e.Host), Port: e.Port}] {
 			b.WriteString("        protocol: rest\n        access: read-write\n")
 			enforceLimited(&b)
 		}
@@ -271,9 +273,17 @@ func PolicyYAML(p kri.Policy) string {
 	return b.String()
 }
 
+// CredentialPort is the port a credential is injected for (443 when it names none).
+func CredentialPort(c kri.Credential) int {
+	if c.Port > 0 {
+		return c.Port
+	}
+	return 443
+}
+
 // ProfileID is the provider profile (and provider) for one injected credential of a silo.
 func ProfileID(id kri.ID, c kri.Credential) string {
-	return "kv" + Short(id) + hash(c.Name, c.Host, c.Header, c.Env)
+	return "kv" + Short(id) + hash(c.Name, c.Host, strconv.Itoa(CredentialPort(c)), c.Header, c.Env)
 }
 
 // ProfileYAML is the provider profile for a credential: what OpenShell swaps the placeholder in $Env
@@ -295,7 +305,7 @@ credentials:
     auth_style: ` + style + `
 endpoints:
   - host: ` + c.Host + `
-    port: 443
+    port: ` + strconv.Itoa(CredentialPort(c)) + `
     path: /**
     protocol: rest
     access: read-write
@@ -308,7 +318,7 @@ binaries: ["/**"]
 func PolicyHash(p kri.Policy) string {
 	parts := []string{PolicyYAML(p)}
 	for _, c := range p.Credentials {
-		parts = append(parts, fmt.Sprintf("%s|%s|%s|%s|%v|%d", c.Name, c.Host, c.Header, c.Env, c.Bearer, c.Version))
+		parts = append(parts, fmt.Sprintf("%s|%s|%d|%s|%s|%v|%d", c.Name, c.Host, CredentialPort(c), c.Header, c.Env, c.Bearer, c.Version))
 	}
 	return hash(parts...)
 }

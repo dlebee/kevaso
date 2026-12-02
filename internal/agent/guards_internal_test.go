@@ -60,12 +60,12 @@ func newGuardRig(t *testing.T, rt kri.Runtime, tweak func(*Agent)) *guardRig {
 	}
 	g.a = &Agent{Client: c, HostName: "hv1", Runtimes: map[string]kri.Runtime{"docker": rt}, Clock: clock.Real{}, Log: t.Logf}
 	g.a.silos = informer.New(c, "Silo")
-	g.a.secrets, g.a.grants = informer.New(c, "Secret"), informer.New(c, "Grant")
+	g.a.secrets, g.a.egress = informer.New(c, "Secret"), informer.New(c, "EgressPolicy")
 	g.a.runCtx = ctx
 	g.a.started, g.a.startedBoot = time.Now(), 0
 	g.a.silos.Seed(nil)
 	g.a.secrets.Seed(nil)
-	g.a.grants.Seed(nil)
+	g.a.egress.Seed(nil)
 	if tweak != nil {
 		tweak(g.a)
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"kevaso.com/core/builtin/kri/cloudhypervisor"
+	"kevaso.com/core/internal/agent"
 	"kevaso.com/core/internal/cli/kvoadm"
 	"kevaso.com/core/internal/fence"
 	"kevaso.com/core/internal/worker"
@@ -28,10 +29,10 @@ func TestMetal2Worker(t *testing.T) {
 	p := metal2(t)
 	c := p.c1
 	ns := "worker2"
-	c.namespace(ns, "grant/app", "secret/pw")
+	c.namespace(ns, "secret/pw")
 	pw := randomValue(t, "pw-")
 	c.must(pw, "create", "secret", "pw", "-n", ns, "--from-file", "password=-")
-	c.apply("apiVersion: kevaso/v1\nkind: Grant\nmetadata: { name: app, namespace: " + ns + " }\nspec:\n  secrets:\n    - { name: pw, key: password }\n    - { name: pw, key: password, deliver: file, path: /run/secrets/pw }\n")
+	app := "  secrets:\n    - { name: pw, key: password }\n    - { name: pw, key: password, deliver: file, path: /run/secrets/pw }\n"
 	for _, name := range []string{metalHost, metalHost2} {
 		var h = c.hostNamed(name)
 		t.Logf("%s: control plane %v, worker %v, external %s, mesh %s", name, h.Spec.Components.ControlPlane != nil, h.Spec.Components.Worker != nil,
@@ -51,14 +52,12 @@ func TestMetal2Worker(t *testing.T) {
   services:
     - type: HostPort
       ports: [{ port: web }]
-  grants: [app]
----
+` + app + `---
 ` + boxEcho(ns, "box", 18201) + place + `  ports: [{ name: web, port: 18201 }]
   services:
     - type: HostPort
       ports: [{ port: web }]
-  grants: [app]
-`)
+` + app)
 	c.waitRunning(ns, 20*time.Minute, "vm", "box")
 	for _, s := range []struct {
 		silo string
@@ -516,13 +515,15 @@ func (p *pair) kvoadm(args ...string) {
 	}
 }
 
-// TestMetal2KeptWhenMissing is K-004 on real hosts: a silo deleted while its worker's kevasod is
-// down (so the worker never sees the delete, as after a restore from an older backup) is kept on
-// the worker, still running, with its disk and volume; only a delete the worker sees removes
-// data. The kept copy is left for the final reset.
+// TestMetal2RemovedWhenMissing is K-004 on real hosts, as the admin cleanup wave settled it: a
+// silo deleted while its worker's kevasod is down (so the worker never sees the delete, as after a
+// restore from an older backup) is removed by the worker when it comes back, as a kubelet does: its
+// unit stops and its root disk goes ("the control plane doesn't have it": the test removes the
+// worker's saved delete-watch revision while it is down, so the delete can't be replayed to it).
+// Its local Volume is the claim's, not the copy's, and stays with its data.
 //
 // Listens on nothing outside.
-func TestMetal2KeptWhenMissing(t *testing.T) {
+func TestMetal2RemovedWhenMissing(t *testing.T) {
 	p := metal2(t)
 	c := p.c1
 	ns := "kept2"
@@ -545,17 +546,32 @@ func TestMetal2KeptWhenMissing(t *testing.T) {
 	}
 	p.c2.mustSh("systemctl stop kevasod")
 	t.Cleanup(func() { _, _ = p.c2.sh("systemctl start kevasod") })
+	// The worker must never see the delete. A stopped kevasod resumes its delete watch from the
+	// revision it saved (delete-watch.json), so a delete while it was down is replayed and seen.
+	// Without that file it starts at the list, as a host that never watched (or one whose log was
+	// compacted, or a restore's other history): the delete isn't in what it can see, and the silo
+	// is simply missing from the store.
+	p.c2.mustSh("rm -f /var/lib/kevaso/" + agent.DeleteWatchFile)
 	c.must("", "delete", "silo", "db", "-n", ns)
 	p.c2.mustSh("systemctl start kevasod")
 	c.eventually(metalHost2+" is Ready again", 5*time.Minute, func() (bool, string) {
 		return c.hostReady(metalHost2)
 	})
-	c.holds("the silo the worker never saw deleted keeps its disk and volume, and runs", 60*time.Second, func() (bool, string) {
+	c.eventually("the silo the worker never saw deleted is removed: its unit stops and its root disk goes", 5*time.Minute, func() (bool, string) {
 		active, _ := p.c2.sh("systemctl is-active " + n.Unit)
 		got := lvs()
-		return got == before && strings.TrimSpace(active) == "active", got + " " + active
+		return got == volLV && strings.TrimSpace(active) != "active", got + " " + active
 	})
-	c.expect("kevasod says it keeps it", p.c2.mustSh("journalctl -u kevasod --no-pager --since '-10min' | grep -c 'keeping "+ns+"/db' || true"), "1")
+	c.holds("its local volume stays (the claim's)", 30*time.Second, func() (bool, string) {
+		got := lvs()
+		return got == volLV, got
+	})
+	// The missing path, not a seen delete: the reason must be the store not having it.
+	if why := p.c2.mustSh("journalctl -u kevasod --no-pager --since '-10min' | grep 'removing " + ns + "/db from cloud-hypervisor' | tail -1 || true"); !strings.Contains(why, "the control plane doesn't have it") {
+		t.Errorf("kevasod doesn't say it removed it because the control plane doesn't have it (the missing path): %q", why)
+	} else {
+		t.Logf("machine 2: %s", strings.TrimSpace(why))
+	}
 }
 
 // TestMetal2NeverTwice is K-015 on the machines: an opted-in silo (onControlPlaneLoss: Stop,

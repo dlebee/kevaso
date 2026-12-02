@@ -18,7 +18,7 @@ import (
 var (
 	allVerbs     = []string{"get", "list", "watch", "create", "update", "patch", "delete", v1.VerbUse, v1.VerbReadValue, v1.VerbWrite, v1.VerbApprove, v1.VerbOpen}
 	allResources = []string{
-		"silos", "silosets", "services", "vmimages", "serviceaccounts", "grants", "openshellpolicies", "ingresses", "certificates",
+		"silos", "silosets", "services", "vmimages", "serviceaccounts", "egresspolicies", "openshellpolicies", "ingresses", "certificates",
 		"silos/status", "silos/exec", "silos/move", "silos/restore-settle", "silos/ssh", "silos/files", "silos/usage", v1.ResourceExposure, "silosets/scale",
 		"serviceaccounts/token", "services/expose-public", "ingresses/publish-public",
 		"secrets", "approvals", "panes", "leases", "ips", "ipsets", "roles", "rolebindings", "runs",
@@ -26,7 +26,7 @@ var (
 	}
 	rw        = []string{"get", "list", "watch", "create", "update", "patch", "delete"}
 	ro        = []string{"get", "list", "watch"}
-	workloadR = []string{"silos", "silosets", "services", "vmimages", "serviceaccounts", "grants", "openshellpolicies", "ingresses", "certificates", "volumeclaims"}
+	workloadR = []string{"silos", "silosets", "services", "vmimages", "serviceaccounts", "openshellpolicies", "ingresses", "certificates", "volumeclaims"}
 )
 
 // grants is a role's spec: resource → the verbs it allows (secrets' list and write aliases
@@ -48,24 +48,26 @@ func expected() map[string]grants {
 			add([]string{"create"}, "silos/exec", "silos/move", "serviceaccounts/token", "services/expose-public", "ingresses/publish-public", "silos/ssh").
 			add([]string{"get", "create"}, "silos/files").
 			add([]string{"get", "list"}, "silos/usage").
-			add(slices.Concat(secretsMeta, secretsWrite, []string{v1.VerbUse, v1.VerbReadValue, v1.VerbApprove}), "secrets").
+			add(slices.Concat(secretsMeta, secretsWrite, []string{v1.VerbReadValue, v1.VerbApprove}), "secrets").
 			add([]string{"get", "list", "watch", "delete"}, "approvals", "panes", "leases").
 			add([]string{v1.VerbOpen, v1.VerbApprove}, v1.ResourceExposure).
-			add(append(slices.Clone(rw), v1.VerbUse), "ips", "ipsets"),
+			add(append(slices.Clone(rw), v1.VerbUse), "ips", "ipsets").
+			add(ro, "egresspolicies"), // written only with an explicit role (or cluster-admin)
 		// K-077: no serviceaccounts/token: a token holds what its account holds, which an admin
 		// may have bound wider than the editor's own role.
 		"editor": grants{}.add(rw, workloadR...).
 			add([]string{"create"}, "silos/exec", "silos/move", "silos/ssh").
 			add([]string{"get", "create"}, "silos/files").
 			add([]string{"get", "list"}, "silos/usage").
-			add(slices.Concat(secretsMeta, secretsWrite, []string{v1.VerbUse}), "secrets").
+			add(slices.Concat(secretsMeta, secretsWrite), "secrets").
 			add(ro, "approvals", "panes", "leases").
 			add([]string{v1.VerbOpen}, v1.ResourceExposure).
-			add(append(slices.Clone(ro), v1.VerbUse), "ips", "ipsets"),
+			add(append(slices.Clone(ro), v1.VerbUse), "ips", "ipsets").
+			add(ro, "egresspolicies"),
 		"viewer": grants{}.add(ro, workloadR...).
 			add([]string{"get", "list"}, "silos/usage").
 			add(secretsMeta, "secrets").
-			add(ro, "approvals", "panes", "leases", "ips", "ipsets"),
+			add(ro, "approvals", "panes", "leases", "ips", "ipsets", "egresspolicies"),
 	}
 }
 
@@ -275,7 +277,7 @@ func Example_matrix() {
 		fmt.Println(v, p.Authorize(Attributes{User: "ed", Verb: v, Resource: "secrets", Namespace: "d", Name: "k", Labels: map[string]string{}}).Allowed)
 	}
 	// Output:
-	// use true
+	// use false
 	// read-value false
 	// approve false
 }

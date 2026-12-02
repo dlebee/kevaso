@@ -476,11 +476,11 @@ func (a SiloServiceStatus) Equal(b SiloServiceStatus) bool {
 
 // KevasoRanges are Kevaso's own networks: the mesh (10.62/16, 10.63/16), the silos (10.64/16) and
 // the Services' virtual IPs (10.65/16). A host port never answers on them, or a silo on another
-// host could reach it over the mesh without its allowFrom. A grant never opens them through the
+// host could reach it over the mesh without its allowFrom. An egress policy never opens them through the
 // egress gate either (ClosedRange).
 var KevasoRanges = []string{"10.62.0.0/16", "10.63.0.0/16", "10.64.0.0/16", "10.65.0.0/16"}
 
-// closedRange is one range a grant never opens (K-124).
+// closedRange is one range an egress policy never opens (K-124).
 type closedRange struct {
 	p   netip.Prefix
 	why string
@@ -517,7 +517,7 @@ func closedRanges() []closedRange {
 	return out
 }
 
-// neverRouted are the ranges Special calls this-network, multicast or reserved. A grant never
+// neverRouted are the ranges Special calls this-network, multicast or reserved. An egress rule never
 // opens them: they are not a host the internet can route a silo to.
 func neverRouted() []closedRange {
 	return []closedRange{
@@ -529,7 +529,7 @@ func neverRouted() []closedRange {
 	}
 }
 
-// ClosedPrefixes are the ranges a grant never opens, in the order closedRanges lists them.
+// ClosedPrefixes are the ranges egress never reaches, in the order closedRanges lists them.
 func ClosedPrefixes() []netip.Prefix {
 	src := closedRanges()
 	out := make([]netip.Prefix, len(src))
@@ -539,7 +539,7 @@ func ClosedPrefixes() []netip.Prefix {
 	return out
 }
 
-// ClosedRange reports the range a grant never opens when p lies entirely inside one: an address
+// ClosedRange reports the range an egress policy never opens when p lies entirely inside one: an address
 // or CIDR of the silo, service or mesh range, of loopback or link-local, or of this-network,
 // multicast or reserved. A wider range (10.0.0.0/8, 0.0.0.0/0) is not inside them. why is ""
 // when p is not inside one.

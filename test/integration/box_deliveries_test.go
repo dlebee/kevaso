@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"kevaso.com/core/api/client"
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/agent"
@@ -29,34 +30,44 @@ func TestContainerFileAndEnvSecrets(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := c.admin.Create(c.ctx, grantObj("app", v1.GrantSpec{Secrets: []v1.GrantSecret{
-		{Name: "tls-key", Key: "token", Deliver: v1.DeliverFile, Path: "/run/secrets/tls.pem"},
-		{Name: "legacy-token", Key: "token", Deliver: v1.DeliverEnv, Env: "LEGACY_TOKEN"},
-	}})); err != nil {
-		t.Fatal(err)
+	saUses(t, c.ctx, c.admin, "web3", "app")
+	app := func(s *v1.Silo) *v1.Silo {
+		s.Spec.ServiceAccount = "app"
+		s.Spec.Secrets = []v1.SiloSecret{{Name: "tls-key", Key: "token", Deliver: v1.DeliverFile, Path: "/run/secrets/tls.pem"}}
+		s.Spec.Env = []v1.EnvVar{{Name: "LEGACY_TOKEN", ValueFrom: v1.EnvVarSource{SecretKeyRef: &v1.SecretKeySelector{Name: "legacy-token", Key: "token"}}}}
+		return s
 	}
-	if err := c.admin.Create(c.ctx, grantObj("flat", v1.GrantSpec{Secrets: []v1.GrantSecret{
-		{Name: "tls-key", Key: "token", Deliver: v1.DeliverFile, Path: "/run/tls.pem"},
-	}})); err != nil {
-		t.Fatal(err)
+	flatFile := func(s *v1.Silo) *v1.Silo {
+		s.Spec.ServiceAccount = "app"
+		s.Spec.Secrets = []v1.SiloSecret{{Name: "tls-key", Key: "token", Deliver: v1.DeliverFile, Path: "/run/tls.pem"}}
+		return s
 	}
 
 	// Admission: a file straight in /run is refused on a container (its folder is mounted
-	// read-only), not on a VM; OpenShell still refuses file and env, saying why.
-	flat := containerSilo("flat", "web3", "docker")
-	flat.Spec.Grants = []string{"flat"}
+	// read-only), not on a VM; OpenShell refuses a file outside /dev/shm, saying why, and takes env
+	// (set when its sandbox is made) with a warning that a rotation waits for a reset.
+	flat := flatFile(containerSilo("flat", "web3", "docker"))
 	if err := c.admin.Create(c.ctx, flat); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "not in /run itself") {
 		t.Fatalf("a file in /run on docker: %v", err)
 	}
-	vm := silo("flat-vm", "web3")
-	vm.Spec.Grants = []string{"flat"}
+	vm := flatFile(silo("flat-vm", "web3"))
 	if err := c.admin.Create(c.ctx, vm); err != nil {
 		t.Fatalf("a file in /run on a VM: %v", err)
 	}
-	os := containerSilo("sandbox", "web3", "openshell-container")
-	os.Spec.Grants = []string{"app"}
-	if err := c.admin.Create(c.ctx, os); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "without something of Kevaso's inside it") {
-		t.Fatalf("file on openshell: %v", err)
+	os := app(containerSilo("sandbox", "web3", "openshell-container"))
+	if err := c.admin.Create(c.ctx, os); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "under /dev/shm/") || strings.Contains(err.Error(), "LEGACY_TOKEN") {
+		t.Fatalf("a /run file on openshell: %v", err)
+	}
+	var osWarn []string
+	c.admin.Warnings = func(w string) { osWarn = append(osWarn, w) }
+	os = app(containerSilo("sandbox", "web3", "openshell-container"))
+	os.Spec.Secrets[0].Path = "/dev/shm/tls.pem"
+	if err := c.admin.Create(c.ctx, os); err != nil {
+		t.Fatalf("env and a /dev/shm file on openshell: %v", err)
+	}
+	c.admin.Warnings = nil
+	if len(osWarn) != 1 || !strings.Contains(osWarn[0], "kvo reset silo sandbox") {
+		t.Fatalf("env on openshell warns that a rotation waits for a reset: %q", osWarn)
 	}
 
 	// Two hosts with the fake container runtime.
@@ -73,14 +84,13 @@ func TestContainerFileAndEnvSecrets(t *testing.T) {
 	var warnings []string
 	c.admin.Warnings = func(w string) { mu.Lock(); warnings = append(warnings, w); mu.Unlock() }
 	defer func() { c.admin.Warnings = nil }()
-	s := containerSilo("api", "web3", "docker")
-	s.Spec.Grants = []string{"app"}
+	s := app(containerSilo("api", "web3", "docker"))
 	s.Spec.Init = &v1.Init{Steps: []v1.InitStep{{Name: "check", Run: "test -f /run/secrets/tls.pem"}}}
 	if err := c.admin.Create(c.ctx, s); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
-	if len(warnings) != 1 || !strings.Contains(warnings[0], "secret legacy-token is delivered as an environment variable") || !strings.Contains(warnings[0], "docker inspect") {
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "secret legacy-token is delivered as environment variables") || !strings.Contains(warnings[0], "docker inspect") {
 		t.Fatalf("warnings: %q", warnings)
 	}
 	mu.Unlock()
@@ -130,7 +140,7 @@ func TestContainerFileAndEnvSecrets(t *testing.T) {
 	if i, j := strings.Index(calls, "set-secrets"), strings.Index(calls, "init check"); i < 0 || j < 0 || i > j || j > strings.Index(calls, "start web3/api") {
 		t.Fatalf("secrets set after the init step or the start:\n%s", calls)
 	}
-	waitFor("SecretsDelivered", cond("1 files (a tmpfs of the host's, mounted read-only), 1 environment variables; "+agent.EnvInEngineNote))
+	waitFor("SecretsDelivered", cond("5 files (a tmpfs of the host's, mounted read-only), 1 environment variables; "+agent.EnvInEngineNote))
 
 	// The file rotated: in place, no restart.
 	starts := strings.Count(strings.Join(b1.Calls, "\n"), "start web3/api")
@@ -159,10 +169,16 @@ func TestContainerFileAndEnvSecrets(t *testing.T) {
 
 	// Placed on another host: its secrets there, nothing of them left on the first.
 	var cur v1.Silo
-	_ = c.admin.Get(c.ctx, "Silo", "web3", "api", &cur)
-	cur.Status.Host = "hv2"
-	if err := c.admin.UpdateStatus(c.ctx, &cur); err != nil {
-		t.Fatal(err)
+	for attempt := 0; ; attempt++ { // the agents write its status too: read again on a conflict
+		_ = c.admin.Get(c.ctx, "Silo", "web3", "api", &cur)
+		cur.Status.Host = "hv2"
+		err := c.admin.UpdateStatus(c.ctx, &cur)
+		if err == nil {
+			break
+		}
+		if !client.IsConflict(err) || attempt == 20 {
+			t.Fatal(err)
+		}
 	}
 	b2 := boxes["hv2"]
 	waitFor("the secrets on hv2", func() bool {
@@ -177,14 +193,25 @@ func TestContainerFileAndEnvSecrets(t *testing.T) {
 		t.Fatalf("still running on hv1: %s", st.State)
 	}
 
-	// The grant gives them another way (the local endpoint): off the host.
-	var g v1.Grant
-	_ = c.admin.Get(c.ctx, "Grant", "web3", "app", &g)
-	g.Spec.Secrets = []v1.GrantSecret{{Name: "tls-key", Key: "token", Deliver: v1.DeliverBroker}}
-	if err := c.admin.Update(c.ctx, &g); err != nil {
-		t.Fatal(err)
+	// The silo takes them another way (the local endpoint): off the host.
+	// The agents write its status meanwhile: a conflict is read again and tried again.
+	for attempt := 0; ; attempt++ {
+		_ = c.admin.Get(c.ctx, "Silo", "web3", "api", &cur)
+		cur.Spec.Env = nil
+		cur.Spec.Secrets = []v1.SiloSecret{{Name: "tls-key", Key: "token", Deliver: v1.DeliverBroker}}
+		err := c.admin.Update(c.ctx, &cur)
+		if err == nil {
+			break
+		}
+		if !client.IsConflict(err) || attempt == 20 {
+			t.Fatal(err)
+		}
 	}
-	waitFor("the values gone from hv2", func() bool { return b2.HostValues(id) == 0 })
+	// Its service account's 4 identity files stay.
+	waitFor("the values gone from hv2", func() bool {
+		f, _ := b2.File(id, "/run/secrets/tls.pem")
+		return f == "" && b2.HostValues(id) == 4
+	})
 
 	// Deleted: nothing left.
 	if err := c.admin.Delete(c.ctx, "Silo", "web3", "api"); err != nil {

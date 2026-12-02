@@ -281,12 +281,15 @@ func hostAdd(ctx context.Context, o HostAddOptions, stdin io.Reader, out io.Writ
 	}
 	h := &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"}, ObjectMeta: meta.ObjectMeta{Name: o.Name, Labels: o.Labels},
 		Spec: v1.HostSpec{InternalIP: o.InternalIP, ExternalIP: o.ExternalIP, Region: o.Region, Zone: o.Zone, Network: v1.HostNetwork{BehindNAT: o.BehindNAT},
-			Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: runtimes}}}}
+			Firewall: o.Firewall, Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: runtimes}}}}
 	switch err := c.Create(ctx, h); {
 	case client.IsAlreadyExists(err):
 		// Run again (a runtime added, say): the Host's runtimes are this run's, as its unit's are.
 		// Its labels, addresses and the rest stay as the cluster has them.
 		if err := updateWorkerRuntimes(ctx, c, o.Name, runtimes); err != nil {
+			return fmt.Errorf("register host %s: %w", o.Name, err)
+		}
+		if err := setFirewall(ctx, c, o.Name, o.Firewall, say); err != nil {
 			return fmt.Errorf("register host %s: %w", o.Name, err)
 		}
 	case err != nil:

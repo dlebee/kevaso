@@ -5,6 +5,8 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -160,4 +163,38 @@ func (s *safeBuffer) String() string {
 // NAME): every volume is a claim's.
 func localClaim(ns, name, size string) string {
 	return "apiVersion: kevaso/v1\nkind: VolumeClaim\nmetadata: { name: " + name + ", namespace: " + ns + " }\nspec: { class: local, size: " + size + " }\n---\n"
+}
+
+// authHash is what the stand-in internet answers for an Authorization header: a SHA-256 prefix,
+// never the value itself.
+func authHash(v string) string {
+	h := sha256.Sum256([]byte(v))
+	return hex.EncodeToString(h[:])[:16]
+}
+
+// proxyURL is the egress proxy every silo reaches on its host (deliver: proxy): plain HTTP.
+const proxyURL = "http://169.254.42.1:3128"
+
+// egressPolicy is an EgressPolicy NAME in NS selecting the silos labelled KEY=VALUE (sel), with
+// the rules given as flow-style YAML ("{ to: 10.0.0.0/8 }"); none: nothing outside. Ends in "---".
+func egressPolicy(ns, name, sel string, rules ...string) string {
+	k, v, _ := strings.Cut(sel, "=")
+	y := "apiVersion: kevaso/v1\nkind: EgressPolicy\nmetadata: { name: " + name + ", namespace: " + ns + " }\n" +
+		"spec:\n  siloSelector: { " + k + ": " + v + " }\n"
+	if len(rules) == 0 {
+		return y + "  egress: []\n---\n"
+	}
+	y += "  egress:\n"
+	for _, r := range rules {
+		y += "    - " + r + "\n"
+	}
+	return y + "---\n"
+}
+
+// withLabels puts labels ("egress: out") on the first object of y, whose metadata is one flow
+// mapping line ("metadata: { name: N, namespace: NS }").
+func withLabels(y, labels string) string {
+	i := strings.Index(y, "metadata: {")
+	j := strings.Index(y[i:], " }\n") + i
+	return y[:j] + ", labels: { " + labels + " }" + y[j:]
 }

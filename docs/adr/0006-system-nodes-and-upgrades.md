@@ -91,8 +91,8 @@ were already in (M16, first half). This ADR is the second half.
 The agent restarts; silos keep running because no runtime keeps them inside kevasod's process:
 **cloud-hypervisor** runs each VM as its own systemd unit, **docker/podman** containers belong to
 their daemon, **OpenShell** sandboxes belong to its gateway unit. What is inside kevasod, and so
-blips for the seconds of a restart: the silo DNS server, the egress gate (outbound HTTPS with
-injected secrets), the secret broker listeners (recreated on start), open exec and pane streams,
+blips for the seconds of a restart: the silo DNS server, the egress gate and proxy (outbound
+requests with `intercept` and `proxy` secrets), the secret broker listeners (recreated on start), open exec and pane streams,
 and the agent's tunnels. Not yet true: nothing makes those survive; making the DNS server and the
 egress gate their own small units is the fix when it matters.
 

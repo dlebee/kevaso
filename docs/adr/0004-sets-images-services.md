@@ -26,9 +26,9 @@
 
 1a. **Private registries** (design §0.2, "Private registries"). A Secret of `type: registry` holds
    `server` and `username`, with the password or token as its sealed value; it's write-only by
-   default and never delivered to a silo (every grant delivery is refused). A silo (or a SiloSet's
-   template) lists them in `container.pull.secrets`; naming one needs `use` on it, checked like a
-   grant's secrets and run with the other guards, after mutation policies. A silo may also name a
+   default and never delivered to a silo (every delivery is refused). A silo (or a SiloSet's
+   template) lists them in `container.pull.secrets`. (This ADR first had naming one need `use` on
+   it. `use` on secrets is gone since: as in Kubernetes, a silo names any secret of its namespace.) A silo may also name a
    ServiceAccount (`spec.serviceAccount`, no implicit default), whose `imagePullSecrets` come after
    its own list, as in Kubernetes. A pull uses the first of them, in that order, that is for the
    image's registry; none is: no credentials. There is no namespace default (it was a
@@ -116,7 +116,7 @@ keeps client addresses and works for TCP and UDP alike.
   default pull secrets).
 - `builtin/kri/container` (the pull command, its auth file's life on the fake host, digests, no
   pulls behind the agent's back).
-- `test/integration/pull_test.go`: `use` on the pull secret, the credential reaching the silo's own
+- `test/integration/pull_test.go`: the credential reaching the silo's own
   host's pull and nothing left after, another host never getting it, the silo's broker unable to
   read it, OpenShell refused, ImagePullFailed.
 - `internal/controllers/siloset` (scale out/in, protected, standby, rollouts with maxUnavailable,

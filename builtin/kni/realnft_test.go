@@ -38,6 +38,7 @@ func TestRealNFTTakesTheRules(t *testing.T) {
 	}})
 	kept.Addrs = map[string]netip.Addr{"api6": a("2001:db8:e::30")}
 	kept.EgressIPv6 = a("2001:db8:e::30")
+	kept.Restricted = true
 	kept.Egress = []v1.ParsedEgress{{Prefix: netip.MustParsePrefix("::/0"), Protocols: []string{"tcp", "udp"}, Ports: []v1.PortRange{{From: 443, To: 443}, {From: 8000, To: 8100}}}}
 	h := host6(kept)
 	h.OwnIPs = []netip.Addr{a("2001:db8:e::30"), a("198.51.100.30")}
@@ -47,6 +48,7 @@ func TestRealNFTTakesTheRules(t *testing.T) {
 	cases["lease-cut6"] = host6(leased)
 	bad := web(opens(443, v1.ServicePort{Sources: []string{"::ffff:192.0.2.7", "fe80::1%eth0", "2001:db8:c::/48"}}, v1.NetworkExternal))
 	bad.EgressIPv6 = a("198.51.100.30")
+	bad.Restricted = true
 	bad.Egress = []v1.ParsedEgress{{Prefix: netip.MustParsePrefix("::ffff:10.62.0.0/112"), Protocols: []string{"tcp"}}}
 	hb := host6(bad, Silo{Key: "dev/out", IP: a("10.64.2.3"), IP6: a("fd00:aa:bb:9::3"), Tap: "kvt03"})
 	hb.InternalIPv6, hb.ExternalIPv6 = a("fe80::5"), a("198.51.100.10")

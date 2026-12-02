@@ -23,7 +23,7 @@ import (
 	"golang.org/x/term"
 )
 
-const workerInstallUsage = "kvoadm worker install --host [NAME=][USER@]ADDRESS[:PORT] --kevasod PATH [--runtime NAME]… [--storage-device /dev/DISK | --loop-storage SIZE] [--region R] [--zone Z] [--label KEY=VALUE]… [--behind-nat] [--server URL] [--internal-ip IP] [--external-ip IP] [--host-key SHA256:…]"
+const workerInstallUsage = "kvoadm worker install --host [NAME=][USER@]ADDRESS[:PORT] --kevasod PATH [--runtime NAME]… [--storage-device /dev/DISK | --loop-storage SIZE] [--region R] [--zone Z] [--label KEY=VALUE]… [--behind-nat] [--firewall=off] [--server URL] [--internal-ip IP] [--external-ip IP] [--host-key SHA256:…]"
 
 // workerCmd dispatches kvoadm worker install.
 func workerCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
@@ -276,6 +276,9 @@ func WorkerCommand(o HostAddOptions) string {
 	}
 	if o.BehindNAT {
 		args = append(args, "--behind-nat")
+	}
+	if o.Firewall != "" {
+		args = append(args, "--firewall="+o.Firewall)
 	}
 	add("--server", o.ServerForIt)
 	add("--egress-extra-ca", o.EgressExtraCA)

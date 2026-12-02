@@ -145,12 +145,17 @@ except Exception as e:
 	}
 }
 
-func TestLabNoGrantSiloIsNotForwarded(t *testing.T) {
+// TestLabClosedSiloIsNotForwarded: a name outside the cluster's zone is forwarded for a silo no
+// EgressPolicy selects (egress is allowed by default), and refused once an EgressPolicy with no
+// rules selects it (a silo that reaches nothing outside gets no resolver); in-zone names resolve
+// either way.
+func TestLabClosedSiloIsNotForwarded(t *testing.T) {
 	admin := labAdmin(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	t.Cleanup(cancel)
 	t.Cleanup(func() {
-		labSweep(ctx, t, admin, [][2]string{{labDNSNS, "ask"}, {labDNSNS, "target"}}, nil, []string{labDNSNS})
+		labSweep(ctx, t, admin, [][2]string{{labDNSNS, "ask"}, {labDNSNS, "target"}},
+			[][3]string{{"egresspolicy", labDNSNS, "closed"}}, []string{labDNSNS})
 	})
 	labNamespace(t, ctx, admin, labDNSNS)
 	labKvo(t, ctx, fmt.Sprintf(`apiVersion: kevaso/v1
@@ -166,7 +171,7 @@ spec:
 `, labDNSNS, labImage), "apply", "--context", admin, "-f", "-")
 	labKvo(t, ctx, fmt.Sprintf(`apiVersion: kevaso/v1
 kind: Silo
-metadata: { name: ask, namespace: %s }
+metadata: { name: ask, namespace: %s, labels: { egress: closed } }
 spec:
   runtime: docker
   container: { image: %s, command: ["python3", "-c", "import time; time.sleep(10**9)"] }
@@ -183,17 +188,39 @@ def ask(name):
 print("out", ask("example.com"))
 print("in", ask("target.%s.kevaso"))
 `, labDNSNS)
-	out, code := labExec(ctx, admin, labDNSNS, "ask", "python3", "-c", script)
-	if code != 0 {
-		t.Fatalf("resolve: exit %d\n%s", code, out)
+	resolve := func() string {
+		t.Helper()
+		out, code := labExec(ctx, admin, labDNSNS, "ask", "python3", "-c", script)
+		if code != 0 {
+			t.Fatalf("resolve: exit %d\n%s", code, out)
+		}
+		if !strings.Contains(out, "in "+target.Status.SiloIP) {
+			t.Fatalf("target.%s.kevaso: want %s\n%s", labDNSNS, target.Status.SiloIP, out)
+		}
+		return out
 	}
-	if !strings.Contains(out, "out REFUSED") {
-		t.Fatalf("example.com from a silo with no grant:\n%s", out)
+
+	// No EgressPolicy selects ask: egress is allowed, and so is the forward.
+	if out := resolve(); strings.Contains(out, "out REFUSED") {
+		t.Fatalf("example.com from a silo no EgressPolicy selects:\n%s", out)
+	} else {
+		t.Logf("dns, no policy:\n%s", out)
 	}
-	if !strings.Contains(out, "in "+target.Status.SiloIP) {
-		t.Fatalf("target.%s.kevaso: want %s\n%s", labDNSNS, target.Status.SiloIP, out)
+
+	// An EgressPolicy with no rules selects it: nothing outside, no forward.
+	labKvo(t, ctx, egressPolicy(labDNSNS, "closed", "egress=closed"), "apply", "--context", admin, "-f", "-")
+	deadline := time.Now().Add(time.Minute)
+	for {
+		out := resolve()
+		if strings.Contains(out, "out REFUSED") {
+			t.Logf("dns, an empty EgressPolicy selecting it:\n%s", out)
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("example.com from a silo an empty EgressPolicy selects:\n%s", out)
+		}
+		time.Sleep(3 * time.Second)
 	}
-	t.Logf("dns:\n%s", out)
 }
 
 func TestLabOversizedDiskIsRefused(t *testing.T) {

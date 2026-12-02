@@ -9,6 +9,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -48,7 +49,18 @@ const (
 
 // Agent runs this host's silos.
 type Agent struct {
-	Client *client.Client
+	// InterceptCA gives silo uid's intercept CAs for its trust store (deliver: intercept), for its
+	// intercepted hosts: made, rotated, or (no hosts) forgotten as needed. ForgetCA removes them
+	// when the silo leaves this host. Nil: no intercept CAs (no egress gate on this host).
+	InterceptCA func(uid string, hosts []string) ([]byte, error)
+	ForgetCA    func(uid string)
+	// SandboxEndpointTLS, if set, serves OpenShell silos' endpoint and proxy at
+	// v1.SandboxEndpointAddress with this certificate (sandboxendpoint.go); IdentityKey makes their
+	// tokens; ProxyAs serves one proxied request for a silo (the egress proxy, deliver: proxy).
+	SandboxEndpointTLS *tls.Config
+	IdentityKey        []byte
+	ProxyAs            func(w http.ResponseWriter, r *http.Request, namespace, name, host string)
+	Client             *client.Client
 	// SiloAPI carries the silos' own requests to the cluster API (Endpoint.API). Nil:
 	// Client.Anonymous(), which is right only where Client's identity is its TLS certificate.
 	SiloAPI  *client.Client
@@ -109,12 +121,13 @@ type Agent struct {
 	// FenceApplies is no longer read: per §0.7 the fence acts where a silo asked for it (Stop),
 	// whoever else could start its silos. Left for the worker's wiring until that goes.
 	FenceApplies func() (applies, known bool)
-	// EgressCA is the host's egress CA: the agent puts it in the trust store of the VM silos whose
-	// grants inject (containers get the runtime's read-only bundle).
-	EgressCA []byte
 	// EndpointListen, if set, is where the agent serves its silos' local endpoint (ADR 0009:
 	// 169.254.42.1:80 on the silo bridge).
 	EndpointListen string
+	// ProxyListen, if set, is where the endpoint serves the egress proxy itself, through ProxyAs
+	// (a Mac: 169.254.42.1:3128, where no egress gate runs). The endpoint's /proxy/HOST/… goes
+	// through ProxyAs too whenever it is set.
+	ProxyListen string
 	// Host runs commands on the host, for provider volumes (format once, mount); nil: this host
 	// can't mount them. VolumesDir is where they go (default DefaultVolumesDir).
 	Host       hostexec.Runner
@@ -148,8 +161,10 @@ type Agent struct {
 	tunnelsSeen []string // the last tunnel targets found (only RunTunnels touches it)
 	silos       *informer.Informer
 	secrets     *informer.Informer
-	grants      *informer.Informer
-	policies    *informer.Informer
+	egress      *informer.Informer // EgressPolicy
+	// sandboxEndpoint is OpenShell silos' endpoint (nil: none on this host).
+	sandboxEndpoint *Endpoint
+	policies        *informer.Informer
 	// volumes are the Volumes (a silo's local claim volume is its Volume's data on this host);
 	// volumesKick has runLocalVolumes look sooner. volumeDeleteLogged: a refused data delete, logged once.
 	volumes            *informer.Informer
@@ -376,7 +391,7 @@ func (a *Agent) Run(ctx context.Context) {
 	a.loadSeenDeletes()
 	a.loadPlacedUnder()
 	a.silos = informer.New(a.Client, "Silo")
-	a.secrets, a.grants = informer.New(a.Client, "Secret"), informer.New(a.Client, "Grant")
+	a.secrets, a.egress = informer.New(a.Client, "Secret"), informer.New(a.Client, "EgressPolicy")
 	a.policies = informer.New(a.Client, "OpenShellPolicy")
 	a.volumes, a.volumesKick = informer.New(a.Client, "Volume"), make(chan struct{}, 1)
 	a.runCtx = ctx
@@ -384,8 +399,25 @@ func (a *Agent) Run(ctx context.Context) {
 	a.panes = &PaneInbox{Client: a.Client, HostName: a.HostName, Clock: a.Clock, Silo: a.paneSilo, OnState: a.paneState}
 	a.endpoint = &Endpoint{Client: a.Client, HostName: a.HostName, Log: a.Log, Bound: a.Bound, Held: a.ControlPlaneHeld,
 		API: a.siloAPI(), APIFor: a.runsAsAccount, Panes: a.panes}
+	if a.ProxyAs != nil && a.ProxyListen != "" {
+		a.endpoint.Proxy = func(w http.ResponseWriter, r *http.Request, id kri.ID, host string) {
+			a.ProxyAs(w, r, id.Namespace, id.Name, host)
+		}
+		go a.endpoint.ServeProxy(ctx, a.ProxyListen)
+	}
 	if a.EndpointListen != "" {
 		go a.endpoint.ServeEndpoint(ctx, a.EndpointListen)
+	}
+	if a.SandboxEndpointTLS != nil {
+		a.sandboxEndpoint = &Endpoint{Client: a.Client, HostName: a.HostName, Log: a.Log, Held: a.ControlPlaneHeld,
+			API: a.siloAPI(), APIFor: a.runsAsAccount, Hosts: SandboxHosts()}
+		a.sandboxEndpoint.Identify = a.sandboxEndpoint.ByToken
+		if a.ProxyAs != nil {
+			a.sandboxEndpoint.Proxy = func(w http.ResponseWriter, r *http.Request, id kri.ID, host string) {
+				a.ProxyAs(w, r, id.Namespace, id.Name, host)
+			}
+		}
+		go a.sandboxEndpoint.ServeTLS(ctx, net.JoinHostPort(v1.SandboxEndpointAddress, strconv.Itoa(v1.SandboxEndpointPort)), a.SandboxEndpointTLS)
 	}
 	e := engine.New(a.Clock)
 	a.engine = e
@@ -417,9 +449,9 @@ func (a *Agent) Run(ctx context.Context) {
 		a.watchDeletes(ctx, e)
 	}()
 	defer func() { <-watchEnded }()
-	// Rotation fan-out: a secret or grant changing looks again at every silo here that receives
-	// it (its files and env vars are written again, its endpoint and policy follow its grants).
-	for kind, inf := range map[string]*informer.Informer{"Secret": a.secrets, "Grant": a.grants, "OpenShellPolicy": a.policies} {
+	// Rotation fan-out: a secret or a policy changing looks again at every silo here that it
+	// reaches (its files and env vars are written again, its policy follows its EgressPolicies).
+	for kind, inf := range map[string]*informer.Informer{"Secret": a.secrets, "EgressPolicy": a.egress, "OpenShellPolicy": a.policies} {
 		inf.AddHandler(func(k informer.Key) { a.fanOut(kind, k.Namespace, k.Name) })
 		go inf.Run(ctx)
 	}
@@ -477,10 +509,10 @@ func (a *Agent) Run(ctx context.Context) {
 			a.collectGarbage(ctx, e)
 		}
 	}()
-	// Nothing is reconciled before the agent knows the grants and secrets: with their caches still
+	// Nothing is reconciled before the agent knows the egress policies and secrets: with their caches still
 	// empty (a restart) a silo would seem to receive nothing, and start, or run its init steps,
 	// without its secrets.
-	if !a.grants.WaitSynced(ctx) || !a.secrets.WaitSynced(ctx) || !a.policies.WaitSynced(ctx) {
+	if !a.egress.WaitSynced(ctx) || !a.secrets.WaitSynced(ctx) || !a.policies.WaitSynced(ctx) {
 		return
 	}
 	done := make(chan struct{})
@@ -999,7 +1031,7 @@ func (a *Agent) restartAsked(ctx context.Context, rt kri.Runtime, s *v1.Silo) er
 // (whileItRuns); ctx is the reconcile's own, for status writes and the restart of a liveness
 // failure.
 func (a *Agent) reconcileRunning(ctx, inside context.Context, rt kri.Runtime, s *v1.Silo, rs kri.Status, vols []kri.Volume, image string) (engine.Result, error) {
-	// Running: its guest mounts its volumes (VMs), the silo's policy (runtimes that enforce grants
+	// Running: its guest mounts its volumes (VMs), the silo's policy (runtimes that enforce egress
 	// themselves), its local endpoint, its file and env secrets (written by the host), then init
 	// steps, then Ready. Its panes are pushed by the silo to its endpoint.
 	//
@@ -1856,6 +1888,9 @@ func (a *Agent) forgetCopy(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1
 	a.keptNoted.Delete(id.UID)
 	if a.endpoint != nil {
 		a.endpoint.Unregister(id.UID)
+		if a.sandboxEndpoint != nil {
+			a.sandboxEndpoint.UnregisterToken(id.UID)
+		}
 	}
 	a.panes.Forget(id.UID)
 	a.delivered.Delete(id.UID)
@@ -1867,6 +1902,9 @@ func (a *Agent) forgetCopy(ctx context.Context, rt kri.Runtime, id kri.ID, s *v1
 	a.forgetDelete(id.UID) // nothing of it left here
 	a.forgetApplied(id.UID)
 	a.forgetPlaced(id.UID)
+	if a.ForgetCA != nil {
+		a.ForgetCA(id.UID) // its intercept CAs go with it, never shared or kept
+	}
 	return nil
 }
 
@@ -2016,7 +2054,7 @@ func (a *Agent) adoptGuestHostKey(ctx context.Context, rt kri.Runtime, s *v1.Sil
 	return setter.SetGuestHostKey(ctx, idOf(s), key)
 }
 
-// fanOut looks again at the local silos a changed secret, grant or OpenShellPolicy reaches.
+// fanOut looks again at the local silos a changed secret, EgressPolicy or OpenShellPolicy reaches.
 func (a *Agent) fanOut(kind, namespace, name string) {
 	var local []*v1.Silo
 	for _, o := range a.silos.List() {
@@ -2024,72 +2062,53 @@ func (a *Agent) fanOut(kind, namespace, name string) {
 			local = append(local, s)
 		}
 	}
-	var grants []*v1.Grant
-	for _, o := range a.grants.List() {
-		grants = append(grants, o.(*v1.Grant))
-	}
-	for _, s := range Affected(local, grants, kind, namespace, name) {
+	for _, s := range Affected(local, kind, namespace, name) {
 		if a.engine != nil {
 			a.engine.Changed(engine.Key{Kind: "Silo", Namespace: s.Namespace, Name: s.Name})
 		}
 	}
 }
 
-// siloPolicy is the silo's grants as a runtime policy, with the credentials it injects.
-func (a *Agent) siloPolicy(ctx context.Context, s *v1.Silo) (kri.Policy, []string, error) {
-	var resp client.BrokerResponse
-	if err := a.Client.Call(ctx, http.MethodPost, client.PathAgentBroker, client.AgentBrokerRequest{
-		Namespace: s.Namespace, Name: s.Name, UID: s.UID, Host: a.HostName,
-		Request: client.BrokerRequest{Op: client.OpInjections}}, &resp); err != nil {
-		return kri.Policy{}, nil, fmt.Errorf("credentials for the policy: %w", err)
+// siloPolicy is the silo's EgressPolicies and OpenShellPolicies as a runtime policy.
+func (a *Agent) siloPolicy(s *v1.Silo) (kri.Policy, []string) {
+	p, problems := policy.For(s, a.egressList(), a.policyList())
+	if c := a.identityCredential(s); c != nil { // its host's sandbox endpoint, with its identity
+		p.Credentials = append(p.Credentials, *c)
+		p.Egress = append(p.Egress, kri.Endpoint{Host: c.Host, Port: c.Port})
 	}
-	if resp.Error != "" {
-		return kri.Policy{}, nil, fmt.Errorf("credentials for the policy: %s", resp.Error)
-	}
-	p, problems := policy.For(s, a.grantList(), a.policyList(), resp.Injections)
-	return p, problems, nil
+	return p, problems
 }
 
-func clearPolicy(p kri.Policy) {
-	for _, c := range p.Credentials {
-		clear(c.Value)
-	}
-}
-
-// stagePolicy writes a stager's policy file from the silo's grants. Other runtimes have nothing
-// to write. A silo with no grants is written as deny-all.
+// stagePolicy writes a stager's policy file from the silo's policies. Other runtimes have nothing
+// to write. A silo with no policy is written as deny-all.
 func (a *Agent) stagePolicy(ctx context.Context, rt kri.Runtime, s *v1.Silo) error {
 	st, ok := rt.(kri.PolicyStager)
 	if !ok {
 		return nil
 	}
-	p, _, err := a.siloPolicy(ctx, s)
-	if err != nil {
-		return err
-	}
-	defer clearPolicy(p)
+	p, _ := a.siloPolicy(s)
 	return st.StagePolicy(ctx, idOf(s), p)
 }
 
 // startSilo writes the policy file, then starts. A new OpenShell sandbox is created with that
-// file, so its first moment already has the silo's grants, including a grant that changed while
-// the silo was stopped. A silo with no grants is created deny-all.
+// file, so its first moment already has the silo's egress, including a policy that changed while
+// the silo was stopped. A silo with no policy is created deny-all.
 func (a *Agent) startSilo(ctx context.Context, rt kri.Runtime, s *v1.Silo) error {
 	if err := a.stagePolicy(ctx, rt, s); err != nil { // the policy file is current before the sandbox is created or started
 		return err
 	}
+	if ce, ok := rt.(kri.CreateEnv); ok { // its env secrets, should Start make the sandbox
+		if _, err := a.stageEnv(ctx, ce, s); err != nil {
+			return fmt.Errorf("env secrets: %w", err)
+		}
+	}
 	return rt.Start(ctx, idOf(s))
 }
 
-// applyPolicy gives a runtime that enforces grants itself the silo's policy, with the credentials
-// it injects (from the control plane, for silos on this host), and says in a condition what it
-// couldn't enforce.
+// applyPolicy gives a runtime that enforces egress itself the silo's policy, and says in a
+// condition what it couldn't enforce.
 func (a *Agent) applyPolicy(ctx context.Context, rt kri.Policied, s *v1.Silo) error {
-	p, problems, err := a.siloPolicy(ctx, s)
-	if err != nil {
-		return err
-	}
-	defer clearPolicy(p)
+	p, problems := a.siloPolicy(s)
 	if err := rt.SetPolicy(ctx, idOf(s), p); err != nil {
 		_ = a.setStatus(ctx, s, func(st *v1.SiloStatus) {
 			setCond(st, "PolicyApplied", meta.ConditionFalse, "NotApplied", err.Error(), s.Generation, a.now()) // a failed push is not reported as applied
@@ -2101,9 +2120,9 @@ func (a *Agent) applyPolicy(ctx context.Context, rt kri.Policied, s *v1.Silo) er
 			setCond(st, "PolicyApplied", meta.ConditionFalse, "NotEnforceable", strings.Join(problems, "; "), s.Generation, a.now())
 			return
 		}
-		msg := fmt.Sprintf("%d endpoints, %d injected credentials", len(p.Egress), len(p.Credentials))
+		msg := fmt.Sprintf("%d endpoints", len(p.Egress))
 		if n := len(p.Rules); n > 0 {
-			msg = fmt.Sprintf("%d endpoints, %d openshell rules, %d injected credentials", len(p.Egress), n, len(p.Credentials))
+			msg = fmt.Sprintf("%d endpoints, %d openshell rules", len(p.Egress), n)
 		}
 		setCond(st, "PolicyApplied", meta.ConditionTrue, "Applied", msg, s.Generation, a.now())
 	})
@@ -2111,25 +2130,44 @@ func (a *Agent) applyPolicy(ctx context.Context, rt kri.Policied, s *v1.Silo) er
 
 var _ engine.Controller = (*Agent)(nil)
 
-// keepEndpoint registers the silo with its host's local endpoint while one of its grants needs it
-// (ADR 0009), at the address its runtime gave it, and forgets it otherwise. Runtimes that enforce
-// grants themselves (OpenShell) have no ordinary network to reach it by: a silo there that would
+// keepEndpoint registers the silo with its host's local endpoint while it needs it (ADR 0009), at
+// the address its runtime gave it, and forgets it otherwise. Runtimes that enforce egress
+// themselves (OpenShell) have no ordinary network to reach it by: a silo there that would
 // need it says so in LocalEndpoint.
 func (a *Agent) keepEndpoint(ctx context.Context, rt kri.Runtime, s *v1.Silo, address string) error {
-	needs := v1.NeedsEndpoint(s, a.grantList())
+	needs := v1.NeedsEndpoint(s)
+	if la, ok := rt.(kri.LocalAddress); ok { // a macOS guest: known by its address on the Mac's NAT
+		needs = needsSandboxEndpoint(s) // its proxy is the endpoint's too (no gate on a Mac)
+		if needs {
+			if local, lerr := la.LocalAddress(ctx, idOf(s)); lerr == nil && local != "" {
+				address = local
+			}
+		}
+	}
 	addr, err := netip.ParseAddr(address)
 	_, policied := rt.(kri.Policied)
+	if policied {
+		needs = needsSandboxEndpoint(s)
+	}
 	status, reason, msg := meta.ConditionTrue, "Serving", "http://"+v1.EndpointAddress+" (header "+v1.EndpointHeader+": 1)"
 	switch {
 	case !needs:
 		a.endpoint.Unregister(s.UID)
+		if a.sandboxEndpoint != nil {
+			a.sandboxEndpoint.UnregisterToken(s.UID)
+		}
 		if findCond(s.Status.Conditions, "LocalEndpoint") == nil {
 			return nil
 		}
 		return a.setStatus(ctx, s, func(st *v1.SiloStatus) { removeCondition(st, "LocalEndpoint") })
+	case policied && a.sandboxEndpoint == nil:
+		a.endpoint.Unregister(s.UID)
+		status, reason, msg = meta.ConditionFalse, "NotSupported", "this host serves no sandbox endpoint for "+s.Spec.Runtime+" (a Linux worker with a data folder does): broker secrets, signing, port leases and the proxy aren't reachable from this silo"
 	case policied:
 		a.endpoint.Unregister(s.UID)
-		status, reason, msg = meta.ConditionFalse, "NotSupported", "runtime "+s.Spec.Runtime+" has no local endpoint yet: broker secrets, signing and port leases aren't reachable from this silo"
+		a.sandboxEndpoint.RegisterToken(a.SiloToken(s.UID), idOf(s))
+		status, reason, msg = meta.ConditionTrue, "Serving", "https://"+v1.SandboxEndpointAddress+":"+strconv.Itoa(v1.SandboxEndpointPort)+
+			" (headers "+v1.EndpointHeader+": 1 and "+v1.TokenHeader+": $"+v1.TokenEnv+"; the proxy at /proxy/HOST/…)"
 	case err != nil:
 		a.endpoint.Unregister(s.UID)
 		status, reason, msg = meta.ConditionFalse, "NoAddress", "the runtime gave the silo no address"
@@ -2198,10 +2236,11 @@ func (a *Agent) watchDeletes(ctx context.Context, e *engine.Engine) {
 			}
 			ch, err = a.Client.Watch(wctx, "Silo", "", from)
 			if watchCompacted(err) && from != l.Metadata.ResourceVersion {
-				// The log no longer has that revision. The deletes in the gap were not seen, so
-				// those copies stay. The next watch starts at the list, and that revision is what
+				// The log no longer has that revision. The deletes in the gap were not seen as
+				// deletes: those copies are removed as ones the control plane doesn't have
+				// (whyGone). The next watch starts at the list, and that revision is what
 				// a later restart resumes from: retrying the compacted one would loop.
-				a.log("delete watch: revision %s was compacted; a delete since then was not seen, and that copy is kept", from)
+				a.log("delete watch: revision %s was compacted; a delete since then is not seen as one, and its copy is removed as one the control plane doesn't have", from)
 				if wm.acceptedSince(m0) {
 					a.saveDeleteWatch(histNow, l.Metadata.ResourceVersion)
 				}

@@ -69,8 +69,8 @@ func TestHostAddressFamilies(t *testing.T) {
 	}
 }
 
-func TestGrantIPv6IsNormalized(t *testing.T) {
-	g := &v1.Grant{Spec: v1.GrantSpec{Egress: []v1.EgressRule{{To: "2001:DB8::7"}, {To: "2001:db8::1/48"}, {To: "203.0.113.7/32"}}}}
+func TestEgressIPv6IsNormalized(t *testing.T) {
+	g := &v1.EgressPolicy{Spec: v1.EgressPolicySpec{Egress: []v1.EgressRule{{To: "2001:DB8::7"}, {To: "2001:db8::1/48"}, {To: "203.0.113.7/32"}}}}
 	normalize(g)
 	for i, want := range []string{"2001:db8::7", "2001:db8::/48", "203.0.113.7"} {
 		if got := g.Spec.Egress[i].To; got != want {
@@ -78,5 +78,5 @@ func TestGrantIPv6IsNormalized(t *testing.T) {
 		}
 	}
 	expect(t, semantic(g), "")
-	expect(t, semantic(&v1.Grant{Spec: v1.GrantSpec{Egress: []v1.EgressRule{{To: "fe80::/64"}}}}), "which a grant never opens")
+	expect(t, semantic(&v1.EgressPolicy{Spec: v1.EgressPolicySpec{Egress: []v1.EgressRule{{To: "fe80::/64"}}}}), "which an egress policy never opens")
 }

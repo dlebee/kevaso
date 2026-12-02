@@ -121,6 +121,7 @@ func TestEgressFromAnIP(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := shop()
+	s.Restricted = true
 	s.Egress = []v1.ParsedEgress{e}
 	s.EgressIP = a(mailIP)
 	h := host(s)

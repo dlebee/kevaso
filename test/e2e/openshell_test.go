@@ -17,16 +17,23 @@ import (
 	"testing"
 	"time"
 
+	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/cli/kvo"
 	"kevaso.com/core/internal/cli/kvoadm"
 	"kevaso.com/core/testbed"
 )
 
-// TestOpenShellSilos is M8's "done when": an OpenShell silo with an injected key, on both drivers.
-// One KVM host runs the openshell (VM) and openshell-container (Docker) runtimes, each sandbox under
-// a gateway of its own user in a locked-down unit; a grant becomes OpenShell's policy (one name
-// open, everything else refused) and a provider: the silo holds a placeholder, the real key is
-// swapped in on the way out, and a rotation reaches the running silo.
+// TestOpenShellSilos is M8's "done when" on both drivers: one KVM host runs the openshell (VM) and
+// openshell-container (Docker) runtimes, each sandbox under a gateway of its own user in a
+// locked-down unit. With no EgressPolicy an OpenShell silo reaches nothing outside (OpenShell only
+// allows what its policy lists); an EgressPolicy selecting it becomes OpenShell's policy, applied
+// to the running sandbox: the name it lists answers, everything else is refused. Secrets: file and
+// once are written into the sandbox's /dev/shm as its own user (a file rewritten on rotation, a
+// once file read once, then gone); broker and proxy go to the host's sandbox endpoint
+// (https://10.66.0.1:15443), where OpenShell's proxy puts the silo's identity token in place of
+// the placeholder in $KEVASO_TOKEN (the sandbox never holds the token, and without it the endpoint
+// knows no silo); env is set when the sandbox is made, so a rotated value waits (SecretsDelivered
+// and kvo describe say so) until kvo reset silo makes it again; intercept is refused at apply.
 //
 //	metal-1  control plane + worker with openshell and openshell-container
 //	client   "the internet": HTTPS for api.*, pass.* and other.* (names from sslip.io)
@@ -141,30 +148,41 @@ func TestOpenShellSilos(t *testing.T) {
 		"--egress-extra-ca", "/etc/kevaso/test-internet-ca.pem")...)
 	useAdminKvo(t, "e2e") // kvo's own context is a plain user; these steps are an admin's
 
-	apiKey := randomToken(t)
 	must(kvo.Run, "apiVersion: kevaso/v1\nkind: Namespace\nmetadata: { name: agents }\n", "apply", "-f", "-")
-	must(kvo.Run, apiKey, "create", "secret", "api-key", "-n", "agents", "--from-file", "token=-", "--allow", "inject", "--write-only")
+	shm, shmOnce := randomToken(t), randomToken(t)
+	must(kvo.Run, shm, "create", "secret", "shm", "-n", "agents", "--from-file", "token=-")
+	must(kvo.Run, shmOnce, "create", "secret", "shm-once", "-n", "agents", "--from-file", "token=-")
+	brk, prx, envVal := randomToken(t), randomToken(t), randomToken(t)
+	must(kvo.Run, envVal, "create", "secret", "envs", "-n", "agents", "--from-file", "token=-")
+	must(kvo.Run, brk, "create", "secret", "brk", "-n", "agents", "--from-file", "token=-")
+	must(kvo.Run, prx, "create", "secret", "prx", "-n", "agents", "--from-file", "token=-")
 	osSilo := func(name, runtime string) string {
 		return fmt.Sprintf(`---
 apiVersion: kevaso/v1
 kind: Silo
-metadata: { name: %s, namespace: agents }
+metadata: { name: %s, namespace: agents, labels: { egress: agents } }
 spec:
   runtime: %s
   container: { image: ubuntu-24.04 }
   resources: { requests: { cpu: 1, memory: 1Gi } }
-  grants: [api]
-`, name, runtime)
-	}
-	manifest := `apiVersion: kevaso/v1
-kind: Grant
-metadata: { name: api, namespace: agents }
-spec:
+  env: [{ name: SECRET_ENV, valueFrom: { secretKeyRef: { name: envs, key: token } } }]
   secrets:
-    - { name: api-key, key: token, deliver: inject, env: API_KEY, to: { host: ` + apiHost + ` } }
-  egress:
-    - { to: ` + passHost + ` }
-` + osSilo("vm", "openshell") + osSilo("ct", "openshell-container")
+    - { name: shm, key: token, deliver: file }
+    - { name: shm-once, key: token, deliver: once }
+    - { name: brk, key: token }
+    - { name: prx, key: token, deliver: proxy, to: { host: %s } }
+`, name, runtime, apiHost)
+	}
+	// intercept is the one way in OpenShell can't take: refused at apply, saying what to use instead.
+	for _, rt := range []string{"openshell", "openshell-container"} {
+		m := fmt.Sprintf("apiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: refused, namespace: agents }\nspec:\n  runtime: %s\n  container: { image: ubuntu-24.04 }\n  resources: { requests: { cpu: 1, memory: 1Gi } }\n  secrets: [{ name: shm, key: token, deliver: intercept, to: { host: %s } }]\n", rt, apiHost)
+		if out, code := kvoRun(ctx, m, "apply", "-f", "-"); code == 0 || !strings.Contains(out, "not supported by this runtime ("+rt+"): use proxy, broker or env instead") {
+			t.Errorf("%s, deliver intercept: exit %d %s", rt, code, out)
+		} else {
+			t.Logf("%s, deliver intercept: refused (%s)", rt, firstLine(out))
+		}
+	}
+	manifest := osSilo("vm", "openshell") + osSilo("ct", "openshell-container")
 	must(kvo.Run, manifest, "apply", "-f", "-")
 
 	deadline := time.Now().Add(35 * time.Minute)
@@ -200,77 +218,165 @@ spec:
 	_, _ = zw.Write(raw)
 	_ = zw.Close()
 	hgetBin := gz.Bytes()
+	in := func(s, script string) string {
+		var o bytes.Buffer
+		kvo.Run(ctx, []string{"exec", "silo", s, "-n", "agents", "--", "sh", "-c", script}, nil, &o, &o)
+		return strings.TrimSpace(o.String())
+	}
+	refused := func(t *testing.T, what, got string) {
+		t.Helper()
+		if strings.Contains(got, `"host"`) {
+			t.Errorf("%s answered: %q", what, got)
+		} else {
+			t.Logf("%s: refused (%s)", what, firstLine(got))
+		}
+	}
 	for _, s := range []string{"vm", "ct"} {
 		t.Run(s, func(t *testing.T) {
-			in := func(script string) string {
-				var o bytes.Buffer
-				kvo.Run(ctx, []string{"exec", "silo", s, "-n", "agents", "--", "sh", "-c", script}, nil, &o, &o)
-				return strings.TrimSpace(o.String())
-			}
 			var o, e bytes.Buffer
 			if code := kvo.Run(ctx, []string{"exec", "silo", s, "-n", "agents", "--", "sh", "-c", "gunzip -c > /sandbox/hget && chmod +x /sandbox/hget"}, bytes.NewReader(hgetBin), &o, &e); code != 0 {
 				t.Fatalf("upload hget: %d %s %s", code, o.String(), e.String())
+			}
+			// No EgressPolicy: OpenShell allows nothing outside.
+			refused(t, "no policy: a name", in(s, `/sandbox/hget https://`+passHost+`/`))
+			// file and once, in /dev/shm, written as the sandbox's user.
+			if got := in(s, "cat /dev/shm/secrets/shm/token; echo; stat -c %U /dev/shm/secrets/shm/token; grep ' /dev/shm ' /proc/mounts | awk '{print $3}' | sort -u"); got != shm+"\n"+in(s, "id -un")+"\ntmpfs" {
+				t.Errorf("a file secret in /dev/shm: %q", got)
+			} else {
+				t.Log("a file secret in /dev/shm (tmpfs), the sandbox user's")
+			}
+			if got := in(s, "cat /dev/shm/secrets/shm-once/token"); got != shmOnce {
+				t.Errorf("a once secret, first read: %q", got)
+			}
+			gone := ""
+			for i := 0; i < 15 && gone != "gone"; i++ {
+				gone = in(s, "cat /dev/shm/secrets/shm-once/token 2>/dev/null || echo gone")
+				time.Sleep(time.Second)
+			}
+			if gone != "gone" {
+				t.Errorf("a once secret, after its first read: %q", gone)
+			} else {
+				t.Log("a once secret: read once, then gone")
+			}
+			if got := in(s, "echo $SECRET_ENV"); got != envVal {
+				t.Errorf("an env secret, set when the sandbox was made: %q", got)
+			} else {
+				t.Log("an env secret: in the sandbox's environment")
+			}
+			// broker and proxy: the sandbox endpoint, the identity token added on the way.
+			ep := fmt.Sprintf("https://%s:%d", v1.SandboxEndpointAddress, v1.SandboxEndpointPort)
+			tok := `"` + v1.TokenHeader + `=$` + v1.TokenEnv + `"`
+			if got := in(s, "echo $"+v1.TokenEnv); !strings.HasPrefix(got, "openshell:") {
+				t.Errorf("$%s in the sandbox should be OpenShell's placeholder: %q", v1.TokenEnv, got)
+			}
+			if got := in(s, "/sandbox/hget "+ep+"/v1/secrets/brk/token "+v1.EndpointHeader+"=1 "+tok); !strings.HasPrefix(got, "200 ") || !strings.Contains(got, brk) {
+				t.Errorf("broker through the sandbox endpoint: %q", got)
+			} else {
+				t.Log("broker through the sandbox endpoint: the silo's secret")
+			}
+			if got := in(s, "/sandbox/hget "+ep+"/v1/secrets/brk/token "+v1.EndpointHeader+"=1"); strings.HasPrefix(got, "200 ") || strings.Contains(got, brk) {
+				t.Errorf("the sandbox endpoint without the token answered: %q", got)
+			} else {
+				t.Logf("the sandbox endpoint without the token: refused (%s)", firstLine(got))
+			}
+			if got := in(s, "/sandbox/hget "+ep+"/proxy/"+apiHost+"/v1/models "+tok); !strings.Contains(got, `"auth": "`+authHash("Bearer "+prx)+`"`) {
+				t.Errorf("proxy through the sandbox endpoint: %q", got)
+			} else {
+				t.Log("proxy through the sandbox endpoint: the header added, https called by the host")
+			}
+		})
+	}
+
+	// A rotation reaches the file in both running sandboxes.
+	shm2 := randomToken(t)
+	must(kvo.Run, shm2, "secret", "set", "shm", "-n", "agents", "--from-file", "token=-")
+	for _, s := range []string{"vm", "ct"} {
+		got := ""
+		for i := 0; i < 60 && got != shm2; i++ {
+			got = in(s, "cat /dev/shm/secrets/shm/token")
+			time.Sleep(2 * time.Second)
+		}
+		if got != shm2 {
+			t.Errorf("%s: the rotated file never arrived: %q", s, got)
+		} else {
+			t.Logf("%s: the rotated file arrived", s)
+		}
+	}
+
+	// An EgressPolicy selecting both: one name open. The running sandboxes follow, no restart.
+	must(kvo.Run, egressPolicy("agents", "pass", "egress=agents", "{ to: "+passHost+" }"), "apply", "-f", "-")
+	for _, s := range []string{"vm", "ct"} {
+		t.Run(s+"/policy", func(t *testing.T) {
+			var got string
+			for i := 0; i < 40; i++ {
+				if got = in(s, `/sandbox/hget https://`+passHost+`/`); strings.Contains(got, `"host"`) {
+					break
+				}
+				time.Sleep(3 * time.Second)
+			}
+			if !strings.Contains(got, `"auth": "none"`) {
+				t.Errorf("the name the policy lists should answer: %q", got)
+			} else {
+				t.Log("the name the policy lists: reached")
 			}
 			desc := must(kvo.Run, "", "describe", "silo", s, "-n", "agents")
 			if !strings.Contains(desc, "PolicyApplied") || strings.Contains(desc, "NotEnforceable") {
 				t.Errorf("policy condition:\n%s", desc)
 			}
-			env := in("echo $API_KEY")
-			if !strings.HasPrefix(env, "openshell:resolve:env:") || strings.Contains(env, apiKey) {
-				t.Fatalf("API_KEY in the silo is %q, want OpenShell's placeholder", env)
-			}
-			t.Logf("the silo holds a placeholder: %s…", env[:30])
-			want := `"auth": "` + authHash("Bearer "+apiKey) + `"`
-			got := in(`/sandbox/hget https://` + apiHost + `/v1/models "Authorization=Bearer $API_KEY"`)
-			if !strings.Contains(got, want) {
-				t.Errorf("injected key: got %q, want %q", got, want)
-			} else {
-				t.Log("the placeholder became the key on the way out")
-			}
-			if got := in(`/sandbox/hget https://` + otherHost + `/`); strings.Contains(got, `"host"`) {
-				t.Errorf("a host no grant names answered: %q", got)
-			} else {
-				t.Logf("a host no grant names: refused (%s)", firstLine(got))
-			}
-			if got := in(`/sandbox/hget https://` + passHost + `/`); !strings.Contains(got, `"auth": "none"`) {
-				t.Errorf("pass (allowed by name, no secret) should answer with nothing injected: %q", got)
-			} else {
-				t.Log("a name allowed without a secret: reached, nothing injected")
-			}
-			if n := in(fmt.Sprintf("grep -rl -F -e '%s' /sandbox /tmp 2>/dev/null | wc -l; env | grep -c -F -e '%s'", apiKey, apiKey)); strings.Fields(n)[0] != "0" || strings.Fields(n)[1] != "0" {
-				t.Errorf("the key is inside the silo: %q", n)
-			}
+			refused(t, "a name the policy doesn't list", in(s, `/sandbox/hget https://`+otherHost+`/`))
+			refused(t, "another name on the same address", in(s, `/sandbox/hget https://`+apiHost+`/`))
 		})
 	}
 
-	// Rotation: once, in Kevaso; both running silos follow with no restart.
-	apiKey2 := randomToken(t)
-	must(kvo.Run, apiKey2, "secret", "set", "api-key", "-n", "agents", "--from-file", "token=-")
+	// An env secret rotated: the running sandboxes keep the value they were made with, and say so;
+	// kvo reset silo makes them again with the new one. Nothing makes them again by itself.
+	env2 := randomToken(t)
+	must(kvo.Run, env2, "secret", "set", "envs", "-n", "agents", "--from-file", "token=-")
 	for _, s := range []string{"vm", "ct"} {
-		ok := false
-		for i := 0; i < 40 && !ok; i++ {
-			var o bytes.Buffer
-			kvo.Run(ctx, []string{"exec", "silo", s, "-n", "agents", "--", "sh", "-c", `/sandbox/hget https://` + apiHost + `/ "Authorization=Bearer $API_KEY"`}, nil, &o, &o)
-			ok = strings.Contains(o.String(), authHash("Bearer "+apiKey2))
-			if !ok {
-				time.Sleep(3 * time.Second)
-			}
+		desc := ""
+		for i := 0; i < 60 && !strings.Contains(desc, v1.ReasonEnvResetPending); i++ {
+			desc = must(kvo.Run, "", "describe", "silo", s, "-n", "agents")
+			time.Sleep(2 * time.Second)
 		}
-		if !ok {
-			t.Errorf("%s: the rotated key never arrived", s)
+		if !strings.Contains(desc, v1.ReasonEnvResetPending) || !strings.Contains(desc, "Pending:") || !strings.Contains(desc, "kvo reset silo "+s+" -n agents") {
+			t.Errorf("%s: the rotated env secret isn't shown as pending:\n%s", s, desc)
 		} else {
-			t.Logf("%s: rotated key injected", s)
+			t.Logf("%s: the rotated env secret waits for a reset (describe says so)", s)
+		}
+		if got := in(s, "echo $SECRET_ENV"); got != envVal {
+			t.Errorf("%s: the sandbox's env changed without a reset: %q", s, got)
+		}
+	}
+	for _, s := range []string{"vm", "ct"} {
+		must(kvo.Run, "", "reset", "silo", s, "-n", "agents")
+	}
+	for _, s := range []string{"vm", "ct"} {
+		got := ""
+		for i := 0; i < 120 && got != env2; i++ {
+			got = in(s, "echo $SECRET_ENV")
+			time.Sleep(5 * time.Second)
+		}
+		if got != env2 {
+			t.Errorf("%s: after kvo reset silo, the env secret: %q", s, got)
+			continue
+		}
+		t.Logf("%s: after kvo reset silo, the new env value", s)
+		desc := ""
+		for i := 0; i < 30; i++ {
+			if desc = must(kvo.Run, "", "describe", "silo", s, "-n", "agents"); !strings.Contains(desc, v1.ReasonEnvResetPending) {
+				break
+			}
+			time.Sleep(2 * time.Second)
+		}
+		if strings.Contains(desc, v1.ReasonEnvResetPending) {
+			t.Errorf("%s: still pending after the reset:\n%s", s, desc)
 		}
 	}
 
-	// On the host: each driver's gateway runs as its own user, locked down; the key isn't in the VM
-	// sandbox's disk.
+	// On the host: each driver's gateway runs as its own user, locked down.
 	units, _ := sh("metal", `for u in $(systemctl list-units --plain --no-legend 'kevaso-openshell-*' | awk '{print $1}'); do echo "$u $(systemctl show -p User -p NoNewPrivileges -p ActiveState --value $u | tr '\n' ' ')"; done`)
 	t.Logf("gateways:\n%s", units)
 	if strings.Count(units, "kevaso-openshell-") != 2 || strings.Contains(units, " root ") || !strings.Contains(units, "yes") {
 		t.Errorf("gateways: %q", units)
-	}
-	if n, _ := sh("metal", fmt.Sprintf("find /var/lib/kevaso-openshell/gw -name overlay.ext4 -exec grep -c -a -F -e '%s' {} + 2>/dev/null | awk -F: '{s+=$NF} END {print s+0}'", apiKey2)); strings.TrimSpace(n) != "0" {
-		t.Errorf("the key in a sandbox disk: %q", n)
 	}
 }

@@ -34,9 +34,8 @@ On control-plane loss:  keeps running (onControlPlaneLoss: Continue)
 Silo IP:                -
 Silo IPv6:              -
 Services:               none: no name, nothing reachable (a silo IP for its own traffic only)
-Grants:                 -
+Secrets:                -
 OpenShell policies:     -
-Assurance:              host (kevasod on its host vouches for it; no vTPM or confidential VM)
 Init steps:
   NAME     STATE    EXIT  DURATION
   hello    Pending  -     -
@@ -62,9 +61,8 @@ Silo IPv6:              fd12:3456:789a:2::7
 Egress IP:              -
 Egress IPv6:            2001:db8:10::5
 In and out:             no outside address in or out
-Grants:                 -
+Secrets:                -
 OpenShell policies:     -
-Assurance:              host (kevasod on its host vouches for it; no vTPM or confidential VM)
 Services:
   NAME         TYPE      WAY IN            PORTS     REACHABLE AT
   api          HostPort  worker: external  http→443  the worker's external IP :443 (when placed)
@@ -106,9 +104,8 @@ Silo IPv6:              -
 Egress IP:              -
 Egress IPv6:            -
 In and out:             no outside address in or out
-Grants:                 -
+Secrets:                -
 OpenShell policies:     -
-Assurance:              host (kevasod on its host vouches for it; no vTPM or confidential VM)
 Services:
   NAME      TYPE      WAY IN    PORTS  REACHABLE AT
   far-smtp  HostPort  ip: mail  smtp   203.0.113.21:25
@@ -142,9 +139,8 @@ Silo IPv6:              none: host baremetal-1 has no external IPv6 (IPv4 only)
 Egress IP:              203.0.113.21 (ip: mail)
 Egress IPv6:            none (no IPv6 out on its worker)
 In and out:             in 203.0.113.20, out 203.0.113.21
-Grants:                 -
+Secrets:                -
 OpenShell policies:     -
-Assurance:              host (kevasod on its host vouches for it; no vTPM or confidential VM)
 Services:
   NAME          TYPE      WAY IN            PORTS      REACHABLE AT
   smtp          HostPort  ip: mail          smtp       203.0.113.21:25
@@ -181,9 +177,8 @@ Silo IPv6:              -
 Egress IP:              -
 Egress IPv6:            -
 In and out:             no outside address in or out
-Grants:                 -
+Secrets:                -
 OpenShell policies:     -
-Assurance:              host (kevasod on its host vouches for it; no vTPM or confidential VM)
 Services:
   NAME  TYPE          WAY IN            PORTS      REACHABLE AT
   api   HostPort      ip: api-edge      https→443  172.232.0.9:443
@@ -215,9 +210,8 @@ On control-plane loss:  keeps running (onControlPlaneLoss: Continue)
 Silo IP:                -
 Silo IPv6:              -
 Services:               none: no name, nothing reachable (a silo IP for its own traffic only)
-Grants:                 -
+Secrets:                -
 OpenShell policies:     -
-Assurance:              host (kevasod on its host vouches for it; no vTPM or confidential VM)
 ---
 Name:                   ledger
 Namespace:              payments
@@ -235,9 +229,8 @@ On control-plane loss:  keeps running (onControlPlaneLoss: Continue)
 Silo IP:                -
 Silo IPv6:              -
 Services:               none: no name, nothing reachable (a silo IP for its own traffic only)
-Grants:                 -
+Secrets:                -
 OpenShell policies:     -
-Assurance:              host (kevasod on its host vouches for it; no vTPM or confidential VM)
 ---
 Name:                   eth-node-a
 Namespace:              web3
@@ -257,9 +250,8 @@ Silo IPv6:              -
 Egress IP:              - (ip: eth-node-a)
 Egress IPv6:            -
 In and out:             no outside address in or out
-Grants:                 -
+Secrets:                -
 OpenShell policies:     -
-Assurance:              host (kevasod on its host vouches for it; no vTPM or confidential VM)
 Services:
   NAME        TYPE      WAY IN          PORTS      REACHABLE AT
   eth-node-a  HostPort  ip: eth-node-a  p2p, disc  ip eth-node-a :30303 (not reserved yet)

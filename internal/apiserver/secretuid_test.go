@@ -41,7 +41,7 @@ func TestNeedsYesNamesTheSecretUID(t *testing.T) {
 	})
 	allow, resp, _ := srv.needsYes(ctx, approvals.Call{
 		Namespace: "dev", Silo: "claude-1", SiloUID: "uid-1", Secret: "tok",
-		Use: v1.ApprovalForSecret, Grant: "dangerous",
+		Use: v1.ApprovalForSecret,
 	})
 	if allow {
 		t.Fatal("a first ask was allowed")

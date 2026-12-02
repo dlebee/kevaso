@@ -42,7 +42,7 @@ func TestK017AnApprovalIsForWhatTheApproverSaw(t *testing.T) {
 	must(c.Create(ctx, &v1.Namespace{TypeMeta: tm("Namespace"), ObjectMeta: meta.ObjectMeta{Name: "d"}}))
 	now := time.Now().UTC().Truncate(time.Second)
 	a := &v1.Approval{TypeMeta: tm("Approval"), ObjectMeta: meta.ObjectMeta{Name: "s-1234", Namespace: "d"},
-		Spec: v1.ApprovalSpec{Silo: "s", SiloUID: "u1", Secret: "key", Use: v1.ApprovalForSign, Grant: "g", For: "1m",
+		Spec: v1.ApprovalSpec{Silo: "s", SiloUID: "u1", Secret: "key", Use: v1.ApprovalForSign, For: "1m",
 			PayloadHash: "aaaa", Summary: "sign 32 bytes with key", RequestedAt: now, ExpiresAt: now.Add(10 * time.Minute)},
 		Status: v1.ApprovalStatus{Phase: v1.ApprovalPending}}
 	a.UID = "a-uid"

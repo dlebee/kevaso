@@ -9,11 +9,10 @@ import (
 	v1 "kevaso.com/core/api/v1"
 )
 
-// A person attaching an OpenShellPolicy that does not exist gets the same 422 as a missing grant.
-// The admin socket (no person) may name one that is not there yet, and a name the silo already
-// lists stays, both the same as grants. Another runtime is refused with the runtime, even when
-// the policy exists.
-func TestAMissingOpenShellPolicyIsRefusedLikeAGrant(t *testing.T) {
+// A person attaching an OpenShellPolicy that does not exist gets a 422. The admin socket (no person)
+// may name one that is not there yet, and a name the silo already lists stays. Another runtime is
+// refused with the runtime, even when the policy exists.
+func TestAMissingOpenShellPolicyIsRefused(t *testing.T) {
 	e := setupAccess(t)
 	ed := e.serviceAccount(t, "dev", "ed")
 	if err := e.admin.Create(e.ctx, &v1.RoleBinding{TypeMeta: accessTM("RoleBinding"),
@@ -38,7 +37,7 @@ func TestAMissingOpenShellPolicyIsRefusedLikeAGrant(t *testing.T) {
 		t.Fatalf("a set's template naming a policy that doesn't exist: %v", err)
 	}
 	if err := e.admin.Create(e.ctx, silo("admin-box", "not-there")); err != nil {
-		t.Fatalf("the admin socket naming a policy that doesn't exist, as it may a grant: %v", err)
+		t.Fatalf("the admin socket naming a policy that doesn't exist: %v", err)
 	}
 
 	pol := &v1.OpenShellPolicy{TypeMeta: accessTM("OpenShellPolicy"), ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "dev"},

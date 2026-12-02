@@ -14,7 +14,7 @@ import (
 )
 
 // Secrets with named keys (hack/design/secret-keys.md): keys are always explicit. Writes, reads
-// back, admission, and every delivery naming one key or every key ("*").
+// back, admission, and every delivery naming one key or every key.
 
 func keyed(name string, data map[string]string) *v1.Secret {
 	s := secretObj(name, nil, "")
@@ -190,11 +190,12 @@ func TestSecretKeysWriteOnlySticks(t *testing.T) {
 	}
 }
 
-// Admission: every entry names its key (one, or "*"); inject takes one named key; a key named
-// must be one of the secret's. Signing keys have no keys to name.
+// Admission: env names one key, envFrom and an entry without key take every key; a key named
+// must be one of the secret's, never "*". Signing keys have no keys to name.
 func TestSecretKeysAdmission(t *testing.T) {
 	c := newCluster(t)
 	_ = c.admin.Create(c.ctx, ns("web3"))
+	saUses(t, c.ctx, c.admin, "web3", "app")
 	if err := c.admin.Create(c.ctx, keyed("api", map[string]string{"token": "t", "id": "i"})); err != nil {
 		t.Fatal(err)
 	}
@@ -203,54 +204,77 @@ func TestSecretKeysAdmission(t *testing.T) {
 	if err := c.admin.Create(c.ctx, k); err != nil {
 		t.Fatal(err)
 	}
-	to := &v1.InjectTarget{Host: "api.example.com"}
-	both := `key is required: name one key (key: KEY) or every key (key: "*")`
+	env := func(name, secret, key string) v1.EnvVar {
+		return v1.EnvVar{Name: name, ValueFrom: v1.EnvVarSource{SecretKeyRef: &v1.SecretKeySelector{Name: secret, Key: key}}}
+	}
+	mk := func(name string, f func(*v1.SiloSpec)) *v1.Silo {
+		s := silo(name, "web3")
+		s.Spec.ServiceAccount = "app"
+		f(&s.Spec)
+		return s
+	}
 	for _, bad := range []struct {
 		why string
-		gs  v1.GrantSecret
+		f   func(*v1.SiloSpec)
 	}{
-		{both, v1.GrantSecret{Name: "api"}},
-		{both, v1.GrantSecret{Name: "api", Deliver: v1.DeliverFile}},
-		{both, v1.GrantSecret{Name: "api", Deliver: v1.DeliverEnv}},
-		{"key is required: name the one key to inject (key: KEY)", v1.GrantSecret{Name: "api", Deliver: v1.DeliverInject, To: to}},
-		{`inject adds one key: name it (key: KEY), not "*"`, v1.GrantSecret{Name: "api", Key: v1.AllKeys, Deliver: v1.DeliverInject, To: to}},
-		{`has no key "nope"`, v1.GrantSecret{Name: "api", Key: "nope", Deliver: v1.DeliverEnv}},
-		{`has no key "nope"`, v1.GrantSecret{Name: "api", Key: "nope"}},
-		{`has no key "nope"`, v1.GrantSecret{Name: "api", Key: "nope", Deliver: v1.DeliverInject, To: to}},
-		{"bad/key", v1.GrantSecret{Name: "api", Key: "bad/key", Deliver: v1.DeliverFile}},
-		{"doesn't allow delivery broker", v1.GrantSecret{Name: "signer", Key: v1.PrivateKeyKey}},
-		{"doesn't allow delivery file", v1.GrantSecret{Name: "signer", Key: v1.AllKeys, Deliver: v1.DeliverFile}},
+		{`secretKeyRef.key "": name one key`, func(sp *v1.SiloSpec) { sp.Env = []v1.EnvVar{env("API", "api", "")} }},
+		{`secretKeyRef.key "*": name one key`, func(sp *v1.SiloSpec) { sp.Env = []v1.EnvVar{env("API", "api", v1.AllKeys)} }}, // the format's message, before the stored secret's
+		{"env API is set twice", func(sp *v1.SiloSpec) { sp.Env = []v1.EnvVar{env("API", "api", "id"), env("API", "api", "token")} }},
+		{`prefix "1X"`, func(sp *v1.SiloSpec) {
+			sp.EnvFrom = []v1.EnvFromSource{{SecretRef: &v1.SecretReference{Name: "api"}, Prefix: "1X"}}
+		}},
+		{`has no key "nope"`, func(sp *v1.SiloSpec) { sp.Env = []v1.EnvVar{env("API", "api", "nope")} }},
+		{`has no key "nope"`, func(sp *v1.SiloSpec) { sp.Secrets = []v1.SiloSecret{{Name: "api", Key: "nope"}} }},
+		{`has no key "nope"`, func(sp *v1.SiloSpec) {
+			sp.Secrets = []v1.SiloSecret{{Name: "api", Key: "nope", Deliver: v1.DeliverFile}}
+		}},
+		{`key "*": letters, digits, - _ and . (starting and ending with a letter or a digit); leave it out for every key`, func(sp *v1.SiloSpec) {
+			sp.Secrets = []v1.SiloSecret{{Name: "api", Key: v1.AllKeys, Deliver: v1.DeliverFile}}
+		}},
+		{"bad/key", func(sp *v1.SiloSpec) {
+			sp.Secrets = []v1.SiloSecret{{Name: "api", Key: "bad/key", Deliver: v1.DeliverFile}}
+		}},
+		{"deliver env goes in env", func(sp *v1.SiloSpec) { sp.Secrets = []v1.SiloSecret{{Name: "api", Deliver: v1.DeliverEnv}} }},
+		{"is also", func(sp *v1.SiloSpec) {
+			sp.Secrets = []v1.SiloSecret{{Name: "api", Key: "id", Deliver: v1.DeliverFile, Path: "/run/x"}, {Name: "api", Key: "token", Deliver: v1.DeliverOnce, Path: "/run/x"}}
+		}},
+		{"doesn't allow delivery broker", func(sp *v1.SiloSpec) { sp.Secrets = []v1.SiloSecret{{Name: "signer", Key: v1.PrivateKeyKey}} }},
+		{"doesn't allow delivery file", func(sp *v1.SiloSpec) { sp.Secrets = []v1.SiloSecret{{Name: "signer", Deliver: v1.DeliverFile}} }},
+		{"doesn't allow delivery env", func(sp *v1.SiloSpec) {
+			sp.EnvFrom = []v1.EnvFromSource{{SecretRef: &v1.SecretReference{Name: "signer"}}}
+		}},
+		{"sign uses the key's one private key", func(sp *v1.SiloSpec) {
+			sp.Secrets = []v1.SiloSecret{{Name: "signer", Key: v1.PrivateKeyKey, Deliver: v1.DeliverSign}}
+		}},
+		{"doesn't allow delivery sign", func(sp *v1.SiloSpec) { sp.Secrets = []v1.SiloSecret{{Name: "api", Deliver: v1.DeliverSign}} }},
 	} {
-		g := grantObj("bad", v1.GrantSpec{Secrets: []v1.GrantSecret{bad.gs}})
-		if err := c.admin.Create(c.ctx, g); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), bad.why) {
-			t.Fatalf("%+v: want %q, got %v", bad.gs, bad.why, err)
+		if err := c.admin.Create(c.ctx, mk("bad", bad.f)); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), bad.why) {
+			t.Errorf("want %q, got %v", bad.why, err)
 		}
 	}
-	// A manifest without key: the same refusal, with both forms in the message.
-	obj := map[string]any{"apiVersion": v1.APIVersion, "kind": "Grant", "metadata": map[string]any{"name": "raw", "namespace": "web3"},
-		"spec": map[string]any{"secrets": []any{map[string]any{"name": "api", "deliver": "file"}}}}
-	if err := c.admin.Call(c.ctx, http.MethodPost, "/apis/kevaso/v1/namespaces/web3/grants", obj, nil); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), both) {
-		t.Fatalf("a manifest with no key: %v", err)
-	}
-	for i, gs := range []v1.GrantSecret{
-		{Name: "api", Key: "token", Deliver: v1.DeliverInject, To: to},
-		{Name: "api", Key: v1.AllKeys},
-		{Name: "api", Key: v1.AllKeys, Deliver: v1.DeliverFile},
-		{Name: "api", Key: "id", Deliver: v1.DeliverEnv},
+	for i, f := range []func(*v1.SiloSpec){
+		func(sp *v1.SiloSpec) { sp.Secrets = []v1.SiloSecret{{Name: "api"}} },
+		func(sp *v1.SiloSpec) { sp.Secrets = []v1.SiloSecret{{Name: "api", Deliver: v1.DeliverFile}} },
+		func(sp *v1.SiloSpec) { sp.Secrets = []v1.SiloSecret{{Name: "api", Key: "id", Deliver: v1.DeliverOnce}} },
+		func(sp *v1.SiloSpec) { sp.Env = []v1.EnvVar{env("API_ID", "api", "id")} },
+		func(sp *v1.SiloSpec) {
+			sp.EnvFrom = []v1.EnvFromSource{{SecretRef: &v1.SecretReference{Name: "api"}, Prefix: "API_"}}
+		},
+		func(sp *v1.SiloSpec) { sp.Secrets = []v1.SiloSecret{{Name: "signer", Deliver: v1.DeliverSign}} },
 	} {
-		if err := c.admin.Create(c.ctx, grantObj(fmt.Sprintf("ok-%d", i), v1.GrantSpec{Secrets: []v1.GrantSecret{gs}})); err != nil {
-			t.Fatalf("%+v: %v", gs, err)
+		if err := c.admin.Create(c.ctx, mk(fmt.Sprintf("ok-%d", i), f)); err != nil {
+			t.Errorf("ok-%d: %v", i, err)
 		}
 	}
 }
 
-// Every delivery with keys, end to end through the broker: the endpoint (one key, every key, a
-// grant limited to one key, no key refused), files and variables the host writes (one key, every
-// key as a folder or a set of variables), inject of one key, and a key rotated, added and removed
-// reaching it all.
+// Every delivery with keys, end to end through the broker: the endpoint (one key, every key, an
+// entry limited to one key, no key refused), files and variables the host writes (one key, every
+// key as a folder or a set of variables), and a key rotated, added and removed reaching it all.
 func TestSecretKeysDeliveries(t *testing.T) {
 	c := newCluster(t)
 	_ = c.admin.Create(c.ctx, ns("web3"))
+	saUses(t, c.ctx, c.admin, "web3", "app")
 	for _, s := range []*v1.Secret{
 		keyed("db", map[string]string{"username": "app", "password": "pw-1"}),
 		keyed("api", map[string]string{"token": "tok-1", "id": "id-1"}),
@@ -260,25 +284,25 @@ func TestSecretKeysDeliveries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	g := grantObj("app", v1.GrantSpec{Secrets: []v1.GrantSecret{
-		{Name: "db", Key: v1.AllKeys},                                             // broker, every key
-		{Name: "api", Key: "id"},                                                  // broker, one key only
-		{Name: "plain", Key: "token"},                                             // broker, its one key, named
-		{Name: "db", Key: v1.AllKeys, Deliver: v1.DeliverFile},                    // a folder
-		{Name: "db", Key: "password", Deliver: v1.DeliverFile, Path: "/run/pw"},   // one file at a path
-		{Name: "plain", Key: "token", Deliver: v1.DeliverFile},                    // one file, /run/secrets/plain/token
-		{Name: "plain", Key: v1.AllKeys, Deliver: v1.DeliverFile, Path: "/run/p"}, // a folder even with one key
-		{Name: "db", Key: v1.AllKeys, Deliver: v1.DeliverEnv},                     // DB_USERNAME, DB_PASSWORD
-		{Name: "db", Key: "password", Deliver: v1.DeliverEnv, Env: "PGPASSWORD"},  // one variable
-		{Name: "plain", Key: "token", Deliver: v1.DeliverEnv},                     // PLAIN_TOKEN: no special case for one key
-		{Name: "api", Key: v1.AllKeys, Deliver: v1.DeliverEnv, Env: "API"},        // a prefix
-		{Name: "api", Key: "token", Deliver: v1.DeliverInject, To: &v1.InjectTarget{Host: "api.example.com"}},
-	}})
-	if err := c.admin.Create(c.ctx, g); err != nil {
-		t.Fatal(err)
-	}
 	s := silo("node", "web3")
-	s.Spec.Grants = []string{"app"}
+	s.Spec.ServiceAccount = "app"
+	s.Spec.Secrets = []v1.SiloSecret{
+		{Name: "db"},                          // broker, every key
+		{Name: "api", Key: "id"},              // broker, one key only
+		{Name: "plain", Key: "token"},         // broker, its one key, named
+		{Name: "db", Deliver: v1.DeliverFile}, // a folder
+		{Name: "db", Key: "password", Deliver: v1.DeliverFile, Path: "/run/pw"}, // one file at a path
+		{Name: "plain", Key: "token", Deliver: v1.DeliverFile},                  // one file, /run/secrets/plain/token
+		{Name: "plain", Deliver: v1.DeliverFile, Path: "/run/p"},                // a folder even with one key
+	}
+	s.Spec.EnvFrom = []v1.EnvFromSource{
+		{SecretRef: &v1.SecretReference{Name: "db"}, Prefix: "DB_"},   // DB_USERNAME, DB_PASSWORD
+		{SecretRef: &v1.SecretReference{Name: "api"}, Prefix: "API_"}, // a prefix
+	}
+	s.Spec.Env = []v1.EnvVar{
+		{Name: "PGPASSWORD", ValueFrom: v1.EnvVarSource{SecretKeyRef: &v1.SecretKeySelector{Name: "db", Key: "password"}}},  // one variable
+		{Name: "PLAIN_TOKEN", ValueFrom: v1.EnvVarSource{SecretKeyRef: &v1.SecretKeySelector{Name: "plain", Key: "token"}}}, // its one key
+	}
 	if err := c.admin.Create(c.ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +330,7 @@ func TestSecretKeysDeliveries(t *testing.T) {
 		t.Fatalf("every key: %v", d)
 	}
 	if d := every("/v1/secrets/api/*"); len(d) != 1 || string(d["id"]) != "id-1" {
-		t.Fatalf("every key of a grant naming one: %v", d)
+		t.Fatalf("every key of an entry naming one: %v", d)
 	}
 	if d := every("/v1/secrets/plain/*"); len(d) != 1 || string(d["token"]) != "only" {
 		t.Fatalf("every key of a one-key secret is still JSON: %v", d)
@@ -321,7 +345,7 @@ func TestSecretKeysDeliveries(t *testing.T) {
 		}
 	}
 	if a, b := get("/v1/secrets/api/token"), get("/v1/secrets/missing/token"); a.code != 404 || b.code != 404 || strings.ReplaceAll(a.msg(), "api", "X") != strings.ReplaceAll(b.msg(), "missing", "X") {
-		t.Fatalf("a key the grant doesn't give must look like nothing: %d %q / %d %q", a.code, a.msg(), b.code, b.msg())
+		t.Fatalf("a key the entry doesn't give must look like nothing: %d %q / %d %q", a.code, a.msg(), b.code, b.msg())
 	}
 	if a := get("/v1/secrets/db/nope"); a.code != 404 {
 		t.Fatalf("unknown key: %d", a.code)
@@ -351,7 +375,7 @@ func TestSecretKeysDeliveries(t *testing.T) {
 			t.Fatal(r.Error)
 		}
 		out := map[string]string{}
-		for _, d := range r.Deliveries {
+		for _, d := range secretDeliveries(r.Deliveries) {
 			where := d.Path
 			if d.Mode == v1.DeliverEnv {
 				where = "$" + d.Env
@@ -367,10 +391,6 @@ func TestSecretKeysDeliveries(t *testing.T) {
 	}
 	if g := got(); fmt.Sprint(g) != fmt.Sprint(want) {
 		t.Fatalf("deliveries:\n got %v\nwant %v", g, want)
-	}
-	inj := ask(client.OpInjections, "").Injections
-	if len(inj) != 1 || string(inj[0].Raw) != "tok-1" || inj[0].Value != "Bearer tok-1" || inj[0].Key != "token" {
-		t.Fatalf("injections: %+v", inj)
 	}
 
 	// One key rotated: every delivery of it changes, the others stay, one new version.
@@ -391,8 +411,8 @@ func TestSecretKeysDeliveries(t *testing.T) {
 	if a := get("/v1/secrets/db/password"); a.body != "pw-2" || a.header.Get("Kevaso-Version") != "2" {
 		t.Fatalf("endpoint after rotation: %q v%s", a.body, a.header.Get("Kevaso-Version"))
 	}
-	// The secret still reaches only this silo through grants naming it: the fan-out is per secret.
-	if aff := agent.Affected([]*v1.Silo{s}, []*v1.Grant{g}, "Secret", "web3", "db"); len(aff) != 1 {
+	// The secret reaches this silo, which names it: the fan-out is per secret.
+	if aff := agent.Affected([]*v1.Silo{s}, "Secret", "web3", "db"); len(aff) != 1 {
 		t.Fatalf("fan-out: %d", len(aff))
 	}
 
@@ -409,7 +429,7 @@ func TestSecretKeysDeliveries(t *testing.T) {
 		t.Fatalf("after adding a key:\n got %v\nwant %v", g, want)
 	}
 	if d := every("/v1/secrets/plain/*"); len(d) != 1 || string(d["token"]) != "only" {
-		t.Fatalf("a grant naming one key gives that key alone, whatever is added: %v", d)
+		t.Fatalf("an entry naming one key gives that key alone, whatever is added: %v", d)
 	}
 	_ = c.admin.Get(c.ctx, "Secret", "web3", "db", cur)
 	cur.Spec.SetData, cur.Spec.RemoveKeys = nil, []string{"username"}
@@ -423,16 +443,5 @@ func TestSecretKeysDeliveries(t *testing.T) {
 	}
 	if d := every("/v1/secrets/db/*"); len(d) != 1 || string(d["password"]) != "pw-2" {
 		t.Fatalf("every key after removing one: %v", d)
-	}
-
-	// The key an inject names, removed from the secret: left out, never another key guessed.
-	a := &v1.Secret{}
-	_ = c.admin.Get(c.ctx, "Secret", "web3", "api", a)
-	a.Spec.RemoveKeys = []string{"token"}
-	if err := c.admin.Update(c.ctx, a); err != nil {
-		t.Fatal(err)
-	}
-	if n := len(ask(client.OpInjections, "").Injections); n != 0 {
-		t.Fatalf("an inject whose key is gone: %d injections", n)
 	}
 }

@@ -11,7 +11,7 @@ import (
 )
 
 // Guards (ADR 0005 §9a): the built-in checks that stand for a privilege — exposing silos publicly,
-// publishing on a public ingress class, using secrets through grants — and the ones that refuse
+// publishing on a public ingress class, using secrets — and the ones that refuse
 // what a runtime or its storage can't do. They run on the object as it will be stored: after
 // schema defaults and mutation policies, before the kind's CEL rules and validation policies. So a
 // mutation policy can't get a write past them: whatever it changes is checked as if the writer
@@ -52,6 +52,7 @@ func (s *Server) guard(ctx context.Context, t target, old, obj meta.Object) erro
 		s.checkPublishPublic,
 		s.checkHostAssignment,
 		s.checkSecretUse,
+		s.checkEgressPolicyFit,
 		s.checkOpenShellPolicyNames,
 		s.checkImages,
 		s.checkRuntimeFit,
@@ -72,7 +73,7 @@ func (s *Server) guard(ctx context.Context, t target, old, obj meta.Object) erro
 }
 
 // privileges sums up what the guards look at in an object: how it exposes silos, which ingress
-// class it's on, which grants a silo has and which secrets a grant names.
+// class it's on, which secrets a silo uses (and how) and the service account it runs as.
 func privileges(obj meta.Object) string {
 	p := exposure(obj)
 	if f := exposureFacts(obj); f != "" {
@@ -80,25 +81,32 @@ func privileges(obj meta.Object) string {
 	}
 	switch o := obj.(type) {
 	case *v1.Silo:
-		g := slices.Clone(o.Spec.Grants)
-		slices.Sort(g)
 		op := slices.Clone(o.Spec.OpenShellPolicies)
 		slices.Sort(op)
-		p += fmt.Sprint("|grants:", g, "|openshellPolicies:", op) + pullOf(o.Spec)
+		p += secretPrivileges(&o.Spec) + fmt.Sprint("|openshellPolicies:", op) + pullOf(o.Spec)
 	case *v1.SiloSet:
-		g := slices.Clone(o.Spec.Template.Grants)
-		slices.Sort(g)
 		op := slices.Clone(o.Spec.Template.OpenShellPolicies)
 		slices.Sort(op)
-		p += fmt.Sprint("|grants:", g, "|openshellPolicies:", op) + pullOf(o.InstanceSpec())
-	case *v1.Grant:
-		p += "|uses:" + fmt.Sprint(grantUses(o))
+		p += secretPrivileges(&o.Spec.Template.SiloSpec) + fmt.Sprint("|openshellPolicies:", op) + pullOf(o.InstanceSpec())
 	case *v1.Ingress:
 		p += "|class:" + o.Spec.IngressClass
 	case *v1.ServiceAccount:
 		p += fmt.Sprint("|imagePullSecrets:", o.ImagePullSecrets)
 	}
 	return p + namedIPs(obj)
+}
+
+// secretPrivileges is which secrets a silo spec uses, each way and key (sorted), and as whom.
+func secretPrivileges(sp *v1.SiloSpec) string {
+	uses := sp.SecretUses()
+	var parts []string
+	for _, name := range sp.SecretNames() {
+		for _, u := range uses[name] {
+			parts = append(parts, name+"/"+u.Mode+"/"+u.Key)
+		}
+	}
+	slices.Sort(parts)
+	return fmt.Sprint("|secrets:", parts, "|serviceAccount:", sp.ServiceAccount)
 }
 
 // checkMutatedPrivileges refuses what a mutation policy changed about privileges on a write by a

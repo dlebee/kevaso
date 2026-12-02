@@ -21,31 +21,28 @@ import (
 	"kevaso.com/core/sdk/kri/fake"
 )
 
-// slowGrants delays the agent's list of Grants (a restarted kevasod whose Grant informer is
+// slowSecrets delays the agent's list of Secrets (a restarted kevasod whose Secret informer is
 // behind its Silo informer).
-type slowGrants struct{ next http.RoundTripper }
+type slowSecrets struct{ next http.RoundTripper }
 
-func (s slowGrants) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/grants") && r.URL.Query().Get("watch") == "" {
+func (s slowSecrets) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/secrets") && r.URL.Query().Get("watch") == "" {
 		time.Sleep(700 * time.Millisecond)
 	}
 	return s.next.RoundTrip(r)
 }
 
-// A silo must never start (or run its init steps) before the agent knows its grants: with the
-// Grant cache still empty, the agent saw nothing to deliver, ran the init steps without the
-// silo's secrets (a firstBoot step stays done that way), and a container was made afresh without
-// its secret mounts and variables.
-func TestASiloWaitsForItsGrantsBeforeItsInitSteps(t *testing.T) {
+// A silo must never start (or run its init steps) before the agent knows the secrets: with the
+// Secret cache still empty, the agent could see nothing to deliver, run the init steps without the
+// silo's secrets (a firstBoot step stays done that way), and make a container afresh without its
+// secret mounts and variables.
+func TestASiloWaitsForItsSecretsBeforeItsInitSteps(t *testing.T) {
 	c := newCluster(t)
 	_ = c.admin.Create(c.ctx, ns("web3"))
 	if err := c.admin.Create(c.ctx, secretObj("tls-key", nil, "-----BEGIN KEY-----")); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.admin.Create(c.ctx, grantObj("app", v1.GrantSpec{Secrets: []v1.GrantSecret{
-		{Name: "tls-key", Key: "token", Deliver: v1.DeliverFile, Path: "/run/secrets/tls.pem"}}})); err != nil {
-		t.Fatal(err)
-	}
+	saUses(t, c.ctx, c.admin, "web3", "app")
 	mounts := filepath.Join(t.TempDir(), "mounts")
 	_ = os.WriteFile(mounts, []byte("/dev/vda1 / ext4 rw 0 0\ntmpfs /run tmpfs rw 0 0\n"), 0o644)
 	root := t.TempDir()
@@ -72,9 +69,10 @@ func TestASiloWaitsForItsGrantsBeforeItsInitSteps(t *testing.T) {
 	if hc.HTTP != nil && hc.HTTP.Transport != nil {
 		tr = hc.HTTP.Transport
 	}
-	hc.HTTP = &http.Client{Transport: slowGrants{tr}}
+	hc.HTTP = &http.Client{Transport: slowSecrets{tr}}
 	s := silo("one", "web3")
-	s.Spec.Grants = []string{"app"}
+	s.Spec.ServiceAccount = "app"
+	s.Spec.Secrets = []v1.SiloSecret{{Name: "tls-key", Key: "token", Deliver: v1.DeliverFile, Path: "/run/secrets/tls.pem"}}
 	// The step needs the secret: it fails without it.
 	s.Spec.Init = &v1.Init{Steps: []v1.InitStep{{Name: "needs-key", Run: `test -f "$KEVASO_TEST_ROOT/run/secrets/tls.pem"`}}}
 	if err := c.admin.Create(c.ctx, s); err != nil {

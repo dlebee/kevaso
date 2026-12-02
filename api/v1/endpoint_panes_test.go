@@ -6,11 +6,11 @@ import "testing"
 // unless something else needs it.
 func TestNeedsEndpointForPanes(t *testing.T) {
 	s := &Silo{}
-	if NeedsEndpoint(s, nil) {
+	if NeedsEndpoint(s) {
 		t.Fatal("a silo that needs nothing has an endpoint")
 	}
 	s.Spec.Panes = &PaneConfig{}
-	if !NeedsEndpoint(s, nil) {
+	if !NeedsEndpoint(s) {
 		t.Fatal("a silo with spec.panes has no endpoint to push them to")
 	}
 }

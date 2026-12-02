@@ -266,7 +266,7 @@ func TestDefaultsAndIsolation(t *testing.T) {
 	}
 }
 
-// Default-deny egress: a silo reaches outside the cluster only what its grants open (example 03's
+// Default-deny egress: a silo reaches outside the cluster only what its egress rules open (example 03's
 // p2p-anywhere), while other silos over the mesh and replies always pass.
 func TestEgressGrants(t *testing.T) {
 	parse := func(r v1.EgressRule) v1.ParsedEgress {
@@ -276,7 +276,7 @@ func TestEgressGrants(t *testing.T) {
 		}
 		return e
 	}
-	node := Silo{Key: "web3/eth-node", IP: a("10.64.2.2"), Egress: []v1.ParsedEgress{
+	node := Silo{Key: "web3/eth-node", IP: a("10.64.2.2"), Restricted: true, Egress: []v1.ParsedEgress{
 		parse(v1.EgressRule{To: "0.0.0.0/0", Ports: []string{"30303"}, Protocols: []string{"tcp", "udp"}}),
 		parse(v1.EgressRule{To: "203.0.113.0/24", Ports: []string{"8000-8100", "9000"}}),
 		parse(v1.EgressRule{To: "198.51.100.7"}),
@@ -294,7 +294,9 @@ func TestEgressGrants(t *testing.T) {
 		`iifname "kvbr0" ct state established,related accept`,
 		`iifname "kvbr0" ip daddr 10.64.0.0/16 accept`,
 	)
-	hasNot(t, fwd, "10.64.2.3 ip daddr", "github")
+	// plain: no policy selects it, so anything but link-local (the other side's ingress decides).
+	has(t, fwd, `iifname "kvbr0" ip saddr 10.64.2.3 ip daddr 169.254.0.0/16 drop`, `iifname "kvbr0" ip saddr 10.64.2.3 accept`)
+	hasNot(t, fwd, "10.64.2.3 ip daddr 0.0.0.0", "github")
 	// Order: the mesh-host drop first, the default drop last.
 	if i, j := strings.Index(fwd, "ip daddr { 10.62.0.0/16, 10.63.0.0/16 } drop"), strings.Index(fwd, "0.0.0.0/0 tcp dport 30303"); i < 0 || i > j {
 		t.Error("a grant comes before the mesh-host drop: 0.0.0.0/0 would open the mesh")
@@ -305,7 +307,7 @@ func TestEgressGrants(t *testing.T) {
 	}
 }
 
-// Grants by host name and injected secrets: the silo's TLS to outside the cluster goes to the gate.
+// Egress by host name and intercepted secrets: the silo's TLS to outside the cluster goes to the gate.
 func TestGateRedirect(t *testing.T) {
 	s := Silo{Key: "dev/claude-1", IP: a("10.64.2.2"), GatePorts: []v1.PortRange{{From: 443, To: 443}, {From: 8443, To: 8443}}}
 	plain := Silo{Key: "dev/plain", IP: a("10.64.2.3")}

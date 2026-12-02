@@ -29,7 +29,7 @@
 //	        [--host NAME=NAMESPACE[,NAMESPACE]]… [--image REF] [--runtime NAME] [--option K=V]…   an ingress class and its proxy silo
 //	kvo ingress assign CLASS --host NAME=NAMESPACE[,NAMESPACE]…   host names a class serves, per namespace
 //	kvo create secret NAME (--from-file KEY=F|KEY=-… | --generate KEY) [--type opaque|ed25519|ecdsa-p256]
-//	        [--write-only] [--allow broker,inject,file,env] [-l KEY=VALUE]…   values never on argv; keys always named
+//	        [--write-only] [--allow env,file,once,broker] [-l KEY=VALUE]…   values never on argv; keys always named
 //	kvo create secret NAME --type registry --server HOST --username U --from-file password=-
 //	                                            a registry credential, write-only; the password on stdin
 //	kvo secret set NAME --from-file KEY=F|KEY=-…   set these keys (rotate): every silo using it follows
@@ -802,8 +802,8 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 		head = append(head, "TYPE", "VERSION", "UPDATED", "READABLE")
 	case "LeaderLease":
 		head = append(head, "HOLDER", "RENEWED", "TRANSITIONS")
-	case "Grant":
-		head = append(head, "EGRESS", "SECRETS")
+	case "EgressPolicy":
+		head = append(head, "SILOS", "EGRESS")
 	case "OpenShellPolicy":
 		head = append(head, "RULES")
 	case "Ingress":
@@ -920,18 +920,16 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 				renewed = since(*o.Spec.RenewTime) + " ago"
 			}
 			row = append(row, dash(o.Spec.Holder), renewed, fmt.Sprint(o.Spec.Transitions))
-		case *v1.Grant:
-			var eg, secs []string
+		case *v1.EgressPolicy:
+			var eg []string
 			for _, e := range o.Spec.Egress {
 				eg = append(eg, e.To)
 			}
-			for _, sc := range o.Spec.Secrets {
-				secs = append(secs, sc.Name+":"+sc.Delivery())
+			sel := "<all>"
+			if len(o.Spec.SiloSelector) > 0 {
+				sel = pairs(o.Spec.SiloSelector)
 			}
-			if op := o.Spec.Operations; op != nil && op.Sign != nil {
-				secs = append(secs, op.Sign.KeyRef+":sign")
-			}
-			row = append(row, dash(strings.Join(eg, ",")), dash(strings.Join(secs, ",")))
+			row = append(row, sel, dash(strings.Join(eg, ",")))
 		case *v1.Ingress:
 			row = append(row, o.Spec.IngressClass, strings.Join(o.Spec.Hosts, ","), dash(o.Status.Address), readiness(o.Status.Conditions))
 		case *v1.Certificate:

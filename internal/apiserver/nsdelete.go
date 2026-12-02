@@ -280,7 +280,7 @@ func describeHeld(items []client.CascadeItem, labels map[string]string) string {
 }
 
 // namespaceNamingKinds are the built-in kinds that can name a namespace other than their own.
-// A Grant, a Service and an Ingress do not: a grant's secrets and keys, a service's selector and
+// An EgressPolicy, a Service and an Ingress do not: a policy's siloSelector, a service's selector and
 // an ingress rule's service are names in that object's own namespace. An allowFrom entry without
 // a slash is too, and so is a service-account subject with an empty namespace (it is the binding's).
 var namespaceNamingKinds = []string{

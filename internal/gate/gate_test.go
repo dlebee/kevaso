@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -23,29 +22,31 @@ import (
 )
 
 func TestPolicy(t *testing.T) {
-	s := &v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "claude-1"}, Spec: v1.SiloSpec{Grants: []string{"anthropic", "github", "p2p"}}}
-	grants := []*v1.Grant{
-		{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "anthropic"}, Spec: v1.GrantSpec{Secrets: []v1.GrantSecret{
-			{Name: "anthropic-key", Deliver: v1.DeliverInject, To: &v1.InjectTarget{Host: "API.anthropic.com", Header: "x-api-key", Format: "{{value}}"}}}}},
-		{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "github"}, Spec: v1.GrantSpec{Egress: []v1.EgressRule{{To: "*.github.com"}, {To: "github.com", Ports: []string{"443", "22"}}}}},
-		{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "p2p"}, Spec: v1.GrantSpec{Egress: []v1.EgressRule{{To: "198.51.100.0/24", Ports: []string{"443"}}}}},
+	s := &v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "claude-1", Labels: map[string]string{"app": "agent"}}}
+	pols := []*v1.EgressPolicy{
+		{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "github"}, Spec: v1.EgressPolicySpec{SiloSelector: map[string]string{"app": "agent"},
+			Egress: []v1.EgressRule{{To: "*.github.com"}, {To: "github.com", Ports: []string{"443", "22"}}}}},
+		{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "p2p"}, Spec: v1.EgressPolicySpec{
+			Egress: []v1.EgressRule{{To: "198.51.100.0/24", Ports: []string{"443"}}}}},
+		// Another silo's, and another namespace's: not this silo's.
+		{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "db"}, Spec: v1.EgressPolicySpec{SiloSelector: map[string]string{"app": "db"},
+			Egress: []v1.EgressRule{{To: "evil.com"}}}},
+		{ObjectMeta: meta.ObjectMeta{Namespace: "prod", Name: "all"}, Spec: v1.EgressPolicySpec{Egress: []v1.EgressRule{{To: "evil.com"}}}},
 	}
-	p := PolicyFor(s, grants)
+	p := PolicyFor(s, pols)
 	ap := netip.MustParseAddrPort
 	for _, c := range []struct {
 		sni  string
 		dst  string
 		want Decision
 	}{
-		{"api.anthropic.com", "203.0.113.9:443", Inject},
-		{"API.Anthropic.com.", "203.0.113.9:443", Inject},
-		{"api.anthropic.com", "203.0.113.9:8443", Refuse}, // injection is for 443
 		{"api.github.com", "203.0.113.9:443", PassName},
+		{"API.GitHub.com.", "203.0.113.9:443", PassName},
 		{"github.com", "203.0.113.9:22", PassName},
 		{"gist.github.com", "203.0.113.9:22", Refuse}, // *.github.com is 443 only
-		{"evil.com", "203.0.113.9:443", Refuse},
+		{"evil.com", "203.0.113.9:443", Refuse},       // another silo's policy, another namespace's
 		{"", "203.0.113.9:443", Refuse},               // no SNI
-		{"evil.com", "198.51.100.7:443", PassAddress}, // the CIDR grant
+		{"evil.com", "198.51.100.7:443", PassAddress}, // the CIDR rule (the union of both policies)
 		{"", "198.51.100.7:443", PassAddress},
 		{"", "198.51.100.7:80", Refuse},
 	} {
@@ -57,8 +58,8 @@ func TestPolicy(t *testing.T) {
 	if got != "[443 22]" {
 		t.Errorf("redirected ports %s", got)
 	}
-	if len(PolicyFor(&v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "x"}}, grants).Ports()) != 0 {
-		t.Error("a silo without grants gets a redirect")
+	if len(PolicyFor(&v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "other", Name: "x"}}, pols).Ports()) != 0 {
+		t.Error("a silo no policy selects gets a redirect")
 	}
 }
 
@@ -67,20 +68,20 @@ func TestPolicy(t *testing.T) {
 type upstream struct {
 	addr  string
 	roots *x509.CertPool
-	ca    *CA
+	ca    *internetCA
 	mu    sync.Mutex
 	seen  []map[string]string
 }
 
 func newUpstream(t *testing.T) *upstream {
-	ca, err := LoadOrCreateCA(t.TempDir(), "internet")
+	ca, err := newInternetCA()
 	if err != nil {
 		t.Fatal(err)
 	}
 	u := &upstream{ca: ca, roots: x509.NewCertPool()}
 	u.roots.AppendCertsFromPEM(ca.PEM)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got := map[string]string{"host": r.Host, "auth": r.Header.Get("Authorization"), "path": r.URL.Path}
+		got := map[string]string{"host": r.Host, "auth": r.Header.Get("Authorization"), "apikey": r.Header.Get("X-Api-Key"), "path": r.URL.Path}
 		u.mu.Lock()
 		u.seen = append(u.seen, got)
 		u.mu.Unlock()
@@ -98,53 +99,23 @@ func newUpstream(t *testing.T) *upstream {
 
 type env struct {
 	gate   string // the gate's listener
-	silo   *x509.CertPool
 	dst    netip.AddrPort
 	up     *upstream
 	dstMu  sync.Mutex
 	logged []string
-	// approval makes the injection need a person's yes; ask answers for it.
-	approval bool
-	ask      func(secret, host, method, path string) error
-	// injErr: what Injections answers instead of the secret.
-	injErr error
 }
 
 func setup(t *testing.T, cidrPort string) *env {
 	up := newUpstream(t)
-	ca, err := LoadOrCreateCA(t.TempDir(), "hv1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e := &env{up: up, silo: x509.NewCertPool(), dst: netip.MustParseAddrPort("203.0.113.9:443")}
-	e.silo.AppendCertsFromPEM(ca.PEM)
-	s := &v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "claude-1"}, Spec: v1.SiloSpec{Grants: []string{"g"}}}
-	g := &v1.Grant{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "g"}, Spec: v1.GrantSpec{
-		// Names resolve to a public address. A wide CIDR passes what the silo dialled, except a
-		// range a grant never opens (loopback, link-local, this-network, multicast, reserved).
-		Egress:  []v1.EgressRule{{To: "pass.test"}, {To: "0.0.0.0/0", Ports: []string{cidrPort}}},
-		Secrets: []v1.GrantSecret{{Name: "key", Deliver: v1.DeliverInject, To: &v1.InjectTarget{Host: "api.allowed.test"}}},
-	}}
-	pol := PolicyFor(s, []*v1.Grant{g})
+	e := &env{up: up, dst: netip.MustParseAddrPort("203.0.113.9:443")}
+	s := &v1.Silo{ObjectMeta: meta.ObjectMeta{Namespace: "dev", Name: "claude-1"}}
+	// Names resolve to a public address. A wide CIDR passes what the silo dialled, except a range
+	// a policy never opens (loopback, link-local, this-network, multicast, reserved).
+	pol := PolicyFor(s, policies(v1.EgressRule{To: "pass.test"}, v1.EgressRule{To: "0.0.0.0/0", Ports: []string{cidrPort}}))
 	_, upPort, _ := net.SplitHostPort(up.addr)
 	gt := &Gate{
-		CA: ca,
 		Silo: func(ip netip.Addr) (Policy, bool) {
 			return pol, ip.IsLoopback()
-		},
-		Injections: func(context.Context, string) (map[string][]Injection, error) {
-			e.dstMu.Lock()
-			defer e.dstMu.Unlock()
-			if e.injErr != nil {
-				return nil, e.injErr
-			}
-			return map[string][]Injection{"api.allowed.test": {{Header: "Authorization", Value: "Bearer sk-test-123", Approval: e.approval, Secret: "key"}}}, nil
-		},
-		Ask: func(_ context.Context, key, secret, host, method, path string) error {
-			if key != "dev/claude-1" {
-				return fmt.Errorf("asked for %s", key)
-			}
-			return e.ask(secret, host, method, path)
 		},
 		OrigDst: func(net.Conn) (netip.AddrPort, error) {
 			e.dstMu.Lock()
@@ -163,7 +134,6 @@ func setup(t *testing.T, cidrPort string) *env {
 			var d net.Dialer
 			return d.DialContext(ctx, network, net.JoinHostPort(host, port))
 		},
-		Upstream: up.roots,
 		Log: func(f string, a ...any) {
 			e.dstMu.Lock()
 			e.logged = append(e.logged, fmt.Sprintf(f, a...))
@@ -180,7 +150,7 @@ func setup(t *testing.T, cidrPort string) *env {
 	return e
 }
 
-// localPrivate is an address of this machine that a grant may still dial: not loopback,
+// localPrivate is an address of this machine that a policy may still dial: not loopback,
 // link-local, this-network, multicast or reserved.
 func localPrivate(t *testing.T) netip.Addr {
 	t.Helper()
@@ -251,18 +221,8 @@ func (e *env) get(sni string, roots *x509.CertPool, host, auth string) (map[stri
 func TestGate(t *testing.T) {
 	e := setup(t, "9")
 
-	// 1. The allowed host gets the injected key; the silo sent none and holds none.
-	got, code, err := e.get("api.allowed.test", e.silo, "", "")
-	if err != nil || code != 200 || got["auth"] != "Bearer sk-test-123" || got["host"] != "api.allowed.test" {
-		t.Fatalf("inject: %v %d %v", got, code, err)
-	}
-	// 2. A header the silo sends is replaced, not forwarded.
-	got, _, err = e.get("api.allowed.test", e.silo, "", "Bearer stolen-or-fake")
-	if err != nil || got["auth"] != "Bearer sk-test-123" {
-		t.Fatalf("replace: %v %v", got, err)
-	}
-	// 3. A host no grant names: the handshake is refused, even ignoring certificates.
-	if _, _, err := e.get("other.blocked.test", e.silo, "", ""); err == nil {
+	// 1. A host no policy names: the handshake is refused, even ignoring certificates.
+	if _, _, err := e.get("other.blocked.test", e.up.roots, "", ""); err == nil {
 		t.Fatal("blocked host answered")
 	}
 	insecure := &tls.Config{InsecureSkipVerify: true, ServerName: "other.blocked.test"} //nolint:gosec // the point of the test
@@ -270,25 +230,18 @@ func TestGate(t *testing.T) {
 		_ = c.Close()
 		t.Fatal("blocked host handshake succeeded with -k")
 	}
-	// 4. No SNI at all.
+	// 2. No SNI at all.
 	if c, err := tls.Dial("tcp", e.gate, &tls.Config{InsecureSkipVerify: true}); err == nil { //nolint:gosec // the point of the test
 		_ = c.Close()
 		t.Fatal("TLS without SNI succeeded")
 	}
-	// 5. Domain fronting: the allowed name in TLS, another Host in the request.
-	if _, code, err := e.get("api.allowed.test", e.silo, "other.blocked.test", ""); err != nil || code != http.StatusForbidden {
-		t.Fatalf("domain fronting: %d %v", code, err)
-	}
-	// 6. A name allowed without a secret passes through untouched: the silo sees the real
-	// certificate (not the egress CA's) and nothing is injected.
-	got, code, err = e.get("pass.test", e.up.roots, "", "")
-	if err != nil || code != 200 || got["auth"] != "" || got["host"] != "pass.test" {
+	// 3. A name the policy allows passes through untouched: the silo sees the real certificate,
+	// and its own header goes as it sent it.
+	got, code, err := e.get("pass.test", e.up.roots, "", "Bearer the-silos-own")
+	if err != nil || code != 200 || got["auth"] != "Bearer the-silos-own" || got["host"] != "pass.test" {
 		t.Fatalf("passthrough by name: %v %d %v", got, code, err)
 	}
-	if _, _, err := e.get("pass.test", e.silo, "", ""); err == nil {
-		t.Fatal("passthrough was ended by the egress CA")
-	}
-	// 7. An address allowed by CIDR: any bytes pass to where the silo dialled.
+	// 4. An address allowed by CIDR: any bytes pass to where the silo dialled.
 	echo, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -303,12 +256,12 @@ func TestGate(t *testing.T) {
 	}()
 	_, port, _ := net.SplitHostPort(echo.Addr().String())
 	e.setDst("127.0.0.1:" + port) // what the silo dialled
-	// The CIDR grant is for port 9 only: this port is refused.
+	// The CIDR rule is for port 9 only: this port is refused.
 	if c, err := net.Dial("tcp", e.gate); err == nil {
 		_, _ = c.Write([]byte("hello\n"))
 		_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
 		if line, err := bufio.NewReader(c).ReadString('\n'); err == nil {
-			t.Fatalf("CIDR grant for port 9 let port %s through: %q", port, line)
+			t.Fatalf("CIDR rule for port 9 let port %s through: %q", port, line)
 		}
 		_ = c.Close()
 	}
@@ -316,17 +269,14 @@ func TestGate(t *testing.T) {
 	e.dstMu.Lock()
 	log := strings.Join(e.logged, "\n")
 	e.dstMu.Unlock()
-	for _, want := range []string{"ALLOWED dev/claude-1 GET api.allowed.test/v1/models (Authorization injected)", `BLOCKED dev/claude-1 → 203.0.113.9:443 sni="other.blocked.test"`, `sni=""`, "Host \"other.blocked.test\" over TLS"} {
+	for _, want := range []string{"ALLOWED dev/claude-1 → pass.test:443 (passthrough)", `BLOCKED dev/claude-1 → 203.0.113.9:443 sni="other.blocked.test"`, `sni=""`} {
 		if !strings.Contains(log, want) {
 			t.Errorf("log missing %q:\n%s", want, log)
 		}
 	}
-	if strings.Contains(log, "sk-test-123") {
-		t.Fatal("the secret is in the gate's log")
-	}
 }
 
-// A CIDR grant passes raw TCP to the original destination.
+// A CIDR rule passes raw TCP to the original destination.
 func TestGateCIDRPassthrough(t *testing.T) {
 	echo, err := net.Listen("tcp", net.JoinHostPort(localPrivate(t).String(), "0"))
 	if err != nil {
@@ -353,50 +303,5 @@ func TestGateCIDRPassthrough(t *testing.T) {
 	line, err := bufio.NewReader(c).ReadString('\n')
 	if err != nil || line != "hello\n" {
 		t.Fatalf("CIDR passthrough: %q %v", line, err)
-	}
-}
-
-// An injection that needs a person's yes asks before each request, with what the request is, and
-// a no (or no answer) refuses that request without the secret (design §8.7).
-func TestGateAsksBeforeAGatedInjection(t *testing.T) {
-	e := setup(t, "9")
-	var asked []string
-	answer := errors.New("approval dev/claude-1-1234: denied by bob")
-	e.dstMu.Lock()
-	e.approval = true
-	e.ask = func(secret, host, method, path string) error {
-		asked = append(asked, secret+" "+method+" "+host+path)
-		return answer
-	}
-	e.dstMu.Unlock()
-	if _, code, err := e.get("api.allowed.test", e.silo, "", ""); err != nil || code != http.StatusForbidden {
-		t.Fatalf("denied request: %d %v", code, err)
-	}
-	answer = nil
-	got, code, err := e.get("api.allowed.test", e.silo, "", "")
-	if err != nil || code != 200 || got["auth"] != "Bearer sk-test-123" {
-		t.Fatalf("approved request: %v %d %v", got, code, err)
-	}
-	if len(asked) != 2 || asked[0] != "key GET api.allowed.test/v1/models" {
-		t.Fatalf("asked %v", asked)
-	}
-	e.dstMu.Lock()
-	log := strings.Join(e.logged, "\n")
-	e.dstMu.Unlock()
-	if !strings.Contains(log, "denied by bob") || strings.Contains(log, "sk-test-123") {
-		t.Fatalf("log:\n%s", log)
-	}
-}
-
-// Every header for one host is set. A later injection of the same header replaces that one.
-func TestSetInjectedHeadersKeepsEveryHeader(t *testing.T) {
-	h := make(http.Header)
-	h.Set("Authorization", "from-the-silo")
-	setInjectedHeaders(h, []Injection{
-		{Header: "Authorization", Value: "Bearer one"},
-		{Header: "X-Token", Value: "two"},
-	})
-	if h.Get("Authorization") != "Bearer one" || h.Get("X-Token") != "two" {
-		t.Fatalf("headers = %v", h)
 	}
 }

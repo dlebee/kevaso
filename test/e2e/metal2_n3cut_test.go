@@ -8,19 +8,20 @@ import (
 	"time"
 )
 
-// TestMetal2InjectCutOff is network-3's N3-3 (K-076, a35d179) on machine 2 (a worker): a microVM
-// with an injected key; machine 2's traffic to machine 1's API dropped (nft, output to the
-// port the tests dial, and to 6443, the port the control plane advertises) for 2m30s.
-// The key is still injected all through (past the one-minute refetch), and the journal
-// says "injecting what it gave" once. The hour's end isn't waited for.
+// TestMetal2InterceptCutOff is network-3's N3-3 (K-076, a35d179) on machine 2 (a worker): a
+// microVM with an intercepted key (deliver: intercept; the VM trusts its own CA); machine 2's
+// traffic to machine 1's API dropped (nft, output to the port the tests dial, and to 6443, the
+// port the control plane advertises) for 2m30s. The key is still added all through (past the
+// one-minute refetch), and the journal says "adding what it gave" once. The hour's end isn't
+// waited for.
 //
 // Listens on nothing outside.
-func TestMetal2InjectCutOff(t *testing.T) {
+func TestMetal2InterceptCutOff(t *testing.T) {
 	p := metal2(t)
 	p.ensureTwoWorkers()
 	c := p.c1
-	ns := "cutinject2"
-	c.namespace(ns, "secret/api-key")
+	ns := "cutintercept2"
+	c.namespace(ns, "egresspolicy/stand-in", "secret/api-key")
 	key := randomValue(t, "sk-cut-")
 	// kvoadm worker install takes --egress-extra-ca but doesn't put it in the worker's unit (reported):
 	// a drop-in gives machine 2's kevasod the stand-in's CA, as worker install was asked to. Before any
@@ -37,27 +38,21 @@ func TestMetal2InjectCutOff(t *testing.T) {
 		p.c2.mustSh("mkdir -p " + d + " && printf '[Service]\\nExecStart=\\nExecStart=%s --egress-extra-ca /etc/kevaso/test-internet-ca.pem\\n' '" + exec + "' > " + d + "/kvt-ca.conf && systemctl daemon-reload && systemctl restart kevasod")
 		c.eventually("machine 2 back with the CA", 3*time.Minute, func() (bool, string) { return c.hostReady(metalHost2) })
 	}
-	c.must(key, "create", "secret", "api-key", "-n", ns, "--from-file", "token=-", "--allow", "inject", "--write-only")
-	c.apply(`apiVersion: kevaso/v1
-kind: Grant
-metadata: { name: api, namespace: ` + ns + ` }
-spec:
-  egress: [{ to: "` + metalInetAddr + `/32", ports: ["443"] }]
-  secrets:
-    - { name: api-key, key: token, deliver: inject, to: { host: ` + metalInetName + ` } }
----
-` + vmEcho(ns, "vm", 8080) + on(metalHost2) + "  grants: [api]\n")
+	c.must(key, "create", "secret", "api-key", "-n", ns, "--from-file", "token=-", "--allow", "intercept", "--write-only")
+	// The stand-in is an address of machine 2, which a name never leads to: the policy names it.
+	c.apply(egressPolicy(ns, "stand-in", "egress=cut", `{ to: "`+metalInetAddr+`/32", ports: ["443"] }`) +
+		withLabels(vmEcho(ns, "vm", 8080), "egress: cut") + on(metalHost2) +
+		"  secrets:\n    - { name: api-key, key: token, deliver: intercept, to: { host: " + metalInetName + " } }\n")
 	c.waitRunning(ns, 20*time.Minute, "vm")
 	call := func() string {
-		out, _ := c.in(ns, "vm", `ca=; [ -f /etc/ssl/certs/kevaso-ca-bundle.crt ] && ca="--cacert /etc/ssl/certs/kevaso-ca-bundle.crt"; `+
-			"curl -sS --max-time 20 $ca --resolve "+metalInetName+":443:203.0.113.9 https://"+metalInetName+"/v1/models 2>&1")
+		out, _ := c.in(ns, "vm", "curl -sS --max-time 20 --resolve "+metalInetName+":443:203.0.113.9 https://"+metalInetName+"/v1/models 2>&1")
 		return out
 	}
-	want := `"auth": "` + metalHash("Bearer "+key) + `"`
-	c.expect("injected before the cut", call(), want)
+	want := `"auth": "` + authHash("Bearer "+key) + `"`
+	c.expect("added before the cut", call(), want)
 	// While cut, kvo exec can't reach the guest (machine 2's agent is cut off too): the guest asks
 	// by itself every 10s and logs what came back.
-	logger := `systemd-run -q --unit kvtcut sh -c 'ca=; [ -f /etc/ssl/certs/kevaso-ca-bundle.crt ] && ca="--cacert /etc/ssl/certs/kevaso-ca-bundle.crt"; while true; do echo "$(date +%s) $(curl -sS --max-time 8 $ca --resolve ` + metalInetName + `:443:203.0.113.9 https://` + metalInetName + `/v1/models 2>&1 | tr -d "\n")" >> /root/cut.log; sleep 10; done'`
+	logger := `systemd-run -q --unit kvtcut sh -c 'while true; do echo "$(date +%s) $(curl -sS --max-time 8 --resolve ` + metalInetName + `:443:203.0.113.9 https://` + metalInetName + `/v1/models 2>&1 | tr -d "\n")" >> /root/cut.log; sleep 10; done'`
 	if out, code := c.in(ns, "vm", logger); code != 0 {
 		t.Fatalf("the guest's logger: %d %s", code, out)
 	}
@@ -87,16 +82,16 @@ spec:
 		n++
 		if !strings.Contains(f[1], want) {
 			bad++
-			t.Errorf("at %s, into the cut: not injected: %s", f[0], f[1])
+			t.Errorf("at %s, into the cut: not added: %s", f[0], f[1])
 		}
 	}
-	t.Logf("during the 2m30s cut: %d of the guest's calls, %d not injected", n, bad)
+	t.Logf("during the 2m30s cut: %d of the guest's calls, %d not added", n, bad)
 	if n < 10 {
 		t.Errorf("only %d calls fell in the cut", n)
 	}
-	lines := strings.TrimSpace(p.c2.mustSh("journalctl -u kevasod --no-pager --since '" + since + "' | grep 'injecting what it gave' || true"))
+	lines := strings.TrimSpace(p.c2.mustSh("journalctl -u kevasod --no-pager --since '" + since + "' | grep 'adding what it gave' || true"))
 	t.Logf("machine 2's journal:\n%s", lines)
-	if c := strings.Count(lines, "injecting what it gave"); c != 1 {
-		t.Errorf("%d 'injecting what it gave' lines, want 1", c)
+	if c := strings.Count(lines, "adding what it gave"); c != 1 {
+		t.Errorf("%d 'adding what it gave' lines, want 1", c)
 	}
 }

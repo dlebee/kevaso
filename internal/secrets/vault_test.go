@@ -84,8 +84,8 @@ func TestSignKeysNeverReadable(t *testing.T) {
 	if !o.Readable() || o.Allows(v1.DeliverSign) {
 		t.Fatal("opaque secrets: readable by default, never sign")
 	}
-	o.Spec.AllowedDelivery = []string{v1.DeliverInject}
-	if o.Allows(v1.DeliverFile) || !o.Allows(v1.DeliverInject) {
+	o.Spec.AllowedDelivery = []string{v1.DeliverOnce}
+	if o.Allows(v1.DeliverFile) || !o.Allows(v1.DeliverOnce) {
 		t.Fatal("allowedDelivery not applied")
 	}
 }
@@ -133,40 +133,50 @@ func TestSign(t *testing.T) {
 	}
 }
 
-func TestSlashingProtection(t *testing.T) {
+// TestSignWithoutSlot: a signing key signs any payload, in any order, with no slot and no
+// state kept between signatures (slashing protection is the validator client's).
+func TestSignWithoutSlot(t *testing.T) {
 	ctx := context.Background()
-	v, _ := newVault(t)
-	s := secret("validator-1-key", "u1", v1.SecretEd25519)
-	key, _ := Generate(v1.SecretEd25519)
-	if _, err := v.Put(ctx, s, map[string][]byte{v1.PrivateKeyKey: key}, false); err != nil {
-		t.Fatal(err)
-	}
-	slot := func(n int64) *int64 { return &n }
-	for _, tc := range []struct {
-		slot    *int64
-		payload string
-		ok      bool
-		why     string
-	}{
-		{nil, "a", false, "protection needs a slot"},
-		{slot(10), "block-10-a", true, "first signature"},
-		{slot(10), "block-10-a", true, "the same payload again is fine"},
-		{slot(10), "block-10-b", false, "a second payload for slot 10 equivocates"},
-		{slot(9), "block-9", false, "going back a slot"},
-		{slot(11), "block-11", true, "the next slot"},
-	} {
-		_, err := v.Sign(ctx, s, SignRequest{Payload: []byte(tc.payload), Slot: tc.slot, Protection: true})
-		if (err == nil) != tc.ok {
-			t.Errorf("%s: err = %v", tc.why, err)
+	for _, typ := range []string{v1.SecretEd25519, v1.SecretECDSAP256} {
+		v, _ := newVault(t)
+		s := secret("validator-1-key", "u1", typ)
+		key, _ := Generate(typ)
+		if _, err := v.Put(ctx, s, map[string][]byte{v1.PrivateKeyKey: key}, false); err != nil {
+			t.Fatal(err)
 		}
-		if err != nil && !errors.Is(err, ErrSlashing) {
-			t.Errorf("%s: not a slashing refusal: %v", tc.why, err)
+		pubHex, err := PublicKey(typ, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pub, _ := hex.DecodeString(pubHex)
+		for _, payload := range []string{"block-10-a", "block-10-b", "block-9", "block-10-a"} {
+			sig, err := v.Sign(ctx, s, SignRequest{Payload: []byte(payload)})
+			if err != nil {
+				t.Fatalf("%s %s: %v", typ, payload, err)
+			}
+			if !verifies(t, typ, pub, []byte(payload), sig) {
+				t.Fatalf("%s %s: the signature does not verify", typ, payload)
+			}
+		}
+		if objs, _, _ := v.Store.List(ctx, store.Selector{Kind: "SignState"}); len(objs) != 0 {
+			t.Fatalf("%s: signing kept state: %d records", typ, len(objs))
 		}
 	}
-	// Without protection the same key signs anything.
-	if _, err := v.Sign(ctx, s, SignRequest{Payload: []byte("block-9")}); err != nil {
+}
+
+// verifies checks sig over payload with a public key as Status.PublicKey holds it (raw ed25519,
+// or PKIX DER for ecdsa).
+func verifies(t *testing.T, typ string, pub, payload, sig []byte) bool {
+	t.Helper()
+	if typ == v1.SecretEd25519 {
+		return ed25519.Verify(pub, payload, sig)
+	}
+	pk, err := x509.ParsePKIXPublicKey(pub)
+	if err != nil {
 		t.Fatal(err)
 	}
+	h := sha256.Sum256(payload)
+	return ecdsa.VerifyASN1(pk.(*ecdsa.PublicKey), h[:], sig)
 }
 
 func TestRewrapAll(t *testing.T) {

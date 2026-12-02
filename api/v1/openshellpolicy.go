@@ -8,7 +8,7 @@ import (
 	"kevaso.com/core/api/meta"
 )
 
-// How long an OpenShellPolicy's lists may be. A grant rendered for OpenShell already lists at
+// How long an OpenShellPolicy's lists may be. An egress policy rule rendered for OpenShell lists at
 // most 16 destinations (internal/policy maxPolicyPorts); a rule here has the same bound on
 // endpoints and on binaries. A policy holds at most 32 rules, and a silo names at most 32 policies.
 const (
@@ -19,8 +19,8 @@ const (
 )
 
 // OpenShellPolicy is extra egress for an OpenShell sandbox: path, access, protocol and which
-// binaries may use a rule. Namespaced. A Grant stays host and port; this is what OpenShell's own
-// network_policies can say that a Grant cannot.
+// binaries may use a rule. Namespaced. An EgressPolicy stays host and port; this is what OpenShell's
+// own network_policies can say that an EgressPolicy cannot.
 type OpenShellPolicy struct {
 	meta.TypeMeta   `json:",inline"`
 	meta.ObjectMeta `json:"metadata"`
@@ -61,7 +61,7 @@ const (
 )
 
 // PoliciesFor returns the OpenShell policies a silo lists that exist, in its namespace, in the
-// silo's order. A name with no object is skipped, as GrantsFor skips a missing grant.
+// silo's order. A name with no object is skipped, as a missing object always is.
 func PoliciesFor(s *Silo, all []*OpenShellPolicy) []*OpenShellPolicy {
 	var out []*OpenShellPolicy
 	for _, name := range s.Spec.OpenShellPolicies {

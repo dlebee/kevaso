@@ -119,7 +119,7 @@ func TestRolesCannotGrantMoreThanTheirAuthorHolds(t *testing.T) {
 	admin := e.admin
 	steps := []step{
 		// A namespace admin: everything the built-in admin role holds, nothing beyond.
-		{"nsadmin: role with its own powers", nsAdmin, roleOf("team", "r-ok", rule("silos", "get", "create"), rule("secrets", "list", v1.VerbUse)), ok},
+		{"nsadmin: role with its own powers", nsAdmin, roleOf("team", "r-ok", rule("silos", "get", "create"), rule("secrets", "list")), ok},
 		{"nsadmin: role with a subresource it holds", nsAdmin, roleOf("team", "r-exec", rule("silos/exec", "create")), ok},
 		{"nsadmin: role with * on *", nsAdmin, roleOf("team", "r-star", rule("*", "*")), no},
 		{"nsadmin: role with get on hosts", nsAdmin, roleOf("team", "r-hosts", rule("hosts", "get")), no},

@@ -25,8 +25,9 @@ import (
 // Secrets (design §8.4–8.6). A Secret object never holds its value: a value sent with a write is
 // sealed into the vault and dropped before the object is stored, so get, list and watch can't
 // return it. People read a value only through GET …/secrets/NAME/value, with read-value, and never
-// for a write-only secret. Naming a secret in a Grant needs use on it, and so does giving a silo a
-// Grant: being able to create silos doesn't give you every secret in the namespace.
+// for a write-only secret. A silo names any secret of its namespace (env, envFrom, secrets), as in
+// Kubernetes: the namespace is the boundary, and RBAC on secrets is for maintaining them (list,
+// write, read-value, approve).
 
 // maxSecretValue is the largest value a secret can hold.
 const maxSecretValue = 64 << 10
@@ -305,7 +306,7 @@ func loosens(old, next *v1.Secret) bool {
 	if !old.Readable() && next.Readable() {
 		return true
 	}
-	for _, m := range []string{v1.DeliverBroker, v1.DeliverInject, v1.DeliverFile, v1.DeliverEnv, v1.DeliverSign} {
+	for _, m := range v1.Deliveries {
 		if !old.Allows(m) && next.Allows(m) {
 			return true
 		}
@@ -438,57 +439,36 @@ func person(ctx context.Context) (user string, ok bool) {
 	return id.Name, true
 }
 
-// secretUse is one way a grant uses a secret: a delivery, and the key it names ("" for every key).
-type secretUse struct{ mode, key string }
-
-// canUseSecrets checks use on each named secret in ns, with each secret's labels (for selector
-// rules), and that each existing secret allows the delivery asked for and has the key named.
-func (s *Server) canUseSecrets(ctx context.Context, ns string, uses map[string][]secretUse) error {
-	names := make([]string, 0, len(uses))
-	for n := range uses {
-		names = append(names, n)
+// secretFits: an existing secret allows each delivery asked for and has each key named (no value
+// yet: its keys aren't known). A secret that doesn't exist yet fits: it is checked when it does,
+// at each delivery.
+func secretFits(sec *v1.Secret, name, what string, uses []v1.SecretUse) error {
+	if sec == nil {
+		return nil
 	}
-	slices.Sort(names)
-	user, isPerson := person(ctx)
-	var p *rbac.Policy
-	if isPerson && s.auth != nil {
-		var err error
-		if p, err = s.policy.Policy(ctx); err != nil {
-			return err
+	have := sec.Status.Keys
+	for _, u := range uses {
+		// A key or delivery the silo's own format refuses is that check's to say (it runs after
+		// the guards): "leave key out for every key" helps where "no key \"*\"" doesn't.
+		if (u.Key != "" && !v1.ValidKey(u.Key)) || !slices.Contains(v1.Deliveries, u.Mode) {
+			continue
 		}
-	}
-	for _, name := range names {
-		var sec *v1.Secret
-		if o, err := s.store.Get(ctx, store.Key{Kind: "Secret", Namespace: ns, Name: name}); err == nil {
-			if obj, _, err := v1.Decode(o.Data); err == nil {
-				sec = obj.(*v1.Secret)
-			}
+		if !sec.Allows(u.Mode) {
+			return errf(http.StatusUnprocessableEntity, "Invalid", "%ssecret %s doesn't allow delivery %s (it allows %s)", pre(what), name, u.Mode, allowedList(sec))
 		}
-		if p != nil {
-			a := rbac.Attributes{User: user, Groups: GroupsFrom(ctx), Verb: v1.VerbUse, Resource: "secrets", Namespace: ns, Name: name}
-			if sec != nil {
-				a.Labels = sec.Labels
-			}
-			if d := p.Authorize(a); !d.Allowed {
-				return errf(http.StatusForbidden, "Forbidden", "%s may not use secret %s (needs use on secrets): %s", user, name, d.Reason)
-			}
-		}
-		if sec != nil {
-			have := sec.Status.Keys
-			for _, u := range uses[name] {
-				if !sec.Allows(u.mode) {
-					return errf(http.StatusUnprocessableEntity, "Invalid", "secret %s doesn't allow delivery %s (it allows %s)", name, u.mode, allowedList(sec))
-				}
-				if len(have) == 0 {
-					continue // no value yet: its keys aren't known
-				}
-				if u.key != "" && u.key != v1.AllKeys && !slices.Contains(have, u.key) {
-					return errf(http.StatusUnprocessableEntity, "Invalid", "secret %s has no key %q (its keys: %s)", name, u.key, strings.Join(have, ", "))
-				}
-			}
+		if len(have) > 0 && u.Key != "" && !slices.Contains(have, u.Key) {
+			return errf(http.StatusUnprocessableEntity, "Invalid", "%ssecret %s has no key %q (its keys: %s)", pre(what), name, u.Key, strings.Join(have, ", "))
 		}
 	}
 	return nil
+}
+
+// pre is what, as a message's prefix ("" stays "").
+func pre(what string) string {
+	if what == "" {
+		return ""
+	}
+	return what + ": "
 }
 
 func allowedList(sec *v1.Secret) string {
@@ -501,76 +481,48 @@ func allowedList(sec *v1.Secret) string {
 	return fmt.Sprint(out)
 }
 
-// grantUses is what a grant asks of each secret: name → delivery modes and keys.
-func grantUses(g *v1.Grant) map[string][]secretUse {
-	uses := map[string][]secretUse{}
-	for _, sec := range g.Spec.Secrets {
-		uses[sec.Name] = append(uses[sec.Name], secretUse{sec.Delivery(), sec.Key})
-	}
-	if g.Spec.Operations != nil && g.Spec.Operations.Sign != nil {
-		k := g.Spec.Operations.Sign.KeyRef
-		uses[k] = append(uses[k], secretUse{mode: v1.DeliverSign})
-	}
-	return uses
-}
-
-// checkSecretUse: writing a Grant needs use on every secret it names; giving a silo a Grant it
-// didn't have needs use on every secret that Grant names.
+// checkSecretUse: a silo (or a set's template) names any secret of its namespace, as in
+// Kubernetes: whoever may write the silo may give it a secret (the namespace is the boundary; RBAC
+// on secrets is for maintaining them). What a write adds is checked against the secrets as they
+// are: each must allow the delivery and hold the key named.
 func (s *Server) checkSecretUse(ctx context.Context, t target, obj meta.Object) error {
 	if t.status {
 		return nil
 	}
+	var sp, prev *v1.SiloSpec
+	var what string
 	switch o := obj.(type) {
-	case *v1.Grant:
-		return s.canUseSecrets(ctx, t.namespace, grantUses(o))
 	case *v1.Silo:
-		var had []string
-		if prev, ok := s.stored(ctx, t).(*v1.Silo); ok {
-			had = prev.Spec.Grants
+		sp, what = &o.Spec, "silo "+o.Name
+		if p, ok := s.stored(ctx, t).(*v1.Silo); ok {
+			prev = &p.Spec
 		}
-		return s.checkNewGrants(ctx, t, "silo "+o.Name, had, o.Spec.Grants)
 	case *v1.SiloSet:
-		// The set's controller creates its instances as the component: the author's use is
-		// checked here, on the template, as it is on a silo.
-		var had []string
-		if prev, ok := s.stored(ctx, t).(*v1.SiloSet); ok {
-			had = prev.Spec.Template.Grants
+		sp, what = &o.Spec.Template.SiloSpec, "siloset "+o.Name
+		if p, ok := s.stored(ctx, t).(*v1.SiloSet); ok {
+			prev = &p.Spec.Template.SiloSpec
 		}
-		return s.checkNewGrants(ctx, t, "siloset "+o.Name, had, o.Spec.Template.Grants)
-	}
-	return nil
-}
-
-// checkNewGrants: a person giving what (a silo, or a set's template) a Grant it didn't have needs
-// use on every secret that Grant names.
-func (s *Server) checkNewGrants(ctx context.Context, t target, what string, had, grants []string) error {
-	if _, ok := person(ctx); !ok || s.auth == nil {
+	default:
 		return nil
 	}
-	for _, g := range grants {
-		if slices.Contains(had, g) {
-			continue
+	for name, us := range sp.SecretUses() {
+		var added []v1.SecretUse
+		for _, u := range us {
+			if prev == nil || !slices.Contains(prev.SecretUses()[name], u) {
+				added = append(added, u)
+			}
 		}
-		cur, err := s.store.Get(ctx, store.Key{Kind: "Grant", Namespace: t.namespace, Name: g})
-		if errors.Is(err, store.ErrNotFound) {
-			return errf(http.StatusUnprocessableEntity, "Invalid", "%s: grant %q doesn't exist in namespace %s", what, g, t.namespace)
-		}
-		if err != nil {
-			return err
-		}
-		gobj, _, err := v1.Decode(cur.Data)
-		if err != nil {
-			return err
-		}
-		if err := s.canUseSecrets(ctx, t.namespace, grantUses(gobj.(*v1.Grant))); err != nil {
-			return fmt.Errorf("giving %s grant %s: %w", what, g, err)
+		if len(added) > 0 {
+			if err := secretFits(s.secretNamed(ctx, t.namespace, name), name, what, added); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
 // checkOpenShellPolicyNames: a person giving a silo (or a set's template) an OpenShellPolicy it
-// didn't have needs that object to exist, the same 422 as a missing grant. Other runtimes are
+// didn't have needs that object to exist, a 422. Other runtimes are
 // refused by semantic, which names the runtime; this check stays quiet for them.
 func (s *Server) checkOpenShellPolicyNames(ctx context.Context, t target, obj meta.Object) error {
 	var what, runtime string
@@ -792,10 +744,10 @@ func (s *Server) kmsEndpoints(w http.ResponseWriter, r *http.Request, caller pki
 	}
 }
 
-// checkRuntimeFit refuses, for a silo on a runtime that enforces grants itself (OpenShell: no
+// checkRuntimeFit refuses, for a silo on a runtime that enforces egress itself (OpenShell: no
 // network card, egress only through its proxy), what that runtime can't do, instead of accepting it
 // and never opening it: services and allowFrom (nothing reaches it), another egress address, and
-// grants it can't enforce (address ranges, UDP, deliveries other than inject).
+// egress it can't enforce (address ranges, UDP) and any secret.
 func (s *Server) checkRuntimeFit(ctx context.Context, t target, obj meta.Object) error {
 	silo, ok := obj.(*v1.Silo)
 	if !ok || t.status {
@@ -819,15 +771,9 @@ func (s *Server) checkRuntimeFit(ctx context.Context, t target, obj meta.Object)
 	if silo.Spec.Network.Egress.Source != nil {
 		problems = append(problems, rt+"'s traffic leaves from the worker's own address only (leave egress.source out)")
 	}
-	var grants []*v1.Grant
-	for _, name := range silo.Spec.Grants {
-		o, err := s.store.Get(ctx, store.Key{Kind: "Grant", Namespace: t.namespace, Name: name})
-		if err != nil {
-			continue // checkSecretUse reports missing grants
-		}
-		if g, _, err := v1.Decode(o.Data); err == nil {
-			grants = append(grants, g.(*v1.Grant))
-		}
+	egress, err := listAs[*v1.EgressPolicy](ctx, s.store, "EgressPolicy")
+	if err != nil {
+		return err
 	}
 	var policies []*v1.OpenShellPolicy
 	for _, name := range silo.Spec.OpenShellPolicies {
@@ -839,7 +785,7 @@ func (s *Server) checkRuntimeFit(ctx context.Context, t target, obj meta.Object)
 			policies = append(policies, p.(*v1.OpenShellPolicy))
 		}
 	}
-	problems = append(problems, policy.Check(silo, grants, policies)...)
+	problems = append(problems, policy.Check(silo, egress, policies)...)
 	if len(problems) > 0 {
 		return errf(http.StatusUnprocessableEntity, "Invalid", "Silo %s: %s", silo.Name, strings.Join(problems, "; "))
 	}
@@ -861,7 +807,11 @@ func (s *Server) checkContainerFit(ctx context.Context, t target, silo *v1.Silo)
 			problems = append(problems, "command is for container silos (docker, podman); "+rt+" boots its image")
 		}
 		if rt == v1.RuntimeTart {
-			problems = append(problems, macSiloProblems(silo)...)
+			egress, err := listAs[*v1.EgressPolicy](ctx, s.store, "EgressPolicy")
+			if err != nil {
+				return err
+			}
+			problems = append(problems, macSiloProblems(silo, egress)...)
 		}
 		if rt == "cloud-hypervisor" {
 			problems = append(problems, s.vmVolumeProblems(silo)...)
@@ -871,35 +821,25 @@ func (s *Server) checkContainerFit(ctx context.Context, t target, silo *v1.Silo)
 		if policy.SelfEnforced(rt) && len(silo.Spec.Volumes) > 0 {
 			problems = append(problems, "volumes on "+rt+" come later: /sandbox is what persists")
 		}
+		if policy.SelfEnforced(rt) && (len(silo.Spec.Env) > 0 || len(silo.Spec.EnvFrom) > 0) {
+			warn(ctx, EnvOnOpenShellWarning(silo.Name, envSecrets(&silo.Spec), rt))
+		}
 	} else {
-		for _, name := range silo.Spec.Grants {
-			o, err := s.store.Get(ctx, store.Key{Kind: "Grant", Namespace: t.namespace, Name: name})
-			if err != nil {
-				continue
-			}
-			g, _, err := v1.Decode(o.Data)
-			if err != nil {
-				continue
-			}
-			for _, sec := range g.(*v1.Grant).Spec.Secrets {
-				switch sec.Delivery() {
-				case v1.DeliverFile:
-					// One key's file, or the folder of every key ("*": the folder's own path is checked,
-					// through a key name that can't make it fail).
-					k := sec.Key
-					if k == v1.AllKeys {
-						k = "KEY"
-					}
-					p := sec.FilePath(k)
-					if why := v1.ContainerFileProblem(p); why != "" {
-						problems = append(problems, fmt.Sprintf("grant %s: secret %s: %s", name, sec.Name, why))
-					}
-				case v1.DeliverEnv:
-					if !s.envKeptOut(ctx, silo) {
-						warn(ctx, EnvOnContainerWarning(silo.Name, name, sec.Name, rt))
-					}
+		for _, e := range silo.Spec.Secrets {
+			if d := e.Delivery(); d == v1.DeliverFile || d == v1.DeliverOnce {
+				// One key's file, or the folder of every key (its own path is checked, through a key
+				// name that can't make it fail).
+				k := e.Key
+				if k == "" {
+					k = "KEY"
+				}
+				if why := v1.ContainerFileProblem(e.FilePath(k)); why != "" {
+					problems = append(problems, fmt.Sprintf("secret %s: %s", e.Name, why))
 				}
 			}
+		}
+		if (len(silo.Spec.Env) > 0 || len(silo.Spec.EnvFrom) > 0) && !s.envKeptOut(ctx, silo) {
+			warn(ctx, EnvOnContainerWarning(silo.Name, envSecrets(&silo.Spec), rt))
 		}
 	}
 	if len(problems) > 0 {
@@ -937,10 +877,33 @@ func (s *Server) envKeptOut(ctx context.Context, silo *v1.Silo) bool {
 // EnvOnContainerWarning is the warning for an env secret on a container silo where the host can't
 // keep the value from the engine (podman, rootless docker, a default runtime other than runc, no
 // Kevaso OCI runtime registered): with --env-file the engine keeps it in the container's config.
-func EnvOnContainerWarning(silo, grant, secret, rt string) string {
-	return fmt.Sprintf("silo %s: grant %s: secret %s is delivered as an environment variable, and %s records it on that worker (its config, without Kevaso's OCI runtime): "+
-		"the value is visible in the engine's records on that worker (%s inspect, its files on disk) to anyone who can read them. "+
-		"Files don't have this weakness: deliver it as a file (or through the local endpoint)", silo, grant, secret, rt, rt)
+func EnvOnContainerWarning(silo string, secrets []string, rt string) string {
+	return fmt.Sprintf("silo %s: secret %s is delivered as environment variables (env, envFrom), and %s records them on that worker (its config, without Kevaso's OCI runtime): "+
+		"their values are visible in the engine's records on that worker (%s inspect, its files on disk) to anyone who can read them. "+
+		"Files don't have this weakness: deliver them as files (secrets: deliver: file) or through the local endpoint (broker)", silo, strings.Join(secrets, ", "), rt, rt)
+}
+
+// EnvOnOpenShellWarning is the warning for an env secret on OpenShell: its sandbox's environment is
+// set when the sandbox is made, so a rotation waits for a reset, which makes it afresh.
+func EnvOnOpenShellWarning(silo string, secrets []string, rt string) string {
+	return fmt.Sprintf("silo %s: secret %s is delivered as environment variables (env, envFrom), and %s sets a sandbox's environment only when it makes the sandbox: "+
+		"a rotated value waits (SecretsDelivered and kvo describe say so) until kvo reset silo %s makes the sandbox again, which wipes it, /sandbox included. "+
+		"Files and the sandbox endpoint (broker) take a rotation with no reset", silo, strings.Join(secrets, ", "), rt, silo)
+}
+
+// envSecrets are the secrets a silo spec delivers as environment variables, sorted.
+func envSecrets(sp *v1.SiloSpec) []string {
+	var out []string
+	for name, uses := range sp.SecretUses() {
+		for _, u := range uses {
+			if u.Mode == v1.DeliverEnv {
+				out = append(out, name)
+				break
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // vmVolumeProblems: what a cloud-hypervisor silo's volumes and disk can't be (ADR 0006). A volume

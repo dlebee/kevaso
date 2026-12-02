@@ -49,10 +49,11 @@ const (
 	metalCluster = "metal"   // the kvo context
 	// metalLoop is the loop file backing the volume group: the machine's disks are left alone.
 	metalLoop = "60G"
-	// metalInetName is the stand-in for an API on the internet the egress gate injects a key
-	// into: an HTTPS server on a dummy link of the machine (metalInetAddr, on kvt-inet0), with a
-	// CA of the test's. Not loopback: a grant never opens the host's loopback.
-	metalInetName = "api.kvt-inject.test"
+	// metalInetName is the stand-in for an API on the internet: an HTTPS server on a dummy link
+	// of the machine (metalInetAddr, on kvt-inet0), with a CA of the test's (OpenShell's proxy
+	// trusts it through --egress-extra-ca; osInetSetup serves its own name with it). Not
+	// loopback: an egress policy never opens the host's loopback.
+	metalInetName = "api.kvt-inet.test"
 	metalInetAddr = "192.168.250.2"
 	// testNet is TEST-NET-1 (RFC 5737): a source range nobody connects from.
 	testNet = "192.0.2.0/24"
@@ -67,6 +68,7 @@ type metalSuite struct {
 	macIP  string // this Mac's address as the machine sees it (its SSH client address)
 	suffix string // the cluster's DNS suffix
 	home   string
+	kvm    bool // /dev/kvm is there (a pair's machine 1 may be a system node without it)
 }
 
 var metalState struct {
@@ -280,8 +282,8 @@ func setUpMetal() (s *metalSuite, skip string, err error) {
 		say("installed before Kevaso (KEVASO_METAL_PREINSTALL)")
 	}
 
-	// 4. The stand-in API on the internet for the injection test, on the machine's loopback,
-	// trusted by the egress gate through --egress-extra-ca.
+	// 4. The stand-in API on the internet (for OpenShell's egress), on a dummy link of the
+	// machine, its CA given to kevasod through --egress-extra-ca.
 	if out, err := s.d.Run(ctx, metalInetSetup, nil); err != nil {
 		return nil, "", fmt.Errorf("the stand-in internet: %v\n%s", err, out)
 	}
@@ -625,7 +627,7 @@ func (c *mt) namespace(ns string, extra ...string) {
 	})
 }
 
-// heldKinds reads a refused namespace delete ("namespace NS still holds 2 Grant (a, b), 1 Widget
+// heldKinds reads a refused namespace delete ("namespace NS still holds 2 EgressPolicy (a, b), 1 Widget
 // (widgets.example.com) (w), …"): the kind, or a defined kind's resource, of each.
 var heldKinds = regexp.MustCompile(`(\d+) ([A-Za-z]+)(?: \(([a-z0-9.-]+)\))? \(`)
 
@@ -634,7 +636,7 @@ var heldKinds = regexp.MustCompile(`(\d+) ([A-Za-z]+)(?: \(([a-z0-9.-]+)\))? \(`
 func (c *mt) deleteNamespace(ns string) {
 	c.t.Helper()
 	for round := 0; ; round++ {
-		o, code := c.kvo("", "delete", "namespace", ns)
+		o, code := c.kvo("", "delete", "namespace", ns, "--yes") // a test's namespace: what is left goes too
 		if code == 0 || strings.Contains(o, "NotFound") {
 			return
 		}
@@ -822,8 +824,13 @@ func metalSilos(out string) []*v1.Silo {
 }
 
 // TestMetalReset only resets the machine and runs the checklist (after a run kept with
-// KEVASO_E2E_KEEP, or to check the machine). It makes no cluster.
+// KEVASO_E2E_KEEP, or to check the machine). It makes no cluster. In a run whose tests made the
+// suite's cluster, it skips: it sorts before the metal_zlast_* tests and would take the cluster
+// from under them, and the run's own last step resets the machine anyway.
 func TestMetalReset(t *testing.T) {
+	if metalState.touched {
+		t.Skip("this run's tests use the suite's cluster: the run's last step resets the machine")
+	}
 	d := metalDriver(t)
 	defer func() { _ = d.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
@@ -888,4 +895,13 @@ func (c *mt) approve(ns, name string) string {
 // metalAdminKvo is the kvo config kvoadm system install writes for the cluster's admin, in its folder.
 func metalAdminKvo(home, cluster string) string {
 	return filepath.Join(home, ".kevaso", "clusters", cluster, "kvo-admin.yaml")
+}
+
+// vmmCount is a shell line printing how many VMM processes serve the API socket sock: processes
+// whose program is the cloud-hypervisor binary, started with that socket. Anchored on the
+// program, it doesn't count the shell and sudo running it, nor the VMM's serial pump (a /bin/sh
+// child whose command line names the binary's folder and the socket too: counted as a second VMM
+// on the OVH bare metal, PR #70's run).
+func vmmCount(sock string) string {
+	return "pgrep -f -c -- '^[^ ]*/cloud-hypervisor --api-socket " + sock + "( |$)' || true"
 }

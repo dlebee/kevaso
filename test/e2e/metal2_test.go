@@ -80,8 +80,10 @@ func metal2(t *testing.T) *pair {
 	return &pair{metalPair: p, t: t, c1: &mt{metalSuite: p.m1, t: t, ctx: ctx}, c2: &mt{metalSuite: p.m2, t: t, ctx: ctx}}
 }
 
-// reach connects to a machine and reads what the suite needs of it.
-func reach(ctx context.Context, cfg remote.Config) (*metalSuite, error) {
+// reach connects to a machine and reads what the suite needs of it. needKVM: the machine must run
+// microVMs (machine 2, the worker). Machine 1 may lack KVM: a VPS as the system node, the tests
+// that make it a worker too skip (ensureTwoWorkers).
+func reach(ctx context.Context, cfg remote.Config, needKVM bool) (*metalSuite, error) {
 	s := &metalSuite{cfg: cfg, d: remote.New(cfg)}
 	out, err := s.d.Run(ctx, `uname -m; test -c /dev/kvm && echo kvm`, nil)
 	if err != nil {
@@ -94,7 +96,8 @@ func reach(ctx context.Context, cfg remote.Config) (*metalSuite, error) {
 	}
 	s.uname = f[0]
 	s.arch = map[string]string{"x86_64": "amd64", "aarch64": "arm64"}[s.uname]
-	if s.arch == "" || !strings.Contains(out, "kvm") {
+	s.kvm = strings.Contains(out, "kvm")
+	if s.arch == "" || needKVM && !s.kvm {
 		return nil, fmt.Errorf("%s: %s, kvm %v: want x86_64 or aarch64 with KVM", cfg.SSHTarget(), s.uname, strings.Contains(out, "kvm"))
 	}
 	if who, err := s.d.RunAsLogin(ctx, `echo "${SSH_CLIENT%% *}"`); err == nil {
@@ -183,10 +186,10 @@ func setUpPair() (p *metalPair, skip string, err error) {
 		}
 		say("no two-machine cluster to reuse: making one")
 	}
-	if p.m1, err = reach(ctx, cfg1); err != nil {
+	if p.m1, err = reach(ctx, cfg1, false); err != nil {
 		return nil, "", err
 	}
-	if p.m2, err = reach(ctx, cfg2); err != nil {
+	if p.m2, err = reach(ctx, cfg2, true); err != nil {
 		return nil, "", err
 	}
 	if p.m1.arch != p.m2.arch {
@@ -242,7 +245,7 @@ func setUpPair() (p *metalPair, skip string, err error) {
 		// an empty disk, and refuses anything else.
 		storage = []string{"--storage-device", cfg2.SpareDisk}
 	}
-	// The stand-in internet on machine 2 (the injection tests), its CA trusted by the egress gate.
+	// The stand-in internet on machine 2, its CA given to kevasod through --egress-extra-ca.
 	if out, err := p.m2.d.Run(ctx, metalInetSetup, nil); err != nil {
 		return nil, "", fmt.Errorf("the stand-in internet on %s: %v\n%s", metalHost2, err, out)
 	}
@@ -324,6 +327,9 @@ func (p *pair) ensureTwoWorkers() {
 	defer p.mu.Unlock()
 	if p.m1Worker {
 		return
+	}
+	if !p.m1.kvm {
+		p.t.Skip("machine 1 has no /dev/kvm (a system node only, as a VPS): this test needs it as a worker too")
 	}
 	c := p.c1
 	args := []string{"host", "enable-worker", c.cfg.SSHTarget(), "--ssh-port", strconv.Itoa(c.cfg.Port), "--ssh-key", c.cfg.KeyFile,

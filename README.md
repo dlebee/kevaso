@@ -53,6 +53,13 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   by the control plane (each its own silo subnet; boxes behind NAT reach each other through a relay,
   end-to-end encrypted inside it, so the relay sees only UDP). Placement by region/zone, host
   leases, `onHostLoss: Wait | Recreate` with agent-side fencing, `kvo host drain / uncordon / list` (as a cluster-admin, or the same through `kvoadm host`);
+- a host firewall on every Linux host, on by default (ADR 0015): nftables, input dropped unless
+  it's SSH (never locked out), the mesh's port from the cluster's hosts, the API and etcd's peers on
+  system nodes, replies or Kevaso's own inside interfaces; a HostPort Service opens only its own
+  port, to its `sources`, on the worker running the silo. A host with UFW or firewalld active is
+  refused (turn it off first, or keep it and pass `--firewall=off`). Off for one host with
+  `kvoadm … --firewall=off` (the Host's `spec.firewall: off`). The Host's `HostFirewall` condition
+  and `kvo describe host` say how it went;
 - addresses, ports and names (ADR 0010): a host has an internal and/or an external IP; a silo
   declares its ports (`spec.ports`) and its service (`spec.service`) opens them, port by port: to
   other silos on its silo IP (`allowFrom`), on its host's internal or external IP (`hostPort`,
@@ -64,30 +71,68 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   Its outbound address can be the host's, the service's (where the address is on the host; never a
   balancer's), or an IP of its own; `kvo describe silo` says whether in and out match, and why not. Silo-to-silo traffic is denied
   until the receiving silo's service port names the caller in `allowFrom`. Removing an `allowFrom`
-  entry resets the connections that entry allowed; other callers stay. A removed or narrowed grant
-  does not cut traffic that is still allowed. A silo with no
-  grant is not forwarded names outside the cluster (silos and services in the cluster's zone still
-  resolve). Exposing publicly needs its own permission;
+  entry resets the connections that entry allowed; other callers stay. Egress is allowed by default:
+  a silo no policy selects reaches anything (private ranges, the mesh, other hosts; the
+  destination's own ingress rules decide) except link-local (`169.254.0.0/16`, `fe80::/10`), where
+  it reaches only its local endpoint `169.254.42.1`; once one or more `EgressPolicy`s
+  select a silo (`siloSelector`, by labels; empty, every silo of the namespace), it reaches only the
+  union of their rules: a CIDR by the host firewall, a host name TLS-only through the host's egress
+  gate on SNI. No rule opens the closed ranges (loopback, link-local and the like). A removed or narrowed rule does not cut traffic that is still allowed. A silo selected
+  with no rules is not forwarded names outside the cluster (silos and services in the cluster's zone
+  still resolve). A selected silo still reaches the hosts of its own `proxy` and `intercept` secrets.
+  Every built-in role reads EgressPolicies; only cluster-admin, or a role that names
+  `egresspolicies`, writes them (a namespace's admin and editor don't). Exposing publicly needs its
+  own permission;
 - secrets: `Secret` values sealed with envelope encryption under a local KMS (a recovery key printed
-  once by `kvoadm system install`), never returned by reads; `Grant`s say what a silo may reach and use.
-  Silos reach nothing outside the cluster without one. API keys are **injected** at the host's
-  egress gate, so they never enter the silo; other secrets are written into the silo's tmpfs by its
-  host (files, env for legacy apps) or fetched on demand from a plain HTTP endpoint only that silo
-  reaches (`curl -H 'Kevaso-Local: 1' http://169.254.42.1/v1/secrets/NAME/KEY`, ADR 0009); nothing of
-  Kevaso's is installed in a silo; signing keys stay outside (`Sign`, with slashing protection). Per-secret RBAC (`list`, `use`, `read-value`, `write`, by name or
-  label), write-only secrets, and rotation that reaches every silo using a secret;
+  once by `kvoadm system install`), never returned by reads. A silo names the secrets it uses in its
+  own spec: `env` (one key), `envFrom` (every key, as `PREFIX`+`KEY`) and `secrets` (`file`, `once`,
+  `broker` by default, `sign`, `proxy`, `intercept`). A silo may name any secret of its namespace:
+  it needs no service account and no `use`. A Secret's `allowedDelivery` limits the ways it may be
+  used (`proxy` and `intercept` are listed apart). The host writes files and env into the silo's
+  tmpfs (a `once` file is gone after its first read); broker secrets are fetched on demand from a
+  plain HTTP endpoint only that silo reaches (`curl -H 'Kevaso-Local: 1'
+  http://169.254.42.1/v1/secrets/NAME/KEY`, ADR 0009); nothing of Kevaso's is installed in a silo;
+  signing keys stay outside (`sign`, ed25519 or ecdsa-p256). `proxy` and `intercept` add one key to
+  the silo's requests for one host, as a header (`Authorization: Bearer VALUE` by default), and the
+  key never enters the silo. With `proxy`, the silo sends plain HTTP to its host's egress proxy, as a
+  forward proxy (`HTTP_PROXY=http://169.254.42.1:3128` and `http://HOST/` URLs) or as a base URL
+  (`http://169.254.42.1:3128/proxy/HOST`, what an SDK's base-URL setting takes, or
+  `http://169.254.42.1:3128/…` with `Host: HOST`); the proxy calls `https://HOST` itself and checks
+  its certificate. Kevaso sets no variable: point the app at the proxy yourself (for example
+  `ANTHROPIC_BASE_URL=http://169.254.42.1:3128/proxy/api.anthropic.com`). With `intercept`,
+  the silo's own HTTPS to the host goes through the egress gate, which ends TLS with the silo's own
+  CA, put in its trust store. That CA can sign only for the silo's intercept hosts (X.509 name
+  constraints), lives a week, gets a successor with 3 days left that signs from 1 day left, and is
+  removed with the silo. A client that pins certificates or keeps its own CA list refuses it; the
+  gate's log then says to use `proxy`, `broker` or `env`. Secret RBAC (`list`, `read-value`, `write`,
+  by name or label) is for maintaining secrets: there is no `use` on secrets. Write-only secrets,
+  and rotation that reaches every silo using a secret. docker, podman, cloud-hypervisor and tart
+  take every mode; OpenShell every mode but `intercept`, below;
 - Mac workers (ADR 0012): a Mac joins with `kvoadm worker install` (a signed, notarized `kevasod` under
   launchd) and runs macOS silos with the `tart` runtime, at most two at a time (Apple's licence),
   isolated from each other and from the Mac's network; it can sit behind NAT and dials out like any
-  worker. Xcode and the iOS Simulator run inside such a silo;
+  worker. Xcode and the iOS Simulator run inside such a silo. A `tart` silo takes every secret mode:
+  file, once and env on a RAM disk in the guest (`/Volumes/kevaso`), broker, sign and proxy at
+  `169.254.42.1` as on Linux, intercept and EgressPolicy through the Mac's pf (an anchor under
+  Apple's) and egress gate. It declares no ports or service yet (no cluster address);
 - OpenShell runtimes: `runtime: openshell` (NVIDIA OpenShell's microVM, no network card) and
   `openshell-container` (its Docker driver, no KVM needed). kevasod installs the pinned release and runs
   its gateways under their own users in locked-down units, one per host, namespace or silo
-  (`--openshell-gateway-scope`). Grants become OpenShell's policy and providers: the silo holds only a
-  placeholder (`$API_KEY`) its programs send, and OpenShell swaps the real key in on the way out. What
-  OpenShell can't do (services, address ranges, UDP, file/env/broker/sign) is refused when you apply;
+  (`--openshell-gateway-scope`). The EgressPolicies that select a silo (and its OpenShellPolicies)
+  become OpenShell's policy. Egress is denied by default: with no policy, a sandbox reaches nothing
+  outside (OpenShell v0.1.8 can't allow all): this is the one runtime whose egress isn't allowed
+  by default. Secrets: `file` and `once`, written by the host as the sandbox's user into its
+  `/dev/shm` (default `/dev/shm/secrets/NAME/KEY`); `env` and `envFrom` set when the sandbox is
+  made (a rotated value waits, shown in `kvo describe silo`, until `kvo reset silo` makes the
+  sandbox again, which wipes it: Kevaso never does that by itself); `broker`, `sign` and `proxy`
+  through the host's sandbox endpoint (`https://10.66.0.1:15443`, header
+  `Kevaso-Token: $KEVASO_TOKEN`: OpenShell's proxy swaps in the silo's identity token, which the
+  sandbox never holds; a proxy base URL is `https://10.66.0.1:15443/proxy/HOST`). `intercept` is
+  not supported on OpenShell (its own proxy ends the sandbox's TLS) and is refused at apply. What
+  OpenShell can't do (services, address ranges, UDP, intercept) is refused
+  when you apply, and so is an EgressPolicy with a rule it can't take;
 - container runtimes: `runtime: docker` / `podman` on the same silo bridge as the VMs (firewall,
-  default-deny egress, exposure and the egress gate apply unchanged), init steps as init containers,
+  egress policies, exposure and the egress gate apply unchanged), init steps as init containers,
   volumes that persist, the same local endpoint as VMs, and a tmpfs `/run` for the secrets the
   host writes. The silo's own process drops `MKNOD`, `NET_RAW` and `SYS_CHROOT` (no new devices,
   no raw sockets, no chroot), on top of `no-new-privileges` and the pid limit;
@@ -121,7 +166,7 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
 - sets and images: a silo says what it starts from in a block named for what the image is:
   `container: { image, pull, command }` for docker, podman and OpenShell, where the image is just a
   registry reference, pulled from a private registry with a `registry` secret only its host's agent
-  ever gets (the silo's `container.pull.secrets`, then the `imagePullSecrets` of the ServiceAccount
+  ever gets (no `use` needed, as in Kubernetes: the silo's `container.pull.secrets`, then the `imagePullSecrets` of the ServiceAccount
   it names in `spec.serviceAccount`: the first for the image's registry; none, no credentials); `vm: { image }` or `vm: { disk: { url, sha256 } }` for cloud-hypervisor, where a
   `VMImage` is a bootable disk with versions that never change (a URL and its SHA-256, checked by
   every host). A `vm.disk` fetch is capped at the silo's `disk.size`, or at the runtime's default

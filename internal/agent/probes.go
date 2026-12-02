@@ -24,8 +24,8 @@ import (
 //   - tcp and http dial the silo's own silo IP (status.siloIP) from the host itself.
 //     The host is the silos' gateway on its bridge, so this traffic starts on the host and goes
 //     out through its own output path: it never crosses the forward chain, where silo-to-silo
-//     (allowFrom) and outside (host ports, load balancers, grants) rules live, so it needs no allowFrom entry,
-//     no grant and no port on the host, and opens nothing to anyone else. The silo's replies to the
+//     (allowFrom) and outside (host ports, load balancers, egress) rules live, so it needs no allowFrom entry,
+//     no egress rule and no port on the host, and opens nothing to anyone else. The silo's replies to the
 //     gateway are let in as established traffic (the input chain). Never the host's or a load balancer's address: a
 //     probe says whether the silo answers, not whether the outside can reach it.
 //

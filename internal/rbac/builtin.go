@@ -23,13 +23,13 @@ var (
 )
 
 // workloads is what lives in a namespace and its users work with.
-var workloads = []string{"silos", "silosets", "services", "vmimages", "serviceaccounts", "grants", "openshellpolicies", "ingresses", "certificates", "volumeclaims"}
+var workloads = []string{"silos", "silosets", "services", "vmimages", "serviceaccounts", "openshellpolicies", "ingresses", "certificates", "volumeclaims"}
 
-// Secret powers by role: admins do everything a person can, editors can create and use secrets but
-// never read a value back, viewers see that they exist.
+// Secret powers by role: admins do everything a person can, editors can create secrets but never
+// read a value back, viewers see that they exist. A silo names any secret of its namespace.
 var (
-	secretsAdmin  = v1.PolicyRule{Verbs: []string{"list", v1.VerbWrite, v1.VerbUse, v1.VerbReadValue, v1.VerbApprove}, Resources: []string{"secrets"}}
-	secretsEditor = v1.PolicyRule{Verbs: []string{"list", v1.VerbWrite, v1.VerbUse}, Resources: []string{"secrets"}}
+	secretsAdmin  = v1.PolicyRule{Verbs: []string{"list", v1.VerbWrite, v1.VerbReadValue, v1.VerbApprove}, Resources: []string{"secrets"}}
+	secretsEditor = v1.PolicyRule{Verbs: []string{"list", v1.VerbWrite}, Resources: []string{"secrets"}}
 	secretsViewer = v1.PolicyRule{Verbs: []string{"list"}, Resources: []string{"secrets"}}
 )
 
@@ -57,6 +57,11 @@ var (
 	ipsViewer = v1.PolicyRule{Verbs: read, Resources: []string{"ips", "ipsets"}}
 )
 
+// EgressPolicies say what silos may reach outside the cluster: every built-in role reads them, and
+// only cluster-admin, or someone given a role on egresspolicies explicitly, writes them (as with
+// hosts/confirm-off, the namespace's admin and editor don't).
+var egressRead = v1.PolicyRule{Verbs: read, Resources: []string{"egresspolicies"}}
+
 // siloShell is a terminal in a silo (create silos/ssh, kvo ssh) and its files (get silos/files to
 // read, create to write: kvo cp, kvo ui): as strong as exec, so the same roles have it.
 var (
@@ -82,14 +87,14 @@ func BuiltinRoles() []*v1.ClusterRole {
 		mk("admin",
 			v1.PolicyRule{Verbs: write, Resources: slices.Concat(workloads, []string{"roles", "rolebindings"})},
 			v1.PolicyRule{Verbs: []string{"create"}, Resources: []string{"silos/exec", "silos/move", "serviceaccounts/token", "services/expose-public", "ingresses/publish-public"}},
-			siloShell, siloFiles, siloUsage, secretsAdmin, approvalsAdmin, exposureAdmin, ipsAdmin),
+			siloShell, siloFiles, siloUsage, secretsAdmin, approvalsAdmin, exposureAdmin, ipsAdmin, egressRead),
 		// No serviceaccounts/token for editors (K-077): a token holds whatever its account holds,
 		// and an admin may have bound that account wider than the editor's own role.
 		mk("editor",
 			v1.PolicyRule{Verbs: write, Resources: workloads},
 			v1.PolicyRule{Verbs: []string{"create"}, Resources: []string{"silos/exec", "silos/move"}},
-			siloShell, siloFiles, siloUsage, secretsEditor, approvalsRead, exposureEditor, ipsEditor),
-		mk("viewer", v1.PolicyRule{Verbs: read, Resources: workloads}, siloUsage, secretsViewer, approvalsRead, ipsViewer),
+			siloShell, siloFiles, siloUsage, secretsEditor, approvalsRead, exposureEditor, ipsEditor, egressRead),
+		mk("viewer", v1.PolicyRule{Verbs: read, Resources: workloads}, siloUsage, secretsViewer, approvalsRead, ipsViewer, egressRead),
 	}
 }
 

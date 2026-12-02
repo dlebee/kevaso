@@ -101,7 +101,7 @@ The resolver is `internal/names.Resolve` (pure, table-tested); `internal/worker/
 - Grammar, under the cluster's suffix: `SERVICE.NAMESPACE` (the plain name),
   `SERVICE.NAMESPACE.NETWORK`, `HOST.NETWORK`; short names `SERVICE` and `SERVICE.NAMESPACE` from a
   silo only, and only when they name a service (so `example.com` is still forwarded, when that silo
-  has a grant). `mesh`,
+  may reach outside). `mesh`,
   `internal` and `external` can't be namespace names (admission), which keeps the grammar
   unambiguous.
 - Answers: mesh, the silo IP (a `Service`: its cluster IP); internal/external, the host's address
@@ -119,16 +119,17 @@ The resolver is `internal/names.Resolve` (pure, table-tested); `internal/worker/
 - Who may resolve what (refused names get REFUSED, saying nothing about existence): a silo, plain
   and short service names; a host (the mesh), everything; a machine on the network, internal and
   external names; anyone else, external names. A silo's name outside the cluster's zone is
-  forwarded upstream only when that silo has a grant. A silo with no grant is refused the forward;
-  names in the zone (silos, services) are still answered.
+  forwarded upstream unless EgressPolicies select it and open nothing; such a silo is refused the
+  forward. Names in the zone (silos, services) are still answered.
 - **Where it listens.** The asker is known by where the question arrives: the silos' gateway
   (`10.64.0.1:53`, the asking silo's namespace from its source address; a source that isn't a
   silo is refused), the host's mesh IP (hosts), and, **off unless the operator lists them in
   `Host.spec.network.dns`**, the host's internal IP (machines on its network) and external IP
   (anyone). An external listener is a real exposure (anyone can ask it, and it's a reflection
-  target), so it's opt-in per host; it answers external names only and never forwards. Kevaso's
-  firewall doesn't manage the host's own input chain, so opening port 53 there is the operator's
-  call as well. `kvo describe host` says where names are answered.
+  target), so it's opt-in per host; it answers external names only and never forwards. The host
+  firewall (ADR 0015) opens 53, UDP and TCP, on exactly the addresses listed there, and on no
+  other: listing a network is the operator's one decision. `kvo describe host` says where names
+  are answered.
 - **The suffix** is set per cluster with `kevasod control-plane --dns-suffix` (default `kevaso`),
   published on each system node's `status.controlPlane.dnsSuffix`; the scheduler's status names and
   every host's DNS take it from there (`v1.ClusterSuffix`). Silos' resolver search lists still say

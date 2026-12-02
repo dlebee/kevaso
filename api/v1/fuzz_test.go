@@ -52,7 +52,7 @@ func FuzzParseImageRef(f *testing.F) {
 func FuzzDecodeStrict(f *testing.F) {
 	for _, s := range []string{
 		`{"apiVersion":"kevaso/v1","kind":"Silo","metadata":{"name":"a","namespace":"d","labels":{"x":"y"}},"spec":{"runtime":"docker","container":{"image":"nginx"},"ports":[{"name":"w","port":80}],"service":{"ports":[{"port":"w","hostPort":["external"],"sources":["10.0.0.0/8"]}]}}}`,
-		`{"apiVersion":"kevaso/v1","kind":"Grant","metadata":{"name":"g"},"spec":{"egress":[{"to":"api.example.com","ports":["443"]}]}}`,
+		`{"apiVersion":"kevaso/v1","kind":"EgressPolicy","metadata":{"name":"g"},"spec":{"siloSelector":{"app":"api"},"egress":[{"to":"api.example.com","ports":["443"]}]}}`,
 		`{"apiVersion":"kevaso/v1","kind":"Secret","metadata":{"name":"s"},"spec":{"value":"eA=="}}`,
 		`{"apiVersion":"kevaso/v1","kind":"Host","metadata":{"name":"h"},"spec":{"internalIP":"10.0.0.5","components":{"worker":{}}}}`,
 		`{"apiVersion":"db.example.com/v1","kind":"Database","metadata":{"name":"a"},"spec":{"size":1}}`,

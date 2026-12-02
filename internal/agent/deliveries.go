@@ -44,9 +44,33 @@ const (
 )
 
 // The scripts run as root in the silo. R and M only exist for tests (a folder standing in for the
-// silo's root, and its mount table); in a silo they're empty and /proc/mounts.
+// silo's root, and its mount table); in a silo they're empty and /proc/mounts. A macOS guest has
+// no /proc/mounts: its table is made from hdiutil's, a RAM disk's type "ramfs" (the only kind of
+// volume there whose contents never reach a disk), anything else's "disk".
 const scriptEnv = `R=${KEVASO_TEST_ROOT:-}; M=${KEVASO_TEST_MOUNTS:-/proc/mounts}
+if [ ! -r "$M" ] && command -v hdiutil >/dev/null 2>&1; then
+  M=$(mktemp -t kevaso-mounts); trap 'rm -f "$M"' EXIT
+  hdiutil info | awk '/^image-path/ {ram = ($3 ~ /^ram:/)} /^\/dev\/disk/ && NF >= 2 && $NF ~ /^\// {print $1, $NF, (ram ? "ramfs" : "disk")}' > "$M"
+fi
 `
+
+// ramdiskScript makes a macOS silo's secrets root (v1.TartRoot): a RAM disk ($2 sectors of 512
+// bytes) mounted at $1, unless one is there already. Anything else mounted there is refused.
+// It runs as the guest's own user (tart exec's), who can attach a RAM disk and owns the volume.
+const ramdiskScript = `set -e
+r=$1
+if hdiutil info | awk -v r="$r" '/^image-path/ {ram = ($3 ~ /^ram:/)} ram && $NF == r {f = 1} END {exit !f}'; then exit 0; fi
+if mount | grep -q " on $r ("; then echo "kevaso: $r is mounted and isn't a RAM disk: no secret is written there" >&2; exit 4; fi
+dev=$(hdiutil attach -nomount "ram://$2" | awk 'NR == 1 {print $1}')
+[ -n "$dev" ] || { echo "kevaso: no RAM disk" >&2; exit 4; }
+if ! diskutil erasevolume HFS+ "${r##*/}" "$dev" >/dev/null; then hdiutil detach "$dev" >/dev/null 2>&1 || true; exit 4; fi
+[ -d "$r" ] || { echo "kevaso: the RAM disk isn't at $r" >&2; hdiutil detach "$dev" >/dev/null 2>&1 || true; exit 4; }
+chmod 0755 "$r"
+`
+
+// ramdiskSectors is a macOS silo's RAM disk size: 32 MiB in 512-byte sectors (memory only as it's
+// used).
+const ramdiskSectors = "65536"
 
 // fsTypeFn prints the filesystem type of the folder $1 (from the mount table: the longest mount
 // point above it).
@@ -83,6 +107,40 @@ chmod "$2" "$R$p.kvo-tmp"
 mv -f "$R$p.kvo-tmp" "$R$p"
 `
 
+// OnceDir holds, in the silo, a marker for each read-once file given since the silo started, read
+// or not. /run is a tmpfs, so a restart clears them and the next delivery gives each file again.
+const OnceDir = "/run/kevaso/once"
+
+// onceScript gives the silo a read-once file at $1 (deliver: once), with no helper of Kevaso's in
+// the image: a FIFO at the path, and a detached shell of the host's that holds the value (read
+// from stdin into a tmpfs file it opens and unlinks at once, so no path leads to it) and writes it
+// to the first reader, then removes the path. A reader sees the value, then end of file; a second
+// reader finds nothing. Given since the silo started (its marker in OnceDir): nothing is done, so
+// a rotation or another secret changing gives it no second time. $2 is the marker's name.
+// A FIFO is not a regular file: a reader that only reads (cat, open and read to the end) gets
+// the value; one that checks for a regular file or its size first does not.
+const onceScript = scriptEnv + fsTypeFn + `set -e
+p=$1; d=${p%/*}; m=$R` + OnceDir + `/$2
+[ -e "$m" ] && exit 0
+case "$p" in /run/*) ;; *) echo "kevaso: $p isn't under /run" >&2; exit 3 ;; esac
+(umask 022; mkdir -p "$R$d" "${m%/*}"); chmod 0755 "$R$d"
+t=$(fstype "$d")
+case "$t" in tmpfs|ramfs) ;; *) echo "kevaso: $d is on ${t:-an unknown filesystem}, not tmpfs: no secret is written there" >&2; exit 4 ;; esac
+umask 077
+v="$R$p.kvo-once"
+cat > "$v"
+exec 3<"$v"
+rm -f -- "$v" "$R$p"
+mkfifo -m 0644 "$R$p" # its writer (the host) writes, any user of the silo reads
+serve='cat <&3 > "$1"; rm -f -- "$1"'
+if command -v setsid >/dev/null 2>&1; then
+  setsid sh -c "$serve" sh "$R$p" </dev/null >/dev/null 2>&1 &
+else
+  nohup sh -c "$serve" sh "$R$p" </dev/null >/dev/null 2>&1 &
+fi
+: > "$m"
+`
+
 // cleanScript removes what an earlier pass wrote and this one didn't ($@: what it wrote), then
 // records the new list. Only paths under /run are ever removed; without env deliveries, the
 // profile script goes too.
@@ -92,7 +150,19 @@ if [ -f "$list" ]; then
   while IFS= read -r p; do
     keep=0
     for n in "$@"; do [ "$p" = "$n" ] && keep=1; done
-    case "$p" in /run/*) [ $keep = 1 ] || [ -d "$R$p" ] || rm -f -- "$R$p" ;; esac
+    case "$p" in /run/*)
+      if [ $keep = 0 ] && [ ! -d "$R$p" ]; then
+        # a read-once file no longer delivered and still unread: its server is given an end
+        # (a read of its own, to nothing), so no process keeps the value
+        o="$R` + OnceDir + `/$(printf '%s' "$p" | tr '/' '_')"
+        if [ -p "$R$p" ] && [ -f "$o" ]; then
+          cat "$R$p" > /dev/null 2>&1 & dr=$!
+          sleep 1; kill "$dr" 2>/dev/null || true
+        fi
+        rm -f -- "$o"
+        rm -f -- "$R$p"
+      fi ;;
+    esac
   done < "$list"
 fi
 env=0
@@ -105,22 +175,49 @@ chmod 0600 "$list.kvo-tmp"
 mv -f "$list.kvo-tmp" "$list"
 `
 
-// caScript trusts the egress CA ($1, PEM; $2 its hash) in a VM, once per CA. It prints
-// "env-only" when the image has no trust-store tooling: only the environment variables point at it.
+// caScript puts the silo's intercept CAs (on stdin, PEM, one or two while one rotates; nothing: none
+// now; never an argument, which tart exec would take for an option)
+// in a VM's trust store, and its hash ($2) in a marker, once per bundle: each CA a file of its own
+// (those of the bundle before are removed first). It prints "env-only" when the image has no
+// trust-store tooling: only the environment variables point at a bundle with them.
 const caScript = scriptEnv + `set -e
-m=$R/etc/kevaso/egress-ca.sha256
-[ "$(cat "$m" 2>/dev/null)" = "$2" ] && exit 0
+m=$R/etc/kevaso/intercept-ca.sha256
+[ "$(cat "$m" 2>/dev/null)" = "$1" ] && exit 0
 mkdir -p "$R/etc/kevaso"
-printf '%s' "$1" > "$R/etc/kevaso/egress-ca.crt"
+cat > "$R/etc/kevaso/intercept-ca.crt"
+split() { # $1: the folder to put kevaso-intercept-N.crt in
+  rm -f "$R$1"/kevaso-intercept-*.crt
+  [ -s "$R/etc/kevaso/intercept-ca.crt" ] || return 0
+  awk -v d="$R$1" '/BEGIN CERTIFICATE/{n++} n{print > (d "/kevaso-intercept-" n ".crt")}' "$R/etc/kevaso/intercept-ca.crt"
+}
 how=store
-if command -v update-ca-certificates >/dev/null 2>&1; then
+if [ "$(uname -s)" = Darwin ] && command -v security >/dev/null 2>&1; then
+  # a macOS guest: the System keychain, which SecureTransport (curl, URLSession) trusts; the CAs
+  # of the bundle before are deleted first (by SHA-1). Tools that read a file get a bundle.
+  kc=/Library/Keychains/System.keychain
+  added=$R/etc/kevaso/intercept-ca.added
+  if [ -f "$added" ]; then
+    while IFS= read -r h; do [ -n "$h" ] && security delete-certificate -Z "$h" "$kc" >/dev/null 2>&1 || true; done < "$added"
+  fi
+  : > "$added"
+  mkdir -p "$R/etc/kevaso/ca.d"
+  split /etc/kevaso/ca.d
+  for f in "$R"/etc/kevaso/ca.d/kevaso-intercept-*.crt; do
+    [ -f "$f" ] || continue
+    security add-trusted-cert -d -r trustRoot -k "$kc" "$f"
+    openssl x509 -noout -fingerprint -sha1 -in "$f" | sed 's/.*=//; s/://g' >> "$added"
+  done
+  bundle=/etc/kevaso/ca-bundle.crt
+  { cat "$R/etc/ssl/cert.pem"; echo; cat "$R/etc/kevaso/intercept-ca.crt"; } > "$R$bundle.kvo-tmp"
+  mv -f "$R$bundle.kvo-tmp" "$R$bundle"
+elif command -v update-ca-certificates >/dev/null 2>&1; then
   mkdir -p "$R/usr/local/share/ca-certificates"
-  cp "$R/etc/kevaso/egress-ca.crt" "$R/usr/local/share/ca-certificates/kevaso-egress.crt"
-  update-ca-certificates >/dev/null 2>&1
+  split /usr/local/share/ca-certificates
+  update-ca-certificates --fresh >/dev/null 2>&1
   bundle=/etc/ssl/certs/ca-certificates.crt
 elif command -v update-ca-trust >/dev/null 2>&1; then
   mkdir -p "$R/etc/pki/ca-trust/source/anchors"
-  cp "$R/etc/kevaso/egress-ca.crt" "$R/etc/pki/ca-trust/source/anchors/kevaso-egress.crt"
+  split /etc/pki/ca-trust/source/anchors
   update-ca-trust extract
   bundle=/etc/pki/tls/certs/ca-bundle.crt
 else
@@ -130,15 +227,17 @@ else
   for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem; do
     [ -f "$R$f" ] && { cat "$R$f" >> "$R$bundle.kvo-tmp"; echo >> "$R$bundle.kvo-tmp"; break; }
   done
-  cat "$R/etc/kevaso/egress-ca.crt" >> "$R$bundle.kvo-tmp"
+  cat "$R/etc/kevaso/intercept-ca.crt" >> "$R$bundle.kvo-tmp"
   mv -f "$R$bundle.kvo-tmp" "$R$bundle"
 fi
 e=$R/etc/environment
 touch "$e"
 grep -v -e '^NODE_EXTRA_CA_CERTS=' -e '^REQUESTS_CA_BUNDLE=' -e '^SSL_CERT_FILE=' -e '^CURL_CA_BUNDLE=' "$e" > "$e.kvo-tmp" || true
-printf 'NODE_EXTRA_CA_CERTS=/etc/kevaso/egress-ca.crt\nREQUESTS_CA_BUNDLE=%s\nSSL_CERT_FILE=%s\nCURL_CA_BUNDLE=%s\n' "$bundle" "$bundle" "$bundle" >> "$e.kvo-tmp"
+if [ -s "$R/etc/kevaso/intercept-ca.crt" ]; then
+  printf 'NODE_EXTRA_CA_CERTS=/etc/kevaso/intercept-ca.crt\nREQUESTS_CA_BUNDLE=%s\nSSL_CERT_FILE=%s\nCURL_CA_BUNDLE=%s\n' "$bundle" "$bundle" "$bundle" >> "$e.kvo-tmp"
+fi
 mv -f "$e.kvo-tmp" "$e"
-printf '%s' "$2" > "$m"
+printf '%s' "$1" > "$m"
 [ "$how" = store ] || echo env-only
 `
 
@@ -148,15 +247,26 @@ type delivered struct {
 	note string // what the condition said
 }
 
-// deliveriesKey names a set of deliveries (names, modes, places, versions) and the CA.
-func deliveriesKey(ds []client.Delivery, ca string) string {
+// deliveriesKey names a set of deliveries (names, modes, places, versions).
+func deliveriesKey(ds []client.Delivery) string {
 	h := sha256.New()
 	for _, d := range ds {
 		_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%d\x00", d.Name, d.Key, d.Mode, d.Path, d.Env, d.Version)
 	}
-	h.Write([]byte(ca))
 	return hex.EncodeToString(h.Sum(nil))
 }
+
+// forRoot is a script, or one of the paths above, for silos whose tmpfs is root (v1.TmpfsRoot):
+// /run as written, or /dev/shm on an OpenShell sandbox, which the agent writes as its own user.
+func forRoot(script, root string) string {
+	if root == "" || root == "/run" {
+		return script
+	}
+	return strings.ReplaceAll(script, "/run", root)
+}
+
+// onceMarker is the name of a read-once file's marker in OnceDir: its path, / as _.
+func onceMarker(p string) string { return strings.ReplaceAll(p, "/", "_") }
 
 // envFileText is the env file: KEY='value' lines, sorted, shell-quoted.
 func envFileText(env map[string][]byte) []byte {
@@ -172,7 +282,34 @@ func envFileText(env map[string][]byte) []byte {
 	return b.Bytes()
 }
 
+// envHookScript makes the login shells of a macOS guest's user (zsh, bash) source the env file $1,
+// with one line in each profile (the line only: the values stay on the RAM disk).
+const envHookScript = `set -e
+line="[ -r $1 ] && { set -a; . $1; set +a; } # Kevaso: secrets delivered as environment variables"
+for f in "$HOME/.zprofile" "$HOME/.bash_profile"; do
+  grep -qF "$line" "$f" 2>/dev/null || printf '%s\n' "$line" >> "$f"
+done
+`
+
 const envProfileText = "# Kevaso: secrets delivered as environment variables (root only)\n[ -r " + EnvFile + " ] && { set -a; . " + EnvFile + "; set +a; }\n"
+
+// execAsRoot is execIn, through sudo -n when the runtime's exec isn't root (a macOS guest: tart
+// exec runs as its user, who may sudo without a password).
+func execAsRoot(ctx context.Context, rt kri.Runtime, id kri.ID, sudo bool, stdin []byte, script string, args ...string) (string, error) {
+	if !sudo {
+		return execIn(ctx, rt, id, stdin, script, args...)
+	}
+	var out bytes.Buffer
+	code, err := rt.Exec(ctx, id, kri.ExecRequest{Command: append([]string{"sudo", "-n", "sh", "-c", script, "sh"}, args...),
+		Stdin: bytes.NewReader(stdin), Stdout: &out, Stderr: &out})
+	if err != nil {
+		return "", err
+	}
+	if code != 0 {
+		return "", fmt.Errorf("exit %d: %s", code, strings.TrimSpace(tail(out.String(), 300)))
+	}
+	return strings.TrimSpace(out.String()), nil
+}
 
 // execIn runs a script in the silo, with stdin, and says what went wrong.
 func execIn(ctx context.Context, rt kri.Runtime, id kri.ID, stdin []byte, script string, args ...string) (string, error) {
@@ -188,31 +325,20 @@ func execIn(ctx context.Context, rt kri.Runtime, id kri.ID, stdin []byte, script
 	return strings.TrimSpace(out.String()), nil
 }
 
-// trustsCA reports whether the agent puts the egress CA in this silo itself: VMs whose grants
-// inject (containers get the runtime's read-only bundle; runtimes that inject themselves bring
-// their own).
-func (a *Agent) trustsCA(rt kri.Runtime, s *v1.Silo, grants []*v1.Grant) bool {
-	_, policied := rt.(kri.Policied)
-	return len(a.EgressCA) > 0 && !policied && rt.Info().Capabilities.Isolation == "vm" && v1.Injects(s, grants)
-}
-
-// deliver writes the silo's file and env deliveries (and, for a VM that needs it, the egress CA)
-// when they changed since this agent last wrote them, and says how it went in SecretsDelivered.
+// deliver writes the silo's file, once and env deliveries when they changed since this agent last wrote them, and says how it went in SecretsDelivered.
 func (a *Agent) deliver(ctx context.Context, rt kri.Runtime, s *v1.Silo) error {
-	grants := a.grantList()
-	wantsCA := a.trustsCA(rt, s, grants)
 	last, had := a.delivered.Load(s.UID)
 	id := idOf(s)
 	hs, hostSecrets := rt.(kri.HostSecrets)
-	if !v1.HostWrites(s, grants) && !wantsCA && !had && !hostSecrets {
+	if !v1.HostWrites(s) && !had && !hostSecrets {
 		// Nothing for it, and nothing written by this run: but an earlier run may have written what
 		// was taken away while kevasod was down. Looked at once per run.
-		if _, checked := a.leftovers.LoadOrStore(s.UID, struct{}{}); checked || !a.hasDeliveries(ctx, rt, id) {
+		if _, checked := a.leftovers.LoadOrStore(s.UID, struct{}{}); checked || !a.hasDeliveries(ctx, rt, id, v1.TmpfsRoot(s.Spec.Runtime)) {
 			return nil
 		}
 		a.log("silo %s/%s has secrets an earlier run delivered and it no longer receives: removing them", s.Namespace, s.Name)
 		// Nothing is delivered: no need to ask the control plane, only to remove what's listed.
-		note, err := a.writeDeliveries(ctx, rt, id, nil, nil, "")
+		note, err := a.writeDeliveries(ctx, rt, id, v1.TmpfsRoot(s.Spec.Runtime), nil, nil)
 		if err != nil {
 			a.leftovers.Delete(s.UID) // looked at again next time
 			a.log("silo %s/%s: removing secrets no longer delivered: %v", s.Namespace, s.Name, err)
@@ -233,21 +359,45 @@ func (a *Agent) deliver(ctx context.Context, rt kri.Runtime, s *v1.Silo) error {
 	if err != nil {
 		return fmt.Errorf("deliveries: %w", err)
 	}
-	ca := ""
-	if wantsCA {
-		sum := sha256.Sum256(a.EgressCA)
-		ca = hex.EncodeToString(sum[:])
+	ca, err := a.interceptCA(s)
+	if err != nil {
+		return fmt.Errorf("intercept CA: %w", err)
 	}
-	key := deliveriesKey(list.Deliveries, ca)
+	key := deliveriesKey(list.Deliveries) + caHash(ca)
 	if had && last.(delivered).key == key {
 		// Unchanged, unless the silo rebooted behind our back (/run is a tmpfs: it'd be empty).
-		if code, err := rt.Exec(ctx, id, kri.ExecRequest{Command: []string{"test", "-f", DeliveredFile}}); err != nil || code == 0 {
+		if code, err := rt.Exec(ctx, id, kri.ExecRequest{Command: []string{"test", "-f", forRoot(DeliveredFile, v1.TmpfsRoot(s.Spec.Runtime))}}); err != nil || code == 0 {
 			return err
 		}
 		a.log("silo %s/%s lost its secrets (rebooted?): writing them again", s.Namespace, s.Name)
 	}
-	note, werr := a.writeDeliveries(ctx, rt, id, list.Deliveries, ask, ca)
-	cond, reason, msg := meta.ConditionTrue, "Delivered", note
+	written, envs := list.Deliveries, []client.Delivery(nil)
+	ce, createEnv := rt.(kri.CreateEnv)
+	if createEnv { // its env secrets went with its create: the rest is written in
+		written, envs = splitEnv(list.Deliveries)
+	}
+	note, werr := a.writeDeliveries(ctx, rt, id, v1.TmpfsRoot(s.Spec.Runtime), written, ask)
+	reason := "Delivered"
+	if werr == nil && createEnv {
+		var pending string
+		if pending, werr = a.stageEnvFrom(ctx, ce, s, envs, ask); werr == nil {
+			note += fmt.Sprintf("; %d environment variables (set when the sandbox was made)", len(envs))
+			if pending != "" {
+				note, reason = note+"; "+pending, v1.ReasonEnvResetPending
+			}
+		}
+	}
+	if werr == nil && (len(ca) > 0 || had) {
+		var how string
+		if how, werr = execAsRoot(ctx, rt, id, s.Spec.Runtime == v1.RuntimeTart, ca, caScript, caHash(ca)); werr != nil {
+			werr = fmt.Errorf("the intercept CA in the trust store: %w", werr)
+		} else if len(ca) > 0 && how == "env-only" {
+			note += "; intercept CA trusted through environment variables only (no update-ca-certificates or update-ca-trust in the image)"
+		} else if len(ca) > 0 {
+			note += "; intercept CA trusted"
+		}
+	}
+	cond, msg := meta.ConditionTrue, note
 	if werr != nil {
 		cond, reason, msg = meta.ConditionFalse, "DeliveryFailed", werr.Error()
 	}
@@ -259,8 +409,76 @@ func (a *Agent) deliver(ctx context.Context, rt kri.Runtime, s *v1.Silo) error {
 	if werr != nil {
 		return werr
 	}
-	a.remember(s.UID, key, note, len(list.Deliveries) > 0 || ca != "")
+	a.remember(s.UID, key, note, len(list.Deliveries) > 0 || len(ca) > 0)
 	return nil
+}
+
+// splitEnv separates env deliveries from the rest.
+func splitEnv(ds []client.Delivery) (rest, env []client.Delivery) {
+	for _, d := range ds {
+		if d.Mode == v1.DeliverEnv {
+			env = append(env, d)
+		} else {
+			rest = append(rest, d)
+		}
+	}
+	return rest, env
+}
+
+// stageEnv gives a CreateEnv runtime the silo's env secrets, for its next create; pending says
+// which wait for a reset of a sandbox made already.
+func (a *Agent) stageEnv(ctx context.Context, ce kri.CreateEnv, s *v1.Silo) (string, error) {
+	var envs []client.Delivery
+	ask := a.asker(ctx, s)
+	if v1.HostWrites(s) {
+		list, err := ask(client.OpDeliveries)
+		if err != nil {
+			return "", fmt.Errorf("deliveries: %w", err)
+		}
+		_, envs = splitEnv(list.Deliveries)
+	}
+	return a.stageEnvFrom(ctx, ce, s, envs, ask)
+}
+
+// stageEnvFrom is stageEnv with the env deliveries known: their values are asked for only when
+// there are some.
+func (a *Agent) stageEnvFrom(ctx context.Context, ce kri.CreateEnv, s *v1.Silo, envs []client.Delivery, ask func(string) (client.BrokerResponse, error)) (string, error) {
+	var env []kri.SecretEnv
+	if len(envs) > 0 {
+		vals, err := ask(client.OpDeliveryValues)
+		if err != nil {
+			return "", fmt.Errorf("deliveries: %w", err)
+		}
+		defer func() {
+			for _, d := range vals.Deliveries {
+				clear(d.Value)
+			}
+		}()
+		for _, d := range vals.Deliveries {
+			if d.Mode == v1.DeliverEnv {
+				env = append(env, kri.SecretEnv{Secret: d.Name, Name: d.Env, Value: d.Value, Version: d.Version})
+			}
+		}
+	}
+	return ce.StageEnv(ctx, idOf(s), env)
+}
+
+// interceptCA is what the silo must trust for its intercept entries (deliver: intercept): its own
+// CAs, made or rotated as needed; nil when it intercepts nothing (its CAs are forgotten then).
+func (a *Agent) interceptCA(s *v1.Silo) ([]byte, error) {
+	if a.InterceptCA == nil {
+		return nil, nil
+	}
+	return a.InterceptCA(s.UID, s.Spec.InterceptHosts())
+}
+
+// caHash names a CA bundle ("" for none).
+func caHash(ca []byte) string {
+	if len(ca) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(ca)
+	return hex.EncodeToString(sum[:])
 }
 
 // remember records what was delivered to a silo; with nothing (all removed), nothing is kept, so
@@ -275,8 +493,8 @@ func (a *Agent) remember(uid, key, note string, any bool) {
 }
 
 // hasDeliveries reports whether the silo holds a list of deliveries an earlier run wrote.
-func (a *Agent) hasDeliveries(ctx context.Context, rt kri.Runtime, id kri.ID) bool {
-	code, err := rt.Exec(ctx, id, kri.ExecRequest{Command: []string{"sh", "-c", scriptEnv + `test -s "$R` + DeliveredFile + `"`}})
+func (a *Agent) hasDeliveries(ctx context.Context, rt kri.Runtime, id kri.ID, root string) bool {
+	code, err := rt.Exec(ctx, id, kri.ExecRequest{Command: []string{"sh", "-c", scriptEnv + `test -s "$R` + forRoot(DeliveredFile, root) + `"`}})
 	return err == nil && code == 0
 }
 
@@ -308,15 +526,19 @@ func (a *Agent) deliverFromHost(ctx context.Context, hs kri.HostSecrets, s *v1.S
 	last, had := a.delivered.Load(s.UID)
 	var ds []client.Delivery
 	ask := a.asker(ctx, s)
-	if v1.HostWrites(s, a.grantList()) || had {
+	if v1.HostWrites(s) || had {
 		list, err := ask(client.OpDeliveries)
 		if err != nil {
 			return fmt.Errorf("deliveries: %w", err)
 		}
 		ds = list.Deliveries
 	}
-	key := deliveriesKey(ds, "")
-	if !starting && !had && len(ds) == 0 {
+	ca, err := a.interceptCA(s)
+	if err != nil {
+		return fmt.Errorf("intercept CA: %w", err)
+	}
+	key := deliveriesKey(ds) + caHash(ca)
+	if !starting && !had && len(ds) == 0 && len(ca) == 0 {
 		// What an earlier run set may have been taken away while kevasod was down: set nothing,
 		// once per run.
 		if _, checked := a.leftovers.LoadOrStore(s.UID, struct{}{}); checked {
@@ -326,12 +548,12 @@ func (a *Agent) deliverFromHost(ctx context.Context, hs kri.HostSecrets, s *v1.S
 	if !starting && had && last.(delivered).key == key {
 		return nil
 	}
-	note, werr := a.setHostSecrets(ctx, hs, s, ds, ask)
+	note, werr := a.setHostSecrets(ctx, hs, s, ds, ca, ask)
 	cond, reason, msg := meta.ConditionTrue, "Delivered", note
 	if werr != nil {
 		cond, reason, msg = meta.ConditionFalse, "DeliveryFailed", werr.Error()
 	}
-	if len(ds) > 0 || werr != nil || findCond(s.Status.Conditions, "SecretsDelivered") != nil {
+	if len(ds) > 0 || len(ca) > 0 || werr != nil || findCond(s.Status.Conditions, "SecretsDelivered") != nil {
 		if err := a.setStatus(ctx, s, func(st *v1.SiloStatus) {
 			setCond(st, "SecretsDelivered", cond, reason, msg, s.Generation, a.now())
 		}); err != nil {
@@ -341,13 +563,13 @@ func (a *Agent) deliverFromHost(ctx context.Context, hs kri.HostSecrets, s *v1.S
 	if werr != nil {
 		return werr
 	}
-	a.remember(s.UID, key, note, len(ds) > 0)
+	a.remember(s.UID, key, note, len(ds) > 0 || len(ca) > 0)
 	return nil
 }
 
 // setHostSecrets fetches the values and hands them to the runtime; note is the condition's message.
-func (a *Agent) setHostSecrets(ctx context.Context, hs kri.HostSecrets, s *v1.Silo, ds []client.Delivery, ask func(string) (client.BrokerResponse, error)) (string, error) {
-	var sec kri.Secrets
+func (a *Agent) setHostSecrets(ctx context.Context, hs kri.HostSecrets, s *v1.Silo, ds []client.Delivery, ca []byte, ask func(string) (client.BrokerResponse, error)) (string, error) {
+	sec := kri.Secrets{TrustCAs: ca}
 	if len(ds) > 0 {
 		vals, err := ask(client.OpDeliveryValues)
 		if err != nil {
@@ -360,8 +582,8 @@ func (a *Agent) setHostSecrets(ctx context.Context, hs kri.HostSecrets, s *v1.Si
 		}()
 		for _, d := range vals.Deliveries {
 			switch d.Mode {
-			case v1.DeliverFile:
-				sec.Files = append(sec.Files, kri.SecretFile{Secret: d.Name, Path: path.Clean(d.Path), Mode: SecretFileMode, Value: d.Value, Version: d.Version})
+			case v1.DeliverFile, v1.DeliverOnce:
+				sec.Files = append(sec.Files, kri.SecretFile{Secret: d.Name, Path: path.Clean(d.Path), Mode: SecretFileMode, Value: d.Value, Version: d.Version, Once: d.Mode == v1.DeliverOnce})
 			case v1.DeliverEnv:
 				sec.Env = append(sec.Env, kri.SecretEnv{Secret: d.Name, Name: d.Env, Value: d.Value, Version: d.Version})
 			}
@@ -372,6 +594,9 @@ func (a *Agent) setHostSecrets(ctx context.Context, hs kri.HostSecrets, s *v1.Si
 		return "", err
 	}
 	note := fmt.Sprintf("%d files (a tmpfs of the host's, mounted read-only), %d environment variables", len(sec.Files), len(sec.Env))
+	if len(ca) > 0 {
+		note += "; intercept CA trusted (the container's CA bundle)"
+	}
 	if len(sec.Env) > 0 {
 		inEngine, why := true, ""
 		if p, ok := hs.(kri.EnvPath); ok {
@@ -393,7 +618,13 @@ func (a *Agent) setHostSecrets(ctx context.Context, hs kri.HostSecrets, s *v1.Si
 }
 
 // writeDeliveries does the writing; note is the condition's message.
-func (a *Agent) writeDeliveries(ctx context.Context, rt kri.Runtime, id kri.ID, ds []client.Delivery, ask func(string) (client.BrokerResponse, error), ca string) (string, error) {
+func (a *Agent) writeDeliveries(ctx context.Context, rt kri.Runtime, id kri.ID, root string, ds []client.Delivery, ask func(string) (client.BrokerResponse, error)) (string, error) {
+	sc := func(script string) string { return forRoot(script, root) }
+	if root == v1.TartRoot && len(ds) > 0 { // a macOS guest: its RAM disk first (gone with each boot)
+		if _, err := execIn(ctx, rt, id, nil, ramdiskScript, root, ramdiskSectors); err != nil {
+			return "", fmt.Errorf("the RAM disk for secrets at %s: %w", root, err)
+		}
+	}
 	var written []string
 	files, envs := 0, 0
 	if len(ds) > 0 {
@@ -411,11 +642,21 @@ func (a *Agent) writeDeliveries(ctx context.Context, rt kri.Runtime, id kri.ID, 
 			switch d.Mode {
 			case v1.DeliverFile:
 				p := path.Clean(d.Path)
-				if !strings.HasPrefix(p, "/run/") {
-					return "", fmt.Errorf("secret %s: %s isn't under /run (tmpfs)", d.Name, d.Path)
+				if !strings.HasPrefix(p, root+"/") {
+					return "", fmt.Errorf("secret %s: %s isn't under %s (tmpfs)", d.Name, d.Path, root)
 				}
-				if _, err := execIn(ctx, rt, id, d.Value, writeScript, p, fmt.Sprintf("%04o", SecretFileMode), "secret"); err != nil {
+				if _, err := execIn(ctx, rt, id, d.Value, sc(writeScript), p, fmt.Sprintf("%04o", SecretFileMode), "secret"); err != nil {
 					return "", fmt.Errorf("secret %s to %s: %w", d.Name, p, err)
+				}
+				written = append(written, p)
+				files++
+			case v1.DeliverOnce:
+				p := path.Clean(d.Path)
+				if !strings.HasPrefix(p, root+"/") {
+					return "", fmt.Errorf("secret %s: %s isn't under %s (tmpfs)", d.Name, d.Path, root)
+				}
+				if _, err := execIn(ctx, rt, id, d.Value, sc(onceScript), p, onceMarker(p)); err != nil {
+					return "", fmt.Errorf("secret %s to %s (read once): %w", d.Name, p, err)
 				}
 				written = append(written, p)
 				files++
@@ -426,42 +667,37 @@ func (a *Agent) writeDeliveries(ctx context.Context, rt kri.Runtime, id kri.ID, 
 		}
 		if len(env) > 0 {
 			text := envFileText(env)
-			_, err := execIn(ctx, rt, id, text, writeScript, EnvFile, fmt.Sprintf("%04o", SecretFileMode), "secret") // read by a login shell of any user, as the files are
+			_, err := execIn(ctx, rt, id, text, sc(writeScript), forRoot(EnvFile, root), fmt.Sprintf("%04o", SecretFileMode), "secret") // read by a login shell of any user, as the files are
 			clear(text)
 			if err != nil {
 				return "", fmt.Errorf("env secrets: %w", err)
 			}
-			written = append(written, EnvFile)
-			if _, err := execIn(ctx, rt, id, []byte(envProfileText), writeScript, EnvProfile, "0644", "plain"); err != nil {
-				return "", fmt.Errorf("env secrets' profile script: %w", err)
+			written = append(written, forRoot(EnvFile, root))
+			switch root {
+			case "/run": // a login shell sources it (an OpenShell sandbox's /etc is read-only)
+				if _, err := execIn(ctx, rt, id, []byte(envProfileText), writeScript, EnvProfile, "0644", "plain"); err != nil {
+					return "", fmt.Errorf("env secrets' profile script: %w", err)
+				}
+			case v1.TartRoot: // a macOS login shell of the guest's user sources it
+				if _, err := execIn(ctx, rt, id, nil, envHookScript, forRoot(EnvFile, root)); err != nil {
+					return "", fmt.Errorf("env secrets' hook in the login shells' profiles: %w", err)
+				}
 			}
 		}
 	}
-	if _, err := execIn(ctx, rt, id, nil, cleanScript, written...); err != nil {
+	if _, err := execIn(ctx, rt, id, nil, sc(cleanScript), written...); err != nil {
 		return "", fmt.Errorf("removing secrets no longer delivered: %w", err)
 	}
-	note := fmt.Sprintf("%d files, %d environment variables (tmpfs)", files, envs)
-	if ca != "" {
-		out, err := execIn(ctx, rt, id, nil, caScript, string(a.EgressCA), ca)
-		if err != nil {
-			return "", fmt.Errorf("trusting the egress CA: %w", err)
-		}
-		if out == "env-only" {
-			note += "; egress CA trusted through environment variables only (no update-ca-certificates or update-ca-trust in the image)"
-		} else {
-			note += "; egress CA trusted"
-		}
-	}
-	return note, nil
+	return fmt.Sprintf("%d files, %d environment variables (tmpfs)", files, envs), nil
 }
 
-func (a *Agent) grantList() []*v1.Grant {
-	if a.grants == nil {
+func (a *Agent) egressList() []*v1.EgressPolicy {
+	if a.egress == nil {
 		return nil
 	}
-	var out []*v1.Grant
-	for _, o := range a.grants.List() {
-		out = append(out, o.(*v1.Grant))
+	var out []*v1.EgressPolicy
+	for _, o := range a.egress.List() {
+		out = append(out, o.(*v1.EgressPolicy))
 	}
 	return out
 }

@@ -19,11 +19,10 @@ func TestOnlyTheHostASiloIsPlacedOnGetsItsSecretsOrIngressConfig(t *testing.T) {
 	if err := c.admin.Create(c.ctx, secretObj("db-password", nil, "pw-1")); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.admin.Create(c.ctx, grantObj("app", v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "db-password", Key: "token"}}})); err != nil {
-		t.Fatal(err)
-	}
+	saUses(t, c.ctx, c.admin, "web3", "app")
 	s := silo("node", "web3")
-	s.Spec.Grants = []string{"app"}
+	s.Spec.ServiceAccount = "app"
+	s.Spec.Secrets = []v1.SiloSecret{{Name: "db-password", Key: "token"}}
 	if err := c.admin.Create(c.ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -76,12 +75,11 @@ func TestASiloBeingDeletedGetsNothingFromTheBroker(t *testing.T) {
 	if err := c.admin.Create(c.ctx, secretObj("db-password", nil, "pw-1")); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.admin.Create(c.ctx, grantObj("app", v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "db-password", Key: "token"}}})); err != nil {
-		t.Fatal(err)
-	}
+	saUses(t, c.ctx, c.admin, "web3", "app")
 	s := silo("node", "web3")
 	s.Finalizers = []string{"test/hold"} // so a delete marks it instead of removing it
-	s.Spec.Grants = []string{"app"}
+	s.Spec.ServiceAccount = "app"
+	s.Spec.Secrets = []v1.SiloSecret{{Name: "db-password", Key: "token"}}
 	if err := c.admin.Create(c.ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -111,8 +109,8 @@ func TestASiloBeingDeletedGetsNothingFromTheBroker(t *testing.T) {
 	}
 }
 
-// A secret says how it may be delivered (allowedDelivery). A grant written before the secret was
-// restricted must not still hand it out the way it no longer allows: the broker checks the secret
+// A secret says how it may be delivered (allowedDelivery). A silo written before the secret was
+// restricted must not still be handed it the way it no longer allows: the broker checks the secret
 // on every request.
 func TestTheBrokerHonoursWhatTheSecretAllowsNow(t *testing.T) {
 	c := newCluster(t)
@@ -121,11 +119,10 @@ func TestTheBrokerHonoursWhatTheSecretAllowsNow(t *testing.T) {
 	if err := c.admin.Create(c.ctx, sec); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.admin.Create(c.ctx, grantObj("app", v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "db-password", Key: "token"}}})); err != nil {
-		t.Fatal(err)
-	}
+	saUses(t, c.ctx, c.admin, "web3", "app")
 	s := silo("node", "web3")
-	s.Spec.Grants = []string{"app"}
+	s.Spec.ServiceAccount = "app"
+	s.Spec.Secrets = []v1.SiloSecret{{Name: "db-password", Key: "token"}}
 	if err := c.admin.Create(c.ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +147,7 @@ func TestTheBrokerHonoursWhatTheSecretAllowsNow(t *testing.T) {
 	cur.Spec.Data = nil
 	cur.Spec.AllowedDelivery = []string{v1.DeliverFile}
 	if err := c.admin.Update(c.ctx, &cur); err != nil {
-		t.Skipf("the API refuses to restrict a secret a grant uses that way (%v): the broker's check is behind it", err)
+		t.Skipf("the API refuses to restrict a secret a silo uses that way (%v): the broker's check is behind it", err)
 	}
 	if resp := ask(); len(resp.Value) != 0 {
 		t.Fatalf("the broker handed out a secret in a way it no longer allows: %+v", resp)
@@ -158,7 +155,7 @@ func TestTheBrokerHonoursWhatTheSecretAllowsNow(t *testing.T) {
 }
 
 // A secret's type cannot be changed once it exists: an opaque secret that becomes a signing key
-// (or the other way round) would change how every grant of it is honoured.
+// (or the other way round) would change how every silo using it is served.
 func TestASecretsTypeCannotChange(t *testing.T) {
 	c := newCluster(t)
 	_ = c.admin.Create(c.ctx, ns("web3"))

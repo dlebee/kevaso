@@ -82,6 +82,9 @@ type secretState struct {
 	MainDirs []string `json:"mainDirs,omitempty"`
 	MainEnv  []string `json:"mainEnv,omitempty"`
 	MainVia  string   `json:"mainVia,omitempty"`
+	// Once are the read-once files written since the values were last taken out (a stop): each
+	// is written once per start, removed after its first read, and not written again until then.
+	Once []string `json:"once,omitempty"`
 }
 
 // How env secrets reach a container.
@@ -250,6 +253,7 @@ func (r *Runtime) SetSecrets(ctx context.Context, id kri.ID, sec kri.Secrets) (s
 	sort.Strings(paths)
 	sort.Strings(env)
 	next := secretState{Files: paths, Dirs: SecretDirs(paths), Env: env, EnvVia: via, MainDirs: cur.MainDirs, MainEnv: cur.MainEnv, MainVia: cur.MainVia}
+	var arm []string // read-once files to remove after their first read
 	tmpfs, files, envFile := SecretsPaths(id)
 	if len(paths) > 0 || len(env) > 0 || len(cur.MainDirs) > 0 {
 		if err := r.mountSecrets(ctx, tmpfs); err != nil {
@@ -281,8 +285,20 @@ func (r *Runtime) SetSecrets(ctx context.Context, id kri.ID, sec kri.Secrets) (s
 		return "", err
 	}
 	for _, f := range sec.Files {
+		if f.Once {
+			next.Once = append(next.Once, f.Path)
+			arm = append(arm, files+f.Path)
+			if slices.Contains(cur.Once, f.Path) {
+				continue // written since the last stop: read (and gone) or waiting for its read
+			}
+		}
 		if err := r.Host.WriteFile(files+f.Path, f.Value, fileMode(f.Mode)); err != nil {
 			return "", fmt.Errorf("secret %s: %w", f.Secret, err)
+		}
+	}
+	for _, p := range arm {
+		if err := r.removeAfterFirstRead(p); err != nil {
+			return "", err
 		}
 	}
 	for _, p := range cur.Files {
@@ -301,6 +317,11 @@ func (r *Runtime) SetSecrets(ctx context.Context, id kri.ID, sec kri.Secrets) (s
 		}
 	} else if err := r.Host.RemoveAll(envFile); err != nil {
 		return "", err
+	}
+	// The CA bundle: the host's, and the silo's intercept CAs (renamed into the mounted folder:
+	// a running container sees it at once).
+	if err := r.Host.WriteFile(NamesFor(id).Dir+"/ca/ca-bundle.crt", append(slices.Clone(r.CABundle), sec.TrustCAs...), 0o644); err != nil {
+		return "", fmt.Errorf("the CA bundle: %w", err)
 	}
 	if err := r.ensureSecretDirs(ctx, id, next); err != nil {
 		return "", err
@@ -475,6 +496,7 @@ func folderTree(files, dirs []string) []string {
 }
 
 // wipeSecrets takes every value out of the tmpfs (a stopped silo has none there); folders stay.
+// The read-once files are written again at the next start.
 func (r *Runtime) wipeSecrets(s state) error {
 	if s.Secrets == nil {
 		return nil
@@ -485,7 +507,23 @@ func (r *Runtime) wipeSecrets(s state) error {
 			return err
 		}
 	}
-	return r.Host.RemoveAll(envFile)
+	if err := r.Host.RemoveAll(envFile); err != nil {
+		return err
+	}
+	if len(s.Secrets.Once) > 0 {
+		s.Secrets.Once = nil
+		return r.save(s)
+	}
+	return nil
+}
+
+// removeAfterFirstRead has the host remove p (a read-once file on the silo's tmpfs) the first
+// time anything reads it. Asked again for a file already watched, or one gone, it does nothing.
+func (r *Runtime) removeAfterFirstRead(p string) error {
+	if m, err := r.Host.Glob(p); err != nil || len(m) == 0 { // read already (or never there): nothing to watch (a stat, not a read)
+		return nil
+	}
+	return firstRead(p, func() { _ = r.Host.RemoveAll(p) })
 }
 
 // secretArgs are a container's secret mounts and env file.

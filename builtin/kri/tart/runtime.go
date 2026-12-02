@@ -329,7 +329,9 @@ func (r *Runtime) Start(ctx context.Context, id kri.ID) error {
 		}
 		args := []string{"run", s.VM, "--no-graphics"}
 		if r.Softnet {
-			args = append(args, "--net-softnet")
+			// the local endpoint and egress proxy (169.254.42.1, an alias on the guests' bridge):
+			// softnet drops anything local but what it is told to allow
+			args = append(args, "--net-softnet", "--net-softnet-allow="+EndpointAddress+"/32")
 		}
 		detach := r.Detach
 		if detach == nil {

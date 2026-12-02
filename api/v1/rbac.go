@@ -21,8 +21,9 @@ type PolicyRule struct {
 var Verbs = []string{"get", "list", "watch", "create", "update", "patch", "delete"}
 
 // Secret verbs (design §8.6), separate powers: list (see that a secret exists: get, list and
-// watch its metadata), read-value (read the value as a person), use (name it in a Grant, so a silo
-// receives it) and write (create, update, rotate, delete).
+// watch its metadata), read-value (read the value as a person) and write (create, update, rotate,
+// delete). A silo names any secret of its namespace, with no verb. use is IPs' and IPSets' (name
+// one in a silo's service or egress).
 const (
 	VerbUse       = "use"
 	VerbReadValue = "read-value"

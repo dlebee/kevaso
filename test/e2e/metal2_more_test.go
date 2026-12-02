@@ -195,7 +195,7 @@ func TestMetal2MoveUnlikeStorage(t *testing.T) {
 	c := p.c1
 	ns := "unlike2"
 	c.namespace(ns)
-	c.apply(boxEcho(ns, "web", 8080) + "  availability: { onHostLoss: Recreate }\n---\n" + vmEcho(ns, "vm", 8080) + on(metalHost))
+	c.apply(boxEcho(ns, "web", 8080) + "  availability: { onHostLoss: Recreate }\n---\n" + vmEcho(ns, "vm", 8080) + on(metalHost2)) // on machine 2: machine 1 may be small (a 2-vCPU system node), and web moves there
 	c.waitRunning(ns, 20*time.Minute, "web", "vm")
 	if out, code := c.in(ns, "web", "head -c 16M /dev/urandom > /root/blob && sync"); code != 0 {
 		t.Fatalf("write: %d %s", code, out)
@@ -214,8 +214,10 @@ func TestMetal2MoveUnlikeStorage(t *testing.T) {
 			t.Errorf("it can't write on %s's storage", to)
 		}
 	}
-	if out, code := c.kvo("", "move", "silo", "vm", "-n", ns, "--to", metalHost2); code == 0 {
+	if out, code := c.kvo("", "move", "silo", "vm", "-n", ns, "--to", metalHost); code == 0 {
 		t.Errorf("a microVM moved: %s", out)
+	} else if strings.Contains(out, "not enough") { // refused for room, not for its disk: proves nothing
+		t.Errorf("the microVM's move was refused for room on %s, not for its disk: %s", metalHost, strings.TrimSpace(out))
 	} else {
 		t.Logf("a microVM between unlike storage: %s", strings.TrimSpace(out))
 	}
@@ -245,7 +247,9 @@ func (p *pair) hostLeaks(c *mt) map[string]string {
 
 // TestMetal2Soak is 30 silos (mixed runtimes, both hosts) made, checked by name from a silo,
 // and deleted, three times over; afterwards neither host holds more than before: taps, bridge
-// ports, nft rules, secret mounts, logical volumes, VMMs, containers, state, units, names.
+// ports, nft rules, secret mounts, logical volumes, VMMs, containers, state, units, names. It
+// tests churn, not capacity: each soak silo requests 100m CPU (a microVM is still made 1 vCPU),
+// so the 30 fit on any pair of test machines with a few CPUs free each.
 //
 // Listens on nothing outside.
 func TestMetal2Soak(t *testing.T) {
@@ -264,8 +268,8 @@ func TestMetal2Soak(t *testing.T) {
 		for i := 0; i < n; i++ {
 			name := fmt.Sprintf("s%02d", i)
 			names = append(names, name)
-			// By capacity: machine 1 (15 CPUs allocatable, the probe on it) takes one in three, so
-			// every silo fits; one silo is one CPU, and the scheduler counts what is asked.
+			// Machine 1 (the probe on it) takes one in three, machine 2 the rest. Each asks for
+			// 100m CPU, which is what the scheduler counts: 20 silos are 2 CPUs on machine 2.
 			host := metalHost2
 			if i%3 == 0 {
 				host = metalHost
@@ -275,6 +279,7 @@ func TestMetal2Soak(t *testing.T) {
 				doc = vmEcho(ns, name, 8080)
 				doc = strings.Replace(doc, "memory: 768Mi", "memory: 512Mi", 1)
 			}
+			doc = strings.Replace(doc, "requests: { cpu: 1,", "requests: { cpu: 100m,", 1)
 			b.WriteString(doc + on(host) + "  ports: [{ name: http, port: 8080 }]\n  services:\n    - ports: [{ port: http, allowFrom: [probe] }]\n---\n")
 		}
 		c.apply(b.String())

@@ -41,14 +41,14 @@ func testEachOutsideNameBlocksNamespaceDelete(t *testing.T) {
 	must(e.admin.Create(e.ctx, ns("shop")))
 
 	// These do not name web3. A user subject's namespace is not part of who the binding is for,
-	// an allowFrom without a slash is a silo in the same namespace, and a grant, a service and an
+	// an allowFrom without a slash is a silo in the same namespace, and an egress policy, a service and an
 	// ingress name things in their own namespace. A policy that lists no namespaces matches every
 	// one without naming one. None of them keeps web3 from being deleted.
 	must(e.admin.Create(e.ctx, roleBind(tm, "shop", "users", v1.Subject{Kind: "User", Name: "ci", Namespace: "web3"})))
 	must(e.admin.Create(e.ctx, roleBind(tm, "shop", "local", v1.Subject{Kind: "ServiceAccount", Name: "ci"})))
 	must(e.admin.Create(e.ctx, siloAllow(tm, "local", "buddy", "ops/ci")))
-	must(e.admin.Create(e.ctx, &v1.Grant{TypeMeta: tm("Grant"), ObjectMeta: meta.ObjectMeta{Name: "out", Namespace: "shop"},
-		Spec: v1.GrantSpec{Egress: []v1.EgressRule{{To: "example.com"}}}}))
+	must(e.admin.Create(e.ctx, &v1.EgressPolicy{TypeMeta: tm("EgressPolicy"), ObjectMeta: meta.ObjectMeta{Name: "out", Namespace: "shop"},
+		Spec: v1.EgressPolicySpec{SiloSelector: map[string]string{"app": "web3"}, Egress: []v1.EgressRule{{To: "example.com"}}}}))
 	must(e.admin.Create(e.ctx, &v1.Service{TypeMeta: tm("Service"), ObjectMeta: meta.ObjectMeta{Name: "front", Namespace: "shop"},
 		Spec: v1.ServiceSpec{Selector: map[string]string{"app": "front"}, Ports: []v1.ServicePortSpec{{Name: "http", Port: 80}}}}))
 	// The class names shop, where its controller would live, not web3.

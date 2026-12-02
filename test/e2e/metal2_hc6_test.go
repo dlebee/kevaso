@@ -60,15 +60,32 @@ func TestMetal2UnreadableStateMove(t *testing.T) {
 	since := strings.TrimSpace(p.c2.mustSh("date -u '+%Y-%m-%d %H:%M:%S'"))
 	p.c2.mustSh("echo '{\"id\": ' > " + n.Dir + "/state.json")
 	c.must("", "move", "silo", "box", "-n", ns, "--to", metalHost, "--recreate")
-	runsAtRelease := false
+	// The journal first, then docker: a container that runs once the release is logged ran at
+	// the release (read the other way round, a stop and a release landing between the two reads
+	// would look like one). And by time: the container's FinishedAt is before the release line.
+	var released string
 	c.eventually("released here (machine 2's journal)", 5*time.Minute, func() (bool, string) {
-		runs := strings.TrimSpace(p.c2.mustSh("docker ps --format '{{.Names}}' | grep -c '^"+n.Main+"$' || true")) != "0"
-		rel := strings.TrimSpace(p.c2.mustSh("journalctl -u kevasod --no-pager --since '"+since+"' | grep -c '"+ns+"/box moved to .*released here' || true")) != "0"
-		runsAtRelease = rel && runs // its container read just before the journal
-		return rel, fmt.Sprintf("released %v, its container runs %v", rel, runs)
+		released = strings.TrimSpace(p.c2.mustSh("journalctl -u kevasod --no-pager -o short-iso-precise --since '" + since + "' | grep '" + ns + "/box moved to .*released here' | head -1 || true"))
+		return released != "", released
 	})
-	if runsAtRelease {
+	if runs := strings.TrimSpace(p.c2.mustSh("docker ps --format '{{.Names}}' | grep -c '^" + n.Main + "$' || true")); runs != "0" {
 		t.Errorf("released while its container still runs on machine 2")
+	}
+	if f := strings.Fields(released); len(f) > 0 {
+		fin := strings.TrimSpace(p.c2.mustSh("docker inspect -f '{{.State.FinishedAt}}' " + n.Main + " 2>/dev/null || true"))
+		at, err1 := time.Parse(time.RFC3339Nano, f[0]) // journald writes +00:00 or, on older systemd, +0000
+		if err1 != nil {
+			at, err1 = time.Parse("2006-01-02T15:04:05.999999999-0700", f[0])
+		}
+		stopped, err2 := time.Parse(time.RFC3339Nano, fin)
+		switch {
+		case err1 != nil || err2 != nil:
+			t.Logf("release %q, container finished %q: not compared (%v %v)", f[0], fin, err1, err2)
+		case stopped.After(at):
+			t.Errorf("its container finished at %s, after the release at %s", stopped, at)
+		default:
+			t.Logf("its container finished at %s, the release at %s", stopped.UTC().Format(time.StampMicro), at.UTC().Format(time.StampMicro))
+		}
 	}
 	j := p.c2.mustSh("journalctl -u kevasod --no-pager --since '" + since + "' | grep '" + ns + "/box' | grep -v 'retry in 1' | tail -8")
 	t.Logf("machine 2's journal:\n%s", j)

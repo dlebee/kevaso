@@ -120,7 +120,8 @@ func (f *failDelete) Delete(ctx context.Context, id kri.ID) error {
 
 // A delete seen just before a restart, its removal not finished, is finished by the next run of
 // the agent: it was seen here, and kept on disk before anything acted on it. A delete made while
-// no agent ran is still never seen, and that copy is kept (design §0.7).
+// no agent ran is never seen as one, and that copy is removed as one the control plane doesn't
+// have (whyGone), as a kubelet does.
 func TestADeleteSeenBeforeARestartIsFinishedAfterIt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	srv, _ := apiserver.New(store.NewMemory(0), clock.Real{})

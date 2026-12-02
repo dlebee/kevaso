@@ -13,7 +13,7 @@ import (
 var t0 = time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
 
 func call() Call {
-	return Call{Namespace: "agents", Silo: "claude-1", SiloUID: "uid-1", Secret: "github-admin", Use: v1.ApprovalForSecret, Grant: "dangerous"}
+	return Call{Namespace: "agents", Silo: "claude-1", SiloUID: "uid-1", Secret: "github-admin", Use: v1.ApprovalForSecret}
 }
 
 func TestNameIsStablePerSiloUseAndSecret(t *testing.T) {
@@ -47,7 +47,7 @@ func TestFirstAskWritesAPendingRequestThatExpires(t *testing.T) {
 		t.Fatalf("first ask = %+v", out)
 	}
 	a := out.Store
-	if a.Status.Phase != v1.ApprovalPending || a.Spec.For != "30m0s" || a.Spec.Grant != "dangerous" {
+	if a.Status.Phase != v1.ApprovalPending || a.Spec.For != "30m0s" {
 		t.Fatalf("request = %+v", a)
 	}
 	if !a.Spec.ExpiresAt.Equal(t0.Add(10 * time.Minute)) {
@@ -233,7 +233,7 @@ func TestStateNames(t *testing.T) {
 // K-017, in the package: a yes names the request it is for, and a request asked again with
 // anything else is another request.
 func TestK017AnswerIsBoundToTheRequest(t *testing.T) {
-	c := Call{Namespace: "dev", Silo: "s", SiloUID: "u1", Secret: "key", Use: v1.ApprovalForSign, Grant: "g", For: "1m", PayloadHash: "aaaa", Summary: "sign 32 bytes"}
+	c := Call{Namespace: "dev", Silo: "s", SiloUID: "u1", Secret: "key", Use: v1.ApprovalForSign, For: "1m", PayloadHash: "aaaa", Summary: "sign 32 bytes"}
 	first := Decide(c, nil, Limits{}, t0).Store
 	read := RequestID(first)
 	c.For, c.PayloadHash = "12h", "bbbb"
@@ -263,10 +263,10 @@ func TestK017AnswerIsBoundToTheRequest(t *testing.T) {
 // first 48 bits (found by a birthday search over the payload hash: the old ID was that many bits).
 // The silo chooses the payload, so this is within its reach (K-059).
 func collidingAsks() (short, long Call) {
-	c := Call{Namespace: "dev", Silo: "s", SiloUID: "u1", Secret: "key", Use: v1.ApprovalForSign, Grant: "g", Summary: "sign 32 bytes"}
+	c := Call{Namespace: "dev", Silo: "s", SiloUID: "u1", Secret: "key", Use: v1.ApprovalForSign, Summary: "sign 32 bytes"}
 	short, long = c, c
-	short.For, short.PayloadHash = "1m", fmt.Sprintf("%016x", 0x12a00be)
-	long.For, long.PayloadHash = "12h", fmt.Sprintf("%016x", 0xd1d704)
+	short.For, short.PayloadHash = "1m", fmt.Sprintf("%016x", 0x179fa61)
+	long.For, long.PayloadHash = "12h", fmt.Sprintf("%016x", 0x369705)
 	return short, long
 }
 

@@ -145,7 +145,7 @@ const labDNSListen = `^10\.77\.[1-6]\.1(%[^:]*)?:53$`
 // it's wiped, and the disk left with nothing on it. A worktree lab is left in place (LabTable).
 func Plan(base, now State, spare string) []hostreset.Step {
 	steps := hostreset.Plan(hostreset.PlanInput{Purge: hostreset.Purgeable(base, now), PurgeRecorded: true, Tables: withoutLabTable(hostreset.ExtraTables(base, now)),
-		IPForward: base.IPForward, DockerOurs: true, PodmanOurs: true, Storage: hostreset.StorageLoop})
+		IPForward: base.IPForward, IPForward6: base.IPForward6, DockerOurs: true, PodmanOurs: true, Storage: hostreset.StorageLoop})
 	if spare != "" {
 		for i, st := range steps {
 			if strings.HasPrefix(st.Name, "remove volume group") {

@@ -66,6 +66,8 @@ import (
 	"time"
 
 	"kevaso.com/core/api/client"
+	"kevaso.com/core/builtin/hostfirewall"
+	"kevaso.com/core/builtin/hostfirewall/nftables"
 	"kevaso.com/core/builtin/kci/acme"
 	kccexec "kevaso.com/core/builtin/kci/exec"
 	"kevaso.com/core/builtin/kri/cloudhypervisor"
@@ -206,6 +208,7 @@ func runControlPlane(ctx context.Context, args []string) error {
 	fs.StringVar(&cfg.DefaultIssuers.Private, "default-issuer-private", "internal-ca", "the Issuer of Ingresses on private classes that name none")
 	fs.Var(&extra, "extra-name", "more names or IPs for the API certificate (repeatable)")
 	fs.BoolVar(&cfg.Mesh, "mesh", true, "put this host on the WireGuard mesh")
+	cfg.HostFirewall = runtime.GOOS == "linux" // the host's own firewall (builtin/hostfirewall)
 	var runtimes, labels multi
 	withWorker := fs.Bool("worker", false, "also run the worker component on this host")
 	fs.Var(&runtimes, "runtime", "runtime to install for the worker (repeatable; default cloud-hypervisor)")
@@ -341,6 +344,9 @@ func runWorker(ctx context.Context, args []string) error {
 		runtimes = nil
 	}
 	logger := log.New(os.Stderr, "", log.LstdFlags)
+	if runtime.GOOS == "linux" { // before anything dials: see hostfirewall.Track
+		hostfirewall.Track(ctx, nftables.Driver{}, jc.DataDir, logger.Printf)
+	}
 	var c *client.Client
 	for { // the control plane may not be reachable yet: keep trying
 		var err error
@@ -374,6 +380,14 @@ func runWorker(ctx context.Context, args []string) error {
 		go func() {
 			if err := m.Run(ctx); err != nil {
 				logger.Printf("mesh: %v", err)
+			}
+		}()
+	}
+	if runtime.GOOS == "linux" {
+		fw := &hostfirewall.Agent{Client: c, HostName: jc.HostName, DataDir: jc.DataDir, Log: logger.Printf, Driver: nftables.Driver{}, Tracked: true}
+		go func() {
+			if err := fw.Run(ctx); err != nil {
+				logger.Printf("hostfirewall: %v", err)
 			}
 		}()
 	}

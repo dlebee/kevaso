@@ -27,10 +27,6 @@ func secretObj(name string, labels map[string]string, value string) *v1.Secret {
 	return s
 }
 
-func grantObj(name string, spec v1.GrantSpec) *v1.Grant {
-	return &v1.Grant{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Grant"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "web3"}, Spec: spec}
-}
-
 func status(err error) int {
 	var ce *client.Error
 	if errors.As(err, &ce) {
@@ -60,7 +56,7 @@ func (c *cluster) bind(t *testing.T, user, kind, role string) {
 }
 
 // Design §8.4–8.6 through the API: values are never in reads, read-value is its own power,
-// write-only means nobody, rules by label and by name, and no back door through grants or silos.
+// write-only means nobody, rules by label and by name, and no back door through silos.
 func TestSecretsAccess(t *testing.T) {
 	c := newCluster(t)
 	_ = c.admin.Create(c.ctx, ns("web3"))
@@ -69,10 +65,11 @@ func TestSecretsAccess(t *testing.T) {
 		ObjectMeta: meta.ObjectMeta{Name: "web3-dev", Namespace: "web3"}, Rules: []v1.PolicyRule{
 			{Verbs: []string{"list", "use"}, Resources: []string{"secrets"}, Selector: map[string]string{"sensitivity": "normal"}},
 			{Verbs: []string{"use"}, Resources: []string{"secrets"}, ResourceNames: []string{"validator-1-key"}},
-			{Verbs: []string{"get", "list", "watch", "create", "update", "delete"}, Resources: []string{"grants", "silos"}},
+			{Verbs: []string{"get", "list", "watch", "create", "update", "delete"}, Resources: []string{"silos"}},
 		}}); err != nil {
 		t.Fatal(err)
 	}
+	saUses(t, c.ctx, c.admin, "web3", "app")
 	c.bind(t, "ada", "ClusterRole", "admin")
 	c.bind(t, "ed", "ClusterRole", "editor")
 	c.bind(t, "dev", "Role", "web3-dev")
@@ -153,40 +150,45 @@ func TestSecretsAccess(t *testing.T) {
 		t.Fatalf("dev reading a critical secret's metadata: want 403, got %v", err)
 	}
 
-	// No back door through grants: naming a secret needs use on it, and the secret's own rules win.
-	if err := dev.Create(c.ctx, grantObj("rpc", v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "infura-key", Key: "token", Deliver: v1.DeliverInject, To: &v1.InjectTarget{Host: "mainnet.infura.io"}}}})); err != nil {
-		t.Fatalf("dev granting a normal secret: %v", err)
+	// Silos name any secret of their namespace (the namespace is the boundary, as in Kubernetes);
+	// the secret's own rules (its allowed deliveries) still win.
+	uses := func(name string, f func(*v1.SiloSpec)) *v1.Silo {
+		s := silo(name, "web3")
+		s.Spec.ServiceAccount = "app"
+		f(&s.Spec)
+		return s
 	}
-	if err := dev.Create(c.ctx, grantObj("db", v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "db-root", Key: "token"}}})); status(err) != http.StatusForbidden {
-		t.Fatalf("dev granting a critical secret: want 403, got %v", err)
+	if err := dev.Create(c.ctx, uses("rpc-node", func(sp *v1.SiloSpec) {
+		sp.Env = []v1.EnvVar{{Name: "INFURA", ValueFrom: v1.EnvVarSource{SecretKeyRef: &v1.SecretKeySelector{Name: "infura-key", Key: "token"}}}}
+	})); err != nil {
+		t.Fatalf("dev giving a silo a normal secret: %v", err)
 	}
-	if err := dev.Create(c.ctx, grantObj("copy-key", v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "validator-1-key", Key: "token", Deliver: v1.DeliverFile}}})); status(err) != http.StatusUnprocessableEntity {
+	if err := dev.Create(c.ctx, uses("thief", func(sp *v1.SiloSpec) {
+		sp.Secrets = []v1.SiloSecret{{Name: "db-root", Key: "token", Deliver: v1.DeliverFile}}
+	})); err != nil {
+		t.Fatalf("dev giving a silo a secret it can't read: %v", err)
+	}
+	if err := dev.Create(c.ctx, uses("copy-key", func(sp *v1.SiloSpec) {
+		sp.Secrets = []v1.SiloSecret{{Name: "validator-1-key", Key: v1.PrivateKeyKey, Deliver: v1.DeliverFile}}
+	})); status(err) != http.StatusUnprocessableEntity {
 		t.Fatalf("delivering a signing key as a file: want 422, got %v", err)
 	}
-	if err := dev.Create(c.ctx, grantObj("validator", v1.GrantSpec{Operations: &v1.GrantOperations{Sign: &v1.SignOperation{KeyRef: "validator-1-key", SlashingProtection: true}}})); err != nil {
+	if err := dev.Create(c.ctx, uses("validator", func(sp *v1.SiloSpec) {
+		sp.Secrets = []v1.SiloSecret{{Name: "validator-1-key", Deliver: v1.DeliverSign}}
+	})); err != nil {
 		t.Fatalf("dev letting a silo sign with the key it may use: %v", err)
 	}
-
-	// No back door through silos: giving a silo a grant needs use on the grant's secrets too.
-	if err := ada.Create(c.ctx, grantObj("db-root", v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "db-root", Key: "token", Deliver: v1.DeliverFile}}})); err != nil {
-		t.Fatal(err)
+	// Adding a secret on update is the same.
+	rpc := &v1.Silo{}
+	_ = dev.Get(c.ctx, "Silo", "web3", "rpc-node", rpc)
+	rpc.Spec.EnvFrom = []v1.EnvFromSource{{SecretRef: &v1.SecretReference{Name: "db-root"}}}
+	if err := dev.Update(c.ctx, rpc); err != nil {
+		t.Fatalf("dev adding a secret to a silo: %v", err)
 	}
-	s := silo("thief", "web3")
-	s.Spec.Grants = []string{"db-root"}
-	if err := dev.Create(c.ctx, s); status(err) != http.StatusForbidden {
-		t.Fatalf("dev giving a silo someone else's grant: want 403, got %v", err)
-	}
-	s = silo("rpc-node", "web3")
-	s.Spec.Grants = []string{"rpc"}
-	if err := dev.Create(c.ctx, s); err != nil {
-		t.Fatalf("dev giving a silo its own grant: %v", err)
-	}
-	s.Spec.Grants = []string{"rpc", "missing"}
-	if err := dev.Update(c.ctx, s); status(err) != http.StatusUnprocessableEntity {
-		t.Fatalf("a grant that doesn't exist: want 422, got %v", err)
-	}
-	if err := ed.Create(c.ctx, func() *v1.Silo { s := silo("db-client", "web3"); s.Spec.Grants = []string{"db-root"}; return s }()); err != nil {
-		t.Fatalf("editor (use on every secret) giving a silo the db grant: %v", err)
+	if err := ed.Create(c.ctx, uses("db-client", func(sp *v1.SiloSpec) {
+		sp.Secrets = []v1.SiloSecret{{Name: "db-root", Key: "token", Deliver: v1.DeliverFile}}
+	})); err != nil {
+		t.Fatalf("editor (use on every secret) giving a silo db-root: %v", err)
 	}
 
 	// Deleting a secret drops its value: a new one of the same name starts empty.
@@ -284,20 +286,17 @@ func TestRecoveryKeyAndRotation(t *testing.T) {
 	}
 }
 
-// OpenShell silos have no network card and enforce grants in OpenShell's policy: what it can't do
-// is refused at admission, not accepted and silently never opened.
+// OpenShell silos have no network card, enforce egress in OpenShell's policy and take no secret:
+// what it can't do is refused at admission, not accepted and silently never opened.
 func TestOpenShellAdmission(t *testing.T) {
 	c := newCluster(t)
 	_ = c.admin.Create(c.ctx, ns("web3"))
-	for _, g := range []*v1.Grant{
-		grantObj("p2p-anywhere", v1.GrantSpec{Egress: []v1.EgressRule{{To: "0.0.0.0/0", Ports: []string{"30303"}, Protocols: []string{"tcp", "udp"}}}}),
-		grantObj("anthropic", v1.GrantSpec{
-			Egress:  []v1.EgressRule{{To: "api.github.com"}},
-			Secrets: []v1.GrantSecret{{Name: "anthropic-key", Key: "token", Deliver: v1.DeliverInject, Env: "ANTHROPIC_API_KEY", To: &v1.InjectTarget{Host: "api.anthropic.com", Header: "x-api-key", Format: "{{value}}"}}},
-		}),
-		grantObj("db", v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "db-password", Key: "token", Deliver: v1.DeliverFile, Path: "/run/secrets/db"}}}),
+	saUses(t, c.ctx, c.admin, "web3", "app")
+	for _, p := range []*v1.EgressPolicy{
+		egressPolicy("p2p-anywhere", "web3", map[string]string{"app": "p2p"}, v1.EgressRule{To: "0.0.0.0/0", Ports: []string{"30303"}, Protocols: []string{"tcp", "udp"}}),
+		egressPolicy("agent", "web3", map[string]string{"app": "agent"}, v1.EgressRule{To: "api.github.com"}),
 	} {
-		if err := c.admin.Create(c.ctx, g); err != nil {
+		if err := c.admin.Create(c.ctx, p); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -315,21 +314,39 @@ func TestOpenShellAdmission(t *testing.T) {
 			s.Spec.Ports = []v1.SiloPort{{Name: "http", Port: 8080}}
 			s.Spec.Services = []v1.SiloService{{Ports: []v1.ServicePort{{Port: "http", AllowFrom: []string{"x"}}}}}
 		}, "no network interface"},
-		{"p2p", func(s *v1.Silo) { s.Spec.Grants = []string{"p2p-anywhere"} }, "address range"},
-		{"file", func(s *v1.Silo) { s.Spec.Grants = []string{"db"} }, "deliver file isn't available"},
+		{"p2p", func(s *v1.Silo) { s.Labels = map[string]string{"app": "p2p"} }, "address range"},
+		{"file", func(s *v1.Silo) {
+			s.Spec.ServiceAccount = "app"
+			s.Spec.Secrets = []v1.SiloSecret{{Name: "db-password", Key: "token", Deliver: v1.DeliverFile, Path: "/run/secrets/db"}}
+		}, "must be a clean path under /dev/shm/"},
+		{"intercept", func(s *v1.Silo) {
+			s.Spec.Secrets = []v1.SiloSecret{{Name: "db-password", Key: "token", Deliver: v1.DeliverIntercept, To: &v1.InjectTarget{Host: "api.example.com"}}}
+		}, "not supported by this runtime"},
 	} {
 		if err := mk(tc.name, tc.f); status(err) != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: want 422 %q, got %v", tc.name, tc.want, err)
 		}
 	}
-	if err := mk("agent", func(s *v1.Silo) { s.Spec.Grants = []string{"anthropic"} }); err != nil {
-		t.Fatalf("an OpenShell silo with an inject grant: %v", err)
+	// broker, sign and proxy reach Kevaso through the sandbox endpoint, and env goes with the
+	// sandbox's create, so OpenShell takes them.
+	if err := mk("broker", func(s *v1.Silo) {
+		s.Spec.Secrets = []v1.SiloSecret{{Name: "db-password", Key: "token"}}
+	}); err != nil {
+		t.Fatalf("a broker secret on OpenShell: %v", err)
 	}
-	// The same p2p grant is fine on a runtime with a network card.
+	if err := mk("env", func(s *v1.Silo) {
+		s.Spec.Env = []v1.EnvVar{{Name: "DB", ValueFrom: v1.EnvVarSource{SecretKeyRef: &v1.SecretKeySelector{Name: "db-password", Key: "token"}}}}
+	}); err != nil {
+		t.Fatalf("an env secret on OpenShell: %v", err)
+	}
+	if err := mk("agent", func(s *v1.Silo) { s.Labels = map[string]string{"app": "agent"} }); err != nil {
+		t.Fatalf("an OpenShell silo a name-only egress policy selects: %v", err)
+	}
+	// The same p2p policy is fine on a runtime with a network card.
 	s := silo("node", "web3")
-	s.Spec.Grants = []string{"p2p-anywhere"}
+	s.Labels = map[string]string{"app": "p2p"}
 	if err := c.admin.Create(c.ctx, s); err != nil {
-		t.Fatalf("cloud-hypervisor with p2p-anywhere: %v", err)
+		t.Fatalf("cloud-hypervisor selected by p2p-anywhere: %v", err)
 	}
 }
 
@@ -343,7 +360,7 @@ func TestWriteOnlySecretStaysWriteOnly(t *testing.T) {
 	no := false
 	sec := secretObj("wo", nil, "write-only-value")
 	sec.Spec.ValueReadable = &no
-	sec.Spec.AllowedDelivery = []string{v1.DeliverInject}
+	sec.Spec.AllowedDelivery = []string{v1.DeliverBroker}
 	if err := ada.Create(c.ctx, sec); err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +383,7 @@ func TestWriteOnlySecretStaysWriteOnly(t *testing.T) {
 		t.Errorf("widening allowedDelivery without a new value: %v, want 422", err)
 	}
 	wider = cur()
-	wider.Spec.AllowedDelivery = []string{v1.DeliverInject, v1.DeliverFile}
+	wider.Spec.AllowedDelivery = []string{v1.DeliverBroker, v1.DeliverFile}
 	if err := ada.Update(c.ctx, wider); status(err) != http.StatusUnprocessableEntity {
 		t.Errorf("adding a delivery mode without a new value: %v, want 422", err)
 	}

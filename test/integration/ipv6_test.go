@@ -22,7 +22,7 @@ import (
 // The IPv6 effort, wave 1 (the API and addresses), in a real control plane: the cluster's ULA
 // /48 gives each host its silo /64; a host takes an externalIPv6 and IPv6 extra addresses; one
 // IP is one address of one family, a Host IP's its address's (a mismatch refused, either way it
-// comes); a Static set is one family; a Provider IPv6 IP is refused from a provider that can't float one; a grant takes
+// comes); a Static set is one family; a Provider IPv6 IP is refused from a provider that can't float one; an egress policy takes
 // IPv6 ranges but never the cluster's own; egress.source sets the address out of its own family.
 
 // editHost changes w1's spec, again on a conflict (its heartbeats write it too).
@@ -135,20 +135,19 @@ func TestIPv6AddressesAndFamilies(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Grants take IPv6 ranges, never the cluster's own.
-	grant := func(name, to string) error {
-		return admin.Create(ctx, &v1.Grant{TypeMeta: tm("Grant"), ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "mail"},
-			Spec: v1.GrantSpec{Egress: []v1.EgressRule{{To: to, Ports: []string{"443"}}}}})
+	// Egress policies take IPv6 ranges, never the cluster's own. (They select no silo here.)
+	egress := func(name, to string) error {
+		return admin.Create(ctx, egressPolicy(name, "mail", map[string]string{"app": "v6"}, v1.EgressRule{To: to, Ports: []string{"443"}}))
 	}
-	if err := grant("v6", "2001:db8:abcd::/48"); err != nil {
+	if err := egress("v6", "2001:db8:abcd::/48"); err != nil {
 		t.Fatal(err)
 	}
-	if err := grant("all6", "::/0"); err != nil {
+	if err := egress("all6", "::/0"); err != nil {
 		t.Fatal(err)
 	}
 	inside := netip.PrefixFrom(ula.Addr(), 64).String()
-	refusedWith(t, "a grant to the silos' IPv6 range", grant("own", inside), "(the silos' IPv6 range), which a grant never opens")
-	refusedWith(t, "a grant to IPv6 link-local", grant("ll", "fe80::/64"), "which a grant never opens")
+	refusedWith(t, "an egress policy to the silos' IPv6 range", egress("own", inside), "(the silos' IPv6 range), which an egress policy never opens")
+	refusedWith(t, "an egress policy to IPv6 link-local", egress("ll", "fe80::/64"), "which an egress policy never opens")
 
 	// egress.source { ip: mail6 } sets the IPv6 address out only: IPv4 out stays the worker's.
 	if err := admin.Create(ctx, &v1.Silo{TypeMeta: tm("Silo"), ObjectMeta: meta.ObjectMeta{Name: "mx6", Namespace: "mail"},
@@ -167,7 +166,7 @@ func TestIPv6AddressesAndFamilies(t *testing.T) {
 	})
 
 	// Wave 2, the worker's wiring: once its runtime gave mx6 its addresses (the agent writes them),
-	// w1's ruleset has the IPv6 twins: mx6's service on mail6, NAT66 from mail6, the IPv6 grant.
+	// w1's ruleset has the IPv6 twins: mx6's service on mail6, NAT66 from mail6.
 	var w1 v1.Host
 	if err := admin.Get(ctx, "Host", "", "w1", &w1); err != nil {
 		t.Fatal(err)
@@ -194,12 +193,12 @@ func TestIPv6AddressesAndFamilies(t *testing.T) {
 	}
 	rules := func() string {
 		var silos []*v1.Silo
-		var grants []*v1.Grant
+		var policies []*v1.EgressPolicy
 		var ips []*v1.IP
 		for kind, add := range map[string]func(meta.Object){
-			"Silo":  func(o meta.Object) { silos = append(silos, o.(*v1.Silo)) },
-			"Grant": func(o meta.Object) { grants = append(grants, o.(*v1.Grant)) },
-			"IP":    func(o meta.Object) { ips = append(ips, o.(*v1.IP)) },
+			"Silo":         func(o meta.Object) { silos = append(silos, o.(*v1.Silo)) },
+			"EgressPolicy": func(o meta.Object) { policies = append(policies, o.(*v1.EgressPolicy)) },
+			"IP":           func(o meta.Object) { ips = append(ips, o.(*v1.IP)) },
 		} {
 			l, err := admin.List(ctx, kind, "")
 			if err != nil {
@@ -213,7 +212,7 @@ func TestIPv6AddressesAndFamilies(t *testing.T) {
 		}
 		var me v1.Host
 		_ = admin.Get(ctx, "Host", "", "w1", &me)
-		view := worker.NetworkView("w1", &me, silos, grants, nil)
+		view := worker.NetworkView("w1", &me, silos, policies, nil)
 		view = worker.WithIPs(view, "w1", &me, silos, ips)
 		text, _ := kni.Generate(view)
 		return text

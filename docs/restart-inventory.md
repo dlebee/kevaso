@@ -22,10 +22,9 @@ Nothing of a silo comes back on its own before kevasod:
 `kevasod` (`internal/worker/worker.go` Run) starts in this order:
 
 1. It waits until the API returns its Host. Until then nothing below runs, and the old kernel state stays in place.
-2. It loads the egress CA.
-3. It runs every runtime's Install. Install sets up the bridge, `ip_forward` and the **baseline** firewall. The baseline is default deny with no silo rules, and it is now loaded only when there is no ruleset (R-1). Then Install sets up storage.
-4. The first bridge runtime to finish starts `RunNetwork`. Its first full ruleset waits for every informer (R-2).
-5. The runtime is marked Ready, and the agent starts its silos, gated by RuntimeReady. The agent reconciles nothing before its Grant and Secret caches have synced (R-4).
+2. It runs every runtime's Install. Install sets up the bridge, `ip_forward` and the **baseline** firewall. The baseline is default deny with no silo rules, and it is now loaded only when there is no ruleset (R-1). Then Install sets up storage.
+3. The first bridge runtime to finish starts `RunNetwork`. Its first full ruleset waits for every informer (R-2).
+4. The runtime is marked Ready, and the agent starts its silos, gated by RuntimeReady. The agent reconciles nothing before its EgressPolicy and Secret caches have synced (R-4).
 
 After a reboot every silo therefore starts default-denied, and gets its own rules on the network loop's next pass.
 
@@ -44,8 +43,6 @@ After a reboot every silo therefore starts default-denied, and gets its own rule
 | Container veth and pause netns | kernel and engine | kept; `wire` is skipped when eth0 has its address | `wire` makes it again at Start | container runtime tests |
 | TAP | kernel | kept | remade by Start (fixed on `phase/metal`) | cloudhypervisor `storage_test` |
 | DNS listeners, egress gate listener (:15001) | goroutines; bind retried every 5s | down while kevasod is down | bind waits for the addresses | `dns_test`, `gate_test` |
-| Gate injection cache (1 min), leaf certificates (24 h) | memory | fetched again or minted again | same | `gate_test` |
-| Egress CA `DATA/egress-ca/ca.{key,crt}` | disk | loaded; was written in place (R-10) | kept | `TestACAWriteCutShortIsNotKeptAsTheCA` |
 
 (d) does not apply: all of the above runs on the worker.
 
@@ -63,15 +60,14 @@ After a reboot every silo therefore starts default-denied, and gets its own rule
 |---|---|---|---|---|---|
 | What the agent last delivered to each silo (`delivered`) | memory | empty, so it writes again (atomic `mv`). A silo that receives nothing now used to be skipped, keeping what was revoked while kevasod was down (R-3) | a kill between a file and the list leaves a file the list doesn't name (low, open) | VM `/run` is empty; the files are written again once it runs | `TestSecretRevokedWhileTheAgentWasDownGoesAfterItsRestart` |
 | A VM's `/run` secrets, `secrets.env`, `/run/kevaso/delivered` | guest tmpfs | kept | — | gone; written again once the VM runs. The guest's own services start before them on every boot (by design, ADR 0009) | `TestHostWrittenDeliveries`, `TestDeliveriesOnlyOnTmpfs` |
-| Egress CA in a VM's trust store | guest disk | skipped on its hash | its marker is written last | kept | `TestEgressCAInVM` |
 | `/run/kevaso-secrets/SHORT` tmpfs (files, env file) | host tmpfs | kept, written again when changed | `.tmp` left in a folder the container mounts read-only (low, open) | empty; `prepareSecrets` refuses to start a container until SetSecrets has run | `TestSecretsPlan` |
 | Container `state.json` secrets record | `/var/lib/kevaso-containers` | kept (temp and rename) | a file written but not recorded is kept until Delete or a reboot (low, open) | kept | none |
 | kevaso-oci configuration and link | `/etc/kevaso`, `/usr/local/lib/kevaso` | rewritten at every Install | atomic | kept. A missing env file fails closed | `TestInstallRegistersTheRuntime`, ocienv `TestFailsClosed` |
 | Docker `daemon.json` | `/etc/docker` | rewritten only when changed. A kill between the write and dockerd's restart left dockerd on the old configuration for good (R-9) | — | kept | `TestADaemonConfigWrittenButNotAppliedIsAppliedOnTheNextInstall` |
 | How env secrets travel (`envPlanned`) | memory | unset until Install; a silo keeps the way it had | — | same | `TestEnvWayKeptBeforeInstall` |
-| Grant and Secret informer caches | memory | the agent used to reconcile before they synced (R-4) | — | same | `TestASiloWaitsForItsGrantsBeforeItsInitSteps` |
+| EgressPolicy and Secret informer caches | memory | the agent used to reconcile before they synced (R-4) | — | same | `TestASiloWaitsForItsSecretsBeforeItsInitSteps` |
 | Local endpoint registrations (`byAddr`) | memory | empty until each silo's reconcile reaches Running. Meanwhile a silo gets 404 "no Kevaso endpoint", the same answer as a missing secret (low, open) | — | same; the listener retries until the address is back | `endpoint_test` (no restart) |
-| OpenShell policy hash and providers | runtime `state.json` | skipped on an equal hash | redone (the CLI calls are idempotent) | undetermined: whether the gateway keeps providers across its own restart | none |
+| OpenShell policy hash | runtime `state.json` | skipped on an equal hash | redone (the CLI calls are idempotent) | same | none |
 
 ## Volumes and downloads
 
@@ -153,10 +149,9 @@ Ranked by damage. Fixed means a test failed first and passes now, in its own com
 | R-13 | exposed | a lease that ends while kevasod is down stays open | handed off (bare-metal check) |
 | R-14 | exposed or conflicting | pool /32s and announced addresses stay while kevasod is down, also after the silo is recreated elsewhere | handed off (bare-metal check) |
 | R-2 | silently not applied | the first ruleset after a restart had no leases: open leases' connections reset | fixed |
-| R-4 | silently not applied | silos reconciled before the grant cache synced: init steps without secrets, a container remade without them | fixed |
+| R-4 | silently not applied | silos reconciled before the secret cache synced: init steps without secrets, a container remade without them | fixed |
 | R-8 | silently not applied | the ingress config was moved but never reloaded after a restart | fixed |
 | R-9 | silently not applied | `daemon.json` written but dockerd never restarted: env secrets in the engine's config | fixed |
-| R-10 | silently not applied | a cut egress CA switched injection off for good | fixed |
 | R-11 | silently not applied | a cut mesh key kept the host off the mesh for good | fixed |
 | R-12 | silently not applied | a failed ACME registration stopped all issuing | fixed |
 | R-15 | data loss | an unreadable `silo.json` reads as an absent silo | handed off (skipped test) |

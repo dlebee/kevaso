@@ -302,7 +302,8 @@ func hostileHost() Host {
 	v6 := Silo{Key: "dev/v6", IP: a("fd00::5"), Tap: "kvt06", Spec: opens(5050, v1.ServicePort{}, v1.NetworkInternal)}
 	addrs := Silo{Key: "dev/addrs", IP: a("10.64.2.7"), Tap: "kvt07", Spec: opens(4040, v1.ServicePort{}, lbWay),
 		LoadBalancerIP: a("2001:db8::7"), EgressIP: a("2001:db8::8"), GatePorts: []v1.PortRange{{From: 0, To: 70000}, {From: 443, To: 443}},
-		Egress: []v1.ParsedEgress{{Prefix: netip.MustParsePrefix("2001:db8::/32"), Protocols: []string{"tcp"}}, {Prefix: netip.MustParsePrefix("192.0.2.0/24"), Protocols: []string{"sctp\n flush ruleset"}}}}
+		Restricted: true,
+		Egress:     []v1.ParsedEgress{{Prefix: netip.MustParsePrefix("2001:db8::/32"), Protocols: []string{"tcp"}}, {Prefix: netip.MustParsePrefix("192.0.2.0/24"), Protocols: []string{"sctp\n flush ruleset"}}}}
 	badPort := Silo{Key: "dev/badport", IP: a("10.64.2.8"), Tap: "kvt08", Spec: opens(70000, v1.ServicePort{}, v1.NetworkInternal)}
 	h := host(good, allBad, mixed, lb, v6, addrs, badPort)
 	h.GatePort = 15001

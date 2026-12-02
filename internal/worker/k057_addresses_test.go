@@ -11,8 +11,8 @@ import (
 )
 
 // K-057, K-092: the worker tells its egress gate every address of this host and its cluster, so a
-// granted name pointed at one (the host's public address, another host's, a load balancer's) is
-// refused like a private one, unless a grant names that address itself.
+// name a policy allows pointed at one (the host's public address, another host's, a load balancer's) is
+// refused like a private one, unless a policy names that address itself.
 func TestTheGateKnowsTheClustersOwnAddresses(t *testing.T) {
 	hosts := []*v1.Host{
 		{ObjectMeta: meta.ObjectMeta{Name: "hv1"}, Spec: v1.HostSpec{ExternalIP: "198.51.100.10", InternalIP: "192.168.1.10"}},

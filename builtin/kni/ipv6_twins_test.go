@@ -149,11 +149,12 @@ func hasProblem(ps []Problem, owner, reason string) bool {
 	return false
 }
 
-// Outgoing IPv6: what its grants open (IPv6 ranges), from its IPv6 address only, after the
+// Outgoing IPv6: what its egress rules open (IPv6 ranges), from its IPv6 address only, after the
 // closed ranges and the host's own addresses; NAT66 masquerade to the host's address, or SNAT to
 // its kept IPv6 IP's.
 func TestIPv6Egress(t *testing.T) {
 	s := web(v1.SiloSpec{})
+	s.Restricted = true
 	s.Egress = []v1.ParsedEgress{
 		{Prefix: netip.MustParsePrefix("::/0"), Protocols: []string{"tcp"}, Ports: []v1.PortRange{{From: 443, To: 443}}},
 		{Prefix: netip.MustParsePrefix("2001:db8:9::/48"), Protocols: []string{"udp"}},
@@ -206,7 +207,7 @@ func TestIPv6Egress(t *testing.T) {
 	s.EgressIPv6 = a("2001:db8:e::30")
 	has(t, noProblems(t, host6(s)), `ip6 saddr fd00:aa:bb:2::2 oifname != "kvbr0" snat ip6 to 2001:db8:e::30`)
 
-	// A silo without an IPv6 address: its IPv6 grants open nothing, and that is no problem.
+	// A silo without an IPv6 address: its IPv6 egress rules open nothing, and that is no problem.
 	s.IP6, s.EgressIPv6 = netip.Addr{}, netip.Addr{}
 	text = noProblems(t, host6(s))
 	hasNot(t, text, "ip6 daddr ::/0", "2001:db8:9::/48")
@@ -249,7 +250,7 @@ func TestIPv6NoSiloToSiloAndRevokesStayIPv4(t *testing.T) {
 	cdb := db
 	cdb.Spec = v1.SiloSpec{Ports: db.Spec.Ports, Services: []v1.SiloService{{Ports: []v1.ServicePort{{Port: "pg"}}}}}
 	cur.Local, cur.All = []Silo{cdb, w}, []Silo{cdb, w}
-	rp := Remember(prev, cur)
+	rp := Remember(prev, cur, true)
 	cur.Revoke = &rp
 	text := noProblems(t, cur)
 	has(t, text, "ip saddr 10.64.2.2 ip daddr 10.64.2.4 tcp dport 5432 reject with tcp reset")
@@ -282,7 +283,7 @@ func TestIPv6PortAntiSpoof(t *testing.T) {
 		`iifname "kvbr0" ip6 daddr fd00:aa:bb:2::1 icmpv6 type echo-request accept`,
 		`ip6 saddr fd00:aa:bb:2::/64 iifname != "kvbr0" drop`)
 	// The advert drop is before the accept that would take it.
-	if strings.Index(text, "icmpv6 taddr != fd00:aa:bb:2::2 drop") > strings.Index(text, "ip6 saddr fd00:aa:bb:2::2 accept") {
+	if strings.Index(text, "icmpv6 taddr != fd00:aa:bb:2::2 drop") > strings.Index(text, "ether saddr 52:4b:00:00:00:02 ip6 saddr fd00:aa:bb:2::2 accept") {
 		t.Fatal("the advert drop comes after the accept")
 	}
 	o := Silo{Key: "dev/other", IP: a("10.64.2.3"), IP6: a(web6), Tap: "kvt03"}
@@ -301,6 +302,7 @@ func TestIPv6PortAntiSpoof(t *testing.T) {
 func TestIPv6InvalidInputIsAProblem(t *testing.T) {
 	s := web(opens(443, v1.ServicePort{Sources: []string{"::ffff:192.0.2.7", "fe80::1%eth0", "2001:db8:c::/48", "192.0.2.0/24"}}, v1.NetworkExternal))
 	s.EgressIPv6 = a("198.51.100.30") // IPv4 where IPv6 is wanted
+	s.Restricted = true
 	s.Egress = []v1.ParsedEgress{{Prefix: netip.MustParsePrefix("::ffff:10.62.0.0/112"), Protocols: []string{"tcp"}}}
 	o := Silo{Key: "dev/out", IP: a("10.64.2.3"), IP6: a("fd00:aa:bb:9::3"), Tap: "kvt03"} // outside the subnet
 	gw := Silo{Key: "dev/gw", IP: a("10.64.2.5"), IP6: a("fd00:aa:bb:2::1"), Tap: "kvt05"} // the gateway's
@@ -313,7 +315,7 @@ func TestIPv6InvalidInputIsAProblem(t *testing.T) {
 		{"dev/web", "IPv4-mapped IPv6 address"},
 		{"dev/web", "an address with a zone"},
 		{"dev/web", "its IPv6 egress address is not a global IPv6 address"},
-		{"dev/web", "a grant's IPv4-mapped IPv6 range"},
+		{"dev/web", "an egress rule's IPv4-mapped IPv6 range"},
 		{"dev/out", "not one in this host's IPv6 silo subnet"},
 		{"dev/gw", "not one in this host's IPv6 silo subnet"},
 		{"dev/ll", "not one in this host's IPv6 silo subnet"},

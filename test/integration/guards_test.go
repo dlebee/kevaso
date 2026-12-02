@@ -16,10 +16,10 @@ func TestMutationPoliciesCantGetPastGuards(t *testing.T) {
 	_ = c.admin.Create(c.ctx, ns("web3"))
 	c.bind(t, "ed", "ClusterRole", "editor")
 	c.bind(t, "ada", "ClusterRole", "admin")
-	// dev writes silos and grants but may use no secret (editors may use them all).
+	// dev writes silos but may use no secret (editors may use them all).
 	if err := c.admin.Create(c.ctx, &v1.Role{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Role"},
 		ObjectMeta: meta.ObjectMeta{Name: "no-secrets", Namespace: "web3"}, Rules: []v1.PolicyRule{
-			{Verbs: []string{"get", "list", "watch", "create", "update", "delete"}, Resources: []string{"grants", "silos"}}}}); err != nil {
+			{Verbs: []string{"get", "list", "watch", "create", "update", "delete"}, Resources: []string{"silos"}}}}); err != nil {
 		t.Fatal(err)
 	}
 	c.bind(t, "dev", "Role", "no-secrets")
@@ -34,16 +34,11 @@ func TestMutationPoliciesCantGetPastGuards(t *testing.T) {
 			Hosts: []v1.HostAssignment{{Host: "api.example.com", Namespaces: []string{"web3"}}}}}); err != nil {
 		t.Fatal(err)
 	}
-	// A secret ed may not use, and a grant naming it.
+	// A secret dev may not use, and a service account that may use it.
 	if err := ada.Create(c.ctx, secretObj("root-key", nil, "root-value")); err != nil {
 		t.Fatal(err)
 	}
-	if err := ada.Create(c.ctx, grantObj("root", v1.GrantSpec{Secrets: []v1.GrantSecret{{Name: "root-key", Key: "token"}}})); err != nil {
-		t.Fatal(err)
-	}
-	if err := dev.Create(c.ctx, grantObj("none", v1.GrantSpec{Egress: []v1.EgressRule{{To: "api.github.com"}}})); err != nil {
-		t.Fatalf("editor, a grant without secrets: %v", err)
-	}
+	saUses(t, c.ctx, c.admin, "web3", "app")
 
 	policy := func(t *testing.T, kind, field, value string) {
 		t.Helper()
@@ -83,18 +78,13 @@ func TestMutationPoliciesCantGetPastGuards(t *testing.T) {
 		want(t, "editor", ed.Create(c.ctx, ingress("i1", "office")), http.StatusForbidden, "ingresses/publish-public")
 		want(t, "admin socket", c.admin.Create(c.ctx, ingress("i2", "office")), http.StatusForbidden, "policies can't grant privileges")
 	})
-	t.Run("silo grants", func(t *testing.T) {
-		policy(t, "Silo", "spec.grants", `['root']`)
-		want(t, "dev", dev.Create(c.ctx, silo("g1", "web3")), http.StatusForbidden, "may not use secret root-key")
-		want(t, "admin socket", c.admin.Create(c.ctx, silo("g2", "web3")), http.StatusForbidden, "policies can't grant privileges")
-	})
-	t.Run("grant secrets", func(t *testing.T) {
-		policy(t, "Grant", "spec.secrets", `[{'name': 'root-key'}]`)
-		var g v1.Grant
-		if err := dev.Get(c.ctx, "Grant", "web3", "none", &g); err != nil {
-			t.Fatal(err)
+	t.Run("silo secrets", func(t *testing.T) {
+		policy(t, "Silo", "spec.secrets", `[{'name': 'root-key', 'key': 'token'}]`)
+		withSA := func(name string) *v1.Silo { s := silo(name, "web3"); s.Spec.ServiceAccount = "app"; return s }
+		if err := dev.Create(c.ctx, withSA("g1")); err != nil { // a silo names any secret of its namespace
+			t.Errorf("dev, a person's write as mutated: %v", err)
 		}
-		want(t, "dev", dev.Update(c.ctx, &g), http.StatusForbidden, "may not use secret root-key")
+		want(t, "admin socket", c.admin.Create(c.ctx, withSA("g2")), http.StatusForbidden, "policies can't grant privileges")
 	})
 	t.Run("ip use", func(t *testing.T) {
 		// Naming an IP needs use on it (editors and admins have it; dev's role doesn't), and only

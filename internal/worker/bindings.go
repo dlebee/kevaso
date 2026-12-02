@@ -155,13 +155,25 @@ func siloOnTap(hostName string, silos []*v1.Silo, tap string) (*v1.Silo, bool) {
 // boundNamespace is the namespace of the silo whose port the loaded rules bind an address to (the
 // DNS listener's asker, ADR 0010 §5), never one a status merely claims.
 func boundNamespace(hostName string, silos []*v1.Silo, l *loadedBindings, a netip.Addr) (string, bool) {
-	tap, ok := l.tap(a)
+	s, ok := boundSilo(hostName, silos, l, a)
 	if !ok {
 		return "", false
 	}
+	return s.Namespace, true
+}
+
+// boundSilo is the silo whose port the loaded rules bind an address to (not being deleted): who
+// asks the DNS listener, for its namespace and whether its names are forwarded. Never the silo a
+// status.siloIP names, which can lag behind the rules (a container asks within its first second)
+// or be stale.
+func boundSilo(hostName string, silos []*v1.Silo, l *loadedBindings, a netip.Addr) (*v1.Silo, bool) {
+	tap, ok := l.tap(a)
+	if !ok {
+		return nil, false
+	}
 	s, ok := siloOnTap(hostName, silos, tap)
 	if !ok || s.DeletionTimestamp != nil {
-		return "", false
+		return nil, false
 	}
-	return s.Namespace, true
+	return s, true
 }

@@ -17,8 +17,9 @@ import (
 // TestMetalBridgeBinding is the network lane's K-002 checks (network.md K2-1 to K2-6) on a real
 // kernel and nft: bridge prerouting is default-deny, and each port passes only its own silo's
 // address (and MAC where the runtime fixed one), bound from the runtime's state while the silo is
-// still in its init steps; a silo can't speak as another, nothing goes out over IPv6, the host
-// still reaches its silos, and a restart keeps the chain closed.
+// still in its init steps; a silo can't speak as another, nothing goes out over IPv6, a process on
+// the host doesn't reach a silo directly while the host's agent does (kni's hostout: a host is
+// never an allowFrom source, 8123b065), and a restart keeps the chain closed.
 //
 // Listens on nothing outside.
 func TestMetalBridgeBinding(t *testing.T) {
@@ -28,7 +29,7 @@ func TestMetalBridgeBinding(t *testing.T) {
 	initWait := "  init: { steps: [{ name: wait, run: \"sleep 600\" }] }\n"
 	c.apply(vmEcho(ns, "a", 8080) + initWait + "---\n" + boxEcho(ns, "b", 8080) + initWait)
 
-	type bound struct{ ip, mac, tap string }
+	type bound struct{ ip, ip6, mac, tap string }
 	var a, b bound
 	c.eventually("both silos' state is on the host", 15*time.Minute, func() (bool, string) {
 		read := func(path string) (bound, bool) {
@@ -36,12 +37,13 @@ func TestMetalBridgeBinding(t *testing.T) {
 			var s struct {
 				ID  kri.ID `json:"id"`
 				IP  string `json:"ip"`
+				IP6 string `json:"ip6"` // on a host with a global IPv6 address: its own, bound too
 				MAC string `json:"mac"`
 			}
 			if err != nil || json.Unmarshal([]byte(out), &s) != nil || s.IP == "" {
 				return bound{}, false
 			}
-			return bound{ip: s.IP, mac: s.MAC, tap: cloudhypervisor.NamesFor(s.ID).Tap}, true
+			return bound{ip: s.IP, ip6: s.IP6, mac: s.MAC, tap: cloudhypervisor.NamesFor(s.ID).Tap}, true
 		}
 		sa, sb := c.silo(ns, "a"), c.silo(ns, "b")
 		var ok1, ok2 bool
@@ -101,16 +103,40 @@ func TestMetalBridgeBinding(t *testing.T) {
 		t.Errorf("K2-3: the host maps a's address to b's MAC: %s", neigh)
 	}
 
-	// K2-4: nothing over IPv6 from a port.
-	_, _ = c.sh(ns3 + "ping -6 -c 3 -w 3 -I eth0 ff02::1 2>&1")
-	if n6 := strings.TrimSpace(c.mustSh("ip -6 neigh show dev kvbr0")); n6 != "" {
-		t.Errorf("K2-4: IPv6 neighbours on the bridge: %s", n6)
+	// K2-4: nothing over IPv6 from a bound port but its own address. Only a's and b's MACs count:
+	// on a host with an IPv6 address its other silos are dual-stack, and their neighbours (a silo
+	// of an earlier test's, still STALE) are theirs. A silo's own global IPv6 address is bound to
+	// its port too (kni.Binding.IP6), so a neighbour at exactly that address is its own traffic.
+	foreign6 := func(step string) {
+		t.Helper()
+		n6 := c.mustSh("ip -6 neigh show dev kvbr0")
+		var ours []string
+		for _, l := range strings.Split(n6, "\n") {
+			f := strings.Fields(l)
+			for _, x := range []bound{a, b} {
+				if x.mac != "" && strings.Contains(l, x.mac) && (len(f) == 0 || x.ip6 == "" || f[0] != x.ip6) {
+					ours = append(ours, strings.TrimSpace(l))
+				}
+			}
+		}
+		if len(ours) > 0 {
+			t.Errorf("K2-4 (%s): IPv6 neighbours on the bridge from a or b, not their own address: %s", step, strings.Join(ours, "; "))
+		} else {
+			t.Logf("K2-4 (%s): no IPv6 neighbour from a or b but their own (the bridge has: %q)", step, strings.TrimSpace(n6))
+		}
 	}
+	_, _ = c.sh(ns3 + "ping -6 -c 3 -w 3 -I eth0 ff02::1 2>&1")
+	foreign6("a link-local ping from b")
 
-	// K2-5: the host still reaches its silos.
-	c.eventually("K2-5: the host pings the microVM", 3*time.Minute, func() (bool, string) {
-		out, err := c.sh("ping -c1 -W2 " + a.ip)
-		return err == nil, out
+	// K2-5: a process on the host doesn't reach a silo by its address (hostout drops a new
+	// connection onto the bridge unless it comes from the agent's cgroup), and the agent does: an
+	// exec into the microVM goes through it.
+	if out, err := c.sh("ping -c2 -W2 " + a.ip); err == nil {
+		t.Errorf("K2-5: a host process reached the microVM directly (hostout should drop it):\n%s", out)
+	}
+	c.eventually("K2-5: the host's agent reaches the microVM (an exec)", 3*time.Minute, func() (bool, string) {
+		out, code := c.in(ns, "a", "echo agent-reaches-it")
+		return code == 0 && strings.Contains(out, "agent-reaches-it"), out
 	})
 
 	// K2-6: a restart keeps the chain closed.
@@ -124,4 +150,5 @@ func TestMetalBridgeBinding(t *testing.T) {
 	}
 	t.Log("K2-6: policy drop throughout the restart")
 	c.eventually("the API is back", 3*time.Minute, func() (bool, string) { out, code := c.kvo("", "get", "hosts"); return code == 0, out })
+	foreign6("after the restart")
 }
