@@ -128,8 +128,11 @@ func updateWorkerRuntimes(ctx context.Context, c *client.Client, name string, ru
 		}
 		h.Spec.Components.Worker.Runtimes = runtimes
 		err := c.Update(ctx, &h)
-		if err == nil || !client.IsConflict(err) || try >= 4 {
+		if err == nil || !client.IsConflict(err) || try >= client.ConflictTries-1 {
 			return err
+		}
+		if berr := client.BackOff(ctx, try); berr != nil { // its agent writes its status as it goes
+			return berr
 		}
 	}
 }
@@ -363,8 +366,11 @@ func annotateSSH(ctx context.Context, c *client.Client, name, target, hostKey st
 		}
 		h.Annotations[AnnotationSSH], h.Annotations[AnnotationSSHHostKey] = target, hostKey
 		err := c.Update(ctx, &h)
-		if err == nil || !client.IsConflict(err) || attempt > 5 {
+		if err == nil || !client.IsConflict(err) || attempt >= client.ConflictTries-1 {
 			return err
+		}
+		if berr := client.BackOff(ctx, attempt); berr != nil { // its agent writes its status as it goes
+			return berr
 		}
 	}
 }

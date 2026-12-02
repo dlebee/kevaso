@@ -373,8 +373,11 @@ func removeSystemNode(ctx context.Context, c *client.Client, name string, delete
 		if err == nil {
 			break
 		}
-		if !client.IsConflict(err) || attempt > 5 {
+		if !client.IsConflict(err) || attempt >= client.ConflictTries-1 {
 			return err
+		}
+		if berr := client.BackOff(ctx, attempt); berr != nil { // its agent writes its status as it goes
+			return berr
 		}
 	}
 	if onlySystem {
