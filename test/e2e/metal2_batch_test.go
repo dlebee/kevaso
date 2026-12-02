@@ -210,56 +210,86 @@ func TestMetal2RootDiskGoesAfterAConfirmedMove(t *testing.T) {
 	c.expect("a fresh disk: the file written before is gone", got, "fresh")
 }
 
-// TestMetal2ResetTakenBackDuringThePull is the review's reset gate (K-004): a container silo,
-// kvo reset, then the reset taken back (spec.reset to what it was) while the image is pulled
-// again: the silo's files are all there afterwards (nothing was wiped for a reset that didn't
-// happen).
+// TestMetal2ResetTakenBack is only a new reset request wiping a silo (K-004, the owner's call): a
+// container silo with a marker file; kvo reset makes it fresh; spec.reset put back to "" (a
+// manifest without it applied again) wipes nothing; a second kvo reset makes it fresh again; and
+// spec.reset put back to the first reset's stamp (an older manifest applied again, a value the silo
+// already had applied) wipes nothing either. A take-back that lands while a reset is still pulling
+// its image is the agent's unit tests' (TestAResetTakenBackDuringItsPullWipesNothing): on a real
+// engine the pull of an image a running container holds takes no time, so it can't be timed here.
 //
 // Listens on nothing outside.
-func TestMetal2ResetTakenBackDuringThePull(t *testing.T) {
+func TestMetal2ResetTakenBack(t *testing.T) {
 	p := metal2(t)
 	c := p.c1
 	ns := "resetback2"
 	c.namespace(ns)
-	const image = "docker.io/library/rust:1.82" // large: its pull takes a while
-	c.apply(fmt.Sprintf(`apiVersion: kevaso/v1
-kind: Silo
-metadata: { name: big, namespace: %s }
-spec:
-  runtime: docker
-  container: { image: %s, command: [sleep, infinity] }
-  resources: { requests: { cpu: 1, memory: 256Mi } }
-`, ns, image))
-	c.waitRunning(ns, 20*time.Minute, "big")
-	if out, code := c.in(ns, "big", "echo kept > /root/marker && sync"); code != 0 {
-		t.Fatalf("write: %d %s", code, out)
-	}
-	s := c.silo(ns, "big")
-	host := map[string]*mt{metalHost: p.c1, metalHost2: p.c2}[s.Status.Host]
-	host.mustSh("docker image rm -f " + image + " >/dev/null 2>&1 || true") // so the reset pulls it again
-	old := s.Spec.Reset
-	c.must("", "reset", "silo", "big", "-n", ns)
-	c.eventually("the image is being pulled again", 2*time.Minute, func() (bool, string) {
-		// Any engine command with the image (a pull, or a run that pulls), while the image isn't there.
-		out, _ := host.sh("pgrep -fa 'docker .*" + image + "' | grep -v pgrep | head -1; docker image inspect " + image + " >/dev/null 2>&1 && echo present || echo absent")
-		return strings.Contains(out, image) && strings.Contains(out, "absent"), out
-	})
-	for {
-		var cur v1.Silo
-		if err := json.Unmarshal([]byte(c.must("", "get", "silo", "big", "-n", ns, "-o", "json")), &cur); err != nil {
-			t.Fatal(err)
-		}
-		cur.Spec.Reset = old
-		b, _ := json.Marshal(cur)
-		if _, code := c.kvo(string(b), "apply", "-f", "-"); code == 0 {
-			break
+	c.apply(boxEcho(ns, "box", 8080))
+	c.waitRunning(ns, 10*time.Minute, "box")
+	mark := func() {
+		t.Helper()
+		if out, code := c.in(ns, "box", "echo kept > /root/marker && sync"); code != 0 {
+			t.Fatalf("write: %d %s", code, out)
 		}
 	}
-	t.Log("the reset taken back during the pull")
-	c.waitRunning(ns, 10*time.Minute, "big")
-	time.Sleep(30 * time.Second)
-	got, _ := c.in(ns, "big", "cat /root/marker 2>&1")
-	c.expect("its files are all there", got, "kept")
+	marker := func() string { got, _ := c.in(ns, "box", "cat /root/marker 2>&1 || echo fresh"); return strings.TrimSpace(got) }
+	applied := func() string {
+		var s v1.Silo
+		_ = json.Unmarshal([]byte(c.must("", "get", "silo", "box", "-n", ns, "-o", "json")), &s)
+		if s.Status.Image == nil {
+			return ""
+		}
+		return s.Status.Image.Reset
+	}
+	specReset := func() string { return c.silo(ns, "box").Spec.Reset }
+	// kvoReset is kvo reset silo, waited for: the new stamp applied, the silo running on a fresh copy.
+	kvoReset := func(step string) string {
+		t.Helper()
+		before := applied()
+		c.must("", "reset", "silo", "box", "-n", ns)
+		stamp := specReset()
+		c.eventually(step+": the reset applied", 10*time.Minute, func() (bool, string) {
+			a := applied()
+			return a == stamp && a != before && c.silo(ns, "box").Status.Phase == "Running", a
+		})
+		c.expect(step+": a fresh copy", marker(), "fresh")
+		return stamp
+	}
+	// putBack sets spec.reset to v as kvo apply of the stored silo would (a manifest applied again),
+	// and checks the silo keeps its files for a while: nothing is wiped.
+	putBack := func(step, v string) {
+		t.Helper()
+		for try := 0; ; try++ {
+			var cur v1.Silo
+			if err := json.Unmarshal([]byte(c.must("", "get", "silo", "box", "-n", ns, "-o", "json")), &cur); err != nil {
+				t.Fatal(err)
+			}
+			cur.Spec.Reset = v
+			b, _ := json.Marshal(cur)
+			out, code := c.kvo(string(b), "apply", "-f", "-")
+			if code == 0 {
+				break
+			}
+			if try >= 5 {
+				t.Fatalf("%s: apply: %s", step, out)
+			}
+		}
+		for end := time.Now().Add(45 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Second) {
+			if got := marker(); got != "kept" {
+				t.Fatalf("%s: the silo was wiped (%q)", step, got)
+			}
+		}
+		t.Logf("%s: nothing wiped", step)
+	}
+
+	mark()
+	first := kvoReset("kvo reset")
+	mark()
+	putBack(`spec.reset put back to ""`, "")
+	mark()
+	kvoReset("a second kvo reset")
+	mark()
+	putBack("spec.reset put back to the first reset's stamp", first)
 }
 
 // TestMetal2DrainDuringAMove is K-070 on the machines: a container moving (as a fresh copy: the

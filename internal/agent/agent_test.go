@@ -357,6 +357,54 @@ func TestImageChangeAndResetAreStopFirst(t *testing.T) {
 	}
 }
 
+// Only a new reset request wipes a silo (the owner's call): spec.reset put back to a value it
+// already had applied, or emptied, resets nothing; a fresh value (what kvo reset sets) always does.
+func TestOnlyANewResetRequestWipes(t *testing.T) {
+	e := setup(t)
+	e.place(t, "node", "hv1", nil)
+	s := e.wait(t, "node", func(s *v1.Silo) bool { return meta.IsTrue(s.Status.Conditions, "Ready") && s.Status.Image != nil })
+	id := kri.ID{Namespace: "dev", Name: "node", UID: s.UID}
+	resets := func() int { return strings.Count(strings.Join(e.rt.CallLog(), ","), "reset dev/node") }
+	resetTo := func(v string) {
+		t.Helper()
+		e.edit(t, "node", func(s *v1.Silo) { s.Spec.Reset = v })
+		e.wait(t, "node", func(s *v1.Silo) bool { return s.Status.Image.Reset == v && meta.IsTrue(s.Status.Conditions, "Ready") })
+	}
+	stays := func(what string, v string, n int) {
+		t.Helper()
+		e.edit(t, "node", func(s *v1.Silo) { s.Spec.Reset = v })
+		for end := time.Now().Add(1500 * time.Millisecond); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			if got := resets(); got != n {
+				t.Fatalf("%s: %d resets, want %d (%s)", what, got, n, strings.Join(e.rt.CallLog(), ","))
+			}
+		}
+		if st, _ := e.rt.Status(e.ctx, id); st.State != kri.Running {
+			t.Fatalf("%s: the silo is %s", what, st.State)
+		}
+	}
+	resetTo("2026-12-01T10:00:00Z")
+	if resets() != 1 {
+		t.Fatalf("%d resets after the first kvo reset", resets())
+	}
+	stays("spec.reset emptied", "", 1)
+	stays("spec.reset back to the value already applied", "2026-12-01T10:00:00Z", 1)
+	resetTo("2026-12-01T11:00:00Z")
+	if resets() != 2 {
+		t.Fatalf("a new kvo reset: %d resets, want 2", resets())
+	}
+	stays("spec.reset back to an older applied value (an old manifest applied again)", "2026-12-01T10:00:00Z", 2)
+	if err := e.c.Get(e.ctx, "Silo", "dev", "node", s); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Status.Image.AppliedResets(); !slices.Equal(got, []string{"2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z"}) {
+		t.Fatalf("applied resets %v", got)
+	}
+	resetTo("2026-12-01T12:00:00Z")
+	if resets() != 3 {
+		t.Fatalf("a third kvo reset: %d resets, want 3", resets())
+	}
+}
+
 // A readiness probe keeps the silo from being Ready until it passes.
 func TestReadiness(t *testing.T) {
 	e := setup(t)

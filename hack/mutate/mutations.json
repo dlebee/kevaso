@@ -5885,5 +5885,18 @@
    "./builtin/hostfirewall/nftables"
   ],
   "protects": "connections made before the real rules load are tracked from their first packet, so their replies aren't dropped as new"
+ },
+ {
+  "id": "G-1023",
+  "guard": "only a new spec.reset value is a reset request",
+  "file": "api/v1/silo_reset.go",
+  "find": "return reset != \"\" && !slices.Contains(img.AppliedResets(), reset)",
+  "replace": "return reset != \"\"",
+  "mutation": "a value already applied resets again",
+  "packages": [
+   "./api/v1",
+   "./internal/agent"
+  ],
+  "protects": "spec.reset put back to a value the silo already had applied (an old manifest applied again) wipes nothing"
  }
 ]
