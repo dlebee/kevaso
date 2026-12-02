@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -43,7 +44,8 @@ func TestLiveTartSiloPushesAPane(t *testing.T) {
 	}
 	before := os.Getenv("KEVASO_LIVE_BOUND") == "bridge"
 	hostexec.SetCommandParent(t.TempDir())
-	rt := &tart.Runtime{Host: hostexec.Local{}, StateDir: t.TempDir(), RunAs: os.Getenv("TART_USER"), Softnet: true, PullWait: time.Minute}
+	state := t.TempDir() // tart's logs, root's only: printed below when the test fails
+	rt := &tart.Runtime{Host: hostexec.Local{}, StateDir: state, RunAs: os.Getenv("TART_USER"), Softnet: true, PullWait: time.Minute}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	if err := rt.Install(ctx, func(s string) { t.Log(s) }); err != nil {
@@ -77,6 +79,23 @@ func TestLiveTartSiloPushesAPane(t *testing.T) {
 	t.Cleanup(func() {
 		if err := rt.Delete(context.Background(), id); err != nil {
 			t.Errorf("cleanup: %v", err)
+		}
+	})
+	t.Cleanup(func() { // runs before the delete, which removes the log
+		if !t.Failed() {
+			return
+		}
+		logs, _ := filepath.Glob(filepath.Join(state, "*.log"))
+		for _, l := range logs {
+			b, err := os.ReadFile(l)
+			if err != nil {
+				t.Logf("%s: %v", l, err)
+				continue
+			}
+			if len(b) > 16<<10 {
+				b = b[len(b)-16<<10:]
+			}
+			t.Logf("tart's log %s (its end):\n%s", filepath.Base(l), b)
 		}
 	})
 	cond := func(typ string) *meta.Condition {
