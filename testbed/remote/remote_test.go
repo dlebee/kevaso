@@ -585,3 +585,18 @@ func TestResetLeavesLabs(t *testing.T) {
 		t.Errorf("the port check doesn't ignore a lab's DNS on 10.77.N.1:53:\n%s", port)
 	}
 }
+
+// TestAddedPackages: a package the machine has that its baseline didn't is a leftover, once; one
+// that Leftovers already names isn't named twice, and a package in both isn't named.
+func TestAddedPackages(t *testing.T) {
+	base := hostreset.State{Packages: []string{"bash", "pollinate"}}
+	now := hostreset.State{Packages: []string{"bash", "docker.io", "libpixman-1-0", "pollinate"}}
+	got := addedPackages(base, now, []string{"package still installed: docker.io"})
+	want := []string{"package added since the baseline: libpixman-1-0"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("addedPackages = %q, want %q", got, want)
+	}
+	if got := addedPackages(base, base, nil); len(got) != 0 {
+		t.Fatalf("the same packages: %q, want none", got)
+	}
+}

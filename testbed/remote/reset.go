@@ -126,6 +126,23 @@ func withoutLabLeftover(left []string) []string {
 	return out
 }
 
+// addedPackages are the packages the machine has now that its baseline didn't, other than those
+// left already names. hostreset.Leftovers names only the packages Kevaso's runtimes watch: on a
+// user's host a package installed since is theirs. A test machine has no one else installing
+// anything, so here every added package is a leftover: a dependency apt pulled in during a reset
+// (#73's first purge installed nine) looks just like one Kevaso forgot. An upgrade of the machine
+// itself (a new kernel) adds packages too: TestMetalRebaseline records those.
+func addedPackages(base, now hostreset.State, left []string) []string {
+	var out []string
+	for _, p := range now.Packages {
+		if slices.Contains(base.Packages, p) || slices.Contains(left, "package still installed: "+p) {
+			continue
+		}
+		out = append(out, "package added since the baseline: "+p)
+	}
+	return out
+}
+
 // keepLabLinks makes the link step skip kvl* (a lab bridge such as kvlbr1).
 func keepLabLinks(steps []hostreset.Step) []hostreset.Step {
 	const old = "case \"$l\" in kvbr*|kvt*|kevaso*) ip link del \"$l\";; esac"
@@ -283,6 +300,7 @@ func (d *Driver) Check(ctx context.Context, base *State) error {
 			errs = append(errs, err)
 		} else {
 			left = withoutLabLeftover(hostreset.Leftovers(*base, now))
+			left = append(left, addedPackages(*base, now, left)...)
 		}
 	}
 	if err := hostreset.Report(checks, outputs, left); err != nil {
