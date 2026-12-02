@@ -449,7 +449,23 @@ for x in $(cat ` + hostpkg.InstalledFile + ` 2>/dev/null); do
   dpkg-query -W -f '${db:Status-Abbrev}' "$x" 2>/dev/null | grep -q '^i' && p="$p $x"
 done
 p=$(echo $p)
-[ -n "$p" ] || exit 0
+`
+}
+
+// recordedOrphans purges the dependencies Kevaso's install brought along (in its record) that
+// nothing needs once its packages are gone: the packages apt would autoremove now (a dry run),
+// those of them the record names, and no other. One apt autoremove would take the host's own
+// orphans too; a record's dependency some later package of the owner's needs isn't autoremovable,
+// so it stays.
+func recordedOrphans(apt string) string {
+	return `q=""
+if [ -s ` + hostpkg.InstalledFile + ` ]; then
+  for x in $(apt-get -s autoremove 2>/dev/null | awk '$1 == "Remv" {print $2}'); do
+    grep -qx "$x" ` + hostpkg.InstalledFile + ` && q="$q $x"
+  done
+fi
+q=$(echo $q)
+[ -z "$q" ] || ` + apt + ` purge -y -qq $q
 `
 }
 
@@ -594,6 +610,9 @@ rm -f `+StorageImage)
 	}
 	// Wait for the dpkg lock as the install does: apt-daily or unattended-upgrades holding it for a
 	// minute made the purge fail at once and left the packages behind.
+	// No blanket autoremove, ever: it purges every orphan apt knows of, the host's own too (on an
+	// OVH host's stock Ubuntu: pollinate, which was orphaned before Kevaso came). Only what Kevaso's
+	// install record names goes (the owner's call).
 	apt := "DEBIAN_FRONTEND=noninteractive apt-get -o " + hostpkg.LockTimeout
 	switch {
 	case in.PurgeRecorded:
@@ -601,9 +620,9 @@ rm -f `+StorageImage)
 		if len(ok) == 0 {
 			name = "purge what Kevaso's install record names"
 		}
-		add(name, recordedPurge(ok)+apt+" purge -y -qq $p && "+apt+" autoremove --purge -y -qq")
-	case len(ok) > 0:
-		add("purge "+strings.Join(ok, " "), apt+" purge -y -qq "+strings.Join(ok, " ")+" && "+apt+" autoremove --purge -y -qq")
+		add(name, recordedPurge(ok)+`[ -z "$p" ] || `+apt+" purge -y -qq $p\n"+recordedOrphans(apt))
+	case len(ok) > 0: // no record: what the plan names, and nothing apt would sweep along
+		add("purge "+strings.Join(ok, " "), apt+" purge -y -qq "+strings.Join(ok, " "))
 	}
 
 	// 6. Docker's configuration, files, the tests' /etc/hosts lines, users.

@@ -75,7 +75,10 @@ case "$*" in *'${Package}'*) for p in `+list+`; do echo "ii $p"; done; exit 0 ;;
 for p in `+list+`; do [ "$p" = "$last" ] && { printf ii; exit 0; }; done
 exit 1
 `)
-	write("apt-get", `echo "apt-get $*" >> `+calls+"\n")
+	// apt-get records its arguments; its dry-run autoremove lists $ORPHANS (what apt would remove).
+	write("apt-get", `echo "apt-get $*" >> `+calls+`
+case "$*" in *"-s autoremove"*) for x in $ORPHANS; do echo "Remv $x [1.0]"; done ;; esac
+`)
 	return dir, calls
 }
 
@@ -92,7 +95,9 @@ func TestACutOffInstallIsRecordedAndPurged(t *testing.T) {
 	if err := os.WriteFile(rec, []byte("docker.io\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	env := append(os.Environ(), "PATH="+dir+":/usr/bin:/bin")
+	// apt would autoremove somepkg (a dependency Kevaso's install brought, in the record) and
+	// pollinate (the host's own orphan, from before Kevaso: not in the record).
+	env := append(os.Environ(), "PATH="+dir+":/usr/bin:/bin", "ORPHANS=somepkg pollinate")
 	run := func(script string) string {
 		cmd := exec.Command("sh", "-c", strings.ReplaceAll(script, "/var/lib/kevaso-install/installed", rec))
 		cmd.Env = env
@@ -119,6 +124,14 @@ func TestACutOffInstallIsRecordedAndPurged(t *testing.T) {
 	c, _ := os.ReadFile(calls)
 	if !strings.Contains(string(c), "apt-get -o "+"DPkg::Lock::Timeout=300 purge -y -qq docker.io qemu-utils virtiofsd\n") {
 		t.Fatalf("apt-get was asked: %q (want docker.io and the recorded watched ones, not somepkg)", c)
+	}
+	// What the purge left orphaned goes only when the record names it: somepkg, not the host's
+	// pollinate. Never a blanket autoremove.
+	if !strings.Contains(string(c), "apt-get -o "+"DPkg::Lock::Timeout=300 purge -y -qq somepkg\n") {
+		t.Errorf("the recorded orphan wasn't purged: %q", c)
+	}
+	if strings.Contains(string(c), "pollinate") || strings.Contains(string(c), "autoremove --purge") {
+		t.Errorf("an orphan Kevaso didn't install was purged, or a blanket autoremove ran: %q", c)
 	}
 	// With nothing planned and nothing recorded, nothing is purged.
 	if err := os.WriteFile(rec, nil, 0o600); err != nil {
