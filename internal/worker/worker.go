@@ -433,7 +433,7 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 	for name, rt := range rts {
 		runtimes[name] = rt
 	}
-	a := &agent.Agent{Client: c, HostName: cfg.HostName, ProvidersDir: cfg.PluginsDir, Runtimes: runtimes, Clock: cfg.Clock, Log: cfg.Log, Nodes: nodes, Watermark: cfg.Watermark, Bound: bindings.Port,
+	a := &agent.Agent{Client: c, HostName: cfg.HostName, ProvidersDir: cfg.PluginsDir, Runtimes: runtimes, Clock: cfg.Clock, Log: cfg.Log, Nodes: nodes, Watermark: cfg.Watermark, Bound: EndpointBound(macProxy, bindings),
 		SiloAPI: cfg.SiloAPI,
 		Subnet6: func() string { v, _ := subnet6.Load().(string); return v },
 		RuntimeReady: func(name string) bool {
@@ -478,6 +478,17 @@ func Run(ctx context.Context, c *client.Client, cfg Config, rts map[string]Insta
 		}
 	}
 	a.Run(ctx)
+}
+
+// EndpointBound is the agent's Bound: the loaded bridge rules' bindings, which say which silo's
+// port an address on the silo bridge is (K-002). A Mac has no silo bridge and loads no rules, so
+// those bindings stay empty there and would refuse every guest: a macOS guest is known by its
+// address on the Mac's NAT alone, which softnet keeps it from forging (ADR 0012). nil there.
+func EndpointBound(mac bool, b *Bindings) func(netip.Addr) (string, bool) {
+	if mac {
+		return nil
+	}
+	return b.Port
 }
 
 // usesBridge reports whether a runtime puts its silos on the host's silo bridge (the firewall and
