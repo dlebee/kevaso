@@ -29,7 +29,7 @@ func newAptWorld(t *testing.T, installed, deps, alts, record []string) *aptWorld
 		}
 		return []byte(strings.Join(l, "\n") + "\n")
 	}
-	for f, l := range map[string][]string{w.state: installed, w.rec: record, filepath.Join(w.dir, "deps"): deps, filepath.Join(w.dir, "alts"): alts} {
+	for f, l := range map[string][]string{w.state: installed, w.rec: record, filepath.Join(w.dir, "deps"): deps, filepath.Join(w.dir, "alts"): alts, filepath.Join(w.dir, "providers"): nil} {
 		if err := os.WriteFile(f, lines(l), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -45,10 +45,12 @@ case "$*" in *'${Package}'*) while read p; do [ -n "$p" ] && echo "ii $p"; done 
 grep -qx "$last" $D/state && { printf ii; exit 0; }
 exit 1
 `)
-	// apt-cache rdepends --installed … X: the installed packages that depend on X.
+	// apt-cache rdepends --installed … X: the installed packages that depend on X, and, as the real
+	// one does, the alternatives that provide X whether installed or not (providers: "pkg X" lines).
 	write("apt-cache", `last=""; for a in "$@"; do last=$a; done
 echo "$last"; echo "Reverse Depends:"
 while read p d; do [ "$d" = "$last" ] && grep -qx "$p" $D/state && echo "  $p"; done < $D/deps
+while read p d; do [ "$d" = "$last" ] && echo " |$p"; done < $D/providers
 exit 0
 `)
 	// apt-get: -s purge prints what a purge of the arguments would do; purge does it. A dependent
@@ -168,5 +170,27 @@ func TestTheResetPurgesWhatItInstalled(t *testing.T) {
 	}
 	if _, err := os.Stat(w.note); !os.IsNotExist(err) {
 		t.Errorf("the noted package list stayed: %v", err)
+	}
+}
+
+// apt-cache rdepends --installed still lists an alternative that provides a package and isn't
+// installed (dnsmasq-base-lua for dnsmasq-base, on the OVH hosts): it needs nothing, so the
+// recorded package goes. Counting it kept dnsmasq-base, and through it docker.io, containerd, runc,
+// qemu-utils and ubuntu-virt.
+func TestTheResetPurgeIgnoresAProviderThatIsntInstalled(t *testing.T) {
+	w := newAptWorld(t,
+		[]string{"dnsmasq-base", "docker.io", "pollinate"},
+		[]string{"docker.io dnsmasq-base"},
+		nil,
+		[]string{"dnsmasq-base", "docker.io"})
+	if err := os.WriteFile(filepath.Join(w.dir, "providers"), []byte("dnsmasq-base-lua dnsmasq-base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := w.run(PlanInput{Purge: []string{"docker.io"}, PurgeRecorded: true})
+	if got := w.installed(); !slices.Equal(got, []string{"pollinate"}) {
+		t.Fatalf("installed after the reset: %v, want pollinate only\n%s", got, out)
+	}
+	if strings.Contains(out, "kept") {
+		t.Errorf("a provider that isn't installed kept a package: %q", out)
 	}
 }

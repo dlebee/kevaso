@@ -480,6 +480,9 @@ while [ -n "$changed" ]; do
     has "$keep" "$x" && continue
     for r in $(apt-cache rdepends --installed --no-recommends --no-suggests --no-enhances "$x" 2>/dev/null | awk 'NR > 2 {gsub(/[|]/, ""); print $1}'); do
       [ "$r" = "$x" ] && continue
+      # rdepends --installed still lists alternatives that provide x and aren't installed
+      # (dnsmasq-base-lua for dnsmasq-base): only an installed dependent needs x.
+      dpkg-query -W -f '${db:Status-Abbrev}' "$r" 2>/dev/null | grep -q '^ii' || continue
       if ! inrec "$r" || has "$keep" "$r"; then keep="$keep $x"; changed=1; break; fi
     done
   done
