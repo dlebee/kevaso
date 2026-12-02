@@ -76,6 +76,9 @@ for p in `+list+`; do [ "$p" = "$last" ] && { printf ii; exit 0; }; done
 exit 1
 `)
 	write("apt-get", `echo "apt-get $*" >> `+calls+"\n")
+	// apt-cache: no reverse dependencies. Without it the purge step asks the machine's own
+	// apt-cache (an Ubuntu CI runner has one) about its own packages, and keeps what they need.
+	write("apt-cache", "last=\"\"; for a in \"$@\"; do last=$a; done\necho \"$last\"; echo \"Reverse Depends:\"\nexit 0\n")
 	return dir, calls
 }
 
@@ -115,12 +118,12 @@ func TestACutOffInstallIsRecordedAndPurged(t *testing.T) {
 		t.Fatal(err)
 	}
 	steps := Plan(PlanInput{Purge: []string{"docker.io"}, PurgeRecorded: true})
-	run(steps[stepIndex(t, steps, "purge docker.io")].Script)
+	out := run(steps[stepIndex(t, steps, "purge docker.io")].Script)
 	c, _ := os.ReadFile(calls)
 	// Everything the record names that is installed, the dependency it brought (somepkg) too, in
 	// one transaction; nothing it doesn't name (adduser, the host's own), and never an autoremove.
 	if !strings.Contains(string(c), "apt-get -o "+"DPkg::Lock::Timeout=300 purge -y -qq docker.io qemu-utils somepkg virtiofsd\n") {
-		t.Fatalf("apt-get was asked: %q (want docker.io and every recorded package, in one purge)", c)
+		t.Fatalf("apt-get was asked: %q (want docker.io and every recorded package, in one purge)\nthe step said: %s", c, out)
 	}
 	if strings.Contains(string(c), "adduser") || strings.Contains(string(c), "reboot") || strings.Contains(string(c), "autoremove") {
 		t.Errorf("a package the record doesn't name was purged, or an autoremove ran: %q", c)
