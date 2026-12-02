@@ -31,6 +31,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -98,10 +99,30 @@ func (p *pair) hostFirewall(v string) {
 // labLink links the machines with a VXLAN and routes each private address to its machine. It
 // goes with the test. The host firewall is off on both while it does (see the file's comment).
 func (p *pair) labLink() {
-	p.hostFirewall(v1.FirewallOff)
-	p.t.Cleanup(func() { p.hostFirewall(v1.FirewallOn) })
 	p.t.Helper()
 	m1, m2 := p.m1.cfg.ExternalIP, p.m2.cfg.ExternalIP
+	if netv2FirewallOn() {
+		// The firewall stays on: what a host with a real private network meets. The underlay runs
+		// over the mesh (kevaso0 is an inside interface), standing in for a private NIC with no
+		// tunnel of its own to admit, and a watch table logs each new connection on the lab link
+		// that the firewall's rules would drop (it only logs: no verdict of its own).
+		m1, m2 = meshAddr(p.c1), meshAddr(p.c2)
+		p.t.Logf("host firewall left on (KEVASO_METAL_NETV2_FIREWALL=on): the lab link runs over the mesh (%s, %s)", m1, m2)
+		since := time.Now().UTC().Format("2006-01-02 15:04:05")
+		for _, c := range []*mt{p.c1, p.c2} {
+			c.mustSh(fwWatch)
+		}
+		p.t.Cleanup(func() {
+			for name, c := range map[string]*mt{metalHost: p.c1, metalHost2: p.c2} {
+				out, _ := c.sh("journalctl -k --no-pager --since '" + since + "' -o cat | grep -E 'kvt-fw-(in|fwd): ' || true")
+				p.t.Logf("%s: new connections on %s the host firewall would drop:\n%s", name, netLink, strings.TrimSpace(out))
+				_, _ = c.sh("nft delete table inet kvt-fwwatch 2>/dev/null; true")
+			}
+		})
+	} else {
+		p.hostFirewall(v1.FirewallOff)
+		p.t.Cleanup(func() { p.hostFirewall(v1.FirewallOn) })
+	}
 	link := func(c *mt, local, remote, mine string, routes ...string) {
 		script := fmt.Sprintf(`set -e
 ip link del %[1]s 2>/dev/null || true
@@ -127,6 +148,46 @@ ip link set %[1]s up
 		return err == nil, out
 	})
 }
+
+// netv2FirewallOn: NetV2 runs with the host firewall on (see labLink).
+func netv2FirewallOn() bool { return os.Getenv("KEVASO_METAL_NETV2_FIREWALL") == "on" }
+
+// synSource is the source address in a kernel log line of the watch table.
+var synSource = regexp.MustCompile(`SRC=(\S+) `)
+
+// meshAddr is a machine's mesh address (kevaso0's IPv4).
+func meshAddr(c *mt) string {
+	c.t.Helper()
+	a := strings.TrimSpace(c.mustSh("ip -4 -o addr show dev kevaso0 | awk '{print $4}' | cut -d/ -f1 | head -1"))
+	if a == "" {
+		c.t.Fatal("no mesh address on kevaso0")
+	}
+	return a
+}
+
+// fwWatch logs, before the host firewall's chains (priority filter - 2) and with no verdict of
+// its own, each new connection on the lab link that the firewall's rules would drop: in input,
+// anything but ICMP (its echo is let in); in forward, anything no DNAT made.
+const fwWatch = `nft -f - <<'NFT'
+table inet kvt-fwwatch
+delete table inet kvt-fwwatch
+table inet kvt-fwwatch {
+  chain watch_input {
+    type filter hook input priority filter - 2; policy accept;
+    iifname != "kvtlab0" return
+    ct state != new return
+    meta l4proto { icmp, ipv6-icmp } return
+    log prefix "kvt-fw-in: "
+  }
+  chain watch_forward {
+    type filter hook forward priority filter - 2; policy accept;
+    iifname != "kvtlab0" return
+    ct state != new return
+    ct status dnat return
+    log prefix "kvt-fw-fwd: "
+  }
+}
+NFT`
 
 // curlFrom is an HTTP GET from a machine (its body, or what went wrong).
 func curlFrom(c *mt, addr string, port int) (bool, string) {
@@ -220,18 +281,39 @@ func TestMetal2NetV2(t *testing.T) {
 	}
 
 	// Egress from the IP: machine 2 answers with the address it sees.
-	p.c2.mustSh(`systemctl stop kvt-whoami 2>/dev/null || true
-systemd-run --unit=kvt-whoami python3 -c '
-import http.server as h
-class H(h.BaseHTTPRequestHandler):
-    def do_GET(s):
-        b = s.client_address[0].encode(); s.send_response(200); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
-    def log_message(s, *a): pass
-h.HTTPServer(("` + netLink2 + `", 18309), H).serve_forever()'`)
-	c.eventually("egress source ip leaves from the IP's address", 2*time.Minute, func() (bool, string) {
-		out, _ := c.in(ns, "mail", `python3 -c "import urllib.request as u; print(u.urlopen('http://`+netLink2+`:18309/', timeout=5).read().decode())" 2>&1`)
-		return strings.TrimSpace(out) == netMail, out
-	})
+	if netv2FirewallOn() {
+		// With the host firewall on, machine 2 drops a new connection to one of its own processes
+		// (a whoami listener there would be behind its policy drop), as a real outside server's
+		// host would not. The source is read where it arrives instead: the watch table logs the
+		// silo's SYN on the lab link, with its address, before the firewall's verdict. Every SYN
+		// seen must come from the IP's address.
+		since := strings.TrimSpace(p.c2.mustSh("date -u '+%Y-%m-%d %H:%M:%S'"))
+		c.eventually("egress source ip leaves from the IP's address (its SYN as it reaches machine 2)", 2*time.Minute, func() (bool, string) {
+			_, _ = c.in(ns, "mail", `python3 -c "import urllib.request as u; u.urlopen('http://`+netLink2+`:18309/', timeout=3)" 2>&1`)
+			out := p.c2.mustSh("journalctl -k --no-pager -o cat --since '" + since + "' | grep 'kvt-fw-in: ' | grep 'DST=" + netLink2 + " ' | grep 'DPT=18309 ' || true")
+			srcs := map[string]bool{}
+			for _, m := range synSource.FindAllStringSubmatch(out, -1) {
+				srcs[m[1]] = true
+			}
+			if len(srcs) == 0 {
+				return false, "no SYN to " + netLink2 + ":18309 seen on " + netLink + " yet"
+			}
+			return len(srcs) == 1 && srcs[netMail], fmt.Sprint("sources seen: ", srcs)
+		})
+	} else {
+		p.c2.mustSh(`systemctl stop kvt-whoami 2>/dev/null || true
+	systemd-run --unit=kvt-whoami python3 -c '
+	import http.server as h
+	class H(h.BaseHTTPRequestHandler):
+	    def do_GET(s):
+	        b = s.client_address[0].encode(); s.send_response(200); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
+	    def log_message(s, *a): pass
+	h.HTTPServer(("` + netLink2 + `", 18309), H).serve_forever()'`)
+		c.eventually("egress source ip leaves from the IP's address", 2*time.Minute, func() (bool, string) {
+			out, _ := c.in(ns, "mail", `python3 -c "import urllib.request as u; print(u.urlopen('http://`+netLink2+`:18309/', timeout=5).read().decode())" 2>&1`)
+			return strings.TrimSpace(out) == netMail, out
+		})
+	}
 
 	// The Internal service on the same silo: allowFrom, across the mesh.
 	c.eventually("the Internal service answers the silo allowFrom names", 2*time.Minute, func() (bool, string) {
