@@ -13,7 +13,9 @@
 //   - the API (6443) on a system node, and etcd's peer port (2380) from the other system nodes;
 //   - DNS (53, UDP and TCP) on the addresses the host answers names on for its network or for
 //     anyone, when its spec.network.dns turns them on (ADR 0010 §5: the operator's opt-in);
-//   - what reaches the host from inside (Spec.Inside): each filtered by its own rules;
+//   - what reaches the host from inside (Spec.Inside): each filtered by its own rules; the
+//     operator's trusted interfaces (spec.firewall.trust) are inside too;
+//   - the operator's openings (Spec.Allow, spec.firewall.allow): a port from its sources only;
 //   - the ICMP that keeps a network working and a DHCP client's replies;
 //   - Open (Track, at start): everything let in, but connections tracked;
 //   - forwarded: a new connection from outside that no DNAT made is dropped (a HostPort Service's
@@ -26,6 +28,8 @@ package hostfirewall
 import (
 	"context"
 	"net/netip"
+
+	v1 "kevaso.com/core/api/v1"
 )
 
 // Driver is one kind of host firewall: what turns a Spec into the host's own rules.
@@ -78,10 +82,20 @@ type Spec struct {
 	// external): 53, UDP and TCP, open to them from anywhere. The operator's opt-in (ADR 0010 §5);
 	// an internal address is reached only from its own network anyway.
 	DNSAddrs []netip.Addr
+	// Allow are the operator's openings (Host spec.firewall.allow): a port or range, over one
+	// protocol, from the sources given only; an IPv4 source opens it over IPv4, an IPv6 one over IPv6.
+	Allow []Allow
 	// Inside are the interfaces whose traffic to the host is someone else's to filter: the silo
 	// bridge, the mesh's, the sandbox endpoint's, the container engines' (a trailing * matches a
 	// prefix).
 	Inside []string
+}
+
+// Allow is one opening: Ports over Protocol (tcp, udp) from From.
+type Allow struct {
+	Ports    v1.PortRange
+	Protocol string
+	From     []netip.Prefix
 }
 
 // DefaultInside are the interfaces of Kevaso's and the container engines' that are always inside.

@@ -3,6 +3,8 @@ package kvoadm
 import (
 	"strings"
 	"testing"
+
+	v1 "kevaso.com/core/api/v1"
 )
 
 // --firewall=off and --firewall off both say it; anything but on or off is refused; unsaid, it
@@ -44,5 +46,27 @@ func TestAssessFirewallOff(t *testing.T) {
 	}
 	if l, n := level(map[string]string{"arch": "x86_64", "ufw": "active", factFirewallOff: "yes"}); l != "warn" || !strings.Contains(n, "51820") {
 		t.Fatalf("off: %s %q", l, n)
+	}
+}
+
+// --firewall=on|off sets spec.firewall.mode and keeps the Host's allow and trust: on is the mode
+// left out, and a firewall with nothing else said is no spec.firewall at all.
+func TestWithFirewallMode(t *testing.T) {
+	if f := withFirewallMode(nil, v1.FirewallOn); f != nil {
+		t.Errorf("on, nothing else: %+v", f)
+	}
+	if f := withFirewallMode(nil, ""); f != nil {
+		t.Errorf("unsaid: %+v", f)
+	}
+	if f := withFirewallMode(nil, v1.FirewallOff); f == nil || f.Mode != v1.FirewallOff || firewallMode(f) != v1.FirewallOff {
+		t.Errorf("off: %+v", f)
+	}
+	kept := &v1.HostFirewall{Mode: v1.FirewallOff, Allow: []v1.FirewallAllow{{Port: "9100", Protocol: "tcp", From: []string{"10.0.0.0/8"}}}, Trust: []string{"eth1"}}
+	f := withFirewallMode(kept, v1.FirewallOn)
+	if f == nil || f.Mode != "" || len(f.Allow) != 1 || len(f.Trust) != 1 || firewallMode(f) != v1.FirewallOn {
+		t.Errorf("on, with allow and trust: %+v", f)
+	}
+	if kept.Mode != v1.FirewallOff {
+		t.Error("the Host's own spec changed in place")
 	}
 }

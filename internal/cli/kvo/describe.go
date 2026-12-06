@@ -849,14 +849,27 @@ func restartLine(s *v1.Silo) string {
 // says it went.
 func hostFirewall(h *v1.Host) string {
 	if !h.FirewallIsOn() {
-		return "off (spec.firewall: off): Kevaso keeps no rules of its own on this host"
+		return "off (spec.firewall.mode: off): Kevaso keeps no rules of its own on this host; never recommended, even on a private network"
+	}
+	var extra string
+	if f := h.Spec.Firewall; f != nil {
+		var allow []string
+		for _, a := range f.Allow {
+			allow = append(allow, fmt.Sprintf("%s/%s from %s", a.Port, strings.ToLower(a.Protocol), strings.Join(a.From, ",")))
+		}
+		if len(allow) > 0 {
+			extra += "; allows " + strings.Join(allow, "; ")
+		}
+		if len(f.Trust) > 0 {
+			extra += "; trusts " + strings.Join(f.Trust, ", ")
+		}
 	}
 	c := meta.FindCondition(h.Status.Conditions, v1.ConditionHostFirewall)
 	switch {
 	case c == nil:
-		return "on (not reported yet)"
+		return "on (not reported yet)" + extra
 	case c.Status == meta.ConditionTrue:
-		return "on: " + c.Message
+		return "on: " + c.Message + extra
 	}
-	return fmt.Sprintf("on, not applied: %s: %s", c.Reason, c.Message)
+	return fmt.Sprintf("on, not applied: %s: %s%s", c.Reason, c.Message, extra)
 }

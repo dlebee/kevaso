@@ -145,7 +145,7 @@ func AssessWith(facts map[string]string, sup Supported) []CheckResult {
 		case facts[factFirewallOff] == "yes":
 			add("warn", fw, "active", "Kevaso's host firewall is off for this host (--firewall=off): "+fw+" is its firewall, so it must let in SSH, UDP 51820 from the cluster's hosts and, on a system node, 6443")
 		default:
-			add("fail", fw, "active", "Kevaso's host firewall (nftables) would fight its rules: turn "+fw+" off (ufw disable; systemctl disable --now firewalld) first, or keep it and pass --firewall=off")
+			add("fail", fw, "active", "Kevaso's host firewall (nftables) would fight its rules: turn "+fw+" off (ufw disable; systemctl disable --now firewalld) first, and put what it let in on the Host's spec.firewall.allow (--firewall=off keeps "+fw+" instead: possible, never recommended)")
 		}
 	}
 	return out

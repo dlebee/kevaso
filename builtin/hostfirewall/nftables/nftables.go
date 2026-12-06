@@ -140,6 +140,18 @@ func Rules(s hostfirewall.Spec) (string, error) {
 			w("    ip6 daddr %s meta l4proto { tcp, udp } th dport 53 accept", addrSet(v6))
 		}
 	}
+	for _, a := range s.Allow { // the operator's openings: from their sources only, per family
+		if a.Protocol != "tcp" && a.Protocol != "udp" || a.Ports.From < 1 || a.Ports.To > 65535 || a.Ports.From > a.Ports.To {
+			continue
+		}
+		v4, v6 := splitPrefixes(a.From)
+		if len(v4) > 0 {
+			w("    ip saddr %s %s dport %s accept", prefixSet(v4), a.Protocol, a.Ports)
+		}
+		if len(v6) > 0 {
+			w("    ip6 saddr %s %s dport %s accept", prefixSet(v6), a.Protocol, a.Ports)
+		}
+	}
 	w("    icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } accept")
 	w("    icmpv6 type { echo-request, destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert, mld-listener-query } accept")
 	w("    udp sport 67 udp dport 68 accept")                       // a DHCP client's replies (often broadcast: not a tracked reply)
@@ -209,6 +221,37 @@ func addrSet(l []netip.Addr) string {
 	s := make([]string, len(l))
 	for i, a := range l {
 		s[i] = a.String()
+	}
+	return "{ " + strings.Join(s, ", ") + " }"
+}
+
+// splitPrefixes are the valid prefixes of l by family, masked, once each.
+func splitPrefixes(l []netip.Prefix) (v4, v6 []netip.Prefix) {
+	for _, p := range l {
+		if !p.IsValid() {
+			continue
+		}
+		p = p.Masked()
+		if p.Addr().Is4() {
+			if !slices.Contains(v4, p) {
+				v4 = append(v4, p)
+			}
+		} else if !slices.Contains(v6, p) {
+			v6 = append(v6, p)
+		}
+	}
+	return v4, v6
+}
+
+// prefixSet is an nftables set of prefixes (a one-host prefix written as its address).
+func prefixSet(l []netip.Prefix) string {
+	s := make([]string, len(l))
+	for i, p := range l {
+		if p.IsSingleIP() {
+			s[i] = p.Addr().String()
+		} else {
+			s[i] = p.String()
+		}
 	}
 	return "{ " + strings.Join(s, ", ") + " }"
 }

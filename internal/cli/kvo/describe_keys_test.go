@@ -123,8 +123,12 @@ func TestDescribeHostFirewall(t *testing.T) {
 	if got := hostFirewall(h); got != "on, not applied: Conflict: ufw is active" {
 		t.Fatal(got)
 	}
-	h.Spec.Firewall = v1.FirewallOff
-	if got := hostFirewall(h); !strings.HasPrefix(got, "off (spec.firewall: off)") {
+	h.Spec.Firewall = &v1.HostFirewall{Allow: []v1.FirewallAllow{{Port: "9100", Protocol: "tcp", From: []string{"10.0.0.0/8"}}}, Trust: []string{"eth1"}}
+	if got := hostFirewall(h); !strings.HasSuffix(got, "; allows 9100/tcp from 10.0.0.0/8; trusts eth1") {
+		t.Fatal(got)
+	}
+	h.Spec.Firewall = &v1.HostFirewall{Mode: v1.FirewallOff}
+	if got := hostFirewall(h); !strings.HasPrefix(got, "off (spec.firewall.mode: off)") || !strings.Contains(got, "never recommended") {
 		t.Fatal(got)
 	}
 }

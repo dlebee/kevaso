@@ -55,13 +55,25 @@ mesh, and it needs nothing from the operator.
   `kvoadm reset` removes the table with Kevaso's others.
 - **Said on the Host.** The `HostFirewall` condition: `True Applied`, or `False` with `Conflict`,
   `Failed` (nft refused it) or `Off`. `kvo describe host` shows it on a `Firewall:` line.
-- **Off for one host.** The Host's `spec.firewall: off` (on when absent; `on` says so) turns it
-  off: the agent removes its rules and the kept file, so a restart loads nothing, and the condition
-  says `Off`. kvoadm sets it with `--firewall=off` (`--firewall=on` back) on `system install`,
-  `system add` and `worker install`; rerunning `worker install` with the flag changes an existing
-  host. With it off, UFW or firewalld active is no longer refused at install: kvoadm's check warns
-  that it is then the host's firewall and must let in SSH, the mesh port and, on a system node,
-  6443. `hostfirewall.On(host)` is the one place the switch is read.
+- **What a host must take besides, said on its Host.** `spec.firewall.allow` lets in a port (or a
+  range) over one protocol from the sources it lists only:
+  `allow: [{ port: 9100, protocol: tcp, from: [10.0.0.0/8] }]`. Both protocol and from are
+  required: an entry with no source would open nothing, so it is refused, and anyone is written out.
+  An IPv4 source opens it over IPv4 and an IPv6 one over IPv6, so `0.0.0.0/0` is anyone over IPv4
+  only and IPv6 needs `::/0` too. `spec.firewall.trust` lists interfaces whose traffic is let in
+  like the mesh's (`trust: [eth1, vxlan100, wg*]`): an operator's own tunnel or private network,
+  each name filtered by the operator, not by Kevaso. Both are the operator's to keep narrow: an
+  opening from the cluster's private network still lets in whatever on that network is compromised.
+- **Off is possible, never recommended.** `spec.firewall: { mode: off }` (on when absent; `on` says
+  so) turns it off: the agent removes its rules and the kept file, so a restart loads nothing, and
+  the condition says `Off`. It is not recommended on any host, not even one behind a private
+  network: a host can be attacked from its own LAN. Nothing in Kevaso needs it off, and nothing
+  should: what a host must take goes in `allow` and `trust`. With it off, `allow` and `trust` are
+  refused (they would do nothing). kvoadm sets it with `--firewall=off` (`--firewall=on` back) on
+  `system install`, `system add` and `worker install`; rerunning `worker install` with the flag
+  changes an existing host. With it off, UFW or firewalld active is no longer refused at install:
+  kvoadm's check warns that it is then the host's firewall and must let in SSH, the mesh port and,
+  on a system node, 6443. `hostfirewall.On(host)` is the one place the switch is read.
 
 ## Not in it
 

@@ -42,6 +42,8 @@ import (
 //
 //   - a reboot comes back with the firewall on, and so does an upgrade;
 //
+//   - an opening of the operator's (spec.firewall.allow) lets a port in from its sources only;
+//
 //   - a host turned off (--firewall=off) keeps no table, even through a restart, and kvo describe
 //     host says so; turned on again, it is back;
 //
@@ -344,7 +346,8 @@ spec:
 	}
 	sshOpen("after an upgrade")
 
-	// 5b. Off for one host (kvoadm worker install … --firewall=off: the Host's spec.firewall: off):
+	// 5b. Off for one host (kvoadm worker install … --firewall=off: the Host's spec.firewall.mode: off;
+	// possible, never recommended):
 	// it keeps no table, through a restart of its kevasod too, kvo describe host says so, and the
 	// other host keeps its own; --firewall=on brings it back.
 	w2Install := func(fw string) {
@@ -380,7 +383,7 @@ spec:
 	noTable("turned off")
 	var desc, descErr bytes.Buffer
 	kvo.Run(ctx, []string{"describe", "host", "w-2"}, nil, &desc, &descErr)
-	if !strings.Contains(desc.String(), "off (spec.firewall: off)") {
+	if !strings.Contains(desc.String(), "off (spec.firewall.mode: off)") {
 		t.Errorf("kvo describe host w-2 doesn't say the firewall is off:\n%s%s", desc.String(), descErr.String())
 	}
 	if _, err := sh("w2", "systemctl restart kevasod"); err != nil {
@@ -401,6 +404,56 @@ spec:
 	if !strings.Contains(table("w2"), "policy drop") {
 		t.Error("w-2's firewall isn't back on")
 	}
+
+	// 5c. An opening of the operator's (spec.firewall.allow): a listener of w-2's own on 9100 is
+	// let in from the client's address only (not from cp-1), and closed again once the entry goes.
+	if _, err := sh("w2", `systemd-run --unit=kvt-allow python3 -c 'import socket
+s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("0.0.0.0", 9100)); s.listen()
+while True:
+  c, _ = s.accept(); c.close()'`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = sh("w2", "systemctl stop kvt-allow 2>/dev/null; true") })
+	setAllow := func(allow []v1.FirewallAllow) {
+		t.Helper()
+		for try := 0; ; try++ {
+			var o, e bytes.Buffer
+			kvo.Run(ctx, []string{"get", "host", "w-2", "-o", "json"}, nil, &o, &e)
+			var h v1.Host
+			if err := json.Unmarshal(o.Bytes(), &h); err != nil {
+				t.Fatalf("host w-2: %v %s", err, e.String())
+			}
+			h.Spec.Firewall = nil
+			if len(allow) > 0 {
+				h.Spec.Firewall = &v1.HostFirewall{Allow: allow}
+			}
+			b, _ := json.Marshal(h)
+			var ao, ae bytes.Buffer
+			if kvo.Run(ctx, []string{"apply", "-f", "-"}, bytes.NewReader(b), &ao, &ae) == 0 {
+				return
+			}
+			if try >= 9 {
+				t.Fatalf("apply w-2's firewall: %s%s", ao.String(), ae.String())
+			}
+			time.Sleep(time.Second)
+		}
+	}
+	if reaches("client", w2IP, 9100) {
+		t.Fatal("w-2's own listener on 9100 answered before any allow")
+	}
+	setAllow([]v1.FirewallAllow{{Port: "9100", Protocol: "tcp", From: []string{clientIP + "/32"}}})
+	eventually("allow 9100/tcp from the client: it answers the client", 2*time.Minute, func() (bool, string) {
+		return reaches("client", w2IP, 9100), table("w2")
+	})
+	if reaches("cp", w2IP, 9100) {
+		t.Error("allow from the client let cp-1 in too")
+	} else {
+		t.Log("allow from the client: cp-1 still dropped")
+	}
+	setAllow(nil)
+	eventually("the allow removed: 9100 closed again", 2*time.Minute, func() (bool, string) {
+		return !reaches("client", w2IP, 9100), table("w2")
+	})
 
 	// 6. A host that leaves: gone from the others' rules. (Off first, then removed from the cluster.)
 	if _, err := sh("w2", "systemctl stop kevasod kevaso-fence"); err != nil {
