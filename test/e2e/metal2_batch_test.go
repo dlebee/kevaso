@@ -232,7 +232,10 @@ func TestMetal2ResetTakenBack(t *testing.T) {
 			t.Fatalf("write: %d %s", code, out)
 		}
 	}
-	marker := func() string { got, _ := c.in(ns, "box", "cat /root/marker 2>&1 || echo fresh"); return strings.TrimSpace(got) }
+	marker := func() string {
+		got, _ := c.in(ns, "box", "cat /root/marker 2>&1 || echo fresh")
+		return strings.TrimSpace(got)
+	}
 	applied := func() string {
 		var s v1.Silo
 		_ = json.Unmarshal([]byte(c.must("", "get", "silo", "box", "-n", ns, "-o", "json")), &s)
