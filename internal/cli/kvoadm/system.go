@@ -841,6 +841,9 @@ func convertHeld(ctx context.Context, c *client.Client, kc *admconfig.Config, h 
 		}
 		cur.Spec.Components.ControlPlane = &v1.ControlPlaneSpec{StateOnly: h.dbOnly(), HoldAsLearner: true}
 		if h.Firewall != "" {
+			if err := offRefused(h.Name, h.Firewall, cur.Spec.Firewall); err != nil {
+				return err
+			}
 			cur.Spec.Firewall = withFirewallMode(cur.Spec.Firewall, h.Firewall)
 		}
 		err := c.Update(ctx, &cur)

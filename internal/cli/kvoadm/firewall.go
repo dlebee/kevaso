@@ -33,11 +33,20 @@ func withFirewallMode(f *v1.HostFirewall, v string) *v1.HostFirewall {
 	return &next
 }
 
+// offRefused says why --firewall=off can't be applied to a Host whose spec.firewall has allow or
+// trust (the owner's call: refused, never cleared): what to do first. nil: it can. Pure.
+func offRefused(name, v string, f *v1.HostFirewall) error {
+	if v != v1.FirewallOff || f == nil || len(f.Allow) == 0 && len(f.Trust) == 0 {
+		return nil
+	}
+	return fmt.Errorf("host %s has spec.firewall.allow/trust: remove them first (kvoadm kvo get host %s -o yaml > %s.yaml, delete spec.firewall's allow and trust, kvoadm kvo apply -f %s.yaml), then --firewall=off; off is never recommended", name, name, name, name)
+}
+
 // setFirewall sets a Host's spec.firewall.mode to v (--firewall=on|off; "": not said, nothing
 // changes), keeping its allow and trust, retrying on a conflict (its kevasod writes the Host's
 // status as it goes). The host's firewall agent follows it: off removes its rules (ADR 0015). On
-// a Host whose spec.firewall has allow or trust, off is refused by the control plane (they do
-// nothing while it's off, and are never cleared silently): nothing changes and the error says so.
+// a Host whose spec.firewall has allow or trust, off is refused (they'd do nothing while it's off,
+// and are never cleared): offRefused says what to do first, before anything is written.
 func setFirewall(ctx context.Context, c *client.Client, name, v string, say func(string, ...any)) error {
 	if v == "" {
 		return nil
@@ -49,6 +58,9 @@ func setFirewall(ctx context.Context, c *client.Client, name, v string, say func
 		}
 		if firewallMode(h.Spec.Firewall) == v {
 			return nil
+		}
+		if err := offRefused(name, v, h.Spec.Firewall); err != nil {
+			return err // said before anything is written: off with allow or trust is refused (the owner's call)
 		}
 		h.Spec.Firewall = withFirewallMode(h.Spec.Firewall, v)
 		err := c.Update(ctx, &h)
