@@ -480,8 +480,16 @@ Host spec.internalIP!
   Host h: a host needs spec.internalIP (its address on its own network), spec.externalIP (its address reachable from outside it), or both
 Host spec.components={}
   Host h: a host needs at least one component: controlPlane or worker
-Host spec.firewall="disabled"
-  Host h: spec.firewall: "disabled": want on or off (absent: on)
+Host spec.firewall={"mode":"disabled"}
+  Host h: spec.firewall.mode: "disabled": want on or off (absent: on)
+Host spec.firewall={"allow":[{"port":9100,"protocol":"tcp"}]}
+  Host h: spec.firewall.allow[0]: port 9100/tcp: from is required: with no source it would open nothing; anyone is 0.0.0.0/0 (IPv4) and ::/0 (IPv6), written out
+Host spec.firewall={"allow":[{"port":9100,"from":["10.0.0.0/8"]}]}
+  Host h: spec.firewall.allow[0]: port 9100: protocol is required: tcp or udp
+Host spec.firewall={"mode":"off","trust":["eth1"]}
+  Host h: spec.firewall: mode off with allow or trust: they do nothing while it's off; remove them, or leave the firewall on (off is never recommended)
+Host spec.firewall={"trust":["eth 1"]}
+  Host h: spec.firewall.trust[0]: "eth 1": an interface name (at most 15 characters, no space, quote, slash or colon), or a prefix of one ending in *
 Host spec.components.worker={"taints":[{"key":"k","effect":"NoExecute"}]}
   Host h: every taint needs a key and an effect of NoSchedule or PreferNoSchedule (there's no NoExecute: silos are stateful)
 Host spec.components.worker={"runtimes":[{"name":"kvm"}]}

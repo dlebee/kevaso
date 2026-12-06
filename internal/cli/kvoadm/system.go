@@ -774,7 +774,7 @@ func joinHeld(ctx context.Context, c *client.Client, kc *admconfig.Config, h Sys
 	o.Cluster, o.keys = kc.Cluster(), kc.Folder()
 	host := &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"},
 		ObjectMeta: meta.ObjectMeta{Name: o.Name},
-		Spec: v1.HostSpec{InternalIP: o.InternalIP, ExternalIP: o.ExternalIP, Region: o.Region, Zone: o.Zone, Firewall: o.Firewall,
+		Spec: v1.HostSpec{InternalIP: o.InternalIP, ExternalIP: o.ExternalIP, Region: o.Region, Zone: o.Zone, Firewall: withFirewallMode(nil, o.Firewall),
 			Components: v1.HostComponents{ControlPlane: &v1.ControlPlaneSpec{StateOnly: o.StateOnly, HoldAsLearner: true}}}}
 	switch err := c.Create(ctx, host); {
 	case client.IsAlreadyExists(err): // declared by a run that stopped: held all the same
@@ -841,7 +841,10 @@ func convertHeld(ctx context.Context, c *client.Client, kc *admconfig.Config, h 
 		}
 		cur.Spec.Components.ControlPlane = &v1.ControlPlaneSpec{StateOnly: h.dbOnly(), HoldAsLearner: true}
 		if h.Firewall != "" {
-			cur.Spec.Firewall = h.Firewall
+			if err := offRefused(h.Name, h.Firewall, cur.Spec.Firewall); err != nil {
+				return err
+			}
+			cur.Spec.Firewall = withFirewallMode(cur.Spec.Firewall, h.Firewall)
 		}
 		err := c.Update(ctx, &cur)
 		if err == nil {

@@ -15,7 +15,7 @@ package e2e
 //
 // The lab link stands in for a provider's private network, which Kevaso's host firewall would
 // drop (its VXLAN underlay, UDP 4799, and what arrives on kvtlab0, an interface the firewall
-// can't know): the test turns the firewall off on both hosts (spec.firewall: off) before it
+// can't know): the test turns the firewall off on both hosts (spec.firewall.mode: off) before it
 // builds the link, and on again when it ends. The firewall's own coverage is TestHostFirewall
 // (Lima) and every other metal test, which run with it on.
 //
@@ -61,10 +61,13 @@ func (p *pair) hostFirewall(v string) {
 	for _, name := range []string{metalHost, metalHost2} {
 		for try := 0; ; try++ {
 			h := c.hostNamed(name)
-			if h.Spec.Firewall == v || v == v1.FirewallOn && h.Spec.Firewall == "" {
+			if h.FirewallIsOn() == (v == v1.FirewallOn) {
 				break
 			}
-			h.Spec.Firewall = v
+			h.Spec.Firewall = nil // on: the mode left out
+			if v == v1.FirewallOff {
+				h.Spec.Firewall = &v1.HostFirewall{Mode: v1.FirewallOff}
+			}
 			b, _ := json.Marshal(h)
 			out, code := c.kvo(string(b), "apply", "-f", "-")
 			if code == 0 {

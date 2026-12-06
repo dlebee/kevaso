@@ -6,9 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/builtin/hostfirewall"
 )
 
@@ -149,6 +151,7 @@ func TestRealNFTTakesTheFirewall(t *testing.T) {
 		"bare":    {SSHPorts: []int{22}},
 		"onepeer": {SSHPorts: []int{22}, MeshPorts: []int{51820}, SystemNode: true},
 		"open":    {SSHPorts: []int{22}, Open: true},
+		"allow":   {SSHPorts: []int{22}, Allow: []hostfirewall.Allow{{Ports: v1.PortRange{From: 9100, To: 9100}, Protocol: "tcp", From: prefixes("10.0.0.0/8", "2001:db8::/32")}, {Ports: v1.PortRange{From: 8000, To: 8100}, Protocol: "udp", From: prefixes("0.0.0.0/0")}}, Inside: append(slices.Clone(hostfirewall.DefaultInside), "eth1", "wg*")},
 		"dns":     {SSHPorts: []int{22}, DNSAddrs: addrs("203.0.113.12", "10.0.0.12", "2001:db8::12")},
 	} {
 		text, err := Rules(s)
@@ -225,4 +228,43 @@ func TestDNSRules(t *testing.T) {
 	if text, _ := Rules(hostfirewall.Spec{SSHPorts: []int{22}}); strings.Contains(text, "53") {
 		t.Errorf("53 opened with no DNS listener asked for:\n%s", text)
 	}
+}
+
+// The operator's openings: a port (or range) over its protocol from its sources only, an IPv4
+// rule for IPv4 sources and an IPv6 one for IPv6 ones; trusted interfaces are inside.
+func TestAllowAndTrustRules(t *testing.T) {
+	text, err := Rules(hostfirewall.Spec{SSHPorts: []int{22},
+		Allow: []hostfirewall.Allow{
+			{Ports: v1.PortRange{From: 9100, To: 9100}, Protocol: "tcp", From: prefixes("10.0.0.0/8", "192.0.2.7/32")},
+			{Ports: v1.PortRange{From: 8000, To: 8100}, Protocol: "udp", From: prefixes("::/0")},
+		},
+		Inside: append(slices.Clone(hostfirewall.DefaultInside), "eth1", "wg*")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"ip saddr { 10.0.0.0/8, 192.0.2.7 } tcp dport 9100 accept",
+		"ip6 saddr { ::/0 } udp dport 8000-8100 accept",
+		`"eth1", "wg*" } accept`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in:\n%s", want, text)
+		}
+	}
+	for _, not := range []string{"ip6 saddr { 10.", "ip saddr { ::", "udp dport 9100", "tcp dport 8000"} {
+		if strings.Contains(text, not) {
+			t.Errorf("%q in:\n%s", not, text)
+		}
+	}
+	if text, _ := Rules(hostfirewall.Spec{SSHPorts: []int{22}, Allow: []hostfirewall.Allow{{Ports: v1.PortRange{From: 9100, To: 9100}, Protocol: "tcp"}}}); strings.Contains(text, "9100") {
+		t.Errorf("an opening with no source opened something:\n%s", text)
+	}
+}
+
+func prefixes(l ...string) []netip.Prefix {
+	var out []netip.Prefix
+	for _, s := range l {
+		out = append(out, netip.MustParsePrefix(s))
+	}
+	return out
 }

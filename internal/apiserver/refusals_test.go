@@ -310,7 +310,11 @@ var refusals = []refusal{
 	// Host
 	{"Host", []string{`spec.internalIP!`}, "a host needs spec.internalIP"},
 	{"Host", []string{`spec.components={}`}, "a host needs at least one component"},
-	{"Host", []string{`spec.firewall="disabled"`}, "spec.firewall: \"disabled\": want on or off"},
+	{"Host", []string{`spec.firewall={"mode":"disabled"}`}, "spec.firewall.mode: \"disabled\": want on or off"},
+	{"Host", []string{`spec.firewall={"allow":[{"port":9100,"protocol":"tcp"}]}`}, "spec.firewall.allow[0]: port 9100/tcp: from is required"},
+	{"Host", []string{`spec.firewall={"allow":[{"port":9100,"from":["10.0.0.0/8"]}]}`}, "protocol is required: tcp or udp"},
+	{"Host", []string{`spec.firewall={"mode":"off","trust":["eth1"]}`}, "mode off with allow or trust"},
+	{"Host", []string{`spec.firewall={"trust":["eth 1"]}`}, "spec.firewall.trust[0]"},
 	{"Host", []string{`spec.components.worker={"taints":[{"key":"k","effect":"NoExecute"}]}`}, "every taint needs a key and an effect"},
 	{"Host", []string{`spec.components.worker={"runtimes":[{"name":"kvm"}]}`}, "unknown runtime in spec.components.worker.runtimes"},
 	{"Host", []string{`spec.internalIP="fd00::1"`}, `spec.internalIP: "fd00::1" is IPv6: the internal IP is IPv4`},

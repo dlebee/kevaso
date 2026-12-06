@@ -95,14 +95,14 @@ func TestAgentKeep(t *testing.T) {
 	if st, reason, msg := a.keep(ctx, w1, hosts); st != meta.ConditionFalse || reason != "Conflict" || msg != conflict || len(applied) != 1 {
 		t.Fatalf("conflict: %v %s %q", st, reason, msg)
 	}
-	conflict, w1.Spec.Firewall = "", v1.FirewallOff
+	conflict, w1.Spec.Firewall = "", &v1.HostFirewall{Mode: v1.FirewallOff}
 	if st, reason, _ := a.keep(ctx, w1, hosts); st != meta.ConditionFalse || reason != "Off" || removed != 1 {
 		t.Fatalf("off: %v %s %d", st, reason, removed)
 	}
 	if _, err := os.Stat(filepath.Join(dir, KeptFile(d))); !os.IsNotExist(err) {
 		t.Fatal("rules kept for a host turned off")
 	}
-	w1.Spec.Firewall = v1.FirewallOn
+	w1.Spec.Firewall = &v1.HostFirewall{Mode: v1.FirewallOn}
 	d.load = func(string) error { return errors.New("nft: syntax error") }
 	if st, reason, msg := a.keep(ctx, w1, hosts); st != meta.ConditionFalse || reason != "Failed" || !strings.Contains(msg, "syntax") {
 		t.Fatalf("failed: %v %s %q", st, reason, msg)
@@ -129,14 +129,17 @@ func (d *fakeDriver) Conflicts(context.Context) (string, error) {
 	return d.conflicts(), nil
 }
 
-// The one switch: on unless the Host says firewall: off.
+// The one switch: on unless the Host says firewall: {mode: off}.
 func TestOn(t *testing.T) {
 	for v, want := range map[string]bool{"": true, v1.FirewallOn: true, v1.FirewallOff: false} {
 		h := host("h", "10.0.0.1", "", false, false)
-		h.Spec.Firewall = v
+		h.Spec.Firewall = &v1.HostFirewall{Mode: v}
 		if On(h) != want {
 			t.Errorf("%q: %v", v, On(h))
 		}
+	}
+	if h := host("h", "10.0.0.1", "", false, false); !On(h) {
+		t.Error("no spec.firewall: off")
 	}
 }
 
@@ -231,5 +234,26 @@ func TestSpecForDNS(t *testing.T) {
 	h.Spec.Network.DNS = []string{v1.NetworkExternal}
 	if s := SpecFor(h, nil); len(s.DNSAddrs) != 0 {
 		t.Errorf("no external address, yet: %v", s.DNSAddrs)
+	}
+}
+
+// spec.firewall's openings and trusted interfaces reach the spec: each allow entry parsed, and the
+// trusted interfaces added to the default inside ones (never in their place).
+func TestSpecForAllowAndTrust(t *testing.T) {
+	h := host("w", "10.0.0.5", "", false, false)
+	if s := SpecFor(h, nil); len(s.Allow) != 0 || s.Inside != nil {
+		t.Fatalf("no spec.firewall: %+v %v", s.Allow, s.Inside)
+	}
+	h.Spec.Firewall = &v1.HostFirewall{
+		Allow: []v1.FirewallAllow{{Port: "9100", Protocol: "tcp", From: []string{"10.0.0.0/8", "2001:db8::/32"}}, {Port: "8000-8100", Protocol: "UDP", From: []string{"192.0.2.7"}}},
+		Trust: []string{"eth1", "wg*"},
+	}
+	s := SpecFor(h, nil)
+	if len(s.Allow) != 2 || s.Allow[0].Ports != (v1.PortRange{From: 9100, To: 9100}) || s.Allow[0].Protocol != "tcp" || len(s.Allow[0].From) != 2 ||
+		s.Allow[1].Ports != (v1.PortRange{From: 8000, To: 8100}) || s.Allow[1].Protocol != "udp" || s.Allow[1].From[0].String() != "192.0.2.7/32" {
+		t.Errorf("allow %+v", s.Allow)
+	}
+	if want := append(slices.Clone(DefaultInside), "eth1", "wg*"); !slices.Equal(s.Inside, want) {
+		t.Errorf("inside %v, want %v", s.Inside, want)
 	}
 }

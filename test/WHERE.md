@@ -12,7 +12,7 @@ for linux and darwin (`make vet-tags`), so tagged code cannot rot, but compiling
 |---|---|---|---|
 | `e2e` | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | 21 | 1 |
 | `metal` | bare metal (test/e2e/METAL.md) | 11 | 0 |
-| `metal` | two bare-metal machines (test/e2e/METAL.md) | 48 | 0 |
+| `metal` | two bare-metal machines (test/e2e/METAL.md) | 49 | 0 |
 | `metal` | one bare-metal machine (test/e2e/METAL.md) | 33 | 0 |
 
 CI's `e2e` job (ubuntu-latest, KVM, no SSH to itself) runs the tests in `test/e2e/ci-expected.txt`, and
@@ -65,6 +65,7 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestMetal2InitStepUnderACut | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2ResetTakenBack | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2RootDiskGoesAfterAConfirmedMove | test/e2e/metal2_batch_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
+| TestMetal2FirewallAllow | test/e2e/metal2_fwallow_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2StartClaimFreshThroughSlowInit | test/e2e/metal2_hc2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2StuckStopIsNotStopped | test/e2e/metal2_hc2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |
 | TestMetal2UnreadableWatermarkClearsItself | test/e2e/metal2_hc2_test.go | two bare-metal machines (test/e2e/METAL.md) | skips |

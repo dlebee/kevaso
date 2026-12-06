@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"kevaso.com/core/api/client"
@@ -64,6 +65,21 @@ func SpecFor(self *v1.Host, hosts []*v1.Host) Spec {
 	}
 	cp := self.Spec.Components.ControlPlane
 	s.SystemNode = cp != nil
+	if f := self.Spec.Firewall; f != nil { // the operator's: openings from given sources, and trusted interfaces
+		for _, a := range f.Allow {
+			if p, err := a.Parse(); err == nil { // admission refuses the rest
+				s.Allow = append(s.Allow, Allow{Ports: p.Ports, Protocol: p.Protocol, From: p.From})
+			}
+		}
+		for _, n := range f.Trust {
+			if v1.ValidInterfaceName(n) {
+				if s.Inside == nil {
+					s.Inside = slices.Clone(DefaultInside)
+				}
+				s.Inside = append(s.Inside, n)
+			}
+		}
+	}
 	for _, n := range self.Spec.Network.DNS { // where the worker's DNS listens for outside askers (worker.DNSListeners)
 		if a, err := netip.ParseAddr(self.IPOn(n)); err == nil && a.IsGlobalUnicast() {
 			s.DNSAddrs = append(s.DNSAddrs, a)
