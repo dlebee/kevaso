@@ -117,6 +117,14 @@ type testWorker struct {
 // joinWorker does what kvoadm worker install and kevasod worker do, in-process.
 func joinWorker(t *testing.T, ctx context.Context, admin *client.Client, server string, caPEM []byte, dir, name string, rt *fake.Runtime) *testWorker {
 	t.Helper()
+	return joinWorkerEvery(t, ctx, admin, server, caPEM, dir, name, rt, 100*time.Millisecond)
+}
+
+// joinWorkerEvery is joinWorker with the worker's heartbeat every beat. Each beat writes its Host's
+// status, so a test that writes the Host's spec (a drain) slows it: under load, ten conflict
+// retries can all lose to a 100ms beat (production beats every 10s).
+func joinWorkerEvery(t *testing.T, ctx context.Context, admin *client.Client, server string, caPEM []byte, dir, name string, rt *fake.Runtime, beat time.Duration) *testWorker {
+	t.Helper()
 	if err := admin.Create(ctx, &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"}, ObjectMeta: meta.ObjectMeta{Name: name},
 		Spec: v1.HostSpec{InternalIP: "127.0.0.2", Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "cloud-hypervisor"}}}}}}); err != nil && !client.IsAlreadyExists(err) {
 		t.Fatal(err)
@@ -137,7 +145,7 @@ func joinWorker(t *testing.T, ctx context.Context, admin *client.Client, server 
 	}
 	wctx, cancel := context.WithCancel(ctx)
 	wc := worker.Config{HostName: name, Runtimes: []string{"cloud-hypervisor"}, DataDir: wdir, Clock: clock.Real{}, Log: func(string, ...any) {}}
-	go worker.Heartbeat(wctx, c, name, 100*time.Millisecond, clock.Real{}, func(string, ...any) {}, nil)
+	go worker.Heartbeat(wctx, c, name, beat, clock.Real{}, func(string, ...any) {}, nil)
 	go worker.Run(wctx, c, wc, map[string]worker.Installer{"cloud-hypervisor": fakeInstaller{rt}})
 	return &testWorker{name: name, rt: rt, cancel: cancel}
 }
@@ -204,11 +212,13 @@ func TestLosingAHost(t *testing.T) {
 	if ids, _ := rt2.List(ctx); len(ids) != 0 {
 		t.Fatalf("w2 started %v by itself", ids)
 	}
-	// The person: w1 is off, recreate stateless on w2, once w2 is Ready (joinWorker returns before
-	// w2's first heartbeat has made it so: on a slow runner the move found w2 not Ready).
+	// The person: w1 is off, recreate stateless on w2, once w2 and its runtime are Ready (joinWorker
+	// returns before w2's first heartbeat has made them so: on a slow runner the move found w2, then
+	// its runtime, not Ready).
 	for {
 		var h v1.Host
-		if err := admin.Get(ctx, "Host", "", "w2", &h); err == nil && meta.IsTrue(h.Status.Conditions, "Ready") {
+		if err := admin.Get(ctx, "Host", "", "w2", &h); err == nil && meta.IsTrue(h.Status.Conditions, "Ready") &&
+			h.Status.Runtimes["cloud-hypervisor"].State == "Ready" {
 			break
 		}
 		select {
@@ -274,7 +284,7 @@ func TestDrainingAHost(t *testing.T) {
 	handler := func(kri.ID, []string, []byte) (string, int) { return "", 0 }
 	rt1 := fake.New()
 	rt1.Handler = handler
-	joinWorker(t, ctx, admin, server, cp.CA.PEM, dir, "w1", rt1)
+	joinWorkerEvery(t, ctx, admin, server, cp.CA.PEM, dir, "w1", rt1, time.Second)
 	_ = admin.Create(ctx, ns("demo"))
 	precious, stateless := silo("precious", "demo"), silo("stateless", "demo")
 	stateless.Spec.Availability.OnHostLoss = v1.OnHostLossRecreate
@@ -284,7 +294,7 @@ func TestDrainingAHost(t *testing.T) {
 	}
 	rt2 := fake.New()
 	rt2.Handler = handler
-	joinWorker(t, ctx, admin, server, cp.CA.PEM, dir, "w2", rt2)
+	joinWorkerEvery(t, ctx, admin, server, cp.CA.PEM, dir, "w2", rt2, time.Second)
 
 	out, errs, code := run(ctx, kvoadmCmd, "", "host", "drain", "w1")
 	if code != 0 || !strings.Contains(out, "demo/stateless: recreated elsewhere") || !strings.Contains(out, "demo/precious stays: onHostLoss isn't set, and its default, Wait, pins it to w1") {
@@ -297,7 +307,7 @@ func TestDrainingAHost(t *testing.T) {
 	// A new silo doesn't land on the cordoned host.
 	_ = admin.Create(ctx, silo("new", "demo"))
 	waitSilo(t, ctx, admin, "new", func(s *v1.Silo) bool { return s.Status.Host == "w2" })
-	if _, _, code := run(ctx, kvoadmCmd, "", "host", "uncordon", "w1"); code != 0 {
-		t.Fatal("uncordon")
+	if out, errs, code := run(ctx, kvoadmCmd, "", "host", "uncordon", "w1"); code != 0 {
+		t.Fatalf("uncordon: %d\n%s%s", code, out, errs)
 	}
 }

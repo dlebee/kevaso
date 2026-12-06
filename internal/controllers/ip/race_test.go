@@ -61,8 +61,17 @@ func TestHostIPTakesItsHostsAddressByName(t *testing.T) {
 	ctl := &ipctl.Controller{Client: c, IPs: run("IP"), Silos: run("Silo"), Services: run("Service"), Hosts: run("Host")}
 	reconcile := func() v1.IP {
 		t.Helper()
-		if _, err := ctl.Reconcile(ctx, engine.Key{Kind: "IP", Namespace: "d", Name: "mail"}); err != nil {
-			t.Fatal(err)
+		// The controller reads the IP from its cache, which may not have seen its own last status
+		// write yet: that write is then a conflict, which the engine retries; so does this.
+		for try := 0; ; try++ {
+			_, err := ctl.Reconcile(ctx, engine.Key{Kind: "IP", Namespace: "d", Name: "mail"})
+			if err == nil {
+				break
+			}
+			if !client.IsConflict(err) || try >= client.ConflictTries-1 {
+				t.Fatal(err)
+			}
+			must(client.BackOff(ctx, try))
 		}
 		var x v1.IP
 		must(c.Get(ctx, "IP", "d", "mail", &x))

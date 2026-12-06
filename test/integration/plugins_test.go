@@ -44,6 +44,16 @@ func goBuild(t *testing.T, dir, out, pkg string, ldflags ...string) string {
 // plugin installed for this OS, run through kvo against a real API server with bob's kvo login
 // session (his RBAC, a short-lived token, never his refresh token), upgraded, and removed.
 func TestKvoPlugins(t *testing.T) {
+	// The plugins, built for this machine before the cluster starts (its context has 30 seconds,
+	// and three builds under load can take longer): the example, twice, and (Unix) a probe that reports
+	// what a plugin is given.
+	bin := t.TempDir()
+	saveExe := kvo.Executable
+	kvoBin := goBuild(t, bin, "kvo", "./cmd/kvo")
+	kvo.Executable = func() (string, error) { return kvoBin, nil }
+	defer func() { kvo.Executable = saveExe }()
+	v1 := goBuild(t, bin, "kvo-whoami-1", "./examples/kvo-plugin", "-X main.version=v0.1.0")
+	v2 := goBuild(t, bin, "kvo-whoami-2", "./examples/kvo-plugin", "-X main.version=v0.2.0")
 	c := newCluster(t)
 	home := t.TempDir()
 	cfgPath := filepath.Join(home, "config.yaml")
@@ -84,15 +94,6 @@ func TestKvoPlugins(t *testing.T) {
 	ok("login", login[1], "--ca", login[2], "--context", "bob")
 	ok("ns", "payments")
 
-	// The plugins, built for this machine: the example, twice, and (Unix) a probe that reports
-	// what a plugin is given.
-	bin := t.TempDir()
-	saveExe := kvo.Executable
-	kvoBin := goBuild(t, bin, "kvo", "./cmd/kvo")
-	kvo.Executable = func() (string, error) { return kvoBin, nil }
-	defer func() { kvo.Executable = saveExe }()
-	v1 := goBuild(t, bin, "kvo-whoami-1", "./examples/kvo-plugin", "-X main.version=v0.1.0")
-	v2 := goBuild(t, bin, "kvo-whoami-2", "./examples/kvo-plugin", "-X main.version=v0.2.0")
 	read := func(p string) []byte {
 		b, err := os.ReadFile(p)
 		if err != nil {
