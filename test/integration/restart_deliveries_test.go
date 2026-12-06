@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"kevaso.com/core/api/client"
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/agent"
@@ -87,14 +88,22 @@ func TestSecretRevokedWhileTheAgentWasDownGoesAfterItsRestart(t *testing.T) {
 	stop() // kevasod stops; the silo keeps running
 	<-done
 
-	// While it's down, the silo loses the secret.
-	var cur v1.Silo
-	if err := c.admin.Get(c.ctx, "Silo", "web3", "one", &cur); err != nil {
-		t.Fatal(err)
-	}
-	cur.Spec.Secrets = nil
-	if err := c.admin.Update(c.ctx, &cur); err != nil {
-		t.Fatal(err)
+	// While it's down, the silo loses the secret. A status write that lands between the read and
+	// the update (the agent's last, a controller's) is a conflict: read again and retry, as a real
+	// client does.
+	for {
+		var cur v1.Silo
+		if err := c.admin.Get(c.ctx, "Silo", "web3", "one", &cur); err != nil {
+			t.Fatal(err)
+		}
+		cur.Spec.Secrets = nil
+		err := c.admin.Update(c.ctx, &cur)
+		if err == nil {
+			break
+		}
+		if !client.IsConflict(err) || c.ctx.Err() != nil {
+			t.Fatal(err)
+		}
 	}
 	second, cancel := context.WithTimeout(c.ctx, 10*time.Second)
 	defer cancel()

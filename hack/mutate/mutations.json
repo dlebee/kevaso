@@ -1547,7 +1547,7 @@
   "id": "G-180",
   "guard": "worker: the agent's local endpoint takes the loaded rules' bindings (K-079)",
   "file": "internal/worker/worker.go",
-  "find": "Bound: bindings.Port,",
+  "find": "Bound: EndpointBound(macProxy, bindings),",
   "replace": "",
   "mutation": "Bound not set on the agent",
   "packages": [
@@ -5898,5 +5898,17 @@
    "./internal/agent"
   ],
   "protects": "spec.reset put back to a value the silo already had applied (an old manifest applied again) wipes nothing"
+ },
+ {
+  "id": "G-1024",
+  "guard": "worker: a Linux worker's local endpoint asks the loaded bridge bindings which silo an address is (K-002), a Mac's doesn't (ADR 0012)",
+  "file": "internal/worker/worker.go",
+  "find": "\tif mac {\n\t\treturn nil\n\t}\n\treturn b.Port",
+  "replace": "\treturn nil",
+  "mutation": "no bridge bindings on a Linux worker either",
+  "packages": [
+   "./internal/worker"
+  ],
+  "protects": "a secret reaches only the silo, host and delivery it was granted for"
  }
 ]

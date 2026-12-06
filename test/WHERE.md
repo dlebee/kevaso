@@ -189,3 +189,4 @@ The variable gates the test: without it, it skips.
 - KEVASO_DOCKER_TEST: TestEnvRuntimeOnRealDocker (builtin/kri/container)
 - KEVASO_DOCKER_TEST: TestSecretArgsOnARealEngine (builtin/kri/container)
 - KEVASO_K010: TestSubresourceWildcardsNeverReachPowerfulSubresources (internal/rbac)
+- KEVASO_LIVE_BOUND: TestLiveTartSiloPushesAPane (test/integration)

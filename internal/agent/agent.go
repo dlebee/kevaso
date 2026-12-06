@@ -410,9 +410,7 @@ func (a *Agent) Run(ctx context.Context) {
 		go a.endpoint.ServeEndpoint(ctx, a.EndpointListen)
 	}
 	if a.SandboxEndpointTLS != nil {
-		a.sandboxEndpoint = &Endpoint{Client: a.Client, HostName: a.HostName, Log: a.Log, Held: a.ControlPlaneHeld,
-			API: a.siloAPI(), APIFor: a.runsAsAccount, Hosts: SandboxHosts()}
-		a.sandboxEndpoint.Identify = a.sandboxEndpoint.ByToken
+		a.sandboxEndpoint = a.newSandboxEndpoint()
 		if a.ProxyAs != nil {
 			a.sandboxEndpoint.Proxy = func(w http.ResponseWriter, r *http.Request, id kri.ID, host string) {
 				a.ProxyAs(w, r, id.Namespace, id.Name, host)
@@ -2135,6 +2133,16 @@ func (a *Agent) applyPolicy(ctx context.Context, rt kri.Policied, s *v1.Silo) er
 }
 
 var _ engine.Controller = (*Agent)(nil)
+
+// newSandboxEndpoint is the endpoint OpenShell silos reach (sandboxendpoint.go), knowing them by
+// their identity token. It takes no panes: a pane pushed there is answered 404, "this host takes
+// no panes".
+func (a *Agent) newSandboxEndpoint() *Endpoint {
+	e := &Endpoint{Client: a.Client, HostName: a.HostName, Log: a.Log, Held: a.ControlPlaneHeld,
+		API: a.siloAPI(), APIFor: a.runsAsAccount, Hosts: SandboxHosts()}
+	e.Identify = e.ByToken
+	return e
+}
 
 // keepEndpoint registers the silo with its host's local endpoint while it needs it (ADR 0009), at
 // the address its runtime gave it, and forgets it otherwise. Runtimes that enforce egress
