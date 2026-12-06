@@ -35,8 +35,9 @@ func withFirewallMode(f *v1.HostFirewall, v string) *v1.HostFirewall {
 
 // setFirewall sets a Host's spec.firewall.mode to v (--firewall=on|off; "": not said, nothing
 // changes), keeping its allow and trust, retrying on a conflict (its kevasod writes the Host's
-// status as it goes). The host's firewall agent follows it: off removes its rules (ADR 0015). Off
-// with allow or trust is refused by the control plane: they do nothing while off.
+// status as it goes). The host's firewall agent follows it: off removes its rules (ADR 0015). On
+// a Host whose spec.firewall has allow or trust, off is refused by the control plane (they do
+// nothing while it's off, and are never cleared silently): nothing changes and the error says so.
 func setFirewall(ctx context.Context, c *client.Client, name, v string, say func(string, ...any)) error {
 	if v == "" {
 		return nil
