@@ -585,17 +585,17 @@
  },
  {
   "id": "G-050",
-  "guard": "silo controller: restarts elsewhere only while the fence is armed",
+  "guard": "HostUnreachable says a silent host's fence stops the silo only when that fence is armed",
   "file": "internal/controllers/silo/silo.go",
   "find": "case !fenceArmed(s):",
   "replace": "case false:",
-  "mutation": "check removed",
+  "mutation": "a fence never armed is described as stopping the silo",
   "packages": [
    "./internal/controllers/silo",
    "./internal/controlplane",
    "./test/integration"
   ],
-  "protects": "a silo never runs on two hosts"
+  "protects": "a person is not told to wait for a fence stop that will not come"
  },
  {
   "id": "G-056",
