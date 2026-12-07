@@ -33,6 +33,13 @@ type siloFS struct {
 	noTar bool // an image without tar
 }
 
+// tarless reads noTar under the lock the test sets it under (an exec runs on the agent's goroutine).
+func (f *siloFS) tarless() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.noTar
+}
+
 func (f *siloFS) program(sleeping chan<- struct{}) func(context.Context, kri.ID, kri.ExecRequest) int {
 	return func(ctx context.Context, _ kri.ID, req kri.ExecRequest) int {
 		cmd := req.Command
@@ -75,7 +82,7 @@ func (f *siloFS) program(sleeping chan<- struct{}) func(context.Context, kri.ID,
 			sleeping <- struct{}{}
 			<-ctx.Done() // until killed
 			return -1
-		case cmd[0] == "tar" && f.noTar:
+		case cmd[0] == "tar" && f.tarless():
 			errOut(`exec: "tar": executable file not found in $PATH`)
 			return 127
 		case cmd[0] == "tar" && cmd[1] == "-xf":

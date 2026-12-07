@@ -4257,11 +4257,11 @@
  },
  {
   "id": "G-800",
-  "guard": "a kept volume is not a detach that has started",
+  "guard": "an unmounted volume is not a detach that has started",
   "file": "internal/controllers/provider/volumes.go",
   "find": "detachStarted := strings.HasPrefix(priorMessage, \"detaching from \")",
-  "replace": "detachStarted := vs.Kept || strings.HasPrefix(priorMessage, \"detaching from \")",
-  "mutation": "a volume that is only kept is detached when it is put back",
+  "replace": "detachStarted := !vs.Mounted || strings.HasPrefix(priorMessage, \"detaching from \")",
+  "mutation": "a volume taken out and unmounted is detached when it is put back",
   "packages": [
    "./internal/controllers/provider"
   ],
