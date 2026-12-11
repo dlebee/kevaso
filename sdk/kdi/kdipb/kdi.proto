@@ -19,7 +19,7 @@ message DNSInfo { repeated string names = 1; } // the DNS providers it serves
 message Record {
   string provider = 1;
   string name = 2; // fully qualified, no trailing dot
-  string type = 3; // A | AAAA | TXT
+  string type = 3; // A | AAAA | TXT | CNAME
   repeated string values = 4;
   int32 ttl = 5;
   string owner = 6; // a driver never changes a record set someone else owns

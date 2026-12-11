@@ -555,11 +555,21 @@ func (f *Fake) EnsureRecord(_ context.Context, r kdi.Record) error {
 		return err
 	}
 	k := r.Name + "/" + r.Type
-	if cur, ok := f.Records[k]; ok && cur.Owner != r.Owner {
-		return fmt.Errorf("%s is owned by %q: %w", k, cur.Owner, driver.ErrConflict)
+	if who := f.nameOwner(r.Name); who != "" && who != r.Owner { // one owner per name, as real providers keep it
+		return fmt.Errorf("%s is owned by %q: %w", r.Name, who, driver.ErrConflict)
 	}
 	f.Records[k] = r
 	return nil
+}
+
+// nameOwner is who owns name's records ("": nobody). Called with f.mu held.
+func (f *Fake) nameOwner(name string) string {
+	for _, cur := range f.Records {
+		if cur.Name == name {
+			return cur.Owner
+		}
+	}
+	return ""
 }
 
 // DeleteRecord implements kdi.DNS.

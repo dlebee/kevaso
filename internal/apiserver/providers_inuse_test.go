@@ -78,7 +78,10 @@ func TestAProviderWithBalancersAddressesOrDNSIsNotDeleted(t *testing.T) {
 		&v1.IP{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "IP"}, ObjectMeta: meta.ObjectMeta{Name: "kept", Namespace: "dev"},
 			Spec: v1.IPSpec{Type: v1.IPTypeProvider, Provider: "acme", Region: "r1"}},
 		&v1.IngressClass{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "IngressClass"}, ObjectMeta: meta.ObjectMeta{Name: "public"},
-			Spec: v1.IngressClassSpec{Controller: v1.IngressController{Driver: "nginx", Namespace: "kevaso-system", Silo: "ingress"}, DNS: &v1.IngressDNS{Provider: "acme-dns"}}},
+			Spec: v1.IngressClassSpec{Controller: v1.IngressController{Driver: "nginx", Namespace: "kevaso-system", Silo: "ingress"}, DNS: &v1.IngressDNS{Provider: "acme-dns"},
+				Hosts: []v1.HostAssignment{{Host: "api.example.com", Namespaces: []string{"dev"}}}}},
+		&v1.DNSRecord{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "DNSRecord"}, ObjectMeta: meta.ObjectMeta{Name: "api", Namespace: "dev"},
+			Spec: v1.DNSRecordSpec{Provider: "acme-dns", Name: "api.example.com", Type: "TXT", Values: []string{"hello"}}},
 	}
 	for _, o := range users {
 		if err := c.Create(ctx, o); err != nil {
@@ -86,12 +89,12 @@ func TestAProviderWithBalancersAddressesOrDNSIsNotDeleted(t *testing.T) {
 		}
 	}
 	err := c.Delete(ctx, "Provider", "", "acme")
-	for _, want := range []string{"provider acme is in use", "silo (its load balancer) dev/shop", "IP dev/kept", "IngressClass (its DNS) public"} {
+	for _, want := range []string{"provider acme is in use", "silo (its load balancer) dev/shop", "IP dev/kept", "IngressClass (its DNS) public", "DNSRecord dev/api"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("deleting a Provider in use: %v; want %q", err, want)
 		}
 	}
-	for _, k := range [][3]string{{"Silo", "dev", "shop"}, {"IP", "dev", "kept"}, {"IngressClass", "", "public"}} {
+	for _, k := range [][3]string{{"Silo", "dev", "shop"}, {"IP", "dev", "kept"}, {"IngressClass", "", "public"}, {"DNSRecord", "dev", "api"}} {
 		if err := c.Delete(ctx, k[0], k[1], k[2]); err != nil {
 			t.Fatal(err)
 		}

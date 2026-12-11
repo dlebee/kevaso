@@ -18,15 +18,15 @@ import (
 var (
 	allVerbs     = []string{"get", "list", "watch", "create", "update", "patch", "delete", v1.VerbUse, v1.VerbReadValue, v1.VerbWrite, v1.VerbApprove, v1.VerbOpen}
 	allResources = []string{
-		"silos", "silosets", "services", "vmimages", "serviceaccounts", "egresspolicies", "openshellpolicies", "ingresses", "certificates",
+		"silos", "silosets", "services", "vmimages", "serviceaccounts", "egresspolicies", "openshellpolicies", "ingresses", "certificates", "dnsrecords",
 		"silos/status", "silos/exec", "silos/move", "silos/restore-settle", "silos/ssh", "silos/files", "silos/usage", v1.ResourceExposure, "silosets/scale",
-		"serviceaccounts/token", "services/expose-public", "ingresses/publish-public",
+		"serviceaccounts/token", "services/expose-public", "ingresses/publish-public", v1.ResourceDNSPublish,
 		"secrets", "approvals", "panes", "leases", "ips", "ipsets", "roles", "rolebindings", "runs",
 		"hosts", "hosts/confirm-off", "hosts/usage", "namespaces", "clusterroles", "clusterrolebindings", "kinddefinitions", "validationpolicies", "issuers", "ingressclasses",
 	}
 	rw        = []string{"get", "list", "watch", "create", "update", "patch", "delete"}
 	ro        = []string{"get", "list", "watch"}
-	workloadR = []string{"silos", "silosets", "services", "vmimages", "serviceaccounts", "openshellpolicies", "ingresses", "certificates", "volumeclaims"}
+	workloadR = []string{"silos", "silosets", "services", "vmimages", "serviceaccounts", "openshellpolicies", "ingresses", "certificates", "volumeclaims", "dnsrecords"}
 )
 
 // grants is a role's spec: resource → the verbs it allows (secrets' list and write aliases
@@ -45,7 +45,7 @@ func expected() map[string]grants {
 	secretsWrite := []string{v1.VerbWrite, "create", "update", "patch", "delete"}
 	return map[string]grants{
 		"admin": grants{}.add(rw, append(slices.Clone(workloadR), "roles", "rolebindings")...).
-			add([]string{"create"}, "silos/exec", "silos/move", "serviceaccounts/token", "services/expose-public", "ingresses/publish-public", "silos/ssh").
+			add([]string{"create"}, "silos/exec", "silos/move", "serviceaccounts/token", "services/expose-public", "ingresses/publish-public", v1.ResourceDNSPublish, "silos/ssh").
 			add([]string{"get", "create"}, "silos/files").
 			add([]string{"get", "list"}, "silos/usage").
 			add(slices.Concat(secretsMeta, secretsWrite, []string{v1.VerbReadValue, v1.VerbApprove}), "secrets").

@@ -640,7 +640,13 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 		e.Register(balancers, engine.Options{Workers: 2})
 		e.Register(provider.ServiceBalancers{Balancers: balancers}, engine.Options{Workers: 2})
 		e.Register(&provider.Volumes{Client: c, Silos: silos, Hosts: hosts, Plugins: reg, Records: cd.store, Providers: known, Gates: gates}, engine.Options{Workers: 2})
-		e.Register(&provider.IngressDNS{Client: c, Ingresses: ingresses, Classes: classes, Plugins: reg, Cluster: cfg.ClusterName, Clock: cfg.Clock}, engine.Options{Workers: 1})
+		// DNS records: an Ingress on a class with dns makes and owns one per host name; Records
+		// publishes every DNSRecord, those and the ones written by hand, through its provider.
+		dnsRecords := newInf("DNSRecord")
+		e.Register(&provider.IngressDNS{Client: c, Ingresses: ingresses, Classes: classes, Records: dnsRecords, Clock: cfg.Clock}, engine.Options{Workers: 1})
+		e.Register(&provider.Records{Client: c, Records: dnsRecords, Ingresses: ingresses, Plugins: reg, Cluster: cfg.ClusterName, Clock: cfg.Clock}, engine.Options{Workers: 2})
+		dnsRecords.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "DNSRecord", Namespace: k.Namespace, Name: k.Name}) })
+		go dnsRecords.Run(ctx)
 		classes.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "IngressClass", Name: k.Name}) })
 		// Which controller side the registry uses, in each Provider's status (active).
 		e.Register(&provider.HostDaemons{Client: c, Providers: providers, Daemons: daemons, Hosts: hosts, Plugins: reg, Host: cfg.HostName}, engine.Options{Workers: 1})

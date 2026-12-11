@@ -5910,5 +5910,154 @@
    "./internal/worker"
   ],
   "protects": "a secret reaches only the silo, host and delivery it was granted for"
+ },
+ {
+  "id": "G-1025",
+  "guard": "a DNSRecord being deleted unpublishes only a set no other record of its namespace still publishes",
+  "file": "internal/controllers/provider/dnsrecord.go",
+  "find": "if pub := r.Status.Published; pub != nil && !c.shared(r, pub) {",
+  "replace": "if pub := r.Status.Published; pub != nil {",
+  "mutation": "a deleted duplicate deletes the record the older one publishes",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a DNS record is deleted only with the object that published it"
+ },
+ {
+  "id": "G-1026",
+  "guard": "of two DNSRecords of a namespace with one name and type, only the older publishes",
+  "file": "internal/controllers/provider/dnsrecord.go",
+  "find": "if w := c.winner(r); w != nil && w.Name != r.Name {",
+  "replace": "if w := c.winner(r); w != nil && false {",
+  "mutation": "both publish (and fight over) the same record set",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a DNS record is deleted only with the object that published it"
+ },
+ {
+  "id": "G-1027",
+  "guard": "a DNSRecord made by an Ingress goes when that Ingress is gone, or another one has its name",
+  "file": "internal/controllers/provider/dnsrecord.go",
+  "find": "if client.IsNotFound(err) || (err == nil && ing.UID != ref.UID) {",
+  "replace": "if client.IsNotFound(err) {",
+  "mutation": "a recreated Ingress's predecessor's record stays",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a public name is not left pointing at what no longer asks for it"
+ },
+ {
+  "id": "G-1028",
+  "guard": "a DNS name someone else owns is reported, never written over",
+  "file": "internal/controllers/provider/dnsrecord.go",
+  "find": "\tcase errors.Is(err, driver.ErrConflict):\n\t\treturn c.condition(ctx, r, nil, meta.ConditionFalse, \"OwnedElsewhere\", err.Error(), 5*time.Minute)",
+  "replace": "\tcase errors.Is(err, driver.ErrConflict):\n\t\treturn c.condition(ctx, r, &want, meta.ConditionTrue, \"Published\", \"\", 5*time.Minute)",
+  "mutation": "a refused record is reported as published (and deleted later as if it were ours)",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a DNS record is deleted only with the object that published it"
+ },
+ {
+  "id": "G-1029",
+  "guard": "an Ingress doesn't take over a DNSRecord it didn't make",
+  "file": "internal/controllers/provider/dns.go",
+  "find": "if r := ingressRef(&cur); r == nil || r.UID != ing.UID {",
+  "replace": "if r := ingressRef(&cur); r != nil && false {",
+  "mutation": "a hand-written record under the Ingress's record name is overwritten",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a person's record keeps what they wrote"
+ },
+ {
+  "id": "G-1030",
+  "guard": "an Ingress being deleted keeps its finalizer until its records are gone",
+  "file": "internal/controllers/provider/dns.go",
+  "find": "\tif ing.DeletionTimestamp != nil {\n\t\tif len(kids) == 0 {",
+  "replace": "\tif ing.DeletionTimestamp != nil {\n\t\tif true {",
+  "mutation": "the Ingress goes before its records are unpublished",
+  "packages": [
+   "./internal/controllers/provider",
+   "./test/integration"
+  ],
+  "protects": "a public name is not left pointing at what no longer asks for it"
+ },
+ {
+  "id": "G-1031",
+  "guard": "a name an Ingress lists again since the read keeps its record (read fresh before deleting)",
+  "file": "internal/controllers/provider/dns.go",
+  "find": "if wantNow[v1.NormalizeDNS(r.Spec.Name)] || r.DeletionTimestamp != nil {",
+  "replace": "if r.DeletionTimestamp != nil {",
+  "mutation": "a record is deleted from a stale cache",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a DNS record is deleted only with the object that published it"
+ },
+ {
+  "id": "G-1032",
+  "guard": "a DNSRecord's name must be assigned to its namespace on an IngressClass",
+  "file": "internal/apiserver/hostassign.go",
+  "find": "if why := v1.DNSRecordNameProblem(o.Spec.Name, t.namespace, classes, names); why != \"\" {",
+  "replace": "if why := v1.DNSRecordNameProblem(o.Spec.Name, t.namespace, classes, names); false && why != \"\" {",
+  "mutation": "any namespace publishes any name",
+  "packages": [
+   "./internal/apiserver",
+   "./test/integration"
+  ],
+  "protects": "a namespace publishes only the names assigned to it"
+ },
+ {
+  "id": "G-1033",
+  "guard": "publishing a DNS record by hand needs create on dnsrecords/publish",
+  "file": "internal/apiserver/dnsrecord.go",
+  "find": "\tif !d.Allowed {",
+  "replace": "\tif false {",
+  "mutation": "an editor publishes public DNS records",
+  "packages": [
+   "./internal/apiserver",
+   "./test/integration"
+  ],
+  "protects": "a namespace publishes only the names assigned to it"
+ },
+ {
+  "id": "G-1034",
+  "guard": "a change to what a DNSRecord publishes is a new publish",
+  "file": "internal/apiserver/dnsrecord.go",
+  "find": "reflect.DeepEqual(prev.(*v1.DNSRecord).Spec, r.Spec)",
+  "replace": "reflect.DeepEqual(prev.(*v1.DNSRecord).Spec, r.Spec) || true",
+  "mutation": "an editor changes an existing record's values",
+  "packages": [
+   "./internal/apiserver",
+   "./test/integration"
+  ],
+  "protects": "a namespace publishes only the names assigned to it"
+ },
+ {
+  "id": "G-1035",
+  "guard": "a mutation policy can't change what a DNSRecord publishes on a write nobody checks",
+  "file": "internal/apiserver/guards.go",
+  "find": "\t\tp += fmt.Sprint(\"|dns:\", o.Spec.Provider, \" \", v1.NormalizeDNS(o.Spec.Name), \" \", o.Spec.Type, \" \", o.Spec.Values)",
+  "replace": "",
+  "mutation": "a policy redirects a controller-made record",
+  "packages": [
+   "./internal/apiserver",
+   "./test/integration"
+  ],
+  "protects": "a namespace publishes only the names assigned to it"
+ },
+ {
+  "id": "G-1036",
+  "guard": "a Provider serving DNS for a DNSRecord is in use",
+  "file": "internal/apiserver/providers.go",
+  "find": "\t\t\t\tif dns[x.Spec.Provider] {\n\t\t\t\t\tadd(\"DNSRecord\", x.Namespace+\"/\"+x.Name)",
+  "replace": "\t\t\t\tif false {\n\t\t\t\t\tadd(\"DNSRecord\", x.Namespace+\"/\"+x.Name)",
+  "mutation": "the provider is deleted while records still need it to be unpublished",
+  "packages": [
+   "./internal/apiserver"
+  ],
+  "protects": "a DNS record is deleted only with the object that published it"
  }
 ]
