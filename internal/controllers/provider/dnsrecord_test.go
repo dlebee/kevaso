@@ -212,10 +212,13 @@ func TestAnIngressMakesAndOwnsItsDNSRecords(t *testing.T) {
 	if r = x.get(name); r.Spec.Values[0] != "2001:db8::5" {
 		t.Fatalf("hand edit kept: %v", r.Spec.Values)
 	}
-	// Deleting the Ingress deletes its records; the Ingress goes once they are gone.
+	// Deleting the Ingress deletes its records; the Ingress goes once they are gone, and not before.
 	x.must(x.c.Delete(x.ctx, "Ingress", "d", "shop"))
 	if _, err := ctl().Reconcile(x.ctx, key); err != nil {
 		t.Fatal(err)
+	}
+	if err := x.c.Get(x.ctx, "Ingress", "d", "shop", &cur); err != nil {
+		t.Fatalf("the Ingress went before its record was unpublished: %v", err)
 	}
 	x.must(x.settle(name, 1))
 	if _, ok := x.fakeRecord("shop.example.com/AAAA"); ok {
@@ -226,5 +229,66 @@ func TestAnIngressMakesAndOwnsItsDNSRecords(t *testing.T) {
 	}
 	if err := x.c.Get(x.ctx, "Ingress", "d", "shop", &cur); !client.IsNotFound(err) {
 		t.Fatalf("the Ingress stays: %v %v", err, cur.Finalizers)
+	}
+}
+
+// An Ingress deleted and made again under the same name is a different Ingress: the records the old
+// one made go (by UID, not by name), so the new one can make its own.
+func TestADNSRecordOfARecreatedIngressIsDeleted(t *testing.T) {
+	x := newDNS(t)
+	ing := &v1.Ingress{TypeMeta: tm037("Ingress"), ObjectMeta: meta.ObjectMeta{Name: "shop", Namespace: "d"},
+		Spec: v1.IngressSpec{IngressClass: "web", Hosts: []string{"shop.example.com"}, Rules: []v1.IngressRule{{Path: "/", Service: v1.IngressTarget{Name: "web", Port: "http"}}}}}
+	x.must(x.c.Create(x.ctx, ing))
+	x.must(x.c.Create(x.ctx, &v1.DNSRecord{TypeMeta: tm037("DNSRecord"), ObjectMeta: meta.ObjectMeta{Name: "old", Namespace: "d",
+		OwnerReferences: []meta.OwnerReference{{APIVersion: v1.APIVersion, Kind: "Ingress", Name: "shop", UID: "the-old-ingress", Controller: true}}},
+		Spec: v1.DNSRecordSpec{Provider: "fake-dns", Name: "shop.example.com", Type: "A", Values: []string{"198.51.100.7"}}}))
+	_ = x.settle("old", 1)
+	var r v1.DNSRecord
+	if err := x.c.Get(x.ctx, "DNSRecord", "d", "old", &r); !client.IsNotFound(err) && r.DeletionTimestamp == nil {
+		t.Fatalf("the old Ingress's record stays: %v", err)
+	}
+}
+
+// A DNSRecord written by hand under the name an Ingress would give its record is not taken over:
+// the Ingress says so, and the record keeps what its writer put there.
+func TestAnIngressDoesNotTakeOverAHandWrittenRecord(t *testing.T) {
+	x := newDNS(t)
+	name := v1.IngressRecordName("shop", "shop.example.com")
+	x.record(name, "shop.example.com", "A", "203.0.113.4")
+	ing := &v1.Ingress{TypeMeta: tm037("Ingress"), ObjectMeta: meta.ObjectMeta{Name: "shop", Namespace: "d"},
+		Spec: v1.IngressSpec{IngressClass: "web", Hosts: []string{"shop.example.com"}, Rules: []v1.IngressRule{{Path: "/", Service: v1.IngressTarget{Name: "web", Port: "http"}}}}}
+	x.must(x.c.Create(x.ctx, ing))
+	ing.Status.Address = "198.51.100.9"
+	x.must(x.c.UpdateStatus(x.ctx, ing))
+	key := engine.Key{Kind: "Ingress", Namespace: "d", Name: "shop"}
+	var err error
+	for i := 0; i < 2; i++ {
+		_, err = (&provider.IngressDNS{Client: x.c, Ingresses: x.frozen("Ingress"), Classes: x.frozen("IngressClass"), Records: x.frozen("DNSRecord")}).Reconcile(x.ctx, key)
+	}
+	if err == nil || !strings.Contains(err.Error(), "wasn't made by this Ingress") {
+		t.Fatalf("err %v", err)
+	}
+	if r := x.get(name); r.Spec.Values[0] != "203.0.113.4" || len(r.OwnerReferences) != 0 {
+		t.Fatalf("the hand-written record was taken over: %+v %+v", r.Spec, r.OwnerReferences)
+	}
+}
+
+// Deleting the record that publishes a name, while a Duplicate of it is waiting, leaves the record
+// set up for the Duplicate to take over: the name never goes dark in between.
+func TestDeletingTheOlderOfTwoDNSRecordsKeepsTheNameUp(t *testing.T) {
+	x := newDNS(t)
+	x.record("first", "api.example.com", "A", "198.51.100.7")
+	x.must(x.settle("first", 3))
+	time.Sleep(1100 * time.Millisecond) // creation times are to the second
+	x.record("second", "api.example.com", "A", "198.51.100.8")
+	_ = x.settle("second", 3)
+	x.must(x.c.Delete(x.ctx, "DNSRecord", "d", "first"))
+	x.must(x.settle("first", 1))
+	if _, ok := x.fakeRecord("api.example.com/A"); !ok {
+		t.Fatal("the name went dark while the duplicate was still there to publish it")
+	}
+	x.must(x.settle("second", 2))
+	if got, ok := x.fakeRecord("api.example.com/A"); !ok || got.Values[0] != "198.51.100.8" || dnsReason(x.get("second")) != "Published" {
+		t.Fatalf("the duplicate didn't take over: %+v %v %s", got, ok, dnsReason(x.get("second")))
 	}
 }
