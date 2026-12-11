@@ -218,17 +218,44 @@ func TestProviderPlugin(t *testing.T) {
 		r, ok := recs["shop.example.com/A"]
 		var ing v1.Ingress
 		_ = admin.Get(ctx, "Ingress", "payments", "shop", &ing)
-		return ok && ctrlOK(ctrlIP, r) && r.TTL == 120 && r.Owner == "kevaso:it/ingress/payments/shop" && len(ing.Status.DNSNames) == 1,
+		return ok && ctrlOK(ctrlIP, r) && r.TTL == 120 && r.Owner == "kevaso:it/dns/payments" && len(ing.Status.DNSNames) == 1,
 			ctrlIP + " " + condMsgs(ing.Status.Conditions) + condMsgs(x.Status.Conditions)
+	})
+	// The Ingress's record is a DNSRecord it owns, and a TXT record written by hand at the same
+	// name lives beside it (one owner per namespace).
+	var made v1.DNSRecord
+	if err := admin.Get(ctx, "DNSRecord", "payments", v1.IngressRecordName("shop", "shop.example.com"), &made); err != nil || len(made.OwnerReferences) != 1 || made.OwnerReferences[0].Name != "shop" {
+		t.Fatalf("the Ingress's DNSRecord: %v %+v", err, made.OwnerReferences)
+	}
+	if err := admin.Create(ctx, &v1.DNSRecord{TypeMeta: tm("DNSRecord"), ObjectMeta: meta.ObjectMeta{Name: "verify", Namespace: "payments"},
+		Spec: v1.DNSRecordSpec{Provider: "fake-dns", Name: "shop.example.com", Type: "TXT", Values: []string{"site-verification=abc"}}}); err != nil {
+		t.Fatal(err)
+	}
+	eventually("the TXT record published beside the A", func() (bool, string) {
+		_, _, recs := fake.Snapshot()
+		r, ok := recs["shop.example.com/TXT"]
+		var x v1.DNSRecord
+		_ = admin.Get(ctx, "DNSRecord", "payments", "verify", &x)
+		return ok && r.Owner == "kevaso:it/dns/payments" && len(recs) == 2, condMsgs(x.Status.Conditions)
 	})
 	if err := admin.Delete(ctx, "Ingress", "payments", "shop"); err != nil {
 		t.Fatal(err)
 	}
-	eventually("the record goes with the Ingress", func() (bool, string) {
+	eventually("the A record goes with the Ingress, the TXT stays", func() (bool, string) {
 		_, _, recs := fake.Snapshot()
 		var ing v1.Ingress
 		err := admin.Get(ctx, "Ingress", "payments", "shop", &ing)
-		return len(recs) == 0 && client.IsNotFound(err), ""
+		_, txt := recs["shop.example.com/TXT"]
+		return len(recs) == 1 && txt && client.IsNotFound(err), fmt.Sprint(recs)
+	})
+	if err := admin.Delete(ctx, "DNSRecord", "payments", "verify"); err != nil {
+		t.Fatal(err)
+	}
+	eventually("the TXT record goes with its DNSRecord", func() (bool, string) {
+		_, _, recs := fake.Snapshot()
+		var x v1.DNSRecord
+		err := admin.Get(ctx, "DNSRecord", "payments", "verify", &x)
+		return len(recs) == 0 && client.IsNotFound(err), fmt.Sprint(recs)
 	})
 
 	// The agent says it mounted the volume; then the silo is deleted.
