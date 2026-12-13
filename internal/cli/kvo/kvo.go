@@ -810,6 +810,8 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 		head = append(head, "CLASS", "HOSTS", "ADDRESS", "READY")
 	case "Certificate":
 		head = append(head, "HOSTS", "ISSUER", "EXPIRES", "READY")
+	case "DNSRecord":
+		head = append(head, "RECORD", "TARGET", "TYPE", "VALUES", "PROVIDER", "FROM", "PUBLISHED")
 	case "SiloSet":
 		head = append(head, "IMAGE", "INSTANCES", "READY", "UPDATED")
 	case "Service":
@@ -932,6 +934,9 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 			row = append(row, sel, dash(strings.Join(eg, ",")))
 		case *v1.Ingress:
 			row = append(row, o.Spec.IngressClass, strings.Join(o.Spec.Hosts, ","), dash(o.Status.Address), readiness(o.Status.Conditions))
+		case *v1.DNSRecord:
+			typ, vals := recordShown(o)
+			row = append(row, v1.NormalizeDNS(o.Spec.Name), dash(o.Spec.Target.String()), typ, vals, o.Spec.Provider, recordFrom(o), conditionShort(o.Status.Conditions, v1.ConditionDNS))
 		case *v1.Certificate:
 			exp := "-"
 			if o.Status.NotAfter != nil {
@@ -1147,6 +1152,44 @@ func watch(ctx context.Context, c *client.Client, o opts, stdout io.Writer) erro
 // readiness is a Ready condition in a table: yes, or why not.
 func readiness(conds []meta.Condition) string {
 	c := meta.FindCondition(conds, "Ready")
+	switch {
+	case c == nil:
+		return "-"
+	case c.Status == meta.ConditionTrue:
+		return "yes"
+	case c.Reason != "":
+		return "no (" + c.Reason + ")"
+	}
+	return "no"
+}
+
+// recordFrom is who made a DNSRecord: "ingress/NAME", or "-" when a person wrote it.
+func recordFrom(r *v1.DNSRecord) string {
+	for _, o := range r.OwnerReferences {
+		if o.Kind == "Ingress" && o.Controller {
+			return "ingress/" + o.Name
+		}
+	}
+	return "-"
+}
+
+// recordShown are a DNSRecord's types and values for the table: what it publishes, for a target
+// (its address: "-" until it has one); its own, for TXT and CNAME.
+func recordShown(r *v1.DNSRecord) (types, values string) {
+	if r.Spec.Target == nil {
+		return r.Spec.Type, strings.Join(r.Spec.Values, ",")
+	}
+	var ts, vs []string
+	for _, p := range r.Status.Published {
+		ts = append(ts, p.Type)
+		vs = append(vs, p.Values...)
+	}
+	return dash(strings.Join(ts, ",")), dash(strings.Join(vs, ","))
+}
+
+// conditionShort is a condition in a column: yes, no (Reason), or - when it isn't there yet.
+func conditionShort(conds []meta.Condition, typ string) string {
+	c := meta.FindCondition(conds, typ)
 	switch {
 	case c == nil:
 		return "-"

@@ -449,6 +449,27 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 		kv(0, "Address", dash(o.Status.Address)+"  (point the hosts' DNS here)")
 		kv(0, "Certificate", dash(o.Status.Certificate))
 		conds = o.Status.Conditions
+	case *v1.DNSRecord:
+		if t := o.Spec.Target; t != nil {
+			kv(0, "Record", v1.NormalizeDNS(o.Spec.Name))
+			kv(0, "Target", t.String()+"  (its outside address: A for IPv4, AAAA for IPv6)")
+		} else {
+			kv(0, "Record", v1.NormalizeDNS(o.Spec.Name)+" "+o.Spec.Type)
+			kv(0, "Values", strings.Join(o.Spec.Values, ", "))
+		}
+		kv(0, "TTL", fmt.Sprintf("%ds", o.Spec.TTLOrDefault()))
+		kv(0, "Provider", o.Spec.Provider)
+		kv(0, "Made by", recordFrom(o))
+		if ps := o.Status.Published; len(ps) == 0 {
+			kv(0, "Published", "nothing")
+		} else {
+			var sets []string
+			for _, p := range ps {
+				sets = append(sets, p.Type+" → "+strings.Join(p.Values, ", "))
+			}
+			kv(0, "Published", fmt.Sprintf("%s %s (%s, ttl %ds)", ps[0].Name, strings.Join(sets, "; "), ps[0].Provider, ps[0].TTL))
+		}
+		conds = o.Status.Conditions
 	case *v1.Certificate:
 		kv(0, "Hosts", strings.Join(o.Spec.Hosts, ", "))
 		kv(0, "Issuer", o.Spec.Issuer)

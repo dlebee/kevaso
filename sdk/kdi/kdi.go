@@ -1,5 +1,5 @@
 // Package kdi is KDI, the Kevaso DNS Interface: a provider's controller side keeps record sets
-// for Ingress host names and ACME dns01.
+// for DNSRecords (an Ingress's host names among them) and ACME dns01.
 package kdi
 
 import (
@@ -15,7 +15,7 @@ import (
 type Record struct {
 	Provider string   `json:"provider"` // the DNS provider's name (GetInfo)
 	Name     string   `json:"name"`     // fully qualified, without the trailing dot
-	Type     string   `json:"type"`     // A | AAAA | TXT
+	Type     string   `json:"type"`     // A | AAAA | TXT | CNAME
 	Values   []string `json:"values"`
 	TTL      int      `json:"ttl,omitempty"`
 	// Owner marks the record as this cluster's (e.g. kevaso:CLUSTER/ingress/NAMESPACE/NAME): a

@@ -97,6 +97,8 @@ func semantic(obj meta.Object) []string {
 				errs = append(errs, fmt.Sprintf("spec.hosts: %q isn't a host name", h))
 			}
 		}
+	case *v1.DNSRecord:
+		errs = append(errs, v1.DNSRecordProblems(o.Spec)...)
 	case *v1.Certificate:
 		for _, h := range o.Spec.Hosts {
 			if _, err := (v1.EgressRule{To: h}).Parse(); err != nil || strings.Contains(h, "/") || net.ParseIP(h) != nil {

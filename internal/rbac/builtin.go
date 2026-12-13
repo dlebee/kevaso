@@ -23,7 +23,7 @@ var (
 )
 
 // workloads is what lives in a namespace and its users work with.
-var workloads = []string{"silos", "silosets", "services", "vmimages", "serviceaccounts", "openshellpolicies", "ingresses", "certificates", "volumeclaims"}
+var workloads = []string{"silos", "silosets", "services", "vmimages", "serviceaccounts", "openshellpolicies", "ingresses", "certificates", "volumeclaims", "dnsrecords"}
 
 // Secret powers by role: admins do everything a person can, editors can create secrets but never
 // read a value back, viewers see that they exist. A silo names any secret of its namespace.
@@ -74,8 +74,8 @@ var (
 
 // BuiltinRoles are the roles of design §9.3: cluster-admin (everything, including create on
 // hosts/confirm-off), admin (a namespace, its roles included, service-account tokens, and
-// exposing silos publicly; plain moves, not confirm-fenced), editor (workloads, exec, plain
-// moves; not public exposure, not service-account tokens, not hosts/confirm-off),
+// exposing silos publicly and publishing DNS records; plain moves, not confirm-fenced), editor (workloads, exec, plain
+// moves; not public exposure or DNS publishing, not service-account tokens, not hosts/confirm-off),
 // viewer (read workloads).
 func BuiltinRoles() []*v1.ClusterRole {
 	mk := func(name string, rules ...v1.PolicyRule) *v1.ClusterRole {
@@ -86,7 +86,7 @@ func BuiltinRoles() []*v1.ClusterRole {
 		mk("cluster-admin", v1.PolicyRule{Verbs: []string{"*"}, Resources: []string{"*"}}),
 		mk("admin",
 			v1.PolicyRule{Verbs: write, Resources: slices.Concat(workloads, []string{"roles", "rolebindings"})},
-			v1.PolicyRule{Verbs: []string{"create"}, Resources: []string{"silos/exec", "silos/move", "serviceaccounts/token", "services/expose-public", "ingresses/publish-public"}},
+			v1.PolicyRule{Verbs: []string{"create"}, Resources: []string{"silos/exec", "silos/move", "serviceaccounts/token", "services/expose-public", "ingresses/publish-public", v1.ResourceDNSPublish}},
 			siloShell, siloFiles, siloUsage, secretsAdmin, approvalsAdmin, exposureAdmin, ipsAdmin, egressRead),
 		// No serviceaccounts/token for editors (K-077): a token holds whatever its account holds,
 		// and an admin may have bound that account wider than the editor's own role.

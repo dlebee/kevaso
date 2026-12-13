@@ -194,8 +194,9 @@ func (s *Server) checkDeleteInUse(ctx context.Context, obj meta.Object) error {
 
 // providerUsers says what uses provider p: StorageClasses naming it; silos, SiloSets and Services
 // whose load balancer it makes; IPs of type Provider and dynamic IPSets it holds addresses for; and
-// IngressClasses publishing DNS through it (one of the DNS names it serves, status.dns, or its own
-// name). Objects being deleted count: what backs them is deleted through the provider too.
+// IngressClasses and DNSRecords publishing DNS through it (one of the DNS names it serves,
+// status.dns, or its own name). Objects being deleted count: what backs them is deleted through
+// the provider too.
 func (s *Server) providerUsers(ctx context.Context, p *v1.Provider) []string {
 	kinds := map[string][]string{}
 	add := func(kind, name string) { kinds[kind] = append(kinds[kind], name) }
@@ -211,7 +212,7 @@ func (s *Server) providerUsers(ctx context.Context, p *v1.Provider) []string {
 	for _, d := range p.Status.DNS {
 		dns[d] = true
 	}
-	for _, kind := range []string{"StorageClass", "Silo", "SiloSet", "Service", "IP", "IPSet", "IngressClass"} {
+	for _, kind := range []string{"StorageClass", "Silo", "SiloSet", "Service", "IP", "IPSet", "IngressClass", "DNSRecord"} {
 		for _, o := range s.listKind(ctx, kind) {
 			switch x := o.(type) {
 			case *v1.StorageClass:
@@ -241,6 +242,10 @@ func (s *Server) providerUsers(ctx context.Context, p *v1.Provider) []string {
 			case *v1.IngressClass:
 				if x.Spec.DNS != nil && dns[x.Spec.DNS.Provider] {
 					add("IngressClass (its DNS)", x.Name)
+				}
+			case *v1.DNSRecord:
+				if dns[x.Spec.Provider] {
+					add("DNSRecord", x.Namespace+"/"+x.Name)
 				}
 			}
 		}
