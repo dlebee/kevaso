@@ -811,7 +811,7 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 	case "Certificate":
 		head = append(head, "HOSTS", "ISSUER", "EXPIRES", "READY")
 	case "DNSRecord":
-		head = append(head, "RECORD", "TYPE", "VALUES", "PROVIDER", "FROM", "PUBLISHED")
+		head = append(head, "RECORD", "TARGET", "TYPE", "VALUES", "PROVIDER", "FROM", "PUBLISHED")
 	case "SiloSet":
 		head = append(head, "IMAGE", "INSTANCES", "READY", "UPDATED")
 	case "Service":
@@ -935,7 +935,8 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 		case *v1.Ingress:
 			row = append(row, o.Spec.IngressClass, strings.Join(o.Spec.Hosts, ","), dash(o.Status.Address), readiness(o.Status.Conditions))
 		case *v1.DNSRecord:
-			row = append(row, v1.NormalizeDNS(o.Spec.Name), o.Spec.Type, strings.Join(o.Spec.Values, ","), o.Spec.Provider, recordFrom(o), conditionShort(o.Status.Conditions, v1.ConditionDNS))
+			typ, vals := recordShown(o)
+			row = append(row, v1.NormalizeDNS(o.Spec.Name), dash(o.Spec.Target.String()), typ, vals, o.Spec.Provider, recordFrom(o), conditionShort(o.Status.Conditions, v1.ConditionDNS))
 		case *v1.Certificate:
 			exp := "-"
 			if o.Status.NotAfter != nil {
@@ -1170,6 +1171,20 @@ func recordFrom(r *v1.DNSRecord) string {
 		}
 	}
 	return "-"
+}
+
+// recordShown are a DNSRecord's types and values for the table: what it publishes, for a target
+// (its address: "-" until it has one); its own, for TXT and CNAME.
+func recordShown(r *v1.DNSRecord) (types, values string) {
+	if r.Spec.Target == nil {
+		return r.Spec.Type, strings.Join(r.Spec.Values, ",")
+	}
+	var ts, vs []string
+	for _, p := range r.Status.Published {
+		ts = append(ts, p.Type)
+		vs = append(vs, p.Values...)
+	}
+	return dash(strings.Join(ts, ",")), dash(strings.Join(vs, ","))
 }
 
 // conditionShort is a condition in a column: yes, no (Reason), or - when it isn't there yet.

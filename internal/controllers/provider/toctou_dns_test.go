@@ -26,7 +26,7 @@ func TestADNSNamePutBackSinceTheReadIsNotDeleted(t *testing.T) {
 	for _, h := range []string{"a.example.com", "b.example.com"} {
 		x.must(x.c.Create(x.ctx, &v1.DNSRecord{TypeMeta: tm037("DNSRecord"), ObjectMeta: meta.ObjectMeta{Name: v1.IngressRecordName("shop", h), Namespace: "d",
 			Labels: map[string]string{v1.LabelIngress: "shop"}, OwnerReferences: []meta.OwnerReference{{APIVersion: v1.APIVersion, Kind: "Ingress", Name: "shop", UID: ing.UID, Controller: true}}},
-			Spec: v1.DNSRecordSpec{Provider: "fake-dns", Name: h, Type: "A", Values: []string{"198.51.100.9"}, TTL: 120}}))
+			Spec: v1.DNSRecordSpec{Provider: "fake-dns", Name: h, Target: &v1.DNSTarget{Ingress: "shop"}, TTL: 120}}))
 	}
 	// b removed from the spec…
 	var cur v1.Ingress

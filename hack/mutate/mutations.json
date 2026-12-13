@@ -5913,10 +5913,10 @@
  },
  {
   "id": "G-1025",
-  "guard": "a DNSRecord being deleted unpublishes only a set no other record of its namespace still publishes",
+  "guard": "a DNSRecord unpublishes only a set no other record of its namespace still publishes",
   "file": "internal/controllers/provider/dnsrecord.go",
-  "find": "if pub := r.Status.Published; pub != nil && !c.shared(r, pub) {",
-  "replace": "if pub := r.Status.Published; pub != nil {",
+  "find": "if c.shared(r, &p) {",
+  "replace": "if false {",
   "mutation": "a deleted duplicate deletes the record the older one publishes",
   "packages": [
    "./internal/controllers/provider"
@@ -5951,8 +5951,8 @@
   "id": "G-1028",
   "guard": "a DNS name someone else owns is reported, never written over",
   "file": "internal/controllers/provider/dnsrecord.go",
-  "find": "\tcase errors.Is(err, driver.ErrConflict):\n\t\treturn c.condition(ctx, r, nil, meta.ConditionFalse, \"OwnedElsewhere\", err.Error(), 5*time.Minute)",
-  "replace": "\tcase errors.Is(err, driver.ErrConflict):\n\t\treturn c.condition(ctx, r, &want, meta.ConditionTrue, \"Published\", \"\", 5*time.Minute)",
+  "find": "\t\tcase errors.Is(err, driver.ErrConflict):\n\t\t\treturn c.condition(ctx, r, append(left, done...), meta.ConditionFalse, \"OwnedElsewhere\", err.Error(), 5*time.Minute)",
+  "replace": "\t\tcase errors.Is(err, driver.ErrConflict):\n\t\t\tdone = append(done, w)",
   "mutation": "a refused record is reported as published (and deleted later as if it were ours)",
   "packages": [
    "./internal/controllers/provider"
@@ -6039,7 +6039,7 @@
   "id": "G-1035",
   "guard": "a mutation policy can't change what a DNSRecord publishes on a write nobody checks",
   "file": "internal/apiserver/guards.go",
-  "find": "\t\tp += fmt.Sprint(\"|dns:\", o.Spec.Provider, \" \", v1.NormalizeDNS(o.Spec.Name), \" \", o.Spec.Type, \" \", o.Spec.Values)",
+  "find": "\t\tp += fmt.Sprint(\"|dns:\", o.Spec.Provider, \" \", v1.NormalizeDNS(o.Spec.Name), \" \", o.Spec.Target.String(), \" \", o.Spec.Type, \" \", o.Spec.Values)",
   "replace": "",
   "mutation": "a policy redirects a controller-made record",
   "packages": [
@@ -6059,5 +6059,53 @@
    "./internal/apiserver"
   ],
   "protects": "a DNS record is deleted only with the object that published it"
+ },
+ {
+  "id": "G-1037",
+  "guard": "a record pointing at a service reachable only inside the cluster publishes nothing",
+  "file": "internal/controllers/provider/dnsrecord.go",
+  "find": "\t\t\t\tdefault:\n\t\t\t\t\tinside = true",
+  "replace": "\t\t\t\tdefault:\n\t\t\t\t\tinside = true\n\t\t\t\t\tfor _, st := range silo.Status.Service.Ports {\n\t\t\t\t\t\taddrs = append(addrs, nonEmpty(hostOf(st.Mesh))...)\n\t\t\t\t\t}",
+  "mutation": "a silo's mesh address is published in public DNS",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a DNS record points only at an outside address"
+ },
+ {
+  "id": "G-1038",
+  "guard": "a type a target no longer has (its IPv6 gone) is unpublished",
+  "file": "internal/controllers/provider/dnsrecord.go",
+  "find": "return k.Provider == p.Provider && k.Name == p.Name && k.Type == p.Type",
+  "replace": "return true",
+  "mutation": "a stale AAAA stays published at an address the balancer gave up",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a DNS record points only at an outside address"
+ },
+ {
+  "id": "G-1039",
+  "guard": "a target that goes, or loses its address, takes its records down",
+  "file": "internal/controllers/provider/dnsrecord.go",
+  "find": "left, err := c.unpublishAll(ctx, r, r.Status.Published, want, owner)",
+  "replace": "left, err := r.Status.Published, error(nil)",
+  "mutation": "records stay at the address of a deleted service",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a DNS record points only at an outside address"
+ },
+ {
+  "id": "G-1040",
+  "guard": "a service that changes wakes the records pointing at it",
+  "file": "internal/controllers/provider/dnsrecord.go",
+  "find": "hit = t != nil && t.Service == changed.Name",
+  "replace": "hit = false",
+  "mutation": "a record keeps the balancer's old address until its 30-minute recheck",
+  "packages": [
+   "./internal/controllers/provider"
+  ],
+  "protects": "a DNS record points only at an outside address"
  }
 ]

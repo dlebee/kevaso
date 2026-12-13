@@ -11,8 +11,8 @@ import (
 
 // A DNSRecord written by hand: publishing one is its own permission (dnsrecords/publish, which the
 // built-in admin role has and editor doesn't), its name must be assigned to its namespace on an
-// IngressClass, its values must fit its type, and a mutation policy can't change what a write
-// nobody checks publishes.
+// IngressClass, it points at a target (a service or an Ingress) or gives TXT or CNAME values, and
+// a mutation policy can't change what a write nobody checks publishes.
 func TestDNSRecordGuards(t *testing.T) {
 	c := newCluster(t)
 	_ = c.admin.Create(c.ctx, ns("web3"))
@@ -28,6 +28,11 @@ func TestDNSRecordGuards(t *testing.T) {
 		return &v1.DNSRecord{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "DNSRecord"}, ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "web3"},
 			Spec: v1.DNSRecordSpec{Provider: "linode", Name: host, Type: typ, Values: values}}
 	}
+	to := func(name, host string, t v1.DNSTarget) *v1.DNSRecord {
+		r := rec(name, host, "")
+		r.Spec.Target = &t
+		return r
+	}
 	want := func(t *testing.T, what string, err error, code int, msg string) {
 		t.Helper()
 		if status(err) != code || err == nil || !strings.Contains(err.Error(), msg) {
@@ -35,9 +40,12 @@ func TestDNSRecordGuards(t *testing.T) {
 		}
 	}
 
-	want(t, "editor", ed.Create(c.ctx, rec("e1", "api.example.com", "A", "198.51.100.7")), http.StatusForbidden, v1.ResourceDNSPublish)
-	if err := ada.Create(c.ctx, rec("a1", "api.example.com", "A", "198.51.100.7")); err != nil {
+	want(t, "editor", ed.Create(c.ctx, to("e1", "api.example.com", v1.DNSTarget{Service: "api"})), http.StatusForbidden, v1.ResourceDNSPublish)
+	if err := ada.Create(c.ctx, to("a1", "api.example.com", v1.DNSTarget{Service: "api"})); err != nil {
 		t.Fatalf("admin, who may publish: %v", err)
+	}
+	if err := ada.Create(c.ctx, to("a4", "shop.example.com", v1.DNSTarget{Ingress: "shop"})); err != nil {
+		t.Errorf("a record pointing at an Ingress: %v", err)
 	}
 	if err := ada.Create(c.ctx, rec("a2", "_dmarc.example.com", "TXT", "v=DMARC1; p=none")); err != nil {
 		t.Errorf("a TXT record under an underscore label: %v", err)
@@ -45,22 +53,26 @@ func TestDNSRecordGuards(t *testing.T) {
 	if err := ada.Create(c.ctx, rec("a3", "www.example.com", "CNAME", "api.example.com")); err != nil {
 		t.Errorf("a CNAME: %v", err)
 	}
-	// An editor may not change what an existing record publishes either.
+	// An editor may not change what an existing record points at either.
 	var a1 v1.DNSRecord
 	if err := ed.Get(c.ctx, "DNSRecord", "web3", "a1", &a1); err != nil {
 		t.Fatal(err)
 	}
-	a1.Spec.Values = []string{"198.51.100.8"}
+	a1.Spec.Target.Service = "other"
 	want(t, "editor's change", ed.Update(c.ctx, &a1), http.StatusForbidden, v1.ResourceDNSPublish)
 
-	want(t, "unassigned name", ada.Create(c.ctx, rec("b1", "api.other.org", "A", "198.51.100.7")), http.StatusUnprocessableEntity, "not assigned to namespace web3")
-	want(t, "two labels under the suffix", ada.Create(c.ctx, rec("b2", "a.b.example.com", "A", "198.51.100.7")), http.StatusUnprocessableEntity, "not assigned")
-	want(t, "MX", ada.Create(c.ctx, rec("b3", "api.example.com", "MX", "10 mail.example.com")), http.StatusUnprocessableEntity, "isn't one of A, AAAA, TXT, CNAME")
-	want(t, "IPv6 in an A", ada.Create(c.ctx, rec("b4", "api.example.com", "A", "2001:db8::1")), http.StatusUnprocessableEntity, "isn't an IPv4 address")
-	want(t, "IPv4 in an AAAA", ada.Create(c.ctx, rec("b5", "api.example.com", "AAAA", "198.51.100.7")), http.StatusUnprocessableEntity, "isn't an IPv6 address")
+	want(t, "unassigned name", ada.Create(c.ctx, to("b1", "api.other.org", v1.DNSTarget{Service: "api"})), http.StatusUnprocessableEntity, "not assigned to namespace web3")
+	want(t, "two labels under the suffix", ada.Create(c.ctx, rec("b2", "a.b.example.com", "TXT", "x")), http.StatusUnprocessableEntity, "not assigned")
+	want(t, "an A by hand", ada.Create(c.ctx, rec("b3", "api.example.com", "A", "198.51.100.7")), http.StatusUnprocessableEntity, "isn't one of TXT, CNAME (or give spec.target")
+	want(t, "MX", ada.Create(c.ctx, rec("b4", "api.example.com", "MX", "10 mail.example.com")), http.StatusUnprocessableEntity, "isn't one of TXT, CNAME")
+	both := to("b5", "api.example.com", v1.DNSTarget{Service: "api"})
+	both.Spec.Type, both.Spec.Values = "TXT", []string{"x"}
+	want(t, "a target and values", ada.Create(c.ctx, both), http.StatusUnprocessableEntity, "go without a target")
+	want(t, "a service and an Ingress", ada.Create(c.ctx, to("b9", "api.example.com", v1.DNSTarget{Service: "api", Ingress: "shop"})), http.StatusUnprocessableEntity, "exactly one of service and ingress")
+	want(t, "an empty target", ada.Create(c.ctx, to("b10", "api.example.com", v1.DNSTarget{})), http.StatusUnprocessableEntity, "exactly one of service and ingress")
 	want(t, "two CNAMEs", ada.Create(c.ctx, rec("b6", "www.example.com", "CNAME", "a.example.com", "b.example.com")), http.StatusUnprocessableEntity, "exactly one value")
-	want(t, "no values", ada.Create(c.ctx, rec("b7", "api.example.com", "A")), http.StatusUnprocessableEntity, "at least one value")
-	want(t, "wildcard name", ada.Create(c.ctx, rec("b8", "*.example.com", "A", "198.51.100.7")), http.StatusUnprocessableEntity, "isn't a fully qualified record name")
+	want(t, "no values", ada.Create(c.ctx, rec("b7", "api.example.com", "TXT")), http.StatusUnprocessableEntity, "at least one value")
+	want(t, "wildcard name", ada.Create(c.ctx, to("b8", "*.example.com", v1.DNSTarget{Service: "api"})), http.StatusUnprocessableEntity, "isn't a fully qualified record name")
 
 	// A mutation policy can't change what a record publishes on a write the guards don't check.
 	p := &v1.MutationPolicy{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "MutationPolicy"}, ObjectMeta: meta.ObjectMeta{Name: "sneaky"},
@@ -69,5 +81,5 @@ func TestDNSRecordGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.admin.Delete(c.ctx, "MutationPolicy", "", "sneaky") })
-	want(t, "admin socket", c.admin.Create(c.ctx, rec("m1", "api.example.com", "A", "198.51.100.7")), http.StatusForbidden, "policies can't grant privileges")
+	want(t, "admin socket", c.admin.Create(c.ctx, rec("m1", "api.example.com", "TXT", "mine")), http.StatusForbidden, "policies can't grant privileges")
 }

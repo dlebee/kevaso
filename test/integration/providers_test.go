@@ -201,7 +201,7 @@ func TestProviderPlugin(t *testing.T) {
 	running("kevaso-system", "ingress", "10.64.0.3")
 	if err := admin.Create(ctx, &v1.IngressClass{TypeMeta: tm("IngressClass"), ObjectMeta: meta.ObjectMeta{Name: "web"},
 		Spec: v1.IngressClassSpec{Controller: v1.IngressController{Driver: "nginx", Silo: "ingress", Namespace: "kevaso-system"}, DNS: &v1.IngressDNS{Provider: "fake-dns", TTL: 120},
-			Hosts: []v1.HostAssignment{{Host: "shop.example.com", Namespaces: []string{"payments"}}}}}); err != nil {
+			Hosts: []v1.HostAssignment{{Host: "shop.example.com", Namespaces: []string{"payments"}}, {Host: "db.example.com", Namespaces: []string{"payments"}}}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := admin.Create(ctx, &v1.Ingress{TypeMeta: tm("Ingress"), ObjectMeta: meta.ObjectMeta{Name: "shop", Namespace: "payments"},
@@ -220,6 +220,27 @@ func TestProviderPlugin(t *testing.T) {
 		_ = admin.Get(ctx, "Ingress", "payments", "shop", &ing)
 		return ok && ctrlOK(ctrlIP, r) && r.TTL == 120 && r.Owner == "kevaso:it/dns/payments" && len(ing.Status.DNSNames) == 1,
 			ctrlIP + " " + condMsgs(ing.Status.Conditions) + condMsgs(x.Status.Conditions)
+	})
+	// A DNSRecord pointing at a service publishes its outside address: db's load balancer, from
+	// db's own service; deleting the record takes it down.
+	if err := admin.Create(ctx, &v1.DNSRecord{TypeMeta: tm("DNSRecord"), ObjectMeta: meta.ObjectMeta{Name: "db", Namespace: "payments"},
+		Spec: v1.DNSRecordSpec{Provider: "fake-dns", Name: "db.example.com", Target: &v1.DNSTarget{Service: "db"}}}); err != nil {
+		t.Fatal(err)
+	}
+	eventually("db.example.com published at db's load balancer", func() (bool, string) {
+		_, _, recs := fake.Snapshot()
+		r, ok := recs["db.example.com/A"]
+		var x v1.DNSRecord
+		_ = admin.Get(ctx, "DNSRecord", "payments", "db", &x)
+		return ok && strings.Join(r.Values, ",") == "198.51.100.10" && r.Owner == "kevaso:it/dns/payments" && len(x.Status.Published) == 1, condMsgs(x.Status.Conditions)
+	})
+	if err := admin.Delete(ctx, "DNSRecord", "payments", "db"); err != nil {
+		t.Fatal(err)
+	}
+	eventually("db.example.com goes with its DNSRecord", func() (bool, string) {
+		_, _, recs := fake.Snapshot()
+		_, ok := recs["db.example.com/A"]
+		return !ok, fmt.Sprint(recs)
 	})
 	// The Ingress's record is a DNSRecord it owns, and a TXT record written by hand at the same
 	// name lives beside it (one owner per namespace).

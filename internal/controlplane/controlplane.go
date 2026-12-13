@@ -644,7 +644,7 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 		// publishes every DNSRecord, those and the ones written by hand, through its provider.
 		dnsRecords := newInf("DNSRecord")
 		e.Register(&provider.IngressDNS{Client: c, Ingresses: ingresses, Classes: classes, Records: dnsRecords, Clock: cfg.Clock}, engine.Options{Workers: 1})
-		e.Register(&provider.Records{Client: c, Records: dnsRecords, Ingresses: ingresses, Plugins: reg, Cluster: cfg.ClusterName, Clock: cfg.Clock}, engine.Options{Workers: 2})
+		e.Register(&provider.Records{Client: c, Records: dnsRecords, Ingresses: ingresses, Services: services, Silos: silos, Plugins: reg, Cluster: cfg.ClusterName, Clock: cfg.Clock}, engine.Options{Workers: 2})
 		dnsRecords.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "DNSRecord", Namespace: k.Namespace, Name: k.Name}) })
 		go dnsRecords.Run(ctx)
 		classes.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "IngressClass", Name: k.Name}) })

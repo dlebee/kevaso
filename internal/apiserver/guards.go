@@ -92,7 +92,7 @@ func privileges(obj meta.Object) string {
 	case *v1.Ingress:
 		p += "|class:" + o.Spec.IngressClass
 	case *v1.DNSRecord: // what it publishes: a policy must not change it for a write nobody checks
-		p += fmt.Sprint("|dns:", o.Spec.Provider, " ", v1.NormalizeDNS(o.Spec.Name), " ", o.Spec.Type, " ", o.Spec.Values)
+		p += fmt.Sprint("|dns:", o.Spec.Provider, " ", v1.NormalizeDNS(o.Spec.Name), " ", o.Spec.Target.String(), " ", o.Spec.Type, " ", o.Spec.Values)
 	case *v1.ServiceAccount:
 		p += fmt.Sprint("|imagePullSecrets:", o.ImagePullSecrets)
 	}

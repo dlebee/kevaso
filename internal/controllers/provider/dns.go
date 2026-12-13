@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/netip"
 	"reflect"
 	"slices"
 	"sort"
@@ -26,9 +25,9 @@ import (
 const FinalizerDNS = "dns.kevaso.com/records"
 
 // IngressDNS gives each host name of an Ingress on a class with dns a DNSRecord, owned by the
-// Ingress, pointing at the class controller's outside address (the Ingress's status.address: the
-// controller's load-balancer IP, else its host's external IP). The Records controller publishes
-// them. A name the Ingress no longer lists loses its record; deleting the Ingress deletes them
+// Ingress, whose target is the Ingress: the Records controller publishes the Ingress's address
+// (status.address: the class controller's load-balancer IP, else its host's external IP) and
+// follows it when it changes. A name the Ingress no longer lists loses its record; deleting the Ingress deletes them
 // all. The Ingress's DNS condition and status.dnsNames sum up its records.
 type IngressDNS struct {
 	Client    *client.Client
@@ -43,13 +42,6 @@ func (c *IngressDNS) Name() string { return "ingress-dns" }
 
 // Kind implements engine.Controller.
 func (c *IngressDNS) Kind() string { return "Ingress" }
-
-func recordType(addr string) string {
-	if a, err := netip.ParseAddr(addr); err == nil && a.Is6() && !a.Is4In6() {
-		return "AAAA"
-	}
-	return "A"
-}
 
 // hostsWanted are the names ing should have records for (none while it has no address, or no
 // class dns, or is being deleted).
@@ -146,7 +138,7 @@ func (c *IngressDNS) Reconcile(ctx context.Context, k engine.Key) (engine.Result
 
 // ensure makes or puts right the record for host h of ing.
 func (c *IngressDNS) ensure(ctx context.Context, ing *v1.Ingress, dns *v1.IngressDNS, h string) error {
-	spec := v1.DNSRecordSpec{Provider: dns.Provider, Name: h, Type: recordType(ing.Status.Address), Values: []string{ing.Status.Address}, TTL: dns.TTL}
+	spec := v1.DNSRecordSpec{Provider: dns.Provider, Name: h, Target: &v1.DNSTarget{Ingress: ing.Name}, TTL: dns.TTL}
 	ref := meta.OwnerReference{APIVersion: v1.APIVersion, Kind: "Ingress", Name: ing.Name, UID: ing.UID, Controller: true}
 	name := v1.IngressRecordName(ing.Name, h)
 	for attempt := 0; attempt < 5; attempt++ {
@@ -227,7 +219,7 @@ func publishedNames(kids []*v1.DNSRecord, want map[string]bool) []string {
 	var out []string
 	for _, r := range kids {
 		n := v1.NormalizeDNS(r.Spec.Name)
-		if !want[n] || r.Status.Published == nil {
+		if !want[n] || len(r.Status.Published) == 0 {
 			continue
 		}
 		if c := meta.FindCondition(r.Status.Conditions, v1.ConditionDNS); c != nil && c.Status == meta.ConditionTrue {

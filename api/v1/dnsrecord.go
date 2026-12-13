@@ -6,18 +6,23 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"sort"
 	"strings"
 
 	"kevaso.com/core/api/meta"
 )
 
-// DNSRecord is one DNS record set (every value of one name and type) published through a DNS
-// provider (KDI). Namespaced. A person writes one by hand, or an Ingress on a class with dns makes
-// one per host name and owns it (deleting the Ingress deletes them). Its name must be assigned to
-// its namespace on some IngressClass (spec.hosts), as a Certificate's host must be. Writing one by
-// hand needs create on dnsrecords/publish in the namespace, on top of writing it: a record is
-// public. The provider marks every name it writes as this namespace's (a TXT record beside it) and
-// never changes a name someone else owns.
+// DNSRecord is a DNS name published through a DNS provider (KDI). Namespaced. Most point at
+// something in the namespace (spec.target): a service, whose outside address the record follows
+// (a LoadBalancer's IPv4 and IPv6, or the public IP of the host a HostPort service runs on), or
+// an Ingress (its address). The record type comes from the address: A for IPv4, AAAA for IPv6,
+// both when there are both. A record for something outside Kevaso gives its values instead: TXT
+// (domain checks, _dmarc) or CNAME (a host elsewhere). An Ingress on a class with dns makes one
+// per host name, pointing at itself, and owns it (deleting the Ingress deletes them). Its name
+// must be assigned to its namespace on some IngressClass (spec.hosts), as a Certificate's host
+// must be. Writing one by hand needs create on dnsrecords/publish in the namespace, on top of
+// writing it: a record is public. The provider marks every name it writes as this namespace's (a
+// TXT record beside it) and never changes a name someone else owns.
 type DNSRecord struct {
 	meta.TypeMeta   `json:",inline"`
 	meta.ObjectMeta `json:"metadata"`
@@ -25,20 +30,45 @@ type DNSRecord struct {
 	Status          DNSRecordStatus `json:"status,omitempty"`
 }
 
-// DNSRecordSpec is the record set.
+// DNSRecordSpec is the name and what it points at: a target, or a type and values.
 type DNSRecordSpec struct {
-	Provider string   `json:"provider"`      // a DNS provider name, e.g. linode
-	Name     string   `json:"name"`          // fully qualified, e.g. api.example.com
-	Type     string   `json:"type"`          // A | AAAA | TXT | CNAME
-	Values   []string `json:"values"`        // A: IPv4 addresses; AAAA: IPv6; TXT: text; CNAME: one host name
-	TTL      int      `json:"ttl,omitempty"` // seconds (default 300)
+	Provider string     `json:"provider"`         // a DNS provider name, e.g. linode
+	Name     string     `json:"name"`             // fully qualified, e.g. api.example.com
+	Target   *DNSTarget `json:"target,omitempty"` // what in the namespace it points at
+	// Type and Values are for a name pointing outside Kevaso, without a target: TXT (text) or
+	// CNAME (one host name).
+	Type   string   `json:"type,omitempty"`
+	Values []string `json:"values,omitempty"`
+	TTL    int      `json:"ttl,omitempty"` // seconds (default 300)
+}
+
+// DNSTarget is what a record points at, in the record's namespace: exactly one of them.
+type DNSTarget struct {
+	// Service is a service's name: a Service, or a silo's service (names are unique in a
+	// namespace across both). Its outside address: a LoadBalancer's, or the public IP of the host
+	// a HostPort service runs on. A service reachable only inside the cluster has none.
+	Service string `json:"service,omitempty"`
+	Ingress string `json:"ingress,omitempty"` // an Ingress's name: its address
+}
+
+// String is the target as kvo shows it: service/NAME or ingress/NAME.
+func (t *DNSTarget) String() string {
+	switch {
+	case t == nil:
+		return ""
+	case t.Service != "":
+		return "service/" + t.Service
+	default:
+		return "ingress/" + t.Ingress
+	}
 }
 
 // DNSRecordStatus is what is published now.
 type DNSRecordStatus struct {
-	// Published is the record set the provider holds for this object, until it's deleted.
-	Published  *PublishedRecord `json:"published,omitempty"`
-	Conditions []meta.Condition `json:"conditions,omitempty"`
+	// Published are the record sets the provider holds for this object (one per type), until
+	// it's deleted.
+	Published  []PublishedRecord `json:"published,omitempty"`
+	Conditions []meta.Condition  `json:"conditions,omitempty"`
 }
 
 // PublishedRecord is a record set as it was last written.
@@ -50,12 +80,13 @@ type PublishedRecord struct {
 	TTL      int      `json:"ttl,omitempty"`
 }
 
-// The DNS record types a DNSRecord may have.
-var DNSRecordTypes = []string{"A", "AAAA", "TXT", "CNAME"}
+// The DNS record types a DNSRecord gives by hand (a target's are A and AAAA, from its address).
+var DNSRecordTypes = []string{"TXT", "CNAME"}
 
 // ConditionDNS is a DNSRecord's (and an Ingress's) condition: True Published; False with reason
 // Failed, OwnedElsewhere (the name is someone else's), Duplicate (an older DNSRecord of the
-// namespace has the same name and type) or ProviderMissing.
+// namespace has the same name and kind), ProviderMissing, TargetMissing (no such service or
+// Ingress), or NoAddress (the target has no outside address, or none yet).
 const ConditionDNS = "DNS"
 
 // LabelIngress names the Ingress that made a DNSRecord.
@@ -72,8 +103,25 @@ func (s DNSRecordSpec) TTLOrDefault() int {
 	return DefaultDNSTTL
 }
 
-// Key is the record set's name and type (normalized).
-func (s DNSRecordSpec) Key() string { return NormalizeDNS(s.Name) + "/" + strings.ToUpper(s.Type) }
+// Key is the record's name and what it publishes there (normalized): ADDRESS for a target (A and
+// AAAA), else its type. Two records of a namespace with one key would write the same sets.
+func (s DNSRecordSpec) Key() string { return NormalizeDNS(s.Name) + "/" + s.Kind() }
+
+// Kind is ADDRESS for a record with a target, else its type (upper case).
+func (s DNSRecordSpec) Kind() string {
+	if s.Target != nil {
+		return "ADDRESS"
+	}
+	return strings.ToUpper(s.Type)
+}
+
+// Covers reports whether a record of this spec publishes record sets of type typ.
+func (s DNSRecordSpec) Covers(typ string) bool {
+	if s.Target != nil {
+		return typ == "A" || typ == "AAAA"
+	}
+	return strings.ToUpper(s.Type) == typ
+}
 
 // dnsLabel is a DNS label as records use it: letters, digits and hyphens, or a leading underscore
 // (_dmarc, _acme-challenge).
@@ -100,6 +148,37 @@ func ValidRecordName(n string) bool {
 
 func net4or6(s string) bool { _, err := netip.ParseAddr(s); return err == nil }
 
+// targetName is an object name as a target names it.
+var targetName = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$`)
+
+func validTargetName(n string) bool { return targetName.MatchString(n) }
+
+// RecordSets are the address record sets for addrs: A for the IPv4 ones, AAAA for the IPv6 ones
+// (sorted, each once; anything not an address is left out).
+func RecordSets(addrs []string) map[string][]string {
+	out := map[string][]string{}
+	seen := map[string]bool{}
+	for _, s := range addrs {
+		a, err := netip.ParseAddr(strings.Trim(s, "[]"))
+		if err != nil || a.IsUnspecified() {
+			continue
+		}
+		a = a.Unmap()
+		typ := "A"
+		if a.Is6() {
+			typ = "AAAA"
+		}
+		if v := a.String(); !seen[v] {
+			seen[v] = true
+			out[typ] = append(out[typ], v)
+		}
+	}
+	for _, v := range out {
+		sort.Strings(v)
+	}
+	return out
+}
+
 // DNSRecordProblems are what is wrong with a record's spec (empty: nothing).
 func DNSRecordProblems(s DNSRecordSpec) []string {
 	var errs []string
@@ -112,13 +191,26 @@ func DNSRecordProblems(s DNSRecordSpec) []string {
 	if s.TTL < 0 {
 		errs = append(errs, "spec.ttl can't be negative")
 	}
+	if s.Target != nil {
+		if s.Type != "" || len(s.Values) > 0 {
+			errs = append(errs, "spec.type and spec.values go without a target: a target's address gives the record (A, AAAA)")
+		}
+		t := s.Target
+		switch {
+		case (t.Service == "") == (t.Ingress == ""):
+			errs = append(errs, "spec.target needs exactly one of service and ingress")
+		case !validTargetName(t.Service + t.Ingress):
+			errs = append(errs, fmt.Sprintf("spec.target: %q isn't a name in the namespace", t.Service+t.Ingress))
+		}
+		return errs
+	}
 	typ := s.Type
 	known := false
 	for _, t := range DNSRecordTypes {
 		known = known || t == typ
 	}
 	if !known {
-		return append(errs, fmt.Sprintf("spec.type: %q isn't one of %s", typ, strings.Join(DNSRecordTypes, ", ")))
+		return append(errs, fmt.Sprintf("spec.type: %q isn't one of %s (or give spec.target: a service or an Ingress, for its address)", typ, strings.Join(DNSRecordTypes, ", ")))
 	}
 	if len(s.Values) == 0 {
 		return append(errs, "spec.values needs at least one value")
@@ -130,14 +222,6 @@ func DNSRecordProblems(s DNSRecordSpec) []string {
 		}
 		seen[v] = true
 		switch typ {
-		case "A":
-			if a, err := netip.ParseAddr(v); err != nil || !a.Is4() {
-				errs = append(errs, fmt.Sprintf("spec.values: %q isn't an IPv4 address (an A record)", v))
-			}
-		case "AAAA":
-			if a, err := netip.ParseAddr(v); err != nil || !a.Is6() || a.Is4In6() {
-				errs = append(errs, fmt.Sprintf("spec.values: %q isn't an IPv6 address (an AAAA record)", v))
-			}
 		case "TXT":
 			if v == "" || len(v) > 2048 {
 				errs = append(errs, "spec.values: a TXT value is 1 to 2048 characters")
