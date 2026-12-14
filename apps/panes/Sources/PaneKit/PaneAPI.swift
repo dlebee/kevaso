@@ -113,11 +113,17 @@ public final class PaneAPI: @unchecked Sendable {
         let (d, _) = try await get(panesPath)
         struct L: Decodable {
             struct M: Decodable { var resourceVersion: String? }
-            var items: [Pane]?
+            // One pane that won't decode (data Foundation refuses) is skipped, as the watch does:
+            // it must not hide every other pane of the namespace.
+            struct Item: Decodable {
+                var pane: Pane?
+                init(from decoder: Decoder) throws { pane = try? Pane(from: decoder) }
+            }
+            var items: [Item]?
             var metadata: M?
         }
         let l = try JSONDecoder.kevaso.decode(L.self, from: d)
-        return (l.items ?? [], l.metadata?.resourceVersion ?? "")
+        return ((l.items ?? []).compactMap(\.pane), l.metadata?.resourceVersion ?? "")
     }
 
     /// Streams pane events after `resourceVersion` until the server ends the stream (then list again).

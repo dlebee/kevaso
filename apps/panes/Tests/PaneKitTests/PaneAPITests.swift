@@ -48,6 +48,17 @@ final class PaneAPITests: XCTestCase {
         XCTAssertEqual(fake.requests.value.first?.headers["authorization"], "Bearer test-token-not-a-secret")
     }
 
+    /// A pane whose data Foundation won't decode is left out; the rest of the namespace is listed.
+    func testListSkipsAPaneThatWontDecode() async throws {
+        let d = PaneBundle.digest(bundleHTML)
+        for bad in ["1e400", #""\ud800""#] {
+            route(base, #"{"items":[\#(paneJSON("api.overview", kind: "status")),\#(paneJSON("evil.pane", bundle: d, data: bad)),\#(paneJSON("api.fleet", bundle: d))],"metadata":{"resourceVersion":"42"}}"#)
+            let (panes, rv) = try await api.list()
+            XCTAssertEqual(rv, "42", bad)
+            XCTAssertEqual(panes.map(\.metadata.name), ["api.overview", "api.fleet"], bad)
+        }
+    }
+
     func testStale() throws {
         let p = try Pane.decode(Data(paneJSON("api.overview", kind: "status", updatedAt: "2026-11-13T10:00:00Z", ttl: "30s").utf8))
         let at = p.status!.updatedAt!
@@ -190,6 +201,19 @@ final class PaneUnitTests: XCTestCase {
         let fs = try PaneBundle.files(t)
         XCTAssertEqual(fs["js/app.js"], Data("1".utf8))
         XCTAssertEqual(try PaneBundle.files(Data("<p>single".utf8))["index.html"], Data("<p>single".utf8))
+    }
+
+    /// A file `a` beside a file `a/b`: each name is fine, the clash shows only when writing. Nothing
+    /// of the half-written bundle may stay.
+    func testFailedMaterializeLeavesNoFolder() throws {
+        let t = tar([("index.html", "<p>hi"), ("a", "1"), ("a/b", "2")])
+        XCTAssertEqual(try PaneBundle.files(t).count, 3)
+        let parent = FileManager.default.temporaryDirectory.appendingPathComponent("kevaso-panes-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: parent) }
+        for _ in 0..<3 {
+            XCTAssertThrowsError(try PaneBundle.materialize(t, expected: PaneBundle.digest(t), under: parent))
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: parent.path), [])
     }
 
     func testTarRefusesEscapes() {

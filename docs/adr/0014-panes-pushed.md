@@ -61,7 +61,7 @@ for something else. Otherwise its packets to the address are dropped, as before.
 
 The host checks these before it relays anything. A push is at most `maxPanes` × (16 KiB + 64 KiB
 + 1 KiB), and at most `maxPanes` reports. The kind must be in `allow`. `internal/panes` Check
-covers names, sizes, states, and a TTL of at most 1h. A report with no `ttl` gets 1m, so a silo
+covers names, sizes, states, a TTL of at most 1h, and `data` nested at most 32 deep. A report with no `ttl` gets 1m, so a silo
 that stops pushing goes stale. Each report takes one token, at the control plane's limits (4/s,
 burst 8). An empty push costs one. A bundle is 1 byte to 512 KiB, and its sha256 must be the path.
 

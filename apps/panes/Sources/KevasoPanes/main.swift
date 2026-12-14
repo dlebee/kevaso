@@ -402,6 +402,14 @@ struct KevasoPanesApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject var model = AppModel()
 
+    init() {
+        // Before the store exists, so no pane is open here; and not beside another copy of the app,
+        // whose open panes live in the same folder.
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: KeychainVault.appService)
+            .filter { $0 != .current }
+        if others.isEmpty { HTMLPaneController.sweepCache() }
+    }
+
     var body: some Scene {
         Window("Kevaso Panes", id: "main") {
             MainView()

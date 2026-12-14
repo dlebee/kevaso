@@ -47,10 +47,16 @@ public enum PaneBundle {
         let dir = parent.appendingPathComponent(UUID().uuidString.lowercased(), isDirectory: true)
         let fm = FileManager.default
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        for (rel, data) in fs {
-            let f = dir.appendingPathComponent(rel)
-            try fm.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: f, options: .withoutOverwriting)
+        do {
+            for (rel, data) in fs {
+                let f = dir.appendingPathComponent(rel)
+                try fm.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: f, options: .withoutOverwriting)
+            }
+        } catch {
+            // Half a bundle is of no use (a file `a` beside a file `a/b` fails only here): leave nothing.
+            try? fm.removeItem(at: dir)
+            throw error
         }
         return dir
     }

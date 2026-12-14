@@ -33,6 +33,11 @@ var Defaults = Limits{MaxReport: 16 << 10, MaxData: 64 << 10, MaxBundle: v1.Pane
 
 const defaultMaxPanes = 4
 
+// maxDataDepth is how deep an HTML pane's data may nest arrays and objects. Far more than a
+// pane's numbers and labels need, and far under what JSON parsers give up at (the macOS client's
+// stops near 512, and then fails the whole pane list it reads, not one pane).
+const maxDataDepth = 32
+
 // DefaultTTL is a pushed report's TTL when it has none: a silo that stops pushing goes stale.
 const DefaultTTL = time.Minute
 
@@ -129,8 +134,35 @@ func Check(cfg *v1.PaneConfig, r v1.PaneReport, existing []string, l Limits) err
 		if len(r.Data) > 0 && !json.Valid(r.Data) {
 			return errors.New("data must be JSON")
 		}
+		if d := jsonDepth(r.Data); d > maxDataDepth {
+			return fmt.Errorf("%w: data nests %d deep, at most %d", ErrLimit, d, maxDataDepth)
+		}
 	}
 	return nil
+}
+
+// jsonDepth is how deep valid JSON nests its arrays and objects.
+func jsonDepth(b []byte) int {
+	depth, deepest, inString := 0, 0, false
+	for i := 0; i < len(b); i++ {
+		switch c := b[i]; {
+		case inString:
+			switch c {
+			case '\\':
+				i++ // the escaped character, a quote included
+			case '"':
+				inString = false
+			}
+		case c == '"':
+			inString = true
+		case c == '[' || c == '{':
+			depth++
+			deepest = max(deepest, depth)
+		case c == ']' || c == '}':
+			depth--
+		}
+	}
+	return deepest
 }
 
 func fieldText(fs []v1.PaneField) []string {

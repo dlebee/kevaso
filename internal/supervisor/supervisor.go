@@ -186,40 +186,10 @@ func (s *Supervisor) labels(host string) map[string]string {
 	return map[string]string{}
 }
 
-// ControllerHosts are the workers that run p's controller side when it is placed on workers: the
-// first placement.copies (default 1) ready workers, by name, that its selectors pick. Every host
-// works it out the same from the Hosts, so no one has to hand out the places.
+// ControllerHosts are the workers that run p's controller side when it is placed on workers
+// (v1.ControllerHosts: the API server asks the same question before it hands out the side's secret).
 func ControllerHosts(p *v1.Provider, hosts []*v1.Host) []string {
-	cs := p.Spec.ControllerSide
-	if cs == nil || cs.PlacedOn() != v1.PlacementWorkers {
-		return nil
-	}
-	copies := 1
-	var placeSel map[string]string
-	if cs.Placement != nil {
-		placeSel = cs.Placement.HostSelector
-		if cs.Placement.Copies > 0 {
-			copies = cs.Placement.Copies
-		}
-	}
-	var names []string
-	for _, h := range hosts {
-		if h.Spec.Components.Worker == nil || h.DeletionTimestamp != nil {
-			continue
-		}
-		if r := meta.FindCondition(h.Status.Conditions, "Ready"); r == nil || r.Status != meta.ConditionTrue {
-			continue
-		}
-		l := v1.HostLabels(h)
-		if selects(cs.HostSelector, l) && selects(placeSel, l) {
-			names = append(names, h.Name)
-		}
-	}
-	sort.Strings(names)
-	if len(names) > copies {
-		names = names[:copies]
-	}
-	return names
+	return v1.ControllerHosts(p, hosts)
 }
 
 func selects(sel, labels map[string]string) bool {
