@@ -60,6 +60,7 @@ import (
 	"kevaso.com/core/internal/secrets"
 	"kevaso.com/core/internal/store"
 	"kevaso.com/core/internal/supervisor"
+	"kevaso.com/core/internal/version"
 	"kevaso.com/core/internal/worker"
 	"kevaso.com/core/sdk/kci"
 )
@@ -561,7 +562,7 @@ func runControllers(ctx context.Context, c *client.Client, cfg Config, cd certDe
 	namespaces.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "Namespace", Name: k.Name}) })
 	e.Register(&siloset.Controller{Client: c, Sets: sets, Silos: silos, Clock: cfg.Clock}, engine.Options{Workers: 2})
 	e.Register(&servicecontroller.Controller{Client: c, Services: services, Silos: silos, Clock: cfg.Clock, Claims: uniq}, engine.Options{Workers: 2})
-	e.Register(&siloservice.Controller{Client: c, Silos: silos, Services: services}, engine.Options{Workers: 1}) // a silo's services as Service objects
+	e.Register(&siloservice.Controller{Client: c, Silos: silos, Services: services, Hosts: hosts, Version: version.Version}, engine.Options{Workers: 1}) // a silo's services as Service objects
 	images.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "VMImage", Namespace: k.Namespace, Name: k.Name}) })
 	sets.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "SiloSet", Namespace: k.Namespace, Name: k.Name}) })
 	services.AddHandler(func(k informer.Key) { e.Changed(engine.Key{Kind: "Service", Namespace: k.Namespace, Name: k.Name}) })

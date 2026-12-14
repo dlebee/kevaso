@@ -6,6 +6,11 @@
 // these (v1.Service.OfSilo). A silo that changes its services changes its Services; one that goes
 // takes them with it. Silos made before this controller get theirs on its first pass, without
 // anything else being touched.
+//
+// They are made only once every host runs a kevasod at least as new as this control plane's: an
+// older host doesn't know spec.silo and would take one for a standalone Service (in an upgrade the
+// system nodes go first, so for a while every worker is older). While a host is older, or hasn't
+// said its version, a silo has no Service objects, and the ones made before are removed.
 package siloservice
 
 import (
@@ -23,6 +28,7 @@ import (
 	"kevaso.com/core/api/informer"
 	v1 "kevaso.com/core/api/v1"
 	"kevaso.com/core/internal/engine"
+	"kevaso.com/core/internal/upgrade"
 )
 
 // Controller keeps a silo's Services in step with its spec.services.
@@ -30,6 +36,11 @@ type Controller struct {
 	Client   *client.Client
 	Silos    *informer.Informer
 	Services *informer.Informer
+	// Hosts and Version (this control plane's kevasod version): Services are made only once every
+	// host runs a kevasod at least this new. A Version that isn't a release (a dev build) waits
+	// for nothing; so does a nil Hosts.
+	Hosts   *informer.Informer
+	Version string
 }
 
 // Name implements engine.Controller.
@@ -40,7 +51,7 @@ func (c *Controller) Kind() string { return "Silo" }
 
 // Reconcile implements engine.Controller.
 func (c *Controller) Reconcile(ctx context.Context, k engine.Key) (engine.Result, error) {
-	if !informer.AllSynced(c.Silos, c.Services) {
+	if !informer.AllSynced(c.Silos, c.Services) || (c.Hosts != nil && !informer.AllSynced(c.Hosts)) {
 		return engine.Result{RequeueAfter: time.Second}, nil
 	}
 	var silo *v1.Silo
@@ -49,6 +60,9 @@ func (c *Controller) Reconcile(ctx context.Context, k engine.Key) (engine.Result
 	}
 	have := c.ofSilo(k.Namespace, k.Name)
 	if silo == nil || silo.DeletionTimestamp != nil { // gone or going: so are its Services
+		return engine.Result{}, c.deleteAll(ctx, have)
+	}
+	if c.Waiting() != "" { // a host would take them for standalone Services: none for now
 		return engine.Result{}, c.deleteAll(ctx, have)
 	}
 	want := v1.SiloServiceObjects(silo)
@@ -71,6 +85,35 @@ func (c *Controller) Reconcile(ctx context.Context, k engine.Key) (engine.Result
 	return engine.Result{}, nil
 }
 
+// Waiting says why silos have no Service objects now ("": they may): a host that runs a kevasod
+// older than this control plane's, or hasn't said which it runs.
+func (c *Controller) Waiting() string {
+	own, err := upgrade.Parse(c.Version)
+	if err != nil || c.Hosts == nil || own.Pre == "dev" {
+		return ""
+	}
+	var names []string
+	for _, o := range c.Hosts.List() {
+		names = append(names, o.(*v1.Host).Name)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		o, _ := c.Hosts.Get("", n)
+		h := o.(*v1.Host)
+		if h.DeletionTimestamp != nil {
+			continue
+		}
+		hv, err := upgrade.Parse(h.Status.Version)
+		if err != nil {
+			return fmt.Sprintf("host %s hasn't said which kevasod it runs", n)
+		}
+		if hv.Compare(own) < 0 {
+			return fmt.Sprintf("host %s runs kevasod %s, older than this control plane's %s: a silo's services become Service objects once it is upgraded", n, h.Status.Version, c.Version)
+		}
+	}
+	return ""
+}
+
 // ofSilo are the Services in namespace made for the silo named silo, by name.
 func (c *Controller) ofSilo(namespace, silo string) []*v1.Service {
 	var out []*v1.Service
@@ -86,6 +129,12 @@ func (c *Controller) ofSilo(namespace, silo string) []*v1.Service {
 // ensure makes the Service want, or puts it right, and keeps its status. A standalone Service
 // already holding the name (admission refuses that, so only from before) is left alone and said.
 func (c *Controller) ensure(ctx context.Context, silo *v1.Silo, want *v1.Service) error {
+	if o, ok := c.Services.Get(want.Namespace, want.Name); ok { // nothing to do, as cached: no call at all
+		if cur := o.(*v1.Service); cur.OfSilo() && cur.Spec.Silo == silo.Name && cur.DeletionTimestamp == nil && same(cur, want) &&
+			reflect.DeepEqual(cur.Status, statusOf(silo, cur)) {
+			return nil
+		}
+	}
 	for attempt := 0; attempt < 5; attempt++ {
 		var cur v1.Service
 		err := c.Client.Get(ctx, "Service", want.Namespace, want.Name, &cur)
@@ -145,6 +194,20 @@ func same(cur, want *v1.Service) bool {
 // status writes what a person looks for on a Service: its name, and its one endpoint, the silo
 // where it runs (none while it has no address). Nothing routes by it.
 func (c *Controller) status(ctx context.Context, silo *v1.Silo, cur *v1.Service) error {
+	next := statusOf(silo, cur)
+	if reflect.DeepEqual(cur.Status, next) {
+		return nil
+	}
+	cur.Status = next
+	err := c.Client.UpdateStatus(ctx, cur)
+	if client.IsConflict(err) || client.IsNotFound(err) {
+		return nil // changed or gone meanwhile: the next event writes it
+	}
+	return err
+}
+
+// statusOf is the status the silo's Service cur shows. Pure.
+func statusOf(silo *v1.Silo, cur *v1.Service) v1.ServiceStatus {
 	next := v1.ServiceStatus{Name: cur.Name + "." + cur.Namespace + ".kevaso"}
 	if cur.Spec.TypeOrDefault() == v1.ServiceLoadBalancer { // the silo's balancer, as the silo reports it
 		next.LoadBalancerIP, next.LoadBalancerIPv6 = silo.Status.Service.LoadBalancerIP, silo.Status.Service.LoadBalancerIPv6
@@ -158,15 +221,7 @@ func (c *Controller) status(ctx context.Context, silo *v1.Silo, cur *v1.Service)
 		}
 		next.Endpoints = []v1.ServiceEndpoint{ep}
 	}
-	if reflect.DeepEqual(cur.Status, next) {
-		return nil
-	}
-	cur.Status = next
-	err := c.Client.UpdateStatus(ctx, cur)
-	if client.IsConflict(err) || client.IsNotFound(err) {
-		return nil // changed or gone meanwhile: the next event writes it
-	}
-	return err
+	return next
 }
 
 // delete deletes one of a silo's Services, as it is (a newer one of that name is left).
@@ -194,6 +249,14 @@ func (c *Controller) deleteAll(ctx context.Context, svcs []*v1.Service) error {
 // gone or standalone, the silos in its namespace whose services carry its name (so one deleted
 // behind the controller's back is made again).
 func (c *Controller) Map(changed engine.Key) []engine.Key {
+	if changed.Kind == "Host" { // a host upgraded, joined or left: every silo looks again
+		var keys []engine.Key
+		for _, o := range c.Silos.List() {
+			s := o.(*v1.Silo)
+			keys = append(keys, engine.Key{Kind: "Silo", Namespace: s.Namespace, Name: s.Name})
+		}
+		return keys
+	}
 	if changed.Kind != "Service" {
 		return nil
 	}

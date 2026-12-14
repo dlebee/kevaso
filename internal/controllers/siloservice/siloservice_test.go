@@ -276,3 +276,63 @@ func TestTheServiceControllerSkipsASilosService(t *testing.T) {
 		}
 	}
 }
+
+// In an upgrade the system nodes go first, so for a while the workers run an older kevasod, which
+// would take a silo's Service for a standalone one. So the Services wait until every host runs a
+// kevasod at least as new as the control plane, and go again while an older host is in the
+// cluster (one that joined later). Nothing else changes meanwhile.
+func TestServicesWaitForEveryHostToBeAsNew(t *testing.T) {
+	e := newEnv(t)
+	hosts := informer.New(e.comp, "Host")
+	go hosts.Run(e.ctx)
+	e.ctl.Hosts, e.ctl.Version = hosts, "v0.1.0-rc.22"
+	host := func(name, version string) {
+		t.Helper()
+		var h v1.Host
+		err := e.comp.Get(e.ctx, "Host", "", name, &h)
+		if client.IsNotFound(err) {
+			h = v1.Host{TypeMeta: tm("Host"), ObjectMeta: meta.ObjectMeta{Name: name},
+				Spec: v1.HostSpec{ExternalIP: "203.0.113.9", Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "docker"}}}}}}
+			if err := e.comp.Create(e.ctx, &h); err != nil {
+				t.Fatal(err)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		h.Status.Version = version
+		if err := e.comp.UpdateStatus(e.ctx, &h); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if o, ok := hosts.Get("", name); ok && o.(*v1.Host).Status.Version == version {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the host cache never saw %s at %s", name, version)
+			}
+		}
+	}
+	host("cp", "v0.1.0-rc.22")
+	host("w1", "v0.1.0-rc.21") // not upgraded yet
+	if err := e.comp.Create(e.ctx, game()); err != nil {
+		t.Fatal(err)
+	}
+	e.settle(t, "game")
+	if got := e.services(t); len(got) != 0 {
+		t.Fatalf("Services while w1 runs an older kevasod: %v", keys(got))
+	}
+	if why := e.ctl.Waiting(); !strings.Contains(why, "w1") || !strings.Contains(why, "v0.1.0-rc.21") {
+		t.Fatalf("waiting says %q, want w1 and its version", why)
+	}
+	host("w1", "v0.1.0-rc.22") // upgraded
+	e.settle(t, "game")
+	if got := e.services(t); len(got) != 4 {
+		t.Fatalf("%d Services once every host is as new, want 4", len(got))
+	}
+	host("w2", "") // joins, and hasn't said its version yet
+	e.settle(t, "game")
+	if got := e.services(t); len(got) != 0 {
+		t.Fatalf("Services stay while a host hasn't said its version: %v", keys(got))
+	}
+}
+
