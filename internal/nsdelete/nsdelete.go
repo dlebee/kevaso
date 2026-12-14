@@ -227,6 +227,7 @@ func Contents(ctx context.Context, c *client.Client, ns string) ([]client.Cascad
 				Metadata meta.ObjectMeta `json:"metadata"`
 				Spec     struct {
 					Volumes []json.RawMessage `json:"volumes"`
+					Silo    string            `json:"silo"` // a silo's Service: it goes with its silo
 				} `json:"spec"`
 			}
 			if err := json.Unmarshal(raw, &m); err != nil {
@@ -234,6 +235,9 @@ func Contents(ctx context.Context, c *client.Client, ns string) ([]client.Cascad
 			}
 			if m.Metadata.Namespace != "" && m.Metadata.Namespace != ns {
 				continue
+			}
+			if kind == "Service" && m.Spec.Silo != "" {
+				continue // a silo's Service: deleted with its silo, never on its own
 			}
 			it := client.CascadeItem{Kind: kind, Name: m.Metadata.Name, UID: m.Metadata.UID, Deleting: m.Metadata.DeletionTimestamp != nil}
 			if kind == "Silo" {

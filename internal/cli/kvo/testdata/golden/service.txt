@@ -1,9 +1,54 @@
-NAMESPACE   NAME   TYPE           CLUSTER IP   LOAD-BALANCER IP   PORTS      ENDPOINTS   AGE
-web3        rpc    LoadBalancer   -            -                  8545/TCP   0           -
+NAMESPACE   NAME           TYPE           CLUSTER IP   LOAD-BALANCER IP   PORTS      ENDPOINTS   SILO   AGE
+mail        smtp           HostPort       -            -                  25/TCP     1           smtp   <age>
+mail        smtp-metrics   Internal       -            -                  9090/TCP   1           smtp   <age>
+mail        webmail        HostPort       -            -                  443/TCP    1           smtp   <age>
+web3        rpc            LoadBalancer   -            -                  8545/TCP   0           -      -
 
-NAMESPACE   NAME   TYPE           CLUSTER IP   LOAD-BALANCER IP   PORTS      ENDPOINTS   AGE
-web3        rpc    LoadBalancer   -            -                  8545/TCP   0           -
+NAMESPACE   NAME           TYPE           CLUSTER IP   LOAD-BALANCER IP   PORTS      ENDPOINTS   SILO   AGE
+mail        smtp           HostPort       -            -                  25/TCP     1           smtp   <age>
+mail        smtp-metrics   Internal       -            -                  9090/TCP   1           smtp   <age>
+mail        webmail        HostPort       -            -                  443/TCP    1           smtp   <age>
+web3        rpc            LoadBalancer   -            -                  8545/TCP   0           -      -
 
+Name:        smtp
+Namespace:   mail
+Labels:      kevaso.com/silo=smtp
+Created:     YYYY-MM-DD hh:mm:ss (<age> ago)
+Type:        HostPort (ip mail)
+Silo:        smtp (one of its spec.services: change it on the silo)
+Name:        smtp.mail.kevaso
+Ports:       smtp 25/TCP → the silo's port smtp
+Route when:  not stated (running, for silos without a readiness probe)
+Endpoints:   1 routed, 0 held
+  SILO       HOST         SILO IP    PORTS  TRAFFIC
+  smtp       baremetal-1  10.64.3.4         routed
+---
+Name:        smtp-metrics
+Namespace:   mail
+Labels:      kevaso.com/silo=smtp
+Created:     YYYY-MM-DD hh:mm:ss (<age> ago)
+Type:        Internal
+Silo:        smtp (one of its spec.services: change it on the silo)
+Name:        smtp-metrics.mail.kevaso
+Ports:       metrics 9090/TCP → the silo's port metrics
+Route when:  not stated (running, for silos without a readiness probe)
+Endpoints:   1 routed, 0 held
+  SILO       HOST         SILO IP    PORTS  TRAFFIC
+  smtp       baremetal-1  10.64.3.4         routed
+---
+Name:        webmail
+Namespace:   mail
+Labels:      kevaso.com/silo=smtp
+Created:     YYYY-MM-DD hh:mm:ss (<age> ago)
+Type:        HostPort (worker: external)
+Silo:        smtp (one of its spec.services: change it on the silo)
+Name:        webmail.mail.kevaso
+Ports:       https 443/TCP → the silo's port https
+Route when:  not stated (running, for silos without a readiness probe)
+Endpoints:   1 routed, 0 held
+  SILO       HOST         SILO IP    PORTS  TRAFFIC
+  smtp       baremetal-1  10.64.3.4         routed
+---
 Name:              rpc
 Namespace:         web3
 Labels:            -

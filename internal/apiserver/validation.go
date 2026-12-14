@@ -95,7 +95,7 @@ var builtinRules = map[string][]Rule{
 		{`self.metadata.name.size() <= 56`, "a SiloSet's name is at most 56 characters (its instances add -N)"},
 	},
 	"Service": {
-		{`has(self.spec.selector) && self.spec.selector.size() > 0`, "spec.selector is required: the labels of the silos it serves"},
+		{`(has(self.spec.silo) && self.spec.silo != '') || (has(self.spec.selector) && self.spec.selector.size() > 0)`, "spec.selector is required: the labels of the silos it serves"},
 		{`has(self.spec.ports) && self.spec.ports.size() > 0 && self.spec.ports.all(p, p.name != '' && p.port >= 1 && p.port <= 65535 && (!has(p.protocol) || p.protocol in ['TCP', 'UDP']))`,
 			"every port needs a name, a port from 1 to 65535, and protocol TCP or UDP"},
 		{`self.spec.ports.all(a, self.spec.ports.exists_one(b, b.name == a.name))`, "port names must be unique"},

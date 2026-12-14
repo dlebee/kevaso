@@ -231,6 +231,9 @@ func (s *Server) ingressRelations(ctx context.Context, host, namespace string) (
 		if err != nil {
 			return nil, err
 		}
+		if svc.OfSilo() {
+			continue // a silo's Service: its silo is the ingress target, not it
+		}
 		svcs = append(svcs, svc)
 		svcRev[objKey(svc.Namespace, svc.Name)] = o.Revision
 	}

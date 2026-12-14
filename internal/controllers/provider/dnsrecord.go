@@ -238,7 +238,7 @@ func (c *Records) addresses(ns string, t *v1.DNSTarget) (addrs []string, reason,
 		return nil, "NoAddress", "Ingress " + t.Ingress + " has no address yet"
 	}
 	if c.Services != nil {
-		if o, ok := c.Services.Get(ns, t.Service); ok {
+		if o, ok := c.Services.Get(ns, t.Service); ok && !o.(*v1.Service).OfSilo() { // a silo's Service: its silo answers, below
 			svc := o.(*v1.Service)
 			if svc.Spec.TypeOrDefault() != v1.ServiceLoadBalancer {
 				return nil, "NoAddress", "service " + t.Service + " is reachable only inside the cluster (type " + svc.Spec.TypeOrDefault() + "): a record points at a LoadBalancer's address"

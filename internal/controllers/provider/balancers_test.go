@@ -204,6 +204,46 @@ func TestBalancerPerServiceMadeAndRemovedWithTheSilo(t *testing.T) {
 	}
 }
 
+// The Service Kevaso makes for a silo's LoadBalancer service is never a second balancer: the
+// service balancer controller leaves it alone (no finalizer, no balancer, no status), and the silo
+// keeps its one balancer.
+func TestASilosLoadBalancerServiceIsNoSecondBalancer(t *testing.T) {
+	e := newLBEnv(t)
+	s := e.silo("shop", "w1", nil, "shop")
+	e.reconcile("Silo", "shop", func() (bool, string) {
+		cur, _ := e.get("shop")
+		return cur.Status.Service.LoadBalancerIP != "", lbCond(cur.Status.Conditions)
+	})
+	cur, _ := e.get("shop")
+	mirrors := v1.SiloServiceObjects(cur)
+	if len(mirrors) != 1 || mirrors[0].Spec.TypeOrDefault() != v1.ServiceLoadBalancer {
+		t.Fatalf("the silo's Services: %+v", mirrors)
+	}
+	e.must(e.c.Create(e.ctx, mirrors[0]))
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) { // the controller's cache has it
+		if _, ok := e.ctl.Services.Get("d", mirrors[0].Name); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the silo's Service never reached the cache")
+		}
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := e.svcs.Reconcile(e.ctx, engine.Key{Kind: "Service", Namespace: "d", Name: mirrors[0].Name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var svc v1.Service
+	e.must(e.c.Get(e.ctx, "Service", "d", mirrors[0].Name, &svc))
+	if len(svc.Finalizers) > 0 || len(svc.Status.Conditions) > 0 || svc.Status.LoadBalancerIP != "" {
+		t.Fatalf("the service balancer controller took the silo's Service on: finalizers %v, status %+v", svc.Finalizers, svc.Status)
+	}
+	lbs, _, _ := e.fake.Snapshot()
+	if _, ok := lbs[provider.SiloBalancerID(s, "shop")]; len(lbs) != 1 || !ok {
+		t.Fatalf("balancers %+v: want only the silo's one", lbs)
+	}
+}
+
 // A balancer answering on IPv6 too (a Linode NodeBalancer): its IPv6 address goes on the silo's
 // status beside its IPv4, and comes off with it.
 func TestBalancerIPv6OnTheSilosStatus(t *testing.T) {

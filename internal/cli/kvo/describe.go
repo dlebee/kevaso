@@ -621,10 +621,20 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 		if l := o.Spec.LoadBalancer; l != nil {
 			typ += " (" + l.Provider + ")"
 		}
-		kv(0, "Type", typ)
-		kv(0, "Selector", pairs(o.Spec.Selector))
+		if o.OfSilo() { // one of a silo's services: it shows the silo's, and is changed on the silo
+			if w := o.Spec.HostPort; w != nil && typ == v1.ServiceHostPort {
+				typ += " (" + hostPortWay(*w) + ")"
+			}
+			kv(0, "Type", typ)
+			kv(0, "Silo", o.Spec.Silo+" (one of its spec.services: change it on the silo)")
+		} else {
+			kv(0, "Type", typ)
+			kv(0, "Selector", pairs(o.Spec.Selector))
+		}
 		kv(0, "Name", dash(o.Status.Name))
-		kv(0, "Cluster IP", dash(o.Status.ClusterIP))
+		if !o.OfSilo() {
+			kv(0, "Cluster IP", dash(o.Status.ClusterIP))
+		}
 		if o.Spec.Type == v1.ServiceLoadBalancer {
 			kv(0, "Load-balancer IP", dash(o.Status.LoadBalancerIP))
 			if o.Status.LoadBalancerIPv6 != "" {
@@ -645,6 +655,9 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 				target = p.Name
 			}
 			x := fmt.Sprintf("%s %d/%s → each silo's port %s", p.Name, p.Port, proto, target)
+			if o.OfSilo() {
+				x = fmt.Sprintf("%s %d/%s → the silo's port %s", p.Name, p.Port, proto, target)
+			}
 			if np := nps[p.Name]; np > 0 {
 				x += fmt.Sprintf(" (node port %d)", np)
 			}
@@ -893,4 +906,17 @@ func hostFirewall(h *v1.Host) string {
 		return "on: " + c.Message + extra
 	}
 	return fmt.Sprintf("on, not applied: %s: %s%s", c.Reason, c.Message, extra)
+}
+
+// hostPortWay is where a HostPort service arrives, as a person reads it.
+func hostPortWay(w v1.HostPortSource) string {
+	switch {
+	case w.IP != "":
+		return "ip " + w.IP
+	case w.Own:
+		return "own"
+	case w.Worker != "":
+		return "worker: " + w.Worker
+	}
+	return "worker: " + v1.NetworkExternal
 }
