@@ -43,8 +43,9 @@ final class PaneStoreTests: XCTestCase {
         XCTAssertTrue(p.isStale(now: p.status!.updatedAt!.addingTimeInterval(60)))
         store.setEnabled("team/api.good", false)
         XCTAssertNil(store.controllers["team/api.good"])
-        // switches are kept per cluster: another scope starts with none on
-        XCTAssertEqual(Set(defaults.stringArray(forKey: "enabledPanes") ?? []), ["c1|team/api.swapped"])
+        // the layout is kept per cluster and namespace: another scope starts with none on
+        XCTAssertEqual(store.workspace.layout("c1|team").docked, ["team/api.swapped"])
+        XCTAssertTrue(store.workspace.layout("c1|team").floating.isEmpty, "turning a pane on docks it")
         store.disconnect()
         store.connect(ServerConfig(server: fake.url, namespace: ns), scope: "c2")
         let relisted = await eventually(5) { store.panes.count == 3 }

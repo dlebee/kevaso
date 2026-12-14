@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import WebKit
 import XCTest
 @testable import PaneKit
@@ -7,6 +8,10 @@ import XCTest
 final class TestPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
+
+/// The workspace window as the docked panes live in it: an ordinary titled window that becomes key
+/// (unlike a floating pane's panel), the client's frame around the pane, drawn by SwiftUI.
+final class TestWorkspaceWindow: NSWindow {}
 
 /// Shared state for the hostile suite: the collector ("the outside"), the hostile bundles with the
 /// collector's addresses filled in, and the compiled rule list. Ported from research E034 (run.sh and
@@ -57,24 +62,49 @@ final class Harness {
 }
 
 /// One sealed pane on screen, as the hostile suite drives it.
+///
+/// `KEVASO_PANES_DOCKED=1` runs every case with the pane docked: in a key window like the
+/// workspace, inside the client's frame (SwiftUI), instead of a bare floating panel. The suite is
+/// run both ways (README, "The hostile-pane suite").
 @MainActor
 final class TestPane {
     let view: SealedPaneView
-    let panel: TestPanel
+    let panel: NSWindow
+
+    static var docked: Bool { ProcessInfo.processInfo.environment["KEVASO_PANES_DOCKED"] == "1" }
 
     init(_ h: Harness, id: String, bundle: String, slot: Int = 0, watchdogTimeout: TimeInterval = 3) throws {
-        view = try SealedPaneView(paneID: id, root: h.dir(bundle), ruleList: h.ruleList, watchdogTimeout: watchdogTimeout)
+        let view = try SealedPaneView(paneID: id, root: h.dir(bundle), ruleList: h.ruleList, watchdogTimeout: watchdogTimeout)
+        self.view = view
         let size = NSSize(width: 300, height: 180)
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let origin = NSPoint(x: screen.maxX - size.width - 24 - CGFloat(slot) * (size.width + 12), y: screen.minY + 24)
-        panel = TestPanel(contentRect: NSRect(origin: origin, size: size), styleMask: [.borderless, .nonactivatingPanel],
-                          backing: .buffered, defer: false)
-        panel.level = .floating
-        panel.isReleasedWhenClosed = false
-        view.frame = NSRect(origin: .zero, size: size)
         if let w = view.web { Self.ignoreOcclusion(w) }
-        panel.contentView = view
-        panel.orderFrontRegardless()
+        if Self.docked {
+            let w = TestWorkspaceWindow(contentRect: NSRect(origin: origin, size: size), styleMask: [.titled, .resizable, .fullSizeContentView],
+                                        backing: .buffered, defer: false)
+            w.titlebarAppearsTransparent = true
+            w.isReleasedWhenClosed = false
+            let ident = PaneIdentity(silo: "hostile", siloUID: "s-" + id, namespace: "team", host: "w1")
+            // the pane fills the window but for a thin header strip, so the suite's clicks at the
+            // centre still land in the page
+            let host = NSHostingView(rootView: PaneFrame(identity: ident, paneName: id, stale: false) { SealedViewHost(view: view) }
+                .ignoresSafeArea())
+            host.sizingOptions = []
+            w.contentView = host
+            w.setContentSize(NSSize(width: size.width, height: size.height + 30))
+            w.makeKeyAndOrderFront(nil)
+            panel = w
+        } else {
+            let p = TestPanel(contentRect: NSRect(origin: origin, size: size), styleMask: [.borderless, .nonactivatingPanel],
+                              backing: .buffered, defer: false)
+            p.level = .floating
+            p.isReleasedWhenClosed = false
+            view.frame = NSRect(origin: .zero, size: size)
+            p.contentView = view
+            p.orderFrontRegardless()
+            panel = p
+        }
     }
 
     func load() { view.load() }

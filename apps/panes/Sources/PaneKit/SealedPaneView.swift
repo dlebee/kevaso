@@ -8,6 +8,9 @@ final class SealedWebView: WKWebView {
     override var acceptsFirstResponder: Bool { false }
     override func becomeFirstResponder() -> Bool { false }
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) { menu.removeAllItems() }
+    // Never a drop target at all: a drag over a docked pane goes to the workspace around it (which
+    // takes only the app's own pane references), never into the page.
+    override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {}
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { [] }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { [] }
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { false }
