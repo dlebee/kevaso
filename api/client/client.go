@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 
@@ -208,8 +209,33 @@ func (c *Client) do(ctx context.Context, method, path string, in any, out any) e
 		return e
 	}
 	if out != nil {
+		return decodeFresh(data, out)
+	}
+	return nil
+}
+
+// decodeFresh merges a reply into out (a pointer) as json.Unmarshal does (what the reply leaves
+// out keeps its value), but writes only new memory: it decodes into a copy of out and then puts
+// the copy in out. Decoding straight into out would write into the arrays of the slices it already
+// holds, and a caller's object often shares those with something else: an informer's cached
+// object, or what it just handed a driver. Those writes race with every other reader.
+func decodeFresh(data []byte, out any) error {
+	p := reflect.ValueOf(out)
+	if p.Kind() != reflect.Pointer || p.IsNil() {
+		return json.Unmarshal(data, out) // json says what's wrong with it
+	}
+	cur, err := json.Marshal(out)
+	if err != nil {
+		return json.Unmarshal(data, out) // nothing to copy it by: as before
+	}
+	fresh := reflect.New(p.Type().Elem())
+	if err := json.Unmarshal(cur, fresh.Interface()); err != nil {
 		return json.Unmarshal(data, out)
 	}
+	if err := json.Unmarshal(data, fresh.Interface()); err != nil {
+		return err
+	}
+	p.Elem().Set(fresh.Elem())
 	return nil
 }
 
