@@ -15,6 +15,7 @@ export const HOST = "kevaso.com";
 export const MODULES = {
   core: "https://github.com/dlebee/kevaso",
   "provider-linode": "https://github.com/dlebee/kevaso-provider-linode",
+  "provider-cloudflare": "https://github.com/dlebee/kevaso-provider-cloudflare",
   // "provider-juicefs": "https://github.com/dlebee/kevaso-provider-juicefs",
 };
 
