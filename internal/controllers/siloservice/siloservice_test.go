@@ -335,4 +335,3 @@ func TestServicesWaitForEveryHostToBeAsNew(t *testing.T) {
 		t.Fatalf("Services stay while a host hasn't said its version: %v", keys(got))
 	}
 }
-
