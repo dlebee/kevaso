@@ -118,7 +118,7 @@ final class HostileSuiteTests: XCTestCase {
     func test05_windows() async throws {
         let (p, r) = try await simple("t05-windows", click: true)
         XCTAssertTrue(r.contains("window.open-no-gesture: ok null"), r)
-        XCTAssertEqual(NSApp.windows.filter { $0.isVisible && $0 !== p.panel && $0 is TestPanel == false }.count, 0)
+        XCTAssertEqual(NSApp.windows.filter { $0.isVisible && $0 !== p.panel && $0 is TestPanel == false && $0 is TestWorkspaceWindow == false }.count, 0)
         let url = await p.url()
         XCTAssertEqual(url, "kvpane://p-t05-windows/index.html")
         p.close()

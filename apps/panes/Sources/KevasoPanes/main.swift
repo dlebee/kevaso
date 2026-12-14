@@ -1,19 +1,24 @@
 // Kevaso Panes (design §7, §10.1): sign in to your clusters like `kvo login`, pick a namespace, turn
-// panes on; each one floats in its own small always-on-top window with the identity drawn by the app.
+// panes on: they dock in the app's window in layouts (idealization/panes-workspace.md), and one
+// floats in its own small always-on-top window only when the person takes it out. The identity is
+// always drawn by the app.
 //
 //   kvo panes                      (installed as kvo's plugin: kvo's current context and tokens)
 //   swift run KevasoPanes
 //   KVO_SERVER=https://… KVO_CA_FILE=ca.pem KVO_TOKEN=… KVO_NAMESPACE=team swift run KevasoPanes   (CI)
 import AppKit
+import Combine
 import PaneKit
 import SwiftUI
 
 @MainActor
 final class AppModel: ObservableObject {
     let contexts = ContextStore()
-    let store = PaneStore()
+    let store = PaneStore(workspace: WorkspaceFile(file: ContextStore.defaultFolder.appendingPathComponent("workspace.json")))
     let vault = KeychainVault()
     let floating: FloatingPanes
+    /// A pane being dragged from a tab or a sidebar row.
+    let drag = DockDragState()
     let notifier: NeedsYouNotifier
     /// Started by kvo (kvo panes): its current context, tokens from kvo. Else KVO_SERVER (and
     /// friends): a cluster from the environment. Either way, no sign-in.
@@ -27,6 +32,7 @@ final class AppModel: ObservableObject {
     @Published var busy = false
     @Published var notify: Bool { didSet { UserDefaults.standard.set(notify, forKey: "notifyNeedsYou"); notifier.enabled = notify } }
     private var sessions: [String: ClusterSession] = [:]
+    private var badge: AnyCancellable?
 
     init() {
         var env: ServerConfig?
@@ -43,6 +49,12 @@ final class AppModel: ObservableObject {
         store.onNeedsYou = { [weak self] p, id in self?.notifier.needsYou(p, id) }
         store.onSessionEnded = { [weak self] e in self?.sessionEnded(e) }
         for c in contexts.contexts where (try? vault.read(c.id)) ?? nil != nil { signedIn.insert(c.id) }
+        // the Dock icon counts the panes that need you
+        badge = store.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            guard let self else { return }
+            let n = self.store.needingYou.count
+            NSApp.dockTile.badgeLabel = n > 0 ? "\(n)" : nil
+        }
         connect()
     }
 
@@ -159,7 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ notification: Notification) {
-        MainActor.assumeIsolated { model?.floating.closeAll() }
+        MainActor.assumeIsolated { model?.floating.closeAll(); model?.store.workspace.saveNow() }
     }
 }
 
@@ -168,111 +180,179 @@ struct MainView: View {
     @EnvironmentObject var store: PaneStore
     @EnvironmentObject var contexts: ContextStore
     @State private var adding = false
+    @State private var nextNeedsYou = 0
 
     var body: some View {
         NavigationSplitView {
-            List(selection: Binding(get: { contexts.current?.id }, set: { model.select($0) })) {
-                Section("Clusters") {
-                    if model.environment != nil {
-                        Label(model.environmentLabel, systemImage: "terminal").foregroundStyle(.secondary)
+            SidebarView(adding: $adding)
+                .navigationSplitViewColumnWidth(min: 190, ideal: 230)
+        } detail: {
+            VStack(spacing: 0) {
+                if let c = contexts.current, model.environment == nil, !model.signedIn.contains(c.id) {
+                    HStack {
+                        Text(verbatim: "Signed out of \(c.name).").font(.callout)
+                        Spacer()
+                        Button("Sign In…") { Task { await model.signIn(c) } }.keyboardShortcut(.defaultAction).disabled(model.busy)
                     }
-                    ForEach(contexts.contexts) { c in
-                        HStack(spacing: 7) {
-                            Circle().fill(model.signedIn.contains(c.id) ? Brand.green : Brand.ink3).frame(width: 7, height: 7)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(verbatim: c.name).font(.system(size: 12, weight: .medium))
-                                Text(verbatim: c.server.host ?? c.server.absoluteString).font(.system(size: 10.5)).foregroundStyle(.secondary)
-                            }
-                        }
-                        .tag(c.id)
-                        .contextMenu {
-                            if model.signedIn.contains(c.id) {
-                                Button("Sign Out") { Task { await model.signOut(c) } }
-                            } else {
-                                Button("Sign In…") { Task { await model.signIn(c) } }
-                            }
-                            Divider()
-                            Button("Remove", role: .destructive) { Task { await model.remove(c) } }
-                        }
+                    .padding(10)
+                    Divider()
+                }
+                DockView(store: store, drag: model.drag) { id, point in model.floating.float(id, at: point) }
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .navigation) {
+                clusterMenu
+                if store.namespaces.count > 0 {
+                    Picker("Namespace", selection: Binding(get: { store.namespace }, set: { model.setNamespace($0) })) {
+                        ForEach(store.namespaces, id: \.self) { Text(verbatim: $0).tag($0) }
                     }
+                    .pickerStyle(.menu)
+                    .disabled(model.environment != nil)
+                    .help("Namespace")
                 }
             }
-            .navigationSplitViewColumnWidth(min: 200, ideal: 230)
-            .safeAreaInset(edge: .bottom) {
-                Button { adding = true } label: { Label("Add Cluster…", systemImage: "plus") }
-                    .buttonStyle(.borderless).padding(10).frame(maxWidth: .infinity, alignment: .leading)
+            ToolbarItemGroup(placement: .primaryAction) {
+                if !store.needingYou.isEmpty {
+                    Button { showNextNeedsYou() } label: {
+                        Label("\(store.needingYou.count) needs you", systemImage: "flag.fill")
+                    }
+                    .labelStyle(.titleAndIcon).foregroundStyle(Brand.amber)
+                    .help("Show the next pane that needs you")
+                }
+                ControlGroup {
+                    Button { store.apply(.single) } label: { Label("One pane", systemImage: "rectangle") }.help("One pane, the rest as tabs")
+                    Button { store.apply(.columns) } label: { Label("Two columns", systemImage: "rectangle.split.2x1") }.help("Two columns")
+                    Button { store.apply(.grid) } label: { Label("Grid", systemImage: "rectangle.split.2x2") }.help("A 2×2 grid")
+                    Button { store.apply(.mainAndStack) } label: { Label("Main and stack", systemImage: "sidebar.right") }.help("One big pane and a stack")
+                }
             }
-        } detail: {
-            DetailView()
         }
+        // the cluster and namespace are in the toolbar already; the window's title (for the Window
+        // menu and Mission Control) isn't drawn, so the layout buttons keep their room
+        .navigationTitle((model.environment != nil ? "Kevaso Panes" : (contexts.current?.name ?? "Kevaso Panes")) + " – " + store.namespace)
+        .modifier(NoDrawnTitle())
         .sheet(isPresented: $adding) { AddClusterView(done: { adding = false }) }
+    }
+
+    var clusterMenu: some View {
+        Menu {
+            if model.environment != nil {
+                Text(verbatim: model.environmentLabel)
+            } else {
+                ForEach(contexts.contexts) { c in
+                    Button { model.select(c.id) } label: {
+                        Label(c.name + (model.signedIn.contains(c.id) ? "" : " (signed out)"),
+                              systemImage: c.id == contexts.current?.id ? "checkmark" : "server.rack")
+                    }
+                }
+                if let c = contexts.current {
+                    Divider()
+                    if model.signedIn.contains(c.id) {
+                        Button("Sign Out of \(c.name)") { Task { await model.signOut(c) } }
+                    } else {
+                        Button("Sign In to \(c.name)…") { Task { await model.signIn(c) } }
+                    }
+                    Button("Remove \(c.name)", role: .destructive) { Task { await model.remove(c) } }
+                }
+                Divider()
+                Button("Add Cluster…") { adding = true }
+            }
+        } label: {
+            Label(model.environment != nil ? (model.environmentLabel.hasPrefix("From kvo") ? model.environmentLabel : "KVO_SERVER") : (contexts.current?.name ?? "No cluster"), systemImage: "server.rack")
+                .labelStyle(.titleAndIcon)
+        }
+        .help(contexts.current.map { $0.server.absoluteString + " · CA " + $0.fingerprint.prefix(23) + "…" } ?? "Clusters")
+    }
+
+    func showNextNeedsYou() {
+        let list = store.needingYou
+        guard !list.isEmpty else { return }
+        let p = list[nextNeedsYou % list.count]
+        nextNeedsYou += 1
+        if store.layout.isFloating(p.id) { model.floating.windows[p.id]?.show() } else { store.show(p.id) }
     }
 }
 
-struct DetailView: View {
+/// The silos of the namespace and their panes. Click a pane to show it (it docks when it's off),
+/// drag it into the dock to place it, or out of the window to float it.
+struct SidebarView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var store: PaneStore
     @EnvironmentObject var contexts: ContextStore
+    @Binding var adding: Bool
+
+    var groups: [(silo: String, panes: [Pane])] {
+        Dictionary(grouping: store.sorted, by: { $0.spec.silo }).map { ($0.key, $0.value) }.sorted { $0.silo < $1.silo }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let c = contexts.current, model.environment == nil {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: c.name).font(.headline)
-                        Text(verbatim: c.server.absoluteString + " · CA " + c.fingerprint.prefix(23) + "…")
-                            .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
-                    }
-                    Spacer()
-                    if model.signedIn.contains(c.id) {
-                        Button("Sign Out") { Task { await model.signOut(c) } }
-                    } else {
-                        Button("Sign In…") { Task { await model.signIn(c) } }.keyboardShortcut(.defaultAction).disabled(model.busy)
-                    }
-                }
-                .padding(14)
-                Divider()
+        List {
+            if contexts.contexts.isEmpty && model.environment == nil {
+                Text("Add a cluster to start.").foregroundStyle(.secondary)
+            } else if store.panes.isEmpty {
+                Text("No panes here yet.").foregroundStyle(.secondary)
             }
-            if store.namespaces.count > 0 {
-                Picker("Namespace", selection: Binding(get: { store.namespace }, set: { model.setNamespace($0) })) {
-                    ForEach(store.namespaces, id: \.self) { Text(verbatim: $0).tag($0) }
-                }
-                .disabled(model.environment != nil)
-                .frame(maxWidth: 320).padding(.horizontal, 14).padding(.vertical, 10)
-            }
-            List {
-                ForEach(store.sorted) { p in
-                    let ident = store.identity(p)
-                    Toggle(isOn: Binding(get: { store.isEnabled(p) }, set: { store.setEnabled(p.id, $0) })) {
-                        HStack(spacing: 8) {
-                            Circle().fill(ident.rim).frame(width: 9, height: 9)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(verbatim: ident.silo + " · " + PlainText.clean(p.spec.pane, max: 60)).font(.system(size: 12, weight: .medium))
-                                Text(verbatim: [p.spec.kind, PlainText.clean(p.spec.state, max: 20), p.isStale(now: store.now) ? "stale" : ""]
-                                    .filter { !$0.isEmpty }.joined(separator: " · "))
-                                    .font(.system(size: 10.5)).foregroundStyle(p.spec.state == "needs-you" ? Brand.amber : .secondary)
-                            }
+            ForEach(groups, id: \.silo) { g in
+                Section {
+                    ForEach(g.panes) { p in row(p) }
+                } header: {
+                    let ident = store.identity(g.panes[0])
+                    HStack(spacing: 6) {
+                        Circle().fill(ident.rim).frame(width: 8, height: 8)
+                        Text(verbatim: ident.silo)
+                        if let h = ident.host { Text(verbatim: h).foregroundStyle(.tertiary) }
+                        if g.panes.contains(where: { $0.spec.state == "needs-you" }) {
+                            Image(systemName: "flag.fill").foregroundStyle(Brand.amber)
                         }
                     }
-                    .toggleStyle(.switch)
                 }
             }
-            .overlay {
-                if store.panes.isEmpty {
-                    Text(contexts.contexts.isEmpty && model.environment == nil ? "Add a cluster to start." : "No panes here yet.")
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Divider()
-            HStack {
+        }
+        .safeAreaInset(edge: .bottom) {
+            VStack(alignment: .leading, spacing: 6) {
                 Toggle("Notify me when a pane needs me", isOn: Binding(get: { model.notify }, set: { on in Task { await model.setNotify(on) } }))
                     .toggleStyle(.checkbox).font(.caption)
-                Spacer()
-                Text(verbatim: model.message.isEmpty ? store.status : model.message).font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(2).textSelection(.enabled)
+                Text(verbatim: model.message.isEmpty ? store.status : model.message).font(.caption2).foregroundStyle(.secondary)
+                    .lineLimit(3).textSelection(.enabled)
+                if model.environment == nil {
+                    Button { adding = true } label: { Label("Add Cluster…", systemImage: "plus") }.buttonStyle(.borderless)
+                }
             }
             .padding(10)
         }
+    }
+
+    func row(_ p: Pane) -> some View {
+        let on = store.isEnabled(p), floating = store.layout.isFloating(p.id)
+        let needs = p.spec.state == "needs-you"
+        return HStack(spacing: 7) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: PlainText.clean(p.spec.pane, max: 60)).font(.system(size: 12, weight: .medium))
+                Text(verbatim: [p.spec.kind, PlainText.clean(p.spec.state, max: 20), p.isStale(now: store.now) ? "stale" : ""]
+                    .filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.system(size: 10.5)).foregroundStyle(needs ? Brand.amber : .secondary)
+            }
+            Spacer(minLength: 4)
+            if floating {
+                Image(systemName: "macwindow.on.rectangle").foregroundStyle(.secondary).help("Floating")
+            } else if on {
+                Image(systemName: "checkmark").foregroundStyle(.secondary).help("In the workspace")
+            }
+        }
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .paneDrag(p.id, drag: model.drag, store: store, onClick: { show(p) }) { id, pt in model.floating.float(id, at: pt) }
+        .contextMenu {
+            Button("Show") { show(p) }
+            if !floating { Button("Float") { store.setEnabled(p.id, true); model.floating.float(p.id) } }
+            if floating { Button("Dock") { store.dock(p.id) } }
+            if on { Button("Turn Off") { store.setEnabled(p.id, false) } }
+        }
+    }
+
+    func show(_ p: Pane) {
+        if store.layout.isFloating(p.id) { model.floating.windows[p.id]?.show() } else { store.show(p.id) }
     }
 }
 
@@ -310,6 +390,14 @@ struct AddClusterView: View {
     }
 }
 
+/// The window's title isn't drawn in the toolbar (macOS 15+): the cluster and namespace are there
+/// already, and the layout buttons need the room. On macOS 14 it's drawn as usual.
+struct NoDrawnTitle: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) { content.toolbar(removing: .title) } else { content }
+    }
+}
+
 struct KevasoPanesApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject var model = AppModel()
@@ -318,7 +406,7 @@ struct KevasoPanesApp: App {
         Window("Kevaso Panes", id: "main") {
             MainView()
                 .environmentObject(model).environmentObject(model.store).environmentObject(model.contexts)
-                .frame(minWidth: 680, minHeight: 420)
+                .frame(minWidth: 820, minHeight: 520)
                 .onAppear { delegate.model = model }
         }
     }

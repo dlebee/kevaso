@@ -135,8 +135,9 @@ public final class PaneWindowController: NSObject, NSWindowDelegate {
     public func windowDidResize(_ notification: Notification) { onMoved?(panel.frame) }
 }
 
-/// The pane windows of the panes turned on: one floating window each, placed where the person left
-/// it (per pane and cluster), closed when the pane is turned off or disappears.
+/// The pane windows of the panes the person took out of the workspace: one floating window each,
+/// placed where the person left it (per pane and cluster), closed when the pane is docked again,
+/// turned off, or disappears. A pane turned on docks in the workspace; it never floats by itself.
 @MainActor
 public final class FloatingPanes {
     public let store: PaneStore
@@ -161,12 +162,13 @@ public final class FloatingPanes {
     func placeKey(_ id: String) -> String { store.scope + "|" + id }
 
     public func sync() {
-        let shown = Set(store.shown.map(\.id))
+        let floating = store.floatingShown
+        let shown = Set(floating.map(\.id))
         for (id, w) in windows where !shown.contains(id) {
             w.close()
             windows[id] = nil
         }
-        for p in store.shown where windows[p.id] == nil {
+        for p in floating where windows[p.id] == nil {
             let key = placeKey(p.id)
             let screens = screens()
             let main = screens.first ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -178,6 +180,17 @@ public final class FloatingPanes {
             windows[id] = w
             w.show()
         }
+    }
+
+    /// Take a docked pane out, its window's top-left corner at `point` (where a drag out of the
+    /// workspace ended), or where it floated last.
+    public func float(_ id: String, at point: NSPoint? = nil) {
+        if let point {
+            let size = places.place(placeKey(id))?.size ?? WindowPlaces.defaultSize
+            let r = NSRect(x: point.x - 40, y: point.y - size.height + 12, width: size.width, height: size.height)
+            places.set(placeKey(id), WindowPlaces.fit(r, screens: screens()) ?? r)
+        }
+        store.float(id)
     }
 
     public func closeAll() {
@@ -197,9 +210,14 @@ struct PaneWindowContent: View {
             let ident = store.identity(p)
             PaneFrame(identity: ident, paneName: p.spec.pane, stale: p.isStale(now: store.now),
                       needsYou: p.spec.state == "needs-you",
-                      trailing: AnyView(Button { store.setEnabled(id, false) } label: {
-                          Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
-                      }.buttonStyle(.plain).foregroundStyle(.secondary).help("Turn this pane off"))) {
+                      trailing: AnyView(HStack(spacing: 8) {
+                          Button { store.dock(id) } label: {
+                              Image(systemName: "rectangle.bottomhalf.inset.filled").font(.system(size: 9.5, weight: .bold))
+                          }.buttonStyle(.plain).foregroundStyle(.secondary).help("Dock this pane in the workspace")
+                          Button { store.setEnabled(id, false) } label: {
+                              Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                          }.buttonStyle(.plain).foregroundStyle(.secondary).help("Turn this pane off")
+                      })) {
                 if p.isHTML, let c = store.controllers[p.id] {
                     HTMLPaneSlot(controller: c)
                 } else {

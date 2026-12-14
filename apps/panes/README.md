@@ -4,8 +4,9 @@ The desktop client of the pane protocol (design §7, §10.1), and kvo's first pl
 with `kvo plugin install panes` and run it with `kvo panes` (core ADR 0008). This folder is the macOS
 build; another platform's build is a second artifact under the same plugin name, held to the
 contract in "Builds for other platforms" below. Sign in to your clusters like `kvo login`,
-pick a namespace, turn panes on: each one floats in its own small always-on-top window, with the
-identity (rim, silo, namespace, host) drawn by the app. A silo reports what its status looks like;
+pick a namespace, turn panes on: they dock in the app's window, in tabs and layouts you arrange, and
+one floats in its own small always-on-top window only when you drag it out. The identity (rim,
+silo, namespace, host) is always drawn by the app. A silo reports what its status looks like;
 the control plane keeps the latest report per pane and relays it; this app draws it. Nothing flows
 back to the silo.
 
@@ -18,6 +19,11 @@ back to the silo.
   - `Keychain`: `KeychainVault` (generic passwords under `com.kevaso.panes`).
   - `Contexts`: `ClusterContext`, `ContextStore` (the clusters, `contexts.json`).
   - `LoopbackHTTP`: a small HTTP/1.1 server on 127.0.0.1 (the sign-in's redirect and relay).
+  - `Dock`: the workspace layout (`DockLayout`: a tree of splits whose leaves are slots of tabs,
+    the floating panes, presets, where each pane docks back) and `WorkspaceFile` (`workspace.json`).
+    Pure, no AppKit.
+  - `DockView`: draws the layout (splits with dividers, tabs, the client's frame around each pane)
+    and `DockDragState` (a pane dragged from a tab or a sidebar row, and where it lands).
   - `PaneWindows`: `PanePanel`, `PaneWindowController`, `FloatingPanes`, `WindowPlaces`.
   - `Notifier`: `NeedsYouNotifier`, `SystemNotifications`.
   - `SealedPaneView`: an HTML pane in a sealed WKWebView (rules below).
@@ -29,8 +35,9 @@ back to the silo.
   - `PaneBundle`: digest check and unpacking into a fresh folder per opened pane.
   - `PaneStore`: the app's state (panes, switches per cluster, silo info, one controller per open
     HTML pane).
-- `Sources/KevasoPanes`: the app: one main window (clusters, namespace, panes and their switches),
-  one floating window per pane turned on.
+- `Sources/KevasoPanes`: the app: one workspace window (cluster and namespace pickers, layout
+  presets and a needs-you count in the toolbar; the silos and their panes in the sidebar; the dock),
+  and one floating window per pane taken out of it.
 - `Tests/PaneKitTests`: the hostile-pane suite; the API, store and window tests against a fake control
   plane; sign-in against a fake issuer over TLS; TLS pinning; the keychain.
 
@@ -104,7 +111,8 @@ the plugin name `panes` and is accepted when it meets all of this:
    connection, request and datagram) must record nothing, each page must report every attempt
    failed, the positive controls (an unsealed view reaching the collector) must still work, and t10a
    (busy loop), t12 (≈ 60 fps legit pane) and t17 (window tampering) hold in its own floating
-   windows. The suite runs on every update of the web view it uses, as it does here on every macOS
+   windows. The whole suite passes a second time with every pane docked in a window that has the
+   keyboard (its workspace), and after a float-and-dock round trip. The suite runs on every update of the web view it uses, as it does here on every macOS
    and WebKit update.
 3. **The artifact:** Windows, a `zip` of a folder with the entry `kvo-panes.exe` (or the folder's
    own executable name, given as `entry`), for `windows/amd64` and `windows/arm64`; Linux, a single
@@ -118,8 +126,9 @@ the plugin name `panes` and is accepted when it meets all of this:
    shows kvo's error when there is no token. Started alone, it may offer its own sign-in like
    `kvo login` (PKCE on a loopback redirect, the refresh token in the OS's credential store).
 5. **The same behaviour:** the panes API (list, watch, bundle download with the digest check, the
-   Silo's host and trust label), needs-you notifications whose text is the client's, floating panes
-   whose places are remembered.
+   Silo's host and trust label), needs-you notifications whose text is the client's, a workspace
+   window where a pane turned on docks (never floats by itself) in tabs and layouts kept per cluster
+   and namespace, and floating panes, taken out by the person, whose places are remembered.
 
 ## Build and run from source
 
@@ -184,15 +193,41 @@ KVO_SERVER=https://control-plane:6443 KVO_CA_FILE=ca.pem KVO_TOKEN=… KVO_NAMES
   The one unverified request is `GET /ca.crt` while adding a cluster, and its answer is checked
   against the fingerprint before anything else happens.
 
-## Floating panes
+## The workspace and floating panes
 
-Each pane turned on is a `PanePanel`: a small window at the floating level on every Space, never
-key and never main, that doesn't activate the app (a click in a pane leaves the keyboard where it
-was). The header (identity, untrusted, needs-you and stale marks, a × that turns the pane off) drags
-it; the edges resize it, between 220×140 and 1400×1000. Where each window was is kept per cluster and
-pane in `windows.json` and fitted to the screens there are when it reopens (a window on an unplugged
-display comes back stacked at the bottom right). The main window lists clusters, the namespace and
-the panes with their switches.
+The app is one window. Its sidebar lists the namespace's silos and their panes; click one to show
+it, or drag it where you want it. A pane turned on **docks** in the window: in the slot that has
+focus, as a tab, and it never pops up a window by itself. The dock is a tree of splits (`DockLayout`)
+whose leaves are slots of tabs. Drag a tab (or a sidebar row) onto a slot's edge to split it, onto
+its middle to add a tab; drag the dividers between slots; or pick a layout in the toolbar (one pane,
+two columns, a 2×2 grid, one big pane and a stack). The toolbar also counts the panes that need you,
+and its button shows the next one. The layout is kept per cluster and namespace in `workspace.json`
+(0600, beside `contexts.json`): switching namespace swaps the whole layout and closes the other
+namespace's floating panes. A pane that's gone for a while keeps its place and comes back to it.
+
+Every pane, docked or floating, sits in the frame the client draws (rim, silo, namespace, host,
+stale, untrusted and needs-you marks). A tab's title is the silo and pane name from the Pane object,
+made plain; a pane can't set it. An HTML pane behind another tab stays in the window, see-through and
+taking no clicks, so it keeps running, isn't reloaded and keeps answering its watchdog.
+
+Dragging is the app's own: it follows the mouse and places the pane when it's released. No
+pasteboard is involved, so nothing from outside the app can be dropped into the dock, and a sealed
+pane never registers as a drop target at all.
+
+**Floating:** drag a tab out of the window, or press its float button, and the pane becomes a
+`PanePanel` where it was dropped: a small window at the floating level on every Space, never key and
+never main, that doesn't activate the app (a click in a pane leaves the keyboard where it was). The
+header (identity, marks, a dock button and a × that turns the pane off) drags it; the edges resize it,
+between 220×140 and 1400×1000. Where each floating window was is kept per cluster and pane in
+`windows.json` and fitted to the screens there are when it reopens (a window on an unplugged display
+comes back stacked at the bottom right). The dock button, or dragging its sidebar row into the dock,
+docks it again where it was. Floating and docking move the same sealed view: the page isn't
+reloaded.
+
+**Docked panes and the keyboard:** the workspace is a normal window that takes the keyboard, unlike
+a floating panel. A docked HTML pane still gets no keystrokes and no paste: the sealed view refuses
+to become first responder, which the suite checks in a key window and after a float-and-dock round
+trip.
 
 A pane can't affect any window: WebKit's `resizeTo`, `moveTo`, `close`, `focus` and sized
 `window.open` reach UI delegate methods the sealed view doesn't implement, fullscreen is off, the
@@ -223,6 +258,13 @@ swift test
 ```
 
 That one command runs everything; the hostile suite alone is `swift test --filter HostileSuiteTests`.
+Run the hostile suite a second time with every pane docked in a window that has the keyboard, as in
+the workspace:
+
+```bash
+KEVASO_PANES_DOCKED=1 swift test --filter HostileSuiteTests
+```
+
 It takes about 3 minutes and needs a logged-in desktop session: small panes appear at the bottom
 right of the screen and are clicked and typed into by synthetic events. Leave them alone while it runs.
 The sign-in tests write to the login keychain under a service of their own
@@ -319,14 +361,21 @@ A new digest reopens the pane in a new folder and a new origin; other reports on
 - **Builds for Windows and Linux**: not in this folder; the contract is above.
 - **Several clusters at once**: clusters are added and switched; the panes of one cluster float at a
   time (switching closes the other's windows, which come back where they were).
-- **Docking to an edge and the collapsed pill** of the mockup: panes float and resize; they don't dock
-  or shrink to a pill yet. The prompt line is out of scope (nothing flows back to the silo).
+- **Docking a floating window by dragging its header** onto the workspace: a floating pane docks
+  back with its dock button or by dragging its sidebar row into the dock. One workspace window only,
+  and one namespace per layout. The collapsed pill of the mockup isn't done; the prompt line is out of
+  scope (nothing flows back to the silo).
+- **Dragging in the workspace** is tested on its parts (where a release lands, the layout it makes)
+  and was tried by hand in the app (tab to a slot's edge, sidebar row into a slot, dividers); a drag
+  that ends outside the window floats the pane where it ended, which the tests check on the landing
+  logic only.
 - **An HA server list** (`kvo`'s comma-separated servers): a cluster here has one server URL.
 - **DNS-only leaks** (`<link rel=dns-prefetch>` to a name nobody resolves) are still not measured: it
   needs a DNS server on port 53, i.e. admin rights. DNS prefetching is off in WebKit and link clicks
   never reach it, but the channel is unverified, as in E034.
-- **Drag and drop** is asserted by configuration only (no drop types registered, drags swallowed):
-  synthesising a real drag needs the Accessibility permission.
+- **Drag and drop into a page** is asserted by configuration only (a sealed view registers no drop
+  types and swallows drags; the workspace's own dragging uses no pasteboard): synthesising a real
+  drag from another app needs the Accessibility permission.
 - **Real mouse drags and edge resizes** of the floating windows are AppKit's own and weren't
   synthesised (the tests set the frame and check it's remembered); the header button's click is.
 - **Lockdown Mode** (`WKWebpagePreferences.isLockdownModeEnabled`, public API) wasn't tried: it might

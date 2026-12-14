@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import PaneKit
 
-/// Floating pane windows: one per pane turned on, placed where the person left it (per pane and
+/// Floating pane windows: one per pane taken out of the workspace, placed where the person left it (per pane and
 /// cluster, kept on disk), closed when the pane is turned off; and the needs-you notifier.
 @MainActor
 final class WindowTests: XCTestCase {
@@ -75,6 +75,10 @@ final class WindowTests: XCTestCase {
 
         store.setEnabled("team/api.overview", true)
         store.setEnabled("team/scrape.overview", true)
+        await sleep(0.3)
+        XCTAssertTrue(floating.windows.isEmpty, "turned on, they dock: nothing floats by itself")
+        store.float("team/api.overview")
+        store.float("team/scrape.overview")
         let opened = await eventually(3) { floating.windows.count == 2 }
         XCTAssertTrue(opened)
         for w in floating.windows.values {
@@ -101,6 +105,7 @@ final class WindowTests: XCTestCase {
         floating.places.saveNow()
         XCTAssertEqual(WindowPlaces(file: f).place("c1|team/api.overview"), moved)
         store.setEnabled("team/api.overview", true)
+        store.float("team/api.overview")
         let back = await eventually(3) { floating.windows["team/api.overview"] != nil }
         XCTAssertTrue(back)
         XCTAssertEqual(floating.windows["team/api.overview"]?.panel.frame, moved)
