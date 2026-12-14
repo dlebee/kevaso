@@ -28,7 +28,7 @@ func checkService(o *v1.Service) []string {
 	switch {
 	case o.OfSilo() && len(o.Spec.Selector) > 0:
 		return []string{"a silo's Service selects nothing: its silo is its one endpoint"}
-	case o.Spec.HostPort != nil && !(o.OfSilo() && t == v1.ServiceHostPort):
+	case o.Spec.HostPort != nil && (!o.OfSilo() || t != v1.ServiceHostPort):
 		return []string{"hostPort is a silo's HostPort service's: a standalone Service has none"}
 	}
 	switch t {

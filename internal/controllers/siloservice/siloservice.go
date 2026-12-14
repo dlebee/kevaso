@@ -109,7 +109,7 @@ func (c *Controller) ensure(ctx context.Context, silo *v1.Silo, want *v1.Service
 			return fmt.Errorf("a standalone Service %s already has this name: rename one of them", cur.Name)
 		}
 		if cur.Spec.Silo != silo.Name {
-			return fmt.Errorf("Service %s is silo %s's", cur.Name, cur.Spec.Silo)
+			return fmt.Errorf("the Service %s is silo %s's", cur.Name, cur.Spec.Silo)
 		}
 		if cur.DeletionTimestamp != nil {
 			return errors.New("being deleted; will make it again")
