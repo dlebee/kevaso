@@ -12,6 +12,7 @@ workers_dev = false
 routes = [
   { pattern = "kevaso.com/core*", zone_name = "kevaso.com" },
   { pattern = "kevaso.com/provider-linode*", zone_name = "kevaso.com" },
+  { pattern = "kevaso.com/provider-cloudflare*", zone_name = "kevaso.com" },
 ]
 
 services = [{ binding = "SITE", service = "kevaso-www" }]
