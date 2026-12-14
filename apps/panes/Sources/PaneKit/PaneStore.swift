@@ -206,11 +206,19 @@ public final class HTMLPaneController: ObservableObject {
     private let api: PaneAPI
     private var digest: String?
     private var folder: URL?
+    /// The digest of a bundle that wouldn't unpack: it would fail the same way every time.
+    private var failed: String?
     private var opening: Task<Void, Never>?
 
     static var cacheRoot: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("KevasoPanes/open", isDirectory: true)
+    }
+
+    /// Removes the folders of opened bundles that a quit or a crash left behind. Only for the app's
+    /// launch, before any pane is open: an open pane is served from a folder in there.
+    public static func sweepCache() {
+        try? FileManager.default.removeItem(at: cacheRoot)
     }
 
     init(api: PaneAPI) { self.api = api }
@@ -221,12 +229,15 @@ public final class HTMLPaneController: ObservableObject {
             if let data { view.push(data) }
             return
         }
+        // Not downloaded and unpacked again on every report: only another digest is tried.
+        if let failed, p.spec.bundle == failed { return }
         reopen(p, data: data)
     }
 
     private func reopen(_ p: Pane, data: Any?) {
         closeView()
         digest = p.spec.bundle
+        failed = nil
         problem = nil
         opening = Task { [weak self] in
             guard let self else { return }
@@ -234,7 +245,11 @@ public final class HTMLPaneController: ObservableObject {
                 let bytes = try await api.bundle(for: p)
                 let rules = try await SealedPolicy.ruleList()
                 guard !Task.isCancelled, let d = p.spec.bundle else { return }
-                let dir = try PaneBundle.materialize(bytes, expected: d, under: Self.cacheRoot)
+                let dir: URL
+                do { dir = try PaneBundle.materialize(bytes, expected: d, under: Self.cacheRoot) } catch {
+                    self.failed = d
+                    throw error
+                }
                 // a fresh, unguessable origin per opening
                 let id = "p-" + UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(20)
                 let v = try SealedPaneView(paneID: String(id), root: dir, ruleList: rules)
@@ -262,5 +277,6 @@ public final class HTMLPaneController: ObservableObject {
     func close() {
         closeView()
         digest = nil
+        failed = nil
     }
 }

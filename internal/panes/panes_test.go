@@ -61,12 +61,40 @@ func TestCheck(t *testing.T) {
 		"bad digest": func(r *v1.PaneReport) { r.Bundle = "sha256:nothex" },
 		"data size":  func(r *v1.PaneReport) { r.Data = json.RawMessage(`"` + strings.Repeat("x", 65<<10) + `"`) },
 		"data json":  func(r *v1.PaneReport) { r.Data = json.RawMessage(`{nope`) },
+		"data depth": func(r *v1.PaneReport) { r.Data = json.RawMessage(strings.Repeat("[", 600) + strings.Repeat("]", 600)) },
+		"data depth just over": func(r *v1.PaneReport) {
+			r.Data = json.RawMessage(strings.Repeat(`{"a":[`, 16) + `{}` + strings.Repeat(`]}`, 16))
+		},
 	} {
 		r := html
 		mutate(&r)
 		if err := Check(on, r, nil, Defaults); err == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+// Data may nest, up to the cap; brackets inside strings don't count.
+func TestCheckDataDepth(t *testing.T) {
+	html := v1.PaneReport{Pane: "fleet-3d", Kind: "html", Bundle: Digest([]byte("<p>x</p>"))}
+	for name, data := range map[string]string{
+		"ordinary":     `{"rows":[{"name":"a","tags":["x","y"]},{"name":"b","at":{"x":1,"y":[2,3]}}]}`,
+		"at the cap":   strings.Repeat("[", 32) + strings.Repeat("]", 32),
+		"in a string":  `{"s":"` + strings.Repeat("[", 600) + `\"` + strings.Repeat("{", 600) + `"}`,
+		"side by side": "[" + strings.Repeat("[[]],", 600) + "[]]",
+	} {
+		html.Data = json.RawMessage(data)
+		if err := Check(on, html, nil, Defaults); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	html.Data = json.RawMessage(strings.Repeat("[", 600) + strings.Repeat("]", 600))
+	if err := Check(on, html, nil, Defaults); !errors.Is(err, ErrLimit) {
+		t.Fatalf("600 deep: %v, want over the limit", err)
+	}
+	html.Data = json.RawMessage(strings.Repeat("[", 33) + strings.Repeat("]", 33))
+	if err := Check(on, html, nil, Defaults); !errors.Is(err, ErrLimit) {
+		t.Fatalf("33 deep: %v, want over the limit", err)
 	}
 }
 

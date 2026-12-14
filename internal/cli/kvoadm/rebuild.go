@@ -266,6 +266,7 @@ type rebuildPlan struct {
 	Signer   string   // the system node whose admin socket signs (up only)
 	Hosts    []string // the hosts the cluster lists (up only)
 	Machines []machineFacts
+	Admins   []admconfig.Admin // what cluster.yaml's admins will be
 }
 
 // planText is what init --from prints before it asks. Pure.
@@ -281,6 +282,29 @@ func planText(p rebuildPlan) string {
 			names = append(names, m.Name)
 		}
 		w("  • cluster.yaml: the %d machine(s) named (%s), from what each says about itself; the API addresses, the CA, the admins", len(p.Machines), strings.Join(names, ", "))
+	}
+	// Each admin is named with its keys: kvoadm admins sync puts these on every host.
+	system := slices.ContainsFunc(p.Machines, func(m machineFacts) bool { return m.Role != admconfig.RoleWorker })
+	switch {
+	case !system:
+		w("  • the admins: not recovered. No system node is among the machines named, and a worker's list is never taken: add each with kvoadm admins add NAME KEY.pub, then kvoadm admins sync")
+	case len(p.Admins) == 0:
+		w("  • the admins: none found on the system nodes named (kvoadm admins add NAME KEY.pub adds one)")
+	default:
+		w("  • the admins it writes (the system nodes' lists, and you; a worker's list is never taken), each with its SSH key(s):")
+	}
+	for _, a := range p.Admins {
+		var fps []string
+		for _, k := range a.SSHKeys {
+			if pk, _, _, _, err := ssh.ParseAuthorizedKey([]byte(k)); err == nil {
+				fps = append(fps, ssh.FingerprintSHA256(pk))
+			}
+		}
+		you := ""
+		if a.Name == p.Admin {
+			you = " (you)"
+		}
+		w("      %s%s: %s", a.Name, you, strings.Join(fps, ", "))
 	}
 	w("  • local.yaml: you are admin %s, logging in with %s", p.Admin, p.SSHKey)
 	w("It replaces:")
@@ -375,6 +399,9 @@ func rebuildFolder(ctx context.Context, o FolderOptions, stdin io.Reader, out io
 	pub := publicKeyOf(key)
 	var admins []admconfig.Admin
 	for _, m := range machines {
+		if m.Role == admconfig.RoleWorker { // a worker's root could have added a key of its own
+			continue
+		}
 		for _, a := range m.Admins {
 			if !slices.ContainsFunc(admins, func(x admconfig.Admin) bool { return x.Name == a.Name }) {
 				admins = append(admins, a)
@@ -393,10 +420,13 @@ func rebuildFolder(ctx context.Context, o FolderOptions, stdin io.Reader, out io
 	if err := (pki.Identity{Type: "user", Name: name, Role: "cluster-admin"}).Validate(); err != nil {
 		return fmt.Errorf("admin name %q: %w (pass --name USER)", name, err)
 	}
+	if pub != "" && !slices.ContainsFunc(admins, func(x admconfig.Admin) bool { return x.Name == name }) {
+		admins = append(admins, admconfig.Admin{Name: name, SSHKeys: []string{pub}})
+	}
 
 	// 3. Is the control plane up? A full system node lists the cluster's hosts through its admin
 	// socket. Read only: nothing is changed before the yes.
-	plan := rebuildPlan{Dir: dir, Cluster: cluster, Admin: name, SSHKey: key, Machines: machines}
+	plan := rebuildPlan{Dir: dir, Cluster: cluster, Admin: name, SSHKey: key, Machines: machines, Admins: admins}
 	var hosts []v1.Host
 	var downWhy error
 	for _, m := range machines {
@@ -430,11 +460,8 @@ func rebuildFolder(ctx context.Context, o FolderOptions, stdin io.Reader, out io
 	kc := admconfig.NewDir(dir, cluster)
 	kc.Shared.CA = ca
 	kc.Local.Admin, kc.Local.SSHKey = name, key
-	for _, a := range admins {
+	for _, a := range admins { // exactly the ones the plan named
 		_ = kc.SetAdmin(a.Name, a.SSHKeys...)
-	}
-	if pub != "" && !adminListed(kc, name) {
-		_ = kc.SetAdmin(name, pub)
 	}
 
 	// 4. The inventory and, with the control plane up, the new admin certificate.

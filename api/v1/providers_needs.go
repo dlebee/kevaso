@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
+
+	"kevaso.com/core/api/meta"
 )
 
 var (
@@ -111,4 +114,50 @@ func (p *Provider) Side(side string) *ProviderSide {
 		return p.Spec.ControllerSide
 	}
 	return nil
+}
+
+// ControllerHosts are the workers that run p's controller side when it is placed on workers: the
+// first placement.copies (default 1) ready workers, by name, that its selectors pick. Every host
+// works it out the same from the Hosts, so no one has to hand out the places.
+func ControllerHosts(p *Provider, hosts []*Host) []string {
+	cs := p.Spec.ControllerSide
+	if cs == nil || cs.PlacedOn() != PlacementWorkers {
+		return nil
+	}
+	copies := 1
+	var placeSel map[string]string
+	if cs.Placement != nil {
+		placeSel = cs.Placement.HostSelector
+		if cs.Placement.Copies > 0 {
+			copies = cs.Placement.Copies
+		}
+	}
+	var names []string
+	for _, h := range hosts {
+		if h.Spec.Components.Worker == nil || h.DeletionTimestamp != nil {
+			continue
+		}
+		if r := meta.FindCondition(h.Status.Conditions, "Ready"); r == nil || r.Status != meta.ConditionTrue {
+			continue
+		}
+		l := HostLabels(h)
+		if hostSelects(cs.HostSelector, l) && hostSelects(placeSel, l) {
+			names = append(names, h.Name)
+		}
+	}
+	sort.Strings(names)
+	if len(names) > copies {
+		names = names[:copies]
+	}
+	return names
+}
+
+// hostSelects reports whether every label of sel is on the host (an empty selector picks every host).
+func hostSelects(sel, labels map[string]string) bool {
+	for k, v := range sel {
+		if labels[k] != v {
+			return false
+		}
+	}
+	return true
 }

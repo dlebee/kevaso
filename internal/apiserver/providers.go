@@ -60,8 +60,9 @@ func storageClassTransition(o, n *v1.StorageClass) []string {
 
 // providerSecret reports whether worker host may read secret name of kevaso-system: a StorageClass
 // names it (the host's node side mounts the class's volumes with it), or a Provider whose
-// controller side may run on the host names it (its supervisor hands it to the side): placed on
-// workers and the host is one, or on systemNodes and the host is one, its selectors picking it.
+// controller side runs on the host names it (its supervisor hands it to the side): placed on
+// workers and the host is one of v1.ControllerHosts, or on systemNodes and the host is
+// one, its selectors picking it.
 func (s *Server) providerSecret(ctx context.Context, host, name string) bool {
 	objs, _, err := s.store.List(ctx, store.Selector{Kind: "StorageClass"})
 	if err != nil {
@@ -78,6 +79,7 @@ func (s *Server) providerSecret(ctx context.Context, host, name string) bool {
 		return false
 	}
 	var h *v1.Host
+	var hosts []*v1.Host
 	for _, o := range objs {
 		obj, _, err := v1.Decode(o.Data)
 		p, ok := obj.(*v1.Provider)
@@ -95,8 +97,14 @@ func (s *Server) providerSecret(ctx context.Context, host, name string) bool {
 		}
 		switch cs.PlacedOn() {
 		case v1.PlacementWorkers:
-			if h.Spec.Components.Worker != nil {
-				return true
+			// Only a host that runs the side, not every worker its selectors pick.
+			if hosts == nil {
+				hosts = s.hosts(ctx)
+			}
+			for _, on := range v1.ControllerHosts(p, hosts) {
+				if on == host {
+					return true
+				}
 			}
 		case v1.PlacementSystemNodes:
 			if h.Spec.Components.ControlPlane != nil {
@@ -105,6 +113,22 @@ func (s *Server) providerSecret(ctx context.Context, host, name string) bool {
 		}
 	}
 	return false
+}
+
+// hosts are all the Hosts (nil when they can't be listed).
+func (s *Server) hosts(ctx context.Context) []*v1.Host {
+	objs, _, err := s.store.List(ctx, store.Selector{Kind: "Host"})
+	if err != nil {
+		return nil
+	}
+	var out []*v1.Host
+	for _, o := range objs {
+		obj, _, err := v1.Decode(o.Data)
+		if h, ok := obj.(*v1.Host); err == nil && ok {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 func (s *Server) host(ctx context.Context, name string) *v1.Host {

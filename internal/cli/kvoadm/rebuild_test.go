@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -460,4 +461,84 @@ func mustRead(t *testing.T, p string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// The admins come from the system nodes only: root on a worker could have added a key of its own
+// to its block, and kvoadm admins sync would then put it on every host. The plan names each admin
+// that is written, with its key's fingerprint.
+func TestInitFromTakesNoAdminsFromAWorker(t *testing.T) {
+	home := folderEnv(t)
+	key, pub := clientKeyFile(t)
+	ca, _ := pki.NewCA("home", time.Now())
+	pubLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
+	erin, _ := newEd25519(t)
+	erinLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(erin.PublicKey())))
+	added, _ := newEd25519(t)
+	addedLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(added.PublicKey())))
+	good := []admconfig.Admin{{Name: "david", SSHKeys: []string{pubLine}}, {Name: "erin", SSHKeys: []string{erinLine}}}
+	// What root on the worker wrote into its own authorized_keys.
+	evil := AdminsBlock(append(slices.Clone(good), admconfig.Admin{Name: "ops", SSHKeys: []string{addedLine}}))
+	cp := startMachine(t, pub, Unit(InitOptions{Name: "cp1", InternalIP: "10.0.0.1", Cluster: "home", Address: "10.0.0.1", Worker: true}), string(ca.PEM), AdminsBlock(good))
+	w := startMachine(t, pub, WorkerUnit(HostAddOptions{InitOptions: InitOptions{Name: "w1"}}, "https://10.0.0.1:6443"), string(ca.PEM), evil)
+
+	var out bytes.Buffer
+	// The worker first: the first machine to name an admin used to win.
+	o := FolderOptions{From: []string{"root@" + w.addr, "root@" + cp.addr}, SSHKey: key, Yes: true}
+	if err := rebuildFolder(context.Background(), o, strings.NewReader("yes\nyes\n"), &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	kc, err := admconfig.LoadDir(filepath.Join(home, ".kevaso", "clusters", "home"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if block := AdminsBlock(kc.Shared.Admins); strings.Contains(block, addedLine) || block != AdminsBlock(good) {
+		t.Fatalf("admins: %+v, want the system node's (david, erin) and never the worker's ops", kc.Shared.Admins)
+	}
+	text := out.String()
+	for _, want := range []string{
+		"a worker's list is never taken",
+		"david (you): " + ssh.FingerprintSHA256(pub),
+		"erin: " + ssh.FingerprintSHA256(erin.PublicKey()),
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the plan lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, ssh.FingerprintSHA256(added.PublicKey())) {
+		t.Errorf("the plan names the worker's key:\n%s", text)
+	}
+}
+
+// Workers only: their admins aren't taken, and the plan says how to add them. You are still
+// written, from the key you log in with.
+func TestInitFromWorkersOnlyRecoversNoAdmins(t *testing.T) {
+	home := folderEnv(t)
+	key, pub := clientKeyFile(t)
+	ca, _ := pki.NewCA("home", time.Now())
+	added, _ := newEd25519(t)
+	block := AdminsBlock([]admconfig.Admin{{Name: "ops", SSHKeys: []string{strings.TrimSpace(string(ssh.MarshalAuthorizedKey(added.PublicKey())))}}})
+	w1 := startMachine(t, pub, WorkerUnit(HostAddOptions{InitOptions: InitOptions{Name: "w1"}}, "https://10.0.0.1:6443"), string(ca.PEM), block)
+	w2 := startMachine(t, pub, WorkerUnit(HostAddOptions{InitOptions: InitOptions{Name: "w2"}}, "https://10.0.0.1:6443"), string(ca.PEM), block)
+
+	var out bytes.Buffer
+	o := FolderOptions{From: []string{"root@" + w1.addr, "root@" + w2.addr}, SSHKey: key, Name: "david", Cluster: "home", Yes: true}
+	if err := rebuildFolder(context.Background(), o, strings.NewReader("yes\nyes\n"), &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	kc, err := admconfig.LoadDir(filepath.Join(home, ".kevaso", "clusters", "home"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kc.Shared.Admins) != 1 || kc.Shared.Admins[0].Name != "david" {
+		t.Fatalf("admins: %+v, want only david (the key logged in with)", kc.Shared.Admins)
+	}
+	for _, want := range []string{
+		"the admins: not recovered",
+		"kvoadm admins add NAME KEY.pub, then kvoadm admins sync",
+		"david (you): " + ssh.FingerprintSHA256(pub),
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the plan lacks %q:\n%s", want, out.String())
+		}
+	}
 }

@@ -54,6 +54,36 @@ final class PaneStoreTests: XCTestCase {
         store.disconnect()
     }
 
+    /// A bundle that won't unpack is downloaded once, not again on every report; its error stays
+    /// shown, and another digest is opened as usual.
+    func testFailedBundleIsNotReopened() async throws {
+        let fake = try FakeAPI()
+        let path = "/apis/kevaso/v1/namespaces/team/panes/api.clash/bundle"
+        let clash = PaneUnitTests().tar([("index.html", "<p>hi"), ("a", "1"), ("a/b", "2")])
+        let good = Data("<!doctype html><p>ok".utf8)
+        func pane(_ bundle: Data, n: Int) throws -> Pane {
+            try Pane.decode(Data(#"{"metadata":{"name":"api.clash","namespace":"team"},"spec":{"silo":"api","siloUID":"s1","pane":"clash","kind":"html","bundle":"\#(PaneBundle.digest(bundle))","data":{"n":\#(n)}}}"#.utf8))
+        }
+        var downloads: Int { fake.requests.value.filter { $0.path == path }.count }
+        fake.routes.with { $0[path] = .init(body: clash) }
+        let c = HTMLPaneController(api: try PaneAPI(ServerConfig(server: fake.url, namespace: "team")))
+        c.update(try pane(clash, n: 1))
+        let failed = await eventually(5) { c.problem != nil }
+        XCTAssertTrue(failed)
+        XCTAssertNil(c.view)
+        XCTAssertEqual(downloads, 1)
+        for n in 2...4 { c.update(try pane(clash, n: n)) }
+        await sleep(0.5)
+        XCTAssertEqual(downloads, 1, "the same digest must not be tried again")
+        XCTAssertNotNil(c.problem)
+        fake.routes.with { $0[path] = .init(body: good) }
+        c.update(try pane(good, n: 5))
+        let opened = await eventually(5) { c.view != nil }
+        XCTAssertTrue(opened, c.problem ?? "")
+        XCTAssertNil(c.problem)
+        c.close()
+    }
+
     /// Renders the frame the client draws (rim, silo, namespace, host, stale) around a status pane to a
     /// PNG in the temp folder, for a look by eye; checks only that it renders.
     func testFrameRenders() throws {

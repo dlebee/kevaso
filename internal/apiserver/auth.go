@@ -216,9 +216,9 @@ func (s *Server) authorizeRequest(ctx context.Context, id pki.Identity, groups [
 		// A worker's reads are the rule in hack/design/worker-reads.md. Writes stay in hostAuthorize.
 		if id.Role == "worker" && r.Method == http.MethodGet && t.value && t.kind.Kind == "Secret" && t.namespace == v1.SystemNamespace {
 			if s.providerSecret(ctx, id.Name, t.name) {
-				return true, false, "a worker reads a secret a StorageClass or a Provider placed on it names", nil
+				return true, false, "a worker reads a secret a StorageClass names, or a Provider whose controller side it runs", nil
 			}
-			return false, false, "a worker reads a secret of " + v1.SystemNamespace + " only when a StorageClass, or a Provider whose controller side it may run, names it", nil
+			return false, false, "a worker reads a secret of " + v1.SystemNamespace + " only when a StorageClass, or a Provider whose controller side it runs, names it", nil
 		}
 		if id.Role == "worker" && r.Method == http.MethodGet && workerObjectRead(t) {
 			switch workerReadScope(t.kind.Kind) {

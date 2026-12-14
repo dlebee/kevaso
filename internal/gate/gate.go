@@ -228,6 +228,10 @@ func (g *Gate) handle(ctx context.Context, c net.Conn) {
 			g.log("gate: BLOCKED %s → %s: link-local", p.Key, dst)
 			return
 		}
+		if err := g.refused(p, dst.Addr(), dst.Port()); err != nil { // where it dialled is held to the rule of its intercept hosts: never a closed range or this host
+			g.log("gate: BLOCKED %s → %s: %v", p.Key, dst, err)
+			return
+		}
 		g.passOpen(ctx, c, hello, p, dst.String())
 	default:
 		g.log("gate: BLOCKED %s → %s sni=%q (no egress policy allows it)", p.Key, dst, sni)
