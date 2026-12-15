@@ -7,10 +7,11 @@
 // takes them with it. Silos made before this controller get theirs on its first pass, without
 // anything else being touched.
 //
-// They are made only once every host runs a kevasod at least as new as this control plane's: an
-// older host doesn't know spec.silo and would take one for a standalone Service (in an upgrade the
-// system nodes go first, so for a while every worker is older). While a host is older, or hasn't
-// said its version, a silo has no Service objects, and the ones made before are removed.
+// They are made only once every host runs a kevasod that knows them (Since, the first release with
+// spec.silo): an older host would take one for a standalone Service. While such a host is in the
+// cluster, or one hasn't said its version, a silo has no Service objects, and the ones made before
+// are removed. An upgrade between two releases that both know them (the system nodes first, the
+// workers a little later) leaves them as they are.
 package siloservice
 
 import (
@@ -37,8 +38,8 @@ type Controller struct {
 	Silos    *informer.Informer
 	Services *informer.Informer
 	// Hosts and Version (this control plane's kevasod version): Services are made only once every
-	// host runs a kevasod at least this new. A Version that isn't a release (a dev build) waits
-	// for nothing; so does a nil Hosts.
+	// host runs a kevasod at least as new as Since. A Version that isn't a release (a dev build)
+	// waits for nothing; so does a nil Hosts.
 	Hosts   *informer.Informer
 	Version string
 }
@@ -85,11 +86,19 @@ func (c *Controller) Reconcile(ctx context.Context, k engine.Key) (engine.Result
 	return engine.Result{}, nil
 }
 
+// Since is the first kevasod release that knows a silo's Service objects (spec.silo).
+const Since = "v0.1.0-rc.22"
+
 // Waiting says why silos have no Service objects now ("": they may): a host that runs a kevasod
-// older than this control plane's, or hasn't said which it runs.
+// older than Since, or hasn't said which it runs. Not one older than this control plane: in an
+// upgrade the system nodes go first, and every silo's Services would be deleted and made again.
 func (c *Controller) Waiting() string {
 	own, err := upgrade.Parse(c.Version)
 	if err != nil || c.Hosts == nil || own.Pre == "dev" {
+		return ""
+	}
+	since, err := upgrade.Parse(Since)
+	if err != nil {
 		return ""
 	}
 	var names []string
@@ -107,8 +116,8 @@ func (c *Controller) Waiting() string {
 		if err != nil {
 			return fmt.Sprintf("host %s hasn't said which kevasod it runs", n)
 		}
-		if hv.Compare(own) < 0 {
-			return fmt.Sprintf("host %s runs kevasod %s, older than this control plane's %s: a silo's services become Service objects once it is upgraded", n, h.Status.Version, c.Version)
+		if hv.Compare(since) < 0 {
+			return fmt.Sprintf("host %s runs kevasod %s, older than %s: a silo's services become Service objects once it is upgraded", n, h.Status.Version, Since)
 		}
 	}
 	return ""

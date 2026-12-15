@@ -279,8 +279,8 @@ func TestTheServiceControllerSkipsASilosService(t *testing.T) {
 
 // In an upgrade the system nodes go first, so for a while the workers run an older kevasod, which
 // would take a silo's Service for a standalone one. So the Services wait until every host runs a
-// kevasod at least as new as the control plane, and go again while an older host is in the
-// cluster (one that joined later). Nothing else changes meanwhile.
+// kevasod that knows them (Since), and go again while an older host is in the cluster (one that
+// joined later). Nothing else changes meanwhile.
 func TestServicesWaitForEveryHostToBeAsNew(t *testing.T) {
 	e := newEnv(t)
 	hosts := informer.New(e.comp, "Host")
@@ -333,5 +333,40 @@ func TestServicesWaitForEveryHostToBeAsNew(t *testing.T) {
 	e.settle(t, "game")
 	if got := e.services(t); len(got) != 0 {
 		t.Fatalf("Services stay while a host hasn't said its version: %v", keys(got))
+	}
+}
+
+// An upgrade between two releases that both know a silo's Services leaves them as they are: the
+// control plane goes first, and the workers still on the release before are new enough.
+func TestAnUpgradeLeavesTheServicesAlone(t *testing.T) {
+	e := newEnv(t)
+	hosts := informer.New(e.comp, "Host")
+	go hosts.Run(e.ctx)
+	e.ctl.Hosts, e.ctl.Version = hosts, "v0.1.0-rc.24"
+	for _, h := range []struct{ name, version string }{{"cp", "v0.1.0-rc.24"}, {"w1", "v0.1.0-rc.23"}, {"w2", siloservice.Since}} {
+		o := v1.Host{TypeMeta: tm("Host"), ObjectMeta: meta.ObjectMeta{Name: h.name},
+			Spec: v1.HostSpec{ExternalIP: "203.0.113.9", Components: v1.HostComponents{Worker: &v1.WorkerSpec{Runtimes: []v1.RuntimeSpec{{Name: "docker"}}}}}}
+		if err := e.comp.Create(e.ctx, &o); err != nil {
+			t.Fatal(err)
+		}
+		o.Status.Version = h.version
+		if err := e.comp.UpdateStatus(e.ctx, &o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for deadline := time.Now().Add(5 * time.Second); len(hosts.List()) < 3; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the host cache never saw the hosts")
+		}
+	}
+	if why := e.ctl.Waiting(); why != "" {
+		t.Fatalf("waiting in the middle of an upgrade: %q", why)
+	}
+	if err := e.comp.Create(e.ctx, game()); err != nil {
+		t.Fatal(err)
+	}
+	e.settle(t, "game")
+	if got := e.services(t); len(got) != 4 {
+		t.Fatalf("%d Services with workers one release behind, want 4", len(got))
 	}
 }
