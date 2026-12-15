@@ -32,7 +32,8 @@ func TestAWorkerReadsOnlyTheSecretsAClassOrProviderNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := e.admin.Create(e.ctx, &v1.StorageClass{TypeMeta: tmeta("StorageClass"), ObjectMeta: meta.ObjectMeta{Name: "shared"},
-		Spec: v1.StorageClassSpec{Provider: "acme", Driver: "acme", SecretRef: v1.ClassSecretRef{Name: "class-keys"}}}); err != nil {
+		Spec: v1.StorageClassSpec{Provider: "acme", Driver: "acme", Parameters: v1.ClassParameters{
+			"data": map[string]any{"bucket": "b", "accessKey": map[string]any{"secretRef": map[string]any{"name": "class-keys", "key": "token"}}}}}}); err != nil {
 		t.Fatal(err)
 	}
 	worker := enrollHost(t, e, "hv1", "worker")

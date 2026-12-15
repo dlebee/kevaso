@@ -86,12 +86,12 @@ spec:
 apiVersion: kevaso/v1
 kind: StorageClass
 metadata: { name: hostdir }
-spec: { provider: hostdir, driver: hostdir, reclaimPolicy: Delete, secretRef: { name: hostdir-token } }
+spec: { provider: hostdir, driver: hostdir, reclaimPolicy: Delete, parameters: { token: { secretRef: { name: hostdir-token, key: token } } } }
 ---
 apiVersion: kevaso/v1
 kind: StorageClass
 metadata: { name: hostdir-keep }
-spec: { provider: hostdir, driver: hostdir, secretRef: { name: hostdir-token } }
+spec: { provider: hostdir, driver: hostdir, parameters: { token: { secretRef: { name: hostdir-token, key: token } } } }
 `, "apply", "-f", "-")
 	r.eventually("w1 mounts the hostdir driver", 10*time.Minute, func() (bool, string) {
 		out, _ := r.kvo("", "get", "host", "w1", "-o", "json")

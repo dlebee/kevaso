@@ -186,10 +186,14 @@ spec:
   driver: juicefs
   reclaimPolicy: Delete   # the test deletes the silo and checks its volume goes (the default, Retain, keeps it)
   parameters:
-    metadataURL: postgres://kjfs@`+priv+`:5432/kjfs
-    storage: s3
-    bucket: http://`+priv+`:8333/kjfs
-  secretRef: { name: `+labJFSSecret+` }
+    data:
+      bucket: http://`+priv+`:8333/kjfs
+      accessKey: { secretRef: { name: `+labJFSSecret+`, key: access-key } }
+      secretKey: { secretRef: { name: `+labJFSSecret+`, key: secret-key } }
+    metadata:
+      postgres:
+        url: postgres://kjfs@`+priv+`:5432/kjfs
+        password: { secretRef: { name: `+labJFSSecret+`, key: meta-password } }
 `, "apply", "--context", admin, "-f", "-")
 	t.Logf("applied StorageClass %s (provider %s, driver juicefs, metadata on sys) and its secret in %s", labJFSClass, labJFSProvider, v1.SystemNamespace)
 

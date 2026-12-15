@@ -2,6 +2,7 @@ package drivertest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -30,9 +31,9 @@ type Suite struct {
 	Controller any
 	// Node is the node side, for mount-reach storage classes (nil: those mounts aren't checked).
 	Node any
-	// Parameters and Secrets are a StorageClass's, handed to every storage call.
-	Parameters map[string]string
-	Secrets    map[string][]byte
+	// Parameters are a StorageClass's as a driver gets them (JSON, secrets resolved), handed to
+	// every storage call.
+	Parameters json.RawMessage
 	// Host is one of the provider's machines, for attaching device-reach volumes.
 	Host   khi.HostInfo
 	Region string // where volumes are created
@@ -304,7 +305,7 @@ func Conformance(t *testing.T, s Suite) {
 		cl := cl
 		t.Run("volume "+cl.Name, func(t *testing.T) {
 			v := ksi.Volume{Class: cl.Name, ID: "c0nf0rmance-uid/data", Name: "kvo-conformance-data", SizeBytes: 1 << 30, Region: s.Region,
-				Parameters: s.Parameters, Secrets: s.Secrets}
+				Parameters: s.Parameters}
 			var st ksi.VolumeStatus
 			if err := again(func() (err error) { st, err = c.Storage.EnsureVolume(ctx, v); return }); err != nil || st.Handle == "" {
 				t.Fatalf("ensure: %+v %v", st, err)
@@ -335,7 +336,7 @@ func Conformance(t *testing.T, s Suite) {
 						dir = t.TempDir()
 					}
 					m := ksi.NodeMount{Class: cl.Name, Handle: st.Handle, ID: v.ID, Path: filepath.Join(dir, "c0nf0rmance-uid", "data"),
-						Parameters: s.Parameters, Secrets: s.Secrets}
+						Parameters: s.Parameters}
 					for i := 0; i < 2; i++ {
 						if err := again(func() error { return node.Node.MountVolume(ctx, m) }); err != nil {
 							t.Fatalf("mount (%d): %v", i+1, err)
@@ -348,7 +349,7 @@ func Conformance(t *testing.T, s Suite) {
 					}
 				}
 			} else {
-				a := ksi.Attachment{Class: cl.Name, Handle: st.Handle, Host: s.Host, Parameters: s.Parameters, Secrets: s.Secrets}
+				a := ksi.Attachment{Class: cl.Name, Handle: st.Handle, Host: s.Host, Parameters: s.Parameters}
 				var at ksi.AttachmentStatus
 				if err := again(func() (err error) { at, err = c.Storage.AttachVolume(ctx, a); return }); err != nil || at.Device == "" {
 					t.Fatalf("attach: %+v %v", at, err)
@@ -366,7 +367,7 @@ func Conformance(t *testing.T, s Suite) {
 					}
 				}
 			}
-			ref := ksi.VolumeRef{Class: cl.Name, Handle: st.Handle, Parameters: s.Parameters, Secrets: s.Secrets}
+			ref := ksi.VolumeRef{Class: cl.Name, Handle: st.Handle, Parameters: s.Parameters}
 			// GetVolume only reads: it finds the volume, by its handle, and makes none. A side built
 			// before it says ErrUnsupported (core then can't verify a restored Volume, and waits).
 			var got ksi.VolumeStatus

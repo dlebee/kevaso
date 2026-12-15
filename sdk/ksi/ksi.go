@@ -1,13 +1,16 @@
 // Package ksi is KSI, the Kevaso Storage Interface, shaped like CSI. A provider's controller side
 // creates, attaches, detaches and deletes volumes (Controller); its node side mounts the volumes of
 // classes that reach a host by mount (Node). A StorageClass names the driver (a class this package's
-// GetInfo lists) and its parameters; every call carries those parameters and, when the class names
-// a secret, its keys. Core reads neither. Every call is idempotent and keyed by an ID core picks
+// GetInfo lists) and its parameters, a JSON object the driver defines; every call carries them,
+// each secretRef in them replaced by the value it names (Params decodes them). Every call is idempotent and keyed by an ID core picks
 // (the silo's UID and the volume's name); one not done yet answers driver.ErrInProgress.
 package ksi
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 
 	"google.golang.org/grpc"
 
@@ -50,13 +53,13 @@ const (
 
 // Volume is a volume for one silo's volume.
 type Volume struct {
-	Class      string            `json:"class"`
-	ID         string            `json:"id"`   // stable, UID/NAME: a claim's UID and name, or a silo's UID and its own disk's volume name
-	Name       string            `json:"name"` // a label for humans (provider side)
-	SizeBytes  int64             `json:"sizeBytes"`
-	Region     string            `json:"region"` // where to create it (the silo's host's)
-	Parameters map[string]string `json:"parameters,omitempty"`
-	Secrets    map[string][]byte `json:"-"`
+	Class     string `json:"class"`
+	ID        string `json:"id"`   // stable, UID/NAME: a claim's UID and name, or a silo's UID and its own disk's volume name
+	Name      string `json:"name"` // a label for humans (provider side)
+	SizeBytes int64  `json:"sizeBytes"`
+	Region    string `json:"region"` // where to create it (the silo's host's)
+	// Parameters are the StorageClass's, JSON, secrets resolved in them: never logged or kept.
+	Parameters json.RawMessage `json:"-"`
 }
 
 // VolumeStatus is a created volume.
@@ -71,11 +74,11 @@ type VolumeStatus struct {
 
 // Attachment attaches a volume to a host, or detaches it.
 type Attachment struct {
-	Class      string            `json:"class"`
-	Handle     string            `json:"handle"`
-	Host       khi.HostInfo      `json:"host"`
-	Parameters map[string]string `json:"parameters,omitempty"`
-	Secrets    map[string][]byte `json:"-"`
+	Class  string       `json:"class"`
+	Handle string       `json:"handle"`
+	Host   khi.HostInfo `json:"host"`
+	// Parameters are the StorageClass's, JSON, secrets resolved in them: never logged or kept.
+	Parameters json.RawMessage `json:"-"`
 }
 
 // AttachmentStatus is where the attached volume shows up on the host.
@@ -85,21 +88,21 @@ type AttachmentStatus struct {
 
 // VolumeRef names a volume to delete.
 type VolumeRef struct {
-	Class      string            `json:"class"`
-	Handle     string            `json:"handle"`
-	Parameters map[string]string `json:"parameters,omitempty"`
-	Secrets    map[string][]byte `json:"-"`
+	Class  string `json:"class"`
+	Handle string `json:"handle"`
+	// Parameters are the StorageClass's, JSON, secrets resolved in them: never logged or kept.
+	Parameters json.RawMessage `json:"-"`
 }
 
 // NodeMount is a volume of a mount-reach class on one host: the node side mounts it at Path, or
 // unmounts what is at Path.
 type NodeMount struct {
-	Class      string            `json:"class"`
-	Handle     string            `json:"handle"` // from EnsureVolume
-	ID         string            `json:"id"`     // the silo's UID and the volume's name
-	Path       string            `json:"path"`   // where on the host: kevasod made its parent
-	Parameters map[string]string `json:"parameters,omitempty"`
-	Secrets    map[string][]byte `json:"-"`
+	Class  string `json:"class"`
+	Handle string `json:"handle"` // from EnsureVolume
+	ID     string `json:"id"`     // the silo's UID and the volume's name
+	Path   string `json:"path"`   // where on the host: kevasod made its parent
+	// Parameters are the StorageClass's, JSON, secrets resolved in them: never logged or kept.
+	Parameters json.RawMessage `json:"-"`
 }
 
 // Controller is KSI's controller side.
@@ -155,19 +158,19 @@ func classesFrom(cs []*pb.Class) []Class {
 }
 
 func attachmentFrom(m *pb.Attachment) Attachment {
-	return Attachment{Class: m.GetClass(), Handle: m.GetHandle(), Host: khi.InfoFrom(m.GetHost()), Parameters: m.GetParameters(), Secrets: m.GetSecrets()}
+	return Attachment{Class: m.GetClass(), Handle: m.GetHandle(), Host: khi.InfoFrom(m.GetHost()), Parameters: m.GetParameters()}
 }
 
 func attachmentTo(a Attachment) *pb.Attachment {
-	return &pb.Attachment{Class: a.Class, Handle: a.Handle, Host: khi.InfoTo(a.Host), Parameters: a.Parameters, Secrets: a.Secrets}
+	return &pb.Attachment{Class: a.Class, Handle: a.Handle, Host: khi.InfoTo(a.Host), Parameters: a.Parameters}
 }
 
 func mountFrom(m *pb.NodeMount) NodeMount {
-	return NodeMount{Class: m.GetClass(), Handle: m.GetHandle(), ID: m.GetId(), Path: m.GetPath(), Parameters: m.GetParameters(), Secrets: m.GetSecrets()}
+	return NodeMount{Class: m.GetClass(), Handle: m.GetHandle(), ID: m.GetId(), Path: m.GetPath(), Parameters: m.GetParameters()}
 }
 
 func mountTo(m NodeMount) *pb.NodeMount {
-	return &pb.NodeMount{Class: m.Class, Handle: m.Handle, Id: m.ID, Path: m.Path, Parameters: m.Parameters, Secrets: m.Secrets}
+	return &pb.NodeMount{Class: m.Class, Handle: m.Handle, Id: m.ID, Path: m.Path, Parameters: m.Parameters}
 }
 
 type controllerServer struct {
@@ -185,7 +188,7 @@ func (s controllerServer) GetInfo(ctx context.Context, _ *pb.GetInfoRequest) (*p
 
 func (s controllerServer) EnsureVolume(ctx context.Context, r *pb.Volume) (*pb.VolumeStatus, error) {
 	st, err := s.c.EnsureVolume(ctx, Volume{Class: r.GetClass(), ID: r.GetId(), Name: r.GetName(), SizeBytes: r.GetSizeBytes(), Region: r.GetRegion(),
-		Parameters: r.GetParameters(), Secrets: r.GetSecrets()})
+		Parameters: r.GetParameters()})
 	if err != nil {
 		return nil, driver.ToStatus(err)
 	}
@@ -206,11 +209,11 @@ func (s controllerServer) DetachVolume(ctx context.Context, r *pb.Attachment) (*
 
 func (s controllerServer) DeleteVolume(ctx context.Context, r *pb.VolumeRef) (*pb.DeleteVolumeResponse, error) {
 	return &pb.DeleteVolumeResponse{}, driver.ToStatus(s.c.DeleteVolume(ctx, VolumeRef{Class: r.GetClass(), Handle: r.GetHandle(),
-		Parameters: r.GetParameters(), Secrets: r.GetSecrets()}))
+		Parameters: r.GetParameters()}))
 }
 
 func (s controllerServer) GetVolume(ctx context.Context, r *pb.VolumeRef) (*pb.VolumeStatus, error) {
-	st, err := s.c.GetVolume(ctx, VolumeRef{Class: r.GetClass(), Handle: r.GetHandle(), Parameters: r.GetParameters(), Secrets: r.GetSecrets()})
+	st, err := s.c.GetVolume(ctx, VolumeRef{Class: r.GetClass(), Handle: r.GetHandle(), Parameters: r.GetParameters()})
 	if err != nil {
 		return nil, driver.ToStatus(err)
 	}
@@ -219,7 +222,7 @@ func (s controllerServer) GetVolume(ctx context.Context, r *pb.VolumeRef) (*pb.V
 
 func (s controllerServer) ExpandVolume(ctx context.Context, r *pb.ExpandVolumeRequest) (*pb.ExpandVolumeResponse, error) {
 	ref := r.GetRef()
-	st, err := s.c.ExpandVolume(ctx, VolumeRef{Class: ref.GetClass(), Handle: ref.GetHandle(), Parameters: ref.GetParameters(), Secrets: ref.GetSecrets()}, r.GetSizeBytes())
+	st, err := s.c.ExpandVolume(ctx, VolumeRef{Class: ref.GetClass(), Handle: ref.GetHandle(), Parameters: ref.GetParameters()}, r.GetSizeBytes())
 	if err != nil {
 		return nil, driver.ToStatus(err)
 	}
@@ -277,7 +280,7 @@ func (c *ControllerClient) StorageClasses(ctx context.Context) ([]Class, error) 
 // EnsureVolume implements Controller.
 func (c *ControllerClient) EnsureVolume(ctx context.Context, v Volume) (VolumeStatus, error) {
 	r, err := c.c.EnsureVolume(ctx, &pb.Volume{Class: v.Class, Id: v.ID, Name: v.Name, SizeBytes: v.SizeBytes, Region: v.Region,
-		Parameters: v.Parameters, Secrets: v.Secrets})
+		Parameters: v.Parameters})
 	if err != nil {
 		return VolumeStatus{}, driver.FromStatus(err)
 	}
@@ -301,13 +304,13 @@ func (c *ControllerClient) DetachVolume(ctx context.Context, a Attachment) error
 
 // DeleteVolume implements Controller.
 func (c *ControllerClient) DeleteVolume(ctx context.Context, ref VolumeRef) error {
-	_, err := c.c.DeleteVolume(ctx, &pb.VolumeRef{Class: ref.Class, Handle: ref.Handle, Parameters: ref.Parameters, Secrets: ref.Secrets})
+	_, err := c.c.DeleteVolume(ctx, &pb.VolumeRef{Class: ref.Class, Handle: ref.Handle, Parameters: ref.Parameters})
 	return driver.FromStatus(err)
 }
 
 // GetVolume implements Controller.
 func (c *ControllerClient) GetVolume(ctx context.Context, ref VolumeRef) (VolumeStatus, error) {
-	r, err := c.c.GetVolume(ctx, &pb.VolumeRef{Class: ref.Class, Handle: ref.Handle, Parameters: ref.Parameters, Secrets: ref.Secrets})
+	r, err := c.c.GetVolume(ctx, &pb.VolumeRef{Class: ref.Class, Handle: ref.Handle, Parameters: ref.Parameters})
 	if err != nil {
 		return VolumeStatus{}, driver.FromStatus(err)
 	}
@@ -316,7 +319,7 @@ func (c *ControllerClient) GetVolume(ctx context.Context, ref VolumeRef) (Volume
 
 // ExpandVolume implements Controller.
 func (c *ControllerClient) ExpandVolume(ctx context.Context, ref VolumeRef, sizeBytes int64) (ExpandStatus, error) {
-	r, err := c.c.ExpandVolume(ctx, &pb.ExpandVolumeRequest{Ref: &pb.VolumeRef{Class: ref.Class, Handle: ref.Handle, Parameters: ref.Parameters, Secrets: ref.Secrets}, SizeBytes: sizeBytes})
+	r, err := c.c.ExpandVolume(ctx, &pb.ExpandVolumeRequest{Ref: &pb.VolumeRef{Class: ref.Class, Handle: ref.Handle, Parameters: ref.Parameters}, SizeBytes: sizeBytes})
 	if err != nil {
 		return ExpandStatus{}, driver.FromStatus(err)
 	}
@@ -356,3 +359,18 @@ var (
 	_ Controller = (*ControllerClient)(nil)
 	_ Node       = (*NodeClient)(nil)
 )
+
+// Params decodes a call's parameters into v (a pointer to the driver's own type), refusing a field
+// v doesn't have: a typo in a StorageClass would otherwise be a default silently taken. None (the
+// class has no parameters): v is left as it is.
+func Params(raw json.RawMessage, v any) error {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		return fmt.Errorf("the StorageClass's parameters: %w", err)
+	}
+	return nil
+}

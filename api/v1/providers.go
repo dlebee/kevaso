@@ -128,15 +128,16 @@ type StorageClass struct {
 	Spec            StorageClassSpec `json:"spec"`
 }
 
-// StorageClassSpec is the provider, its driver (a class its KSI side's GetInfo names), the
-// driver's parameters and its secret.
+// StorageClassSpec is the provider, its driver (a class its KSI side's GetInfo names) and the
+// driver's parameters.
 type StorageClassSpec struct {
-	Provider   string            `json:"provider,omitempty"`
-	Driver     string            `json:"driver,omitempty"`
-	Parameters map[string]string `json:"parameters,omitempty"`
-	// SecretRef names a Secret in kevaso-system handed to the driver with each call (its keys are
-	// the driver's).
-	SecretRef ClassSecretRef `json:"secretRef,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Driver   string `json:"driver,omitempty"`
+	// Parameters are the driver's, any JSON object it defines (nested values allowed). A secret is
+	// never written in them: a value {secretRef: {name: NAME, key: KEY}}, anywhere, stands for the
+	// key of a Secret in kevaso-system, which core puts in its place on each call to the driver.
+	// Readers of the class see only the reference.
+	Parameters ClassParameters `json:"parameters,omitempty"`
 	// ReclaimPolicy is what happens to a volume's data when the volume is released (its silo is
 	// deleted): Delete removes the data where it lives (the host's disk, the provider's volume or
 	// bucket); Retain, the default, keeps it there. It is about declared volumes only: a silo's
