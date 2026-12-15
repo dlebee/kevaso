@@ -175,6 +175,10 @@ type HostStatus struct {
 	MountDrivers []string `json:"mountDrivers,omitempty"`
 	// Version is the kevasod version reporting (kvoadm upgrade reads it; ADR 0006 has the skew rule).
 	Version string `json:"version,omitempty"`
+	// OS and Arch are the host's system and CPU as its kevasod reports them (GOOS / GOARCH, e.g.
+	// linux / amd64): a Provider's controller side is placed only on a host it has a binary for.
+	OS   string `json:"os,omitempty"`
+	Arch string `json:"arch,omitempty"`
 	// ControlPlane is what a system node reports about its control-plane component.
 	ControlPlane *ControlPlaneStatus `json:"controlPlane,omitempty"`
 	// Copies is this host's inventory of the silos it holds, for the history it names. The

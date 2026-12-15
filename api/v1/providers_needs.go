@@ -140,6 +140,14 @@ func ControllerHosts(p *Provider, hosts []*Host) []string {
 		if r := meta.FindCondition(h.Status.Conditions, "Ready"); r == nil || r.Status != meta.ConditionTrue {
 			continue
 		}
+		// A host that said its OS and CPU and that the Provider has no binary for would refuse
+		// the side (NoSource) and hold it there: it isn't a candidate. One that hasn't said yet (an
+		// older kevasod) still is.
+		if h.Status.OS != "" {
+			if _, ok := cs.Source(h.Status.OS, h.Status.Arch); !ok {
+				continue
+			}
+		}
 		l := HostLabels(h)
 		if hostSelects(cs.HostSelector, l) && hostSelects(placeSel, l) {
 			names = append(names, h.Name)

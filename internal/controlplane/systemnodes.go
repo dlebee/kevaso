@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -472,6 +473,7 @@ func runLeader(ctx context.Context, st store.Store, cfg Config, lead func(ctx co
 // reportSelf puts this node's own view of its control plane, and its version, into h.
 func reportSelf(h *v1.Host, r selfReport) {
 	h.Status.Version = version.Version
+	h.Status.OS, h.Status.Arch = runtime.GOOS, runtime.GOARCH
 	cp := v1.ControlPlaneStatus{}
 	if h.Status.ControlPlane != nil {
 		cp = *h.Status.ControlPlane

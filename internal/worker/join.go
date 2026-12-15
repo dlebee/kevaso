@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -269,6 +270,7 @@ func Heartbeat(ctx context.Context, c *client.Client, host string, every time.Du
 				reason, msg = hostctl.ReasonWorkerHeld, "kevasod reporting, held (ControlPlaneBehind): not a contact"
 			}
 			h.Status.Version = version.Version
+			h.Status.OS, h.Status.Arch = runtime.GOOS, runtime.GOARCH
 			meta.SetCondition(&h.Status.Conditions, meta.Condition{Type: "Ready", Status: meta.ConditionTrue, Reason: reason,
 				Message: msg, ObservedGeneration: h.Generation}, now.Truncate(time.Second))
 			// The server stamps it on receipt (K-106); what is sent never equals what was read, so

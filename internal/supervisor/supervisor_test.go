@@ -269,6 +269,29 @@ func TestControllerHostsArePickedTheSameEverywhere(t *testing.T) {
 	}
 }
 
+// A host that said its OS and CPU and that the Provider has no controller binary for (a Mac, for a
+// Linux-only provider) is never picked: the side would be refused there and held. A host that
+// hasn't said yet still is.
+func TestControllerHostsSkipHostsWithNoBinary(t *testing.T) {
+	p := juicefs()
+	p.Spec.ControllerSide.Sources = []v1.ProviderSource{{OS: "linux", Arch: "amd64", URL: "http://x/c", SHA256: "aa"}}
+	mac := worker("mac1")
+	mac.Status.OS, mac.Status.Arch = "darwin", "arm64"
+	arm := worker("arm1")
+	arm.Status.OS, arm.Status.Arch = "linux", "arm64"
+	w1 := worker("w1")
+	w1.Status.OS, w1.Status.Arch = "linux", "amd64"
+	if got := ControllerHosts(p, []*v1.Host{mac, arm, w1}); strings.Join(got, ",") != "w1" {
+		t.Fatalf("picked %v, want w1", got)
+	}
+	if got := ControllerHosts(p, []*v1.Host{mac, worker("old")}); strings.Join(got, ",") != "old" {
+		t.Fatalf("picked %v, want old (no OS said yet)", got)
+	}
+	if got := ControllerHosts(p, []*v1.Host{mac}); len(got) != 0 {
+		t.Fatalf("picked %v on a host with no binary", got)
+	}
+}
+
 // A host's HostDaemon status read back from the API (empty drivers, a time decoded again) is the
 // same as the one it works out: it must not write it again, or every watcher would look again.
 func TestTheSameStatusIsNotWrittenAgain(t *testing.T) {
