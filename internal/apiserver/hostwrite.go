@@ -33,7 +33,7 @@ import (
 //	mountClasses    added after its first report) is recorded in the ReportedChange condition,
 //	                which only the control plane writes. The scheduler trusting them is the owner's
 //	                design question.
-//	version, conditions, runtimes: the host's to report.
+//	version, os, arch, conditions, runtimes: the host's to report.
 //
 // And on a silo placed on it (moves.HostWrite for the rest): siloIP inside the subnet the control
 // plane assigned the host, or on the default network. A host with no subnet yet, and a host that
