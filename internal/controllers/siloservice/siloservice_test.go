@@ -354,9 +354,18 @@ func TestAnUpgradeLeavesTheServicesAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for deadline := time.Now().Add(5 * time.Second); len(hosts.List()) < 3; time.Sleep(20 * time.Millisecond) {
+	reported := func() bool { // every host in the cache, with the version it reported (not only created)
+		n := 0
+		for _, o := range hosts.List() {
+			if o.(*v1.Host).Status.Version != "" {
+				n++
+			}
+		}
+		return n == 3
+	}
+	for deadline := time.Now().Add(5 * time.Second); !reported(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatal("the host cache never saw the hosts")
+			t.Fatal("the host cache never saw the hosts' versions")
 		}
 	}
 	if why := e.ctl.Waiting(); why != "" {

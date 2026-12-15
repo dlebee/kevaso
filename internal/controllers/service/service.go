@@ -1,7 +1,8 @@
 // Package service is the controller of standalone Services (design §7.1): it gives each one a
 // virtual IP from v1.ServiceCIDR and, for type LoadBalancer, a node port per port (cluster-wide,
 // above the silos' own range), and keeps its endpoints: the silos its selector picks in its
-// namespace, standby instances excluded, each with every port's target there; the ones routeWhen
+// namespace, standby instances excluded, each with every port's target there that one of its
+// spec.services opens (nothing reaches any other: those silos are named in Ready); the ones routeWhen
 // holds back are listed apart (held), with why (design §0.6). Every worker turns
 // that status into rules (builtin/kni); the provider controllers give it its outside address.
 package service
@@ -48,6 +49,9 @@ func Split(svc *v1.Service, silos []*v1.Silo) (routed, held []v1.ServiceEndpoint
 		ep := v1.ServiceEndpoint{Silo: s.Name, Host: s.Status.Host, SiloIP: s.Status.SiloIP}
 		for _, p := range svc.Spec.Ports {
 			if t := v1.TargetPort(p, s); t > 0 {
+				if _, ok := s.Spec.OpenPort(targetName(p)); !ok {
+					continue // declared but opened by none of its services: nothing reaches it (kni)
+				}
 				ep.Ports = append(ep.Ports, v1.NodePort{Name: p.Name, Port: p.Port, NodePort: t})
 			}
 		}
@@ -71,6 +75,53 @@ func Split(svc *v1.Service, silos []*v1.Silo) (routed, held []v1.ServiceEndpoint
 	return routed, held
 }
 
+// targetName is the silo port name p sends to.
+func targetName(p v1.ServicePortSpec) string {
+	if p.TargetPort != "" {
+		return p.TargetPort
+	}
+	return p.Name
+}
+
+// Unopened lists the silos svc selects that declare a port it targets but open it in none of
+// their spec.services, each with those ports ("web-0: http"). Nothing reaches such a port (kni's
+// default deny), so it is no endpoint; this says why, instead of an endpoint every request to
+// which times out. Pure.
+func Unopened(svc *v1.Service, silos []*v1.Silo) []string {
+	var out []string
+	for _, s := range silos {
+		if s.Namespace != svc.Namespace || s.DeletionTimestamp != nil || s.Labels[v1.LabelStandby] == "true" ||
+			!v1.Selects(svc.Spec.Selector, s.Labels) {
+			continue
+		}
+		var ports []string
+		for _, p := range svc.Spec.Ports {
+			if v1.TargetPort(p, s) == 0 {
+				continue
+			}
+			if _, ok := s.Spec.OpenPort(targetName(p)); !ok && !slices.Contains(ports, targetName(p)) {
+				ports = append(ports, targetName(p))
+			}
+		}
+		if len(ports) > 0 {
+			out = append(out, s.Name+": "+strings.Join(ports, ", "))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// unopenedMessage says which selected silos don't open which ports, and where to open them.
+func unopenedMessage(unopened []string) string {
+	const most = 5
+	list := unopened
+	if len(list) > most {
+		list = append(slices.Clone(list[:most]), fmt.Sprintf("and %d more", len(unopened)-most))
+	}
+	return "selected silos declare a port this Service targets but open it in none of their spec.services, " +
+		"so nothing reaches it (" + strings.Join(list, "; ") + ")"
+}
+
 // unpublished says why a LoadBalancer Service may not publish s's ports ("" when it may): each of
 // its ports must target one s opens itself (in spec.services) and not only on a lease (K-061).
 // Else anyone who may create a Service would open outside a port the silo keeps closed, or opens
@@ -84,10 +135,7 @@ func unpublished(svc *v1.Service, s *v1.Silo) string {
 		if v1.TargetPort(p, s) == 0 {
 			continue // not served by this silo at all
 		}
-		name := p.TargetPort
-		if name == "" {
-			name = p.Name
-		}
+		name := targetName(p)
 		_, ok := s.Spec.OpenPort(name)
 		_, leased := s.Spec.LeasedPort(name)
 		switch {
@@ -228,6 +276,7 @@ func (c *Controller) Reconcile(ctx context.Context, k engine.Key) (engine.Result
 		silos = append(silos, x.(*v1.Silo))
 	}
 	eps, held := Split(svc, silos)
+	unopened := Unopened(svc, silos)
 	for attempt := 0; attempt < 5; attempt++ {
 		var cur v1.Service
 		if err := c.Client.Get(ctx, "Service", svc.Namespace, svc.Name, &cur); err != nil {
@@ -242,10 +291,16 @@ func (c *Controller) Reconcile(ctx context.Context, k engine.Key) (engine.Result
 		if len(held) > 0 {
 			cond.Message += fmt.Sprintf(", %d held", len(held))
 		}
+		if len(unopened) > 0 {
+			cond.Message += "; " + unopenedMessage(unopened)
+		}
 		if len(eps) == 0 {
 			cond.Status, cond.Reason, cond.Message = meta.ConditionFalse, "NoEndpoints", "no running silo matches the selector"
-			if len(held) > 0 {
+			switch {
+			case len(held) > 0:
 				cond.Message = fmt.Sprintf("every selected silo is held (%d): %s", len(held), held[0].Reason)
+			case len(unopened) > 0:
+				cond.Reason, cond.Message = "PortNotOpen", unopenedMessage(unopened)
 			}
 		}
 		before := jsonOf(cur.Status)
