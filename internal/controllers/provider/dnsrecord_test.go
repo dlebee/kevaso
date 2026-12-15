@@ -414,8 +414,17 @@ func TestADNSRecordOfAnInternalServicePublishesNothing(t *testing.T) {
 }
 
 // A record pointing at a silo's service: a HostPort service's host public IPs (the port plays no
-// part), a LoadBalancer one's balancer; an Internal one has none.
+// part), a LoadBalancer one's balancer; an Internal one has none. The same with the Service
+// objects Kevaso makes for the silos' services there: the silo still answers, not them.
 func TestADNSRecordFollowsASilosService(t *testing.T) {
+	for _, withTheirServices := range []bool{false, true} {
+		t.Run(map[bool]string{false: "alone", true: "with their Services"}[withTheirServices], func(t *testing.T) {
+			recordsFollowSilos(t, withTheirServices)
+		})
+	}
+}
+
+func recordsFollowSilos(t *testing.T, withTheirServices bool) {
 	x := newDNS(t)
 	*x.silos = []meta.Object{
 		&v1.Silo{TypeMeta: tm037("Silo"), ObjectMeta: meta.ObjectMeta{Name: "game-0", Namespace: "d"},
@@ -428,6 +437,13 @@ func TestADNSRecordFollowsASilosService(t *testing.T) {
 		&v1.Silo{TypeMeta: tm037("Silo"), ObjectMeta: meta.ObjectMeta{Name: "shop", Namespace: "d"},
 			Spec:   v1.SiloSpec{Services: []v1.SiloService{{Type: v1.ServiceLoadBalancer, Ports: []v1.ServicePort{{Port: "http"}}}}},
 			Status: v1.SiloStatus{Service: v1.SiloServiceStatus{LoadBalancerIP: "198.51.100.20"}}},
+	}
+	if withTheirServices {
+		for _, o := range *x.silos {
+			for _, sv := range v1.SiloServiceObjects(o.(*v1.Silo)) {
+				x.setService(sv)
+			}
+		}
 	}
 	x.target("game", "play.example.com", v1.DNSTarget{Service: "game"})
 	x.target("shop", "shop.example.com", v1.DNSTarget{Service: "shop"})

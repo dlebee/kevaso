@@ -26,7 +26,7 @@ func Reserved(namespace string) bool {
 // hold it anyway (admission refuses that), the Service wins.
 func Owner(namespace, name string, silos []*v1.Silo, svcs []*v1.Service) (*v1.Silo, *v1.Service) {
 	for _, sv := range svcs {
-		if sv.Namespace == namespace && sv.Name == name && sv.DeletionTimestamp == nil {
+		if sv.Namespace == namespace && sv.Name == name && sv.DeletionTimestamp == nil && !sv.OfSilo() { // a silo's Service is the silo's
 			return nil, sv
 		}
 	}
@@ -42,7 +42,7 @@ func Owner(namespace, name string, silos []*v1.Silo, svcs []*v1.Service) (*v1.Si
 // namespace: "silo/NAME" or "service/NAME", or "" when nobody else does.
 func Holder(namespace, name, self string, silos []*v1.Silo, svcs []*v1.Service) string {
 	for _, sv := range svcs {
-		if sv.Namespace == namespace && sv.Name == name && sv.DeletionTimestamp == nil && "service/"+sv.Name != self {
+		if sv.Namespace == namespace && sv.Name == name && sv.DeletionTimestamp == nil && !sv.OfSilo() && "service/"+sv.Name != self {
 			return "service/" + sv.Name
 		}
 	}

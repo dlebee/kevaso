@@ -160,7 +160,14 @@ func netObjects(created time.Time) map[string][]meta.Object {
 		}}}
 	set := &v1.SiloSet{ObjectMeta: om("relay", "mail", nil), Spec: v1.SiloSetSpec{Instances: 2, IPs: "relays",
 		Template: v1.SiloTemplate{SiloSpec: v1.SiloSpec{Runtime: "docker", Container: &v1.ContainerSource{Image: "relay:v1"}}}}}
-	return map[string][]meta.Object{"Host": {h}, "IP": {mail, mail6, edge, member}, "IPSet": {static, dynamic}, "Silo": {smtp, web, far}, "SiloSet": {set}}
+	// smtp's services as the Service objects Kevaso makes for them (kvo get svc shows them with their silo).
+	var svcs []meta.Object
+	for _, sv := range v1.SiloServiceObjects(smtp) {
+		sv.CreationTimestamp = smtp.CreationTimestamp
+		sv.Status = v1.ServiceStatus{Name: sv.Name + ".mail.kevaso", Endpoints: []v1.ServiceEndpoint{{Silo: "smtp", Host: "baremetal-1", SiloIP: "10.64.3.4"}}}
+		svcs = append(svcs, sv)
+	}
+	return map[string][]meta.Object{"Host": {h}, "IP": {mail, mail6, edge, member}, "IPSet": {static, dynamic}, "Silo": {smtp, web, far}, "SiloSet": {set}, "Service": svcs}
 }
 
 // envOf is what describe would read for these objects, from the objects themselves.

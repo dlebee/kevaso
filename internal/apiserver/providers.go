@@ -252,7 +252,7 @@ func (s *Server) providerUsers(ctx context.Context, p *v1.Provider) []string {
 					add("SiloSet (its load balancers)", x.Namespace+"/"+x.Name)
 				}
 			case *v1.Service:
-				if x.Spec.LoadBalancer != nil && x.Spec.LoadBalancer.Provider == p.Name {
+				if !x.OfSilo() && x.Spec.LoadBalancer != nil && x.Spec.LoadBalancer.Provider == p.Name { // a silo's is listed as its silo
 					add("Service (its load balancer)", x.Namespace+"/"+x.Name)
 				}
 			case *v1.IP:

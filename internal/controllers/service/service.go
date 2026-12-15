@@ -215,13 +215,14 @@ func (c *Controller) Reconcile(ctx context.Context, k engine.Key) (engine.Result
 		return engine.Result{}, nil
 	}
 	svc := o.(*v1.Service)
-	if svc.DeletionTimestamp != nil {
+	if svc.DeletionTimestamp != nil || svc.OfSilo() { // a silo's Service: its silo routes, it gets no IP, port or endpoints here
 		return engine.Result{}, nil
 	}
 	var all []*v1.Service
 	for _, x := range c.Services.List() {
 		all = append(all, x.(*v1.Service))
 	}
+	all = v1.Standalone(all)
 	var silos []*v1.Silo
 	for _, x := range c.Silos.List() {
 		silos = append(silos, x.(*v1.Silo))

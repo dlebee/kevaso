@@ -102,7 +102,7 @@ func stateOf(m map[string][]meta.Object) netState {
 		policies: typed[*v1.EgressPolicy](m["EgressPolicy"]),
 		ings:     typed[*v1.Ingress](m["Ingress"]),
 		classes:  typed[*v1.IngressClass](m["IngressClass"]),
-		svcs:     typed[*v1.Service](m["Service"]),
+		svcs:     v1.Standalone(typed[*v1.Service](m["Service"])), // a silo's Services: its silo routes, not them
 		leases:   typed[*v1.Lease](m["Lease"]),
 		ips:      typed[*v1.IP](m["IP"]),
 	}

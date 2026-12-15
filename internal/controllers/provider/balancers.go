@@ -573,6 +573,9 @@ func (c ServiceBalancers) Reconcile(ctx context.Context, k engine.Key) (engine.R
 		return engine.Result{}, nil
 	}
 	svc := o.(*v1.Service)
+	if svc.OfSilo() { // a silo's Service: the silo's own balancer is the Silo controller's here, never a second one
+		return engine.Result{}, nil
+	}
 	want := ""
 	if svc.DeletionTimestamp == nil && svc.Spec.TypeOrDefault() == v1.ServiceLoadBalancer && svc.Spec.LoadBalancer != nil {
 		want = ServiceFinalizer(svc.Spec.LoadBalancer.Provider)
@@ -815,7 +818,7 @@ func (c ServiceBalancers) Map(changed engine.Key) []engine.Key {
 	var keys []engine.Key
 	lbs := func(match func(*v1.Service) bool) {
 		for _, o := range c.Services.List() {
-			if svc := o.(*v1.Service); svc.Spec.TypeOrDefault() == v1.ServiceLoadBalancer && match(svc) {
+			if svc := o.(*v1.Service); !svc.OfSilo() && svc.Spec.TypeOrDefault() == v1.ServiceLoadBalancer && match(svc) {
 				keys = append(keys, engine.Key{Kind: "Service", Namespace: svc.Namespace, Name: svc.Name})
 			}
 		}

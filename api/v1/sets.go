@@ -304,9 +304,17 @@ type Service struct {
 
 // ServiceSpec is what the service selects and serves.
 type ServiceSpec struct {
-	Selector map[string]string `json:"selector"`
+	// Silo is set on the Service Kevaso makes for one of a silo's services (spec.services): that
+	// silo's name. Such a Service is the silo's, read-only to people, made, changed and deleted
+	// with the silo; routing still comes from the silo itself, so nothing routes by it (the
+	// service controller, workers, balancers and DNS skip it). It selects nothing. Empty: a
+	// standalone Service.
+	Silo     string            `json:"silo,omitempty"`
+	Selector map[string]string `json:"selector,omitempty"`
 	Ports    []ServicePortSpec `json:"ports"`
-	Type     string            `json:"type,omitempty"` // Internal (default) | LoadBalancer
+	Type     string            `json:"type,omitempty"` // Internal (default) | LoadBalancer; HostPort on a silo's
+	// HostPort is where a silo's HostPort service arrives (as on the silo). Only on a silo's.
+	HostPort *HostPortSource `json:"hostPort,omitempty"`
 	// LoadBalancer is the provider whose balancer fronts it: required with type LoadBalancer,
 	// refused otherwise.
 	LoadBalancer *LoadBalancerSpec `json:"loadBalancer,omitempty"`

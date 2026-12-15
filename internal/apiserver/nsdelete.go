@@ -215,10 +215,14 @@ func (s *Server) namespaceContents(ctx context.Context, ns string) ([]client.Cas
 				Metadata meta.ObjectMeta `json:"metadata"`
 				Spec     struct {
 					Volumes []json.RawMessage `json:"volumes"`
+					Silo    string            `json:"silo"` // a silo's Service: it goes with its silo
 				} `json:"spec"`
 			}
 			if err := json.Unmarshal(o.Data, &m); err != nil {
 				return fmt.Errorf("%s/%s/%s: %w", kind, ns, o.Name, err)
+			}
+			if kind == "Service" && m.Spec.Silo != "" {
+				continue // a silo's Service: deleted with its silo, never on its own
 			}
 			it := client.CascadeItem{Kind: kind, Name: o.Name, UID: m.Metadata.UID, Deleting: m.Metadata.DeletionTimestamp != nil}
 			if kind == "Silo" {

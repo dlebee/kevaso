@@ -815,7 +815,7 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 	case "SiloSet":
 		head = append(head, "IMAGE", "INSTANCES", "READY", "UPDATED")
 	case "Service":
-		head = append(head, "TYPE", "CLUSTER IP", "LOAD-BALANCER IP", "PORTS", "ENDPOINTS")
+		head = append(head, "TYPE", "CLUSTER IP", "LOAD-BALANCER IP", "PORTS", "ENDPOINTS", "SILO") // SILO: the silo whose service it is (- for a standalone one)
 	case "IP":
 		head = append(head, ipHead...)
 	case "IPSet":
@@ -975,7 +975,7 @@ func printTable(w io.Writer, k v1.KindInfo, objs []meta.Object, all, wide bool) 
 				}
 				ps = append(ps, fmt.Sprintf("%d/%s", p.Port, proto))
 			}
-			row = append(row, typ, dash(o.Status.ClusterIP), dash(o.Status.LoadBalancerIP), strings.Join(ps, ","), fmt.Sprint(len(o.Status.Endpoints)))
+			row = append(row, typ, dash(o.Status.ClusterIP), dash(o.Status.LoadBalancerIP), strings.Join(ps, ","), fmt.Sprint(len(o.Status.Endpoints)), dash(o.Spec.Silo))
 		case *v1.IP:
 			row = append(row, ipRow(o)...)
 		case *v1.IPSet:

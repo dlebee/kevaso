@@ -26,6 +26,9 @@ func (s *Server) guard(ctx context.Context, t target, old, obj meta.Object) erro
 	if t.status {
 		return nil
 	}
+	if err := checkSiloService(ctx, old, obj); err != nil {
+		return err
+	}
 	if !isNil(old) {
 		if errs := transition(old, obj); len(errs) > 0 {
 			return errf(http.StatusUnprocessableEntity, "Invalid", "%s %s: %s", t.kind.Kind, obj.GetObjectMeta().Name, joinMessages(errs))

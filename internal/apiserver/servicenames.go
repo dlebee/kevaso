@@ -21,6 +21,9 @@ func (s *Server) checkServiceName(ctx context.Context, t target, obj meta.Object
 	case *v1.Silo:
 		want, self = v1.ServiceNames(o), "silo/"+o.Name
 	case *v1.Service:
+		if o.OfSilo() {
+			return nil // a silo's own Service: its name is the silo's already
+		}
 		want, self = []string{o.Name}, "service/"+o.Name
 	case *v1.SiloSet:
 		for i := 0; i < o.Spec.Instances+o.Spec.Standby; i++ {

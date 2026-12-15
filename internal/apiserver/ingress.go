@@ -210,7 +210,9 @@ func (s *Server) silosAndServices(ctx context.Context, namespace string) ([]*v1.
 			case *v1.Silo:
 				silos = append(silos, x)
 			case *v1.Service:
-				svcs = append(svcs, x)
+				if !x.OfSilo() { // a silo's Service is its silo's: the silo answers for it
+					svcs = append(svcs, x)
+				}
 			}
 		}
 	}

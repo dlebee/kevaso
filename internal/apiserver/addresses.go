@@ -20,13 +20,23 @@ func ownedBySet(s *v1.Silo) bool {
 }
 
 // checkService is a standalone Service's way in: Internal or LoadBalancer (a group has no one
-// worker for a HostPort to arrive at).
+// worker for a HostPort to arrive at). A silo's Service (spec.silo) also shows HostPort, as its
+// silo says, and selects nothing.
 func checkService(o *v1.Service) []string {
 	var errs []string
 	t := o.Spec.TypeOrDefault()
+	switch {
+	case o.OfSilo() && len(o.Spec.Selector) > 0:
+		return []string{"a silo's Service selects nothing: its silo is its one endpoint"}
+	case o.Spec.HostPort != nil && (!o.OfSilo() || t != v1.ServiceHostPort):
+		return []string{"hostPort is a silo's HostPort service's: a standalone Service has none"}
+	}
 	switch t {
 	case v1.ServiceInternal, v1.ServiceLoadBalancer:
 	case v1.ServiceHostPort:
+		if o.OfSilo() {
+			break
+		}
 		return []string{"type HostPort arrives at the worker running one silo, so a Service of several can't be one: put a HostPort service in each silo's services (or the SiloSet's template, with own: true for an address each), or use type LoadBalancer for the group"}
 	default:
 		return []string{fmt.Sprintf("type %q: Internal (the default: a virtual IP on the mesh) or LoadBalancer (a provider's balancer in front)", o.Spec.Type)}

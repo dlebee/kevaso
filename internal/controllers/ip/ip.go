@@ -142,7 +142,7 @@ func (c *Controller) lists(ns string) ([]*v1.Silo, []*v1.Service) {
 	var svcs []*v1.Service
 	if c.Services != nil {
 		for _, o := range c.Services.List() {
-			if s := o.(*v1.Service); s.Namespace == ns {
+			if s := o.(*v1.Service); s.Namespace == ns && !s.OfSilo() { // a silo's Service claims nothing: its silo does
 				svcs = append(svcs, s)
 			}
 		}
@@ -492,7 +492,7 @@ func (c *Controller) Map(changed engine.Key) []engine.Key {
 		c.heldBy(changed.Namespace, v1.HolderSiloPrefix+changed.Name, add)
 	case "Service":
 		if c.Services != nil {
-			if o, ok := c.Services.Get(changed.Namespace, changed.Name); ok {
+			if o, ok := c.Services.Get(changed.Namespace, changed.Name); ok && !o.(*v1.Service).OfSilo() {
 				add(changed.Namespace, o.(*v1.Service).Spec.LoadBalancerIP())
 			}
 		}
@@ -553,7 +553,7 @@ func (c *Controller) stillDecided(ctx context.Context, x *v1.IP, d ips.Decision)
 			return false, err
 		}
 		for _, raw := range l.Items {
-			if o, _, err := v1.Decode(raw); err == nil {
+			if o, _, err := v1.Decode(raw); err == nil && !o.(*v1.Service).OfSilo() {
 				svcs = append(svcs, o.(*v1.Service))
 			}
 		}

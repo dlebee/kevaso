@@ -959,6 +959,10 @@ func (s *Server) delete(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			writeErr(w, err)
 			return
 		}
+		if err := checkSiloService(ctx, obj, nil); err != nil {
+			writeErr(w, err)
+			return
+		}
 		if id, ok := workerHostDaemon(ctx); ok && t.kind.Kind == "HostDaemon" {
 			if err := hostDaemonWrite(id, obj.(*v1.HostDaemon), nil); err != nil {
 				writeErr(w, err)
