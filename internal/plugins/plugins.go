@@ -553,8 +553,7 @@ func (r *Registry) LoadBalancer(class string) (*Plugin, klbi.Class, bool) {
 type Driver struct {
 	Provider   string
 	Driver     string
-	Parameters map[string]string
-	SecretRef  string
+	Parameters v1.ClassParameters // as the class has them: secretRefs, resolved on each call (bound)
 }
 
 // Resolve is the driver behind a volume class (a StorageClass's name). Without a StorageClass
@@ -575,7 +574,7 @@ func (r *Registry) Resolve(class string) (Driver, bool) {
 	if sc == nil {
 		return Driver{}, false
 	}
-	return Driver{Provider: sc.Spec.Provider, Driver: sc.Spec.Driver, Parameters: sc.Spec.Parameters, SecretRef: sc.Spec.SecretRef.Name}, true
+	return Driver{Provider: sc.Spec.Provider, Driver: sc.Spec.Driver, Parameters: sc.Spec.Parameters}, true
 }
 
 // Reclaim is class's reclaimPolicy, as its StorageClass says: Retain unless Delete (no object

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -25,14 +26,14 @@ func TestHandlesStayUnderTheRoot(t *testing.T) {
 func TestEnsureAndDelete(t *testing.T) {
 	root := t.TempDir()
 	p := &Plugin{Root: root}
-	st, err := p.EnsureVolume(context.Background(), ksi.Volume{Class: Class, ID: "u1/home", SizeBytes: 5, Secrets: sec})
+	st, err := p.EnsureVolume(context.Background(), ksi.Volume{Class: Class, ID: "u1/home", SizeBytes: 5, Parameters: sec})
 	if err != nil || st.Handle != "u1/home" || st.SizeEnforced {
 		t.Fatalf("ensure: %+v %v", st, err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "volumes/u1/home")); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.DeleteVolume(context.Background(), ksi.VolumeRef{Class: Class, Handle: "u1/home", Secrets: sec}); err != nil {
+	if err := p.DeleteVolume(context.Background(), ksi.VolumeRef{Class: Class, Handle: "u1/home", Parameters: sec}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "volumes/u1")); !os.IsNotExist(err) {
@@ -46,7 +47,7 @@ func TestUnescape(t *testing.T) {
 	}
 }
 
-var sec = map[string][]byte{"token": []byte("t0k")}
+var sec = json.RawMessage(`{"token": "t0k"}`)
 
 func TestRefusesWithoutTheToken(t *testing.T) {
 	p := &Plugin{Root: t.TempDir()}
@@ -58,5 +59,5 @@ func TestRefusesWithoutTheToken(t *testing.T) {
 // The test provider keeps the protocol's promises too (its node side's mounts aren't checked here:
 // they bind-mount, which takes root on Linux).
 func TestConformance(t *testing.T) {
-	drivertest.Conformance(t, drivertest.Suite{Name: "hostdir", Controller: &Plugin{Root: t.TempDir()}, Region: "lab", Secrets: sec})
+	drivertest.Conformance(t, drivertest.Suite{Name: "hostdir", Controller: &Plugin{Root: t.TempDir()}, Region: "lab", Parameters: sec})
 }

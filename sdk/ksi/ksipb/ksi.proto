@@ -1,7 +1,8 @@
 // KSI, the Kevaso Storage Interface, shaped like CSI. Controller is the controller side (create,
 // attach through the provider's API); Node is the node side, on a worker, for classes that reach a
 // host by mount: it mounts a volume at the path kevasod gives. Every call carries the StorageClass's
-// parameters and, when the class names one, its secret's keys (core reads neither).
+// parameters, a JSON object the driver defines, its secretRefs already replaced by the values they
+// name.
 syntax = "proto3";
 
 package kevaso.ksi.v1;
@@ -51,8 +52,8 @@ message Volume {
   string name = 3; // a label on the provider's side
   int64 size_bytes = 4;
   string region = 5;
-  map<string, string> parameters = 6;
-  map<string, bytes> secrets = 7;
+  reserved 6, 7; // the old map of string parameters, and the class's secret
+  bytes parameters = 8; // the StorageClass's parameters as JSON, secretRefs resolved
 }
 
 message VolumeStatus {
@@ -76,8 +77,8 @@ message Attachment {
   string class = 1;
   string handle = 2;
   kevaso.khi.v1.HostInfo host = 3;
-  map<string, string> parameters = 4;
-  map<string, bytes> secrets = 5;
+  reserved 4, 5; // the old map of string parameters, and the class's secret
+  bytes parameters = 6; // the StorageClass's parameters as JSON, secretRefs resolved
 }
 
 message AttachmentStatus { string device = 1; }
@@ -86,8 +87,8 @@ message DetachVolumeResponse {}
 message VolumeRef {
   string class = 1;
   string handle = 2;
-  map<string, string> parameters = 3;
-  map<string, bytes> secrets = 4;
+  reserved 3, 4; // the old map of string parameters, and the class's secret
+  bytes parameters = 5; // the StorageClass's parameters as JSON, secretRefs resolved
 }
 
 message DeleteVolumeResponse {}
@@ -97,8 +98,8 @@ message NodeMount {
   string handle = 2; // from EnsureVolume
   string id = 3;     // the silo's UID and the volume's name
   string path = 4;   // where on the host: kevasod made the parent, the driver makes the rest
-  map<string, string> parameters = 5;
-  map<string, bytes> secrets = 6;
+  reserved 5, 6; // the old map of string parameters, and the class's secret
+  bytes parameters = 7; // the StorageClass's parameters as JSON, secretRefs resolved
 }
 
 message NodeMountResponse {}

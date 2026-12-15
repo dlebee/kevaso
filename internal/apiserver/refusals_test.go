@@ -40,7 +40,7 @@ var base = map[string]string{
 	"LeaderLease":        `{"metadata":{"name":"ctl","namespace":"d"},"spec":{"leaseDurationSeconds":15}}`,
 	"VolumeClaim":        `{"metadata":{"name":"data","namespace":"d"},"spec":{"class":"shared","size":"10Gi"}}`,
 	"Volume":             `{"metadata":{"name":"vol-1"},"spec":{"class":"shared","size":"10Gi"}}`,
-	"StorageClass":       `{"metadata":{"name":"shared"},"spec":{"provider":"juicefs","driver":"juicefs","secretRef":{"name":"juicefs-store"}}}`,
+	"StorageClass":       `{"metadata":{"name":"shared"},"spec":{"provider":"juicefs","driver":"juicefs","parameters":{"data":{"accessKey":{"secretRef":{"name":"juicefs-store","key":"access-key"}}}}}}`,
 	"Provider":           `{"metadata":{"name":"juicefs"},"spec":{"version":"1.0.0","drivers":["ksi"],"nodeSide":{"runtime":"process","sources":[{"os":"linux","arch":"amd64","url":"https://example.com/n","sha256":"abababababababababababababababababababababababababababababababab"}]}}}`,
 }
 
@@ -236,7 +236,9 @@ var refusals = []refusal{
 	{"StorageClass", []string{`metadata.name="Shared"`}, "a StorageClass's name is lower-case letters"},
 	{"StorageClass", []string{`spec.provider="Juice"`}, "spec.provider is a Provider's name"},
 	{"StorageClass", []string{`spec.driver=""`}, "spec.driver is a storage driver its provider serves"},
-	{"StorageClass", []string{`spec.secretRef={"name":"Bad"}`}, "spec.secretRef.name is a Secret's name in kevaso-system"},
+	{"StorageClass", []string{`spec.parameters={"data":{"accessKey":{"secretRef":{"name":"Bad","key":"k"}}}}`}, "parameters.data.accessKey.secretRef.name \"Bad\": a Secret's name in kevaso-system"},
+	{"StorageClass", []string{`spec.parameters={"data":{"accessKey":{"secretRef":{"name":"s3","key":"k","namespace":"payments"}}}}`}, "a StorageClass's secrets are in kevaso-system"},
+	{"StorageClass", []string{`spec.secretRef={"name":"s3"}`}, "secretRef"},
 	{"StorageClass", []string{`spec.reclaimPolicy="Keep"`}, "spec.reclaimPolicy is Delete or Retain"},
 	// Provider
 	{"Provider", []string{`metadata.name="9juice"`}, "a Provider's name is a lower-case letter"},

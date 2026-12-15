@@ -66,6 +66,11 @@ func semantic(obj meta.Object) []string {
 				errs = append(errs, fmt.Sprintf("egress %q is inside %s (%s), which an egress policy never opens", r.To, pfx, why))
 			}
 		}
+	case *v1.StorageClass:
+		// Each secretRef in its parameters names a key of a Secret in kevaso-system.
+		if _, err := o.Spec.Parameters.SecretRefs(); err != nil {
+			errs = append(errs, err.Error())
+		}
 	case *v1.Provider:
 		errs = append(errs, providerProblems(o)...)
 	case *v1.HostDaemon:

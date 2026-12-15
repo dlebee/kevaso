@@ -35,5 +35,5 @@ spec:
   provider: hostdir
   driver: hostdir
   reclaimPolicy: Delete     # a test provider: a deleted silo's volumes go (the default, Retain, keeps them)
-  secretRef:
-    name: hostdir-token   # a Secret in kevaso-system with the key token
+  parameters:
+    token: { secretRef: { name: hostdir-token, key: token } }   # a Secret in kevaso-system with the key token

@@ -9,13 +9,14 @@
 //
 // The config's root is the shared folder. The controller side makes and deletes
 // ROOT/volumes/UID/NAME; the node side bind-mounts that folder where kevasod asks. Every call needs
-// the StorageClass's secret key "token", which stands in for a storage key: the tests check it never
-// reaches a silo. Not for production.
+// the StorageClass's parameter token, a secretRef that stands in for a storage key: the tests check
+// it never reaches a silo. Not for production.
 package main
 
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -68,9 +69,15 @@ func (p *Plugin) classes() []ksi.Class {
 func (p *Plugin) StorageClasses(context.Context) ([]ksi.Class, error) { return p.classes(), nil }
 
 // token checks the class's secret is there (it stands in for a storage key).
-func token(secrets map[string][]byte) error {
-	if len(strings.TrimSpace(string(secrets["token"]))) == 0 {
-		return errors.New("the StorageClass's secret has no key token (secretRef)")
+func token(params json.RawMessage) error {
+	var p struct {
+		Token string `json:"token"`
+	}
+	if err := ksi.Params(params, &p); err != nil {
+		return err
+	}
+	if len(strings.TrimSpace(p.Token)) == 0 {
+		return errors.New("the StorageClass has no parameter token ({secretRef: {name, key}})")
 	}
 	return nil
 }
@@ -87,7 +94,7 @@ func (p *Plugin) dir(h string) (string, error) {
 
 // EnsureVolume implements ksi.Controller: the volume's folder, made once.
 func (p *Plugin) EnsureVolume(_ context.Context, v ksi.Volume) (ksi.VolumeStatus, error) {
-	if err := token(v.Secrets); err != nil {
+	if err := token(v.Parameters); err != nil {
 		return ksi.VolumeStatus{}, err
 	}
 	d, err := p.dir(v.ID)
@@ -117,7 +124,7 @@ func (p *Plugin) DetachVolume(context.Context, ksi.Attachment) error {
 
 // GetVolume implements ksi.Controller: the volume's folder, if it is there.
 func (p *Plugin) GetVolume(_ context.Context, ref ksi.VolumeRef) (ksi.VolumeStatus, error) {
-	if err := token(ref.Secrets); err != nil {
+	if err := token(ref.Parameters); err != nil {
 		return ksi.VolumeStatus{}, err
 	}
 	d, err := p.dir(ref.Handle)
@@ -133,7 +140,7 @@ func (p *Plugin) GetVolume(_ context.Context, ref ksi.VolumeRef) (ksi.VolumeStat
 // ExpandVolume implements ksi.Controller: a folder has no size of its own, so there is nothing to
 // grow (size 0: core records the size asked), once the folder is there.
 func (p *Plugin) ExpandVolume(_ context.Context, ref ksi.VolumeRef, sizeBytes int64) (ksi.ExpandStatus, error) {
-	if err := token(ref.Secrets); err != nil {
+	if err := token(ref.Parameters); err != nil {
 		return ksi.ExpandStatus{}, err
 	}
 	d, err := p.dir(ref.Handle)
@@ -148,7 +155,7 @@ func (p *Plugin) ExpandVolume(_ context.Context, ref ksi.VolumeRef, sizeBytes in
 
 // DeleteVolume implements ksi.Controller.
 func (p *Plugin) DeleteVolume(_ context.Context, ref ksi.VolumeRef) error {
-	if err := token(ref.Secrets); err != nil {
+	if err := token(ref.Parameters); err != nil {
 		return err
 	}
 	d, err := p.dir(ref.Handle)
@@ -174,7 +181,7 @@ func (n *Node) MountClasses(context.Context) ([]ksi.Class, error) { return n.p.c
 
 // MountVolume implements ksi.Node.
 func (n *Node) MountVolume(_ context.Context, m ksi.NodeMount) error {
-	if err := token(m.Secrets); err != nil {
+	if err := token(m.Parameters); err != nil {
 		return err
 	}
 	src, err := n.p.dir(m.Handle)

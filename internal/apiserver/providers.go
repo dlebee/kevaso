@@ -58,8 +58,8 @@ func storageClassTransition(o, n *v1.StorageClass) []string {
 	return nil
 }
 
-// providerSecret reports whether worker host may read secret name of kevaso-system: a StorageClass
-// names it (the host's node side mounts the class's volumes with it), or a Provider whose
+// providerSecret reports whether worker host may read secret name of kevaso-system: a StorageClass's
+// parameters name it (the host's node side mounts the class's volumes with it), or a Provider whose
 // controller side runs on the host names it (its supervisor hands it to the side): placed on
 // workers and the host is one of v1.ControllerHosts, or on systemNodes and the host is
 // one, its selectors picking it.
@@ -70,8 +70,13 @@ func (s *Server) providerSecret(ctx context.Context, host, name string) bool {
 	}
 	for _, o := range objs {
 		obj, _, err := v1.Decode(o.Data)
-		if c, ok := obj.(*v1.StorageClass); err == nil && ok && c.Spec.SecretRef.Name == name {
-			return true
+		if c, ok := obj.(*v1.StorageClass); err == nil && ok {
+			refs, _ := c.Spec.Parameters.SecretRefs()
+			for _, r := range refs {
+				if r.Name == name {
+					return true
+				}
+			}
 		}
 	}
 	objs, _, err = s.store.List(ctx, store.Selector{Kind: "Provider"})
