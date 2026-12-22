@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strings"
 
+	"kevaso.com/core/builtin/kni"
 	"kevaso.com/core/builtin/kri/cloudhypervisor"
 	"kevaso.com/core/builtin/kri/container"
 	"kevaso.com/core/builtin/kri/hostpkg"
@@ -52,6 +53,10 @@ const (
 	// DockerDaemonJSONPath is where Kevaso writes Docker's configuration.
 	DockerDaemonJSONPath = "/etc/docker/daemon.json"
 )
+
+// LinkPatterns are Kevaso's (and its tests') network links, as sh case patterns: the bridges, the
+// tests' links, the mesh, and the sandbox endpoint's link by its exact name.
+const LinkPatterns = "kvbr*|kvt*|kevaso*|" + kni.SandboxIface
 
 // VG is the volume group Kevaso's microVM runtime uses.
 const VG = cloudhypervisor.VG
@@ -582,8 +587,8 @@ true`)
 	}
 
 	// 3. The network.
-	add("delete links (kvbr*, kvt*, kevaso*)", `for l in $(ip -o link show | awk -F': ' '{print $2}' | cut -d@ -f1); do
-  case "$l" in kvbr*|kvt*|kevaso*) ip link del "$l";; esac
+	add("delete links ("+strings.ReplaceAll(LinkPatterns, "|", ", ")+")", `for l in $(ip -o link show | awk -F': ' '{print $2}' | cut -d@ -f1); do
+  case "$l" in `+LinkPatterns+`) ip link del "$l";; esac
 done
 true`)
 	if in.DockerOurs {
@@ -860,7 +865,7 @@ func Checklist(o CheckOptions) []Check {
 	}
 	procs := slices.Clone(Processes)
 	files := slices.Clone(Paths)
-	links := "kvbr|kvt|kevaso"
+	links := "kvbr|kvt|kevaso|" + kni.SandboxIface + "$"
 	if o.DockerGone {
 		procs = append(procs, DockerProcesses...)
 		files = append(files, DockerPaths...)

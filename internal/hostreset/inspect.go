@@ -244,7 +244,7 @@ func Decide(in Inspection, f Flags) (Decision, error) {
 	d.Checks = CheckOptions{Ports: KevasoPorts}
 
 	say("stop and remove kevasod, the fence and every kevaso-* unit; Kevaso's files (%s)", strings.Join(Paths, " "))
-	say("delete Kevaso's links (kvbr*, kvt*, kevaso*) and :kv addresses, and the kevaso-* users")
+	say("delete Kevaso's links (%s) and :kv addresses, and the kevaso-* users", strings.ReplaceAll(LinkPatterns, "|", ", "))
 	if len(in.Silos) > 0 {
 		say("destroy the silos still here (--force): %s", strings.Join(in.Silos, ", "))
 	}
