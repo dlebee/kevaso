@@ -145,8 +145,8 @@ func addedPackages(base, now hostreset.State, left []string) []string {
 
 // keepLabLinks makes the link step skip kvl* (a lab bridge such as kvlbr1).
 func keepLabLinks(steps []hostreset.Step) []hostreset.Step {
-	const old = "case \"$l\" in kvbr*|kvt*|kevaso*) ip link del \"$l\";; esac"
-	const neu = "case \"$l\" in\n  " + labLinkSkip + "kvbr*|kvt*|kevaso*) ip link del \"$l\";;\nesac"
+	const old = "case \"$l\" in " + hostreset.LinkPatterns + ") ip link del \"$l\";; esac"
+	const neu = "case \"$l\" in\n  " + labLinkSkip + hostreset.LinkPatterns + ") ip link del \"$l\";;\nesac"
 	for i := range steps {
 		steps[i].Script = strings.ReplaceAll(steps[i].Script, old, neu)
 	}

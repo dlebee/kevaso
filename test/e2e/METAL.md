@@ -299,7 +299,7 @@ against the suite's own baseline, then the checklist, plus the suite's own files
 1. It stops and disables kevasod, the fence and every `kevaso-*` and `kvt-*` unit, then kills
    whatever is left (kevasod, cloud-hypervisor, ch-remote, virtiofsd).
 2. It removes every container, volume and image, then stops Docker.
-3. It deletes the links (`kvbr*`, `kvt*`, `kevaso*`, `docker0`), the addresses labelled `:kv`,
+3. It deletes the links (`kvbr*`, `kvt*`, `kevaso*`, `kvo-sandbox`, `docker0`), the addresses labelled `:kv`,
    and the nftables tables the baseline didn't have. IP forwarding goes back to the baseline's
    value.
 4. It removes the `kevaso` volume group, but only when every physical volume in it is a loop

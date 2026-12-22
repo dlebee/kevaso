@@ -54,6 +54,9 @@ case "$name $*" in
       *kevaso.com/uid*) eval "printf '%s\n' \"\${STUB_LABEL_$id}\"" ;;
       *) eval "printf '%s\n' \"\${STUB_NAME_$id}\"" ;;
     esac ;;
+  "ip -o link show")
+    printf '%s\n' '1: lo: <LOOPBACK,UP>' '2: eth0: <UP>' '3: kvbr0: <UP>' '4: kvt-inet0: <UP>' '5: kevaso0: <UP>' '6: kvo-sandbox: <UP>' \
+      '7: kvo-sandbox2: <UP>' '8: kvo0: <UP>' '9: veth1@if2: <UP>' ;;
   "pvs "*)                            echo "$STUB_PV" ;;
   "losetup -n -O BACK-FILE"*)         echo "$STUB_BACKFILE" ;;
   "losetup -n -O NAME"*)              : ;;
@@ -431,5 +434,35 @@ func TestADockerThatIsNotKevasosKeepsItsChains(t *testing.T) {
 	}
 	if !found {
 		t.Error("no check that Docker's chains are gone when Docker was Kevaso's")
+	}
+}
+
+// A reset left OpenShell's sandbox endpoint link (kvo-sandbox) up and called the host clean. The
+// step deletes Kevaso's links and no other, and the checklist names each one that is left.
+func TestKevasosLinksGoAndNoOthers(t *testing.T) {
+	want := []string{"kvbr0", "kvt-inet0", "kevaso0", "kvo-sandbox"}
+	r, err := runStep(t, PlanInput{}, "delete links")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deleted []string
+	for _, c := range r.calls("ip") {
+		if len(c) == 3 && c[0] == "link" && c[1] == "del" {
+			deleted = append(deleted, c[2])
+		}
+	}
+	if !slices.Equal(deleted, want) {
+		t.Errorf("deleted %q, want %q", deleted, want)
+	}
+	for _, o := range []CheckOptions{{}, {DockerGone: true}} {
+		for _, c := range Checklist(o) {
+			if c.Name != "no Kevaso link is left" {
+				continue
+			}
+			_, out, err := runStubbed(t, c.Script)
+			if got := strings.Fields(out); err != nil || !slices.Equal(got, want) {
+				t.Errorf("%+v: the checklist found %q (%v), want %q", o, got, err, want)
+			}
+		}
 	}
 }
