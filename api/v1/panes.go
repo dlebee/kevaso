@@ -8,9 +8,10 @@ import (
 )
 
 // Panes (design §10.1, ADR 0009): a silo says what its status looks like. It pushes reports
-// (POST http://169.254.42.1/v1/panes) and bundles
-// (PUT http://169.254.42.1/v1/panes/bundles/sha256:HEX) to its host's local endpoint, which relays
-// them to the control plane. The control plane keeps the latest report per pane; clients render
+// (POST /v1/panes) and bundles (PUT /v1/panes/bundles/sha256:HEX) to its host's local endpoint
+// (http://169.254.42.1), or to the sandbox endpoint for an OpenShell silo
+// (https://10.66.0.1:15443, header Kevaso-Token: $KEVASO_TOKEN), which relays them to the
+// control plane. The control plane keeps the latest report per pane; clients render
 // it. One way only: nothing flows back to the silo. Off unless spec.panes is there, and a client
 // only shows panes it asked for.
 
@@ -23,7 +24,7 @@ const (
 // Pane states (status panes).
 var PaneStates = []string{"idle", "running", "needs-you", "done", "failed"}
 
-// PaneConfig is a silo's spec.panes. Present, the silo may push pane reports to its host's local
+// PaneConfig is a silo's spec.panes. Present, the silo may push pane reports to its host's
 // endpoint (POST /v1/panes); absent, panes are off and the endpoint refuses them (403).
 type PaneConfig struct {
 	Allow    []string `json:"allow,omitempty"`    // status, html (default: status)
@@ -39,7 +40,7 @@ type PaneList struct {
 }
 
 // Pane is one pane's latest report. Namespaced; named SILO.PANE. Only the control plane writes
-// them (from what the silo pushed, POST http://169.254.42.1/v1/panes, relayed by its host); people
+// them (from what the silo pushed, POST /v1/panes, relayed by its host); people
 // read them with get/list/watch on panes.
 type Pane struct {
 	meta.TypeMeta   `json:",inline"`
@@ -48,7 +49,7 @@ type Pane struct {
 	Status          PaneState  `json:"status,omitempty"`
 }
 
-// PaneReport is what the silo pushes (POST http://169.254.42.1/v1/panes). Text is plain text,
+// PaneReport is what the silo pushes (POST /v1/panes). Text is plain text,
 // always. Silo and SiloUID are the control plane's, never the silo's.
 type PaneReport struct {
 	Silo     string      `json:"silo"`
@@ -97,7 +98,7 @@ func (p *Pane) Stale(now time.Time) bool {
 //   - anything else: the pane's index.html, as it is.
 //
 // Either way it's at most PaneBundleMaxBytes, and named by its sha256 digest. The silo uploads it
-// (PUT http://169.254.42.1/v1/panes/bundles/sha256:HEX); its host and the control plane only weigh
+// (PUT /v1/panes/bundles/sha256:HEX); its host and the control plane only weigh
 // and hash it: it's opened by the panes app, which refuses anything else. (Packing a folder
 // deterministically, with sorted names, zeroed times and owners and modes 0644 and 0755, keeps the
 // same files at the same digest.)

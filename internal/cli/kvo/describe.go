@@ -281,6 +281,14 @@ func describeWith(w io.Writer, obj meta.Object, env *netEnv) error {
 		if c := meta.FindCondition(o.Status.Conditions, "SecretsDelivered"); c != nil && c.Reason == v1.ReasonEnvResetPending {
 			kv(0, "Pending", "changed env secrets wait for a reset: kvo reset silo "+o.Name+" -n "+o.Namespace+" (makes the sandbox again, wiping it)")
 		}
+		if o.Spec.Panes.On() {
+			sandbox := o.Spec.Runtime == "openshell" || o.Spec.Runtime == "openshell-container"
+			how := "the silo pushes them (curl -fsS -H '" + v1.EndpointHeader + ": 1' -H 'Content-Type: application/json' --data-binary @FILE http://" + v1.EndpointAddress + "/v1/panes)"
+			if sandbox {
+				how = "the silo pushes them (curl -fsS -H '" + v1.EndpointHeader + ": 1' -H \"" + v1.TokenHeader + ": $" + v1.TokenEnv + "\" -H 'Content-Type: application/json' --data-binary @FILE https://" + v1.SandboxEndpointAddress + ":" + fmt.Sprint(v1.SandboxEndpointPort) + "/v1/panes)"
+			}
+			kv(0, "Panes", how)
+		}
 		if env != nil && env.egress != nil {
 			kv(0, "Egress", egressLine(v1.EgressOf(o, env.egress)))
 		}

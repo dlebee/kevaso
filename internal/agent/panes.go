@@ -24,8 +24,9 @@ import (
 
 // Panes a silo pushes to its host (design §10.1, ADR 0014). Reports go to POST /v1/panes
 // ({"panes": [...]}, application/json) and an HTML pane's bundle to
-// PUT /v1/panes/bundles/sha256:HEX, on the host's local endpoint. Who is pushing is where the
-// request arrived (ADR 0009 §1): nothing in the body is identity, so a report's Silo and SiloUID
+// PUT /v1/panes/bundles/sha256:HEX, on the host's local endpoint, or on the sandbox endpoint for
+// an OpenShell silo. Who is pushing is where the request arrived (ADR 0009 §1), or the identity
+// token on the sandbox endpoint: nothing in the body is identity, so a report's Silo and SiloUID
 // are cleared and the relay names the silo the endpoint already identified. The body is untrusted
 // and read within the panes limits (how big one push may be, how big a bundle may be, maxPanes,
 // and Check). Too much, too often or wrong cuts the silo off, first for a minute, then twice as
@@ -42,8 +43,8 @@ var (
 	paneStatusTimeout = 10 * time.Second
 )
 
-// PaneInbox takes the pane reports and bundles a host's silos push to its local endpoint
-// (design §10.1, ADR 0014).
+// PaneInbox takes the pane reports and bundles a host's silos push to its local endpoint, or
+// to the sandbox endpoint for OpenShell silos (design §10.1, ADR 0014).
 type PaneInbox struct {
 	Client   *client.Client
 	HostName string

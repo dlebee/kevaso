@@ -5,6 +5,7 @@ package e2e
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/exec"
@@ -217,6 +218,111 @@ func TestMetalOpenShell(t *testing.T) {
 	t.Logf("on the host after the deletes:\n%s", c.mustSh(`systemctl list-units --plain --no-legend 'kevaso-openshell-*'; ls /var/lib/kevaso-openshell/gw 2>&1; docker images --format '{{.Repository}}:{{.Tag}}' | grep -iv python | head`))
 }
 
+// TestMetalOpenShellPanes is panes from OpenShell silos (ADR 0014), both drivers: each pushes a
+// status pane and an HTML pane with its bundle to its host's sandbox endpoint, through OpenShell's
+// own proxy, which puts the silo's token in place of $KEVASO_TOKEN; the bundle comes back byte for
+// byte. A push without the token is refused, and so is one from a silo without spec.panes. A push
+// over the limit cuts that silo off.
+//
+// Listens on nothing outside.
+func TestMetalOpenShellPanes(t *testing.T) {
+	c := metal(t)
+	ns := "ospanes"
+	c.enableWorker("cloud-hypervisor", "docker", "openshell", "openshell-container")
+	t.Cleanup(func() { c.enableWorker("cloud-hypervisor", "docker") })
+	// Cleanups run last to first: the namespace and its silos go, then their sandboxes on the
+	// host, and only then are the runtimes that remove them turned off.
+	t.Cleanup(func() {
+		c.eventually("the sandboxes' containers are gone", 5*time.Minute, func() (bool, string) {
+			out := c.mustSh("docker ps -a --format '{{.Names}}' | grep '^openshell-' || true")
+			return strings.TrimSpace(out) == "", out
+		})
+	})
+	c.namespace(ns)
+	c.runtimeReady("openshell", 25*time.Minute)
+	c.runtimeReady("openshell-container", 25*time.Minute)
+	silo := func(name, runtime, extra string) string {
+		return "---\napiVersion: kevaso/v1\nkind: Silo\nmetadata: { name: " + name + ", namespace: " + ns + " }\nspec:\n  runtime: " + runtime +
+			"\n  container: { image: ubuntu-24.04 }\n  resources: { requests: { cpu: 1, memory: 1Gi } }\n" + extra
+	}
+	const on = "  panes: { allow: [status, html] }\n"
+	c.apply(silo("osvm", "openshell", on) + silo("osct", "openshell-container", on) + silo("quiet", "openshell-container", ""))
+	c.waitRunning(ns, 35*time.Minute, "osvm", "osct", "quiet")
+
+	push := func(c *mt, silo, args string) (string, int) {
+		c.t.Helper()
+		return c.in(ns, silo, "/sandbox/pane-push "+args)
+	}
+	tool := buildSandboxTool(t, c.arch, sandboxPanePushGo)
+	for _, s := range []string{"osvm", "osct", "quiet"} {
+		var o bytes.Buffer
+		if code := kvo.Run(c.ctx, []string{"exec", "silo", s, "-n", ns, "--", "sh", "-c", "gunzip -c > /sandbox/pane-push && chmod +x /sandbox/pane-push"}, bytes.NewReader(tool), &o, &o); code != 0 {
+			t.Fatalf("upload pane-push to %s: %d %s", s, code, o.String())
+		}
+		c.upload(ns, s, "/tmp/status.json", `{"panes": [{"pane": "build", "kind": "status", "state": "running", "progress": 0.5, "title": "Building", "ttl": "5m"}]}`)
+	}
+	for _, s := range []string{"osvm", "osct"} {
+		t.Run(s, func(t *testing.T) {
+			c := c.with(t)
+			// The sandbox holds OpenShell's placeholder, never the token. It comes a little after
+			// the silo runs, when the gateway has taken the credential.
+			if !c.eventually("$KEVASO_TOKEN is OpenShell's placeholder", 2*time.Minute, func() (bool, string) {
+				tok, _ := c.in(ns, s, "echo $KEVASO_TOKEN")
+				return strings.HasPrefix(tok, "openshell:"), tok
+			}) {
+				return
+			}
+			if out, code := push(c, s, "/tmp/status.json"); code != 0 {
+				t.Fatalf("a status pane: %d %s", code, out)
+			}
+			bundle := "<!doctype html><title>" + s + "</title>\n"
+			c.upload(ns, s, "/tmp/bundle", bundle)
+			if out, code := push(c, s, "--bundle /tmp/bundle"); code != 0 {
+				t.Fatalf("a bundle: %d %s", code, out)
+			}
+			c.upload(ns, s, "/tmp/html.json", fmt.Sprintf(`{"panes": [{"pane": "preview", "kind": "html", "bundle": "sha256:%x", "title": "Preview"}]}`, sha256.Sum256([]byte(bundle))))
+			if out, code := push(c, s, "/tmp/html.json"); code != 0 {
+				t.Fatalf("an HTML pane: %d %s", code, out)
+			}
+			c.eventually("kvo get panes shows both", 2*time.Minute, func() (bool, string) {
+				out, _ := c.kvo("", "get", "panes", "-n", ns)
+				return strings.Contains(out, s+".build") && strings.Contains(out, s+".preview"), out
+			})
+			file := filepath.Join(t.TempDir(), "bundle")
+			c.must("", "pane", "bundle", s+".preview", "-n", ns, "-o", file)
+			if got, err := os.ReadFile(file); err != nil || string(got) != bundle {
+				t.Errorf("the bundle came back as %q (%v), want %q", got, err, bundle)
+			}
+			if out, code := c.in(ns, s, "KEVASO_TOKEN=wrong /sandbox/pane-push /tmp/status.json"); code != 1 {
+				t.Errorf("a push with a wrong token: exit %d, want refused: %s", code, out)
+			} else {
+				t.Logf("a wrong token: refused (%s)", firstLineOf(out))
+			}
+			// Last: it cuts the silo off.
+			c.upload(ns, s, "/tmp/big.json", `{"panes": [{"pane": "build", "kind": "status", "message": "`+strings.Repeat("x", 400<<10)+`"}]}`)
+			if out, code := push(c, s, "/tmp/big.json"); code != 1 {
+				t.Errorf("an oversized push: exit %d, want refused: %s", code, out)
+			}
+			c.eventually("an oversized push cuts the silo off", time.Minute, func() (bool, string) {
+				for _, cd := range c.silo(ns, s).Status.Conditions {
+					if cd.Type == "Panes" && cd.Reason == "CutOff" {
+						return true, cd.Message
+					}
+				}
+				return false, ""
+			})
+		})
+	}
+	if out, code := push(c, "quiet", "/tmp/status.json"); code != 1 {
+		t.Errorf("a silo without spec.panes: exit %d, want refused: %s", code, out)
+	} else {
+		t.Logf("a silo without spec.panes: refused (%s)", firstLineOf(out))
+	}
+	if out, _ := c.kvo("", "get", "panes", "-n", ns); strings.Contains(out, "quiet.") {
+		t.Errorf("a silo without spec.panes has a pane:\n%s", out)
+	}
+}
+
 // osInetName is the stand-in API for OpenShell's sandboxes: a public name for 192.168.250.1.
 const osInetName = "kvt-api.192-168-250-1.sslip.io"
 
@@ -235,17 +341,21 @@ systemd-run --unit=kvt-inet-os python3 /var/lib/kvt-inet/os-server.py >/dev/null
 `
 
 // buildHget builds the tiny HTTP client for the sandboxes (OpenShell's image has no curl), gzipped.
-func buildHget(t *testing.T, arch string) []byte {
+func buildHget(t *testing.T, arch string) []byte { return buildSandboxTool(t, arch, hgetGo) }
+
+// buildSandboxTool builds one-file Go program source for the sandboxes, static and gzipped
+// (OpenShell takes at most 4 MiB of piped stdin).
+func buildSandboxTool(t *testing.T, arch, source string) []byte {
 	t.Helper()
 	dir := t.TempDir()
-	src, bin := filepath.Join(dir, "hget.go"), filepath.Join(dir, "hget")
-	if err := os.WriteFile(src, []byte(hgetGo), 0o644); err != nil {
+	src, bin := filepath.Join(dir, "tool.go"), filepath.Join(dir, "tool")
+	if err := os.WriteFile(src, []byte(source), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	b := exec.Command("go", "build", "-ldflags", "-s -w", "-o", bin, src)
 	b.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+arch, "CGO_ENABLED=0")
 	if out, err := b.CombinedOutput(); err != nil {
-		t.Fatalf("build hget: %v\n%s", err, out)
+		t.Fatalf("build a sandbox tool: %v\n%s", err, out)
 	}
 	raw, err := os.ReadFile(bin)
 	if err != nil {

@@ -127,8 +127,8 @@ each part is proven: [MILESTONES.md](MILESTONES.md). What exists today:
   by default. Secrets: `file` and `once`, written by the host as the sandbox's user into its
   `/dev/shm` (default `/dev/shm/secrets/NAME/KEY`); `env` and `envFrom` set when the sandbox is
   made (a rotated value waits, shown in `kvo describe silo`, until `kvo reset silo` makes the
-  sandbox again, which wipes it: Kevaso never does that by itself); `broker`, `sign` and `proxy`
-  through the host's sandbox endpoint (`https://10.66.0.1:15443`, header
+  sandbox again, which wipes it: Kevaso never does that by itself); `broker`, `sign`, `proxy`
+  and panes (`spec.panes`) through the host's sandbox endpoint (`https://10.66.0.1:15443`, header
   `Kevaso-Token: $KEVASO_TOKEN`: OpenShell's proxy swaps in the silo's identity token, which the
   sandbox never holds; a proxy base URL is `https://10.66.0.1:15443/proxy/HOST`). `intercept` is
   not supported on OpenShell (its own proxy ends the sandbox's TLS) and is refused at apply. What

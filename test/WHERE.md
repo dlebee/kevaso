@@ -13,7 +13,7 @@ for linux and darwin (`make vet-tags`), so tagged code cannot rot, but compiling
 | `e2e` | Lima VMs on macOS, or a Linux machine with SSH access to its test machines | 21 | 1 |
 | `metal` | bare metal (test/e2e/METAL.md) | 11 | 0 |
 | `metal` | two bare-metal machines (test/e2e/METAL.md) | 49 | 0 |
-| `metal` | one bare-metal machine (test/e2e/METAL.md) | 33 | 0 |
+| `metal` | one bare-metal machine (test/e2e/METAL.md) | 34 | 0 |
 
 CI's `e2e` job (ubuntu-latest, KVM, no SSH to itself) runs the tests in `test/e2e/ci-expected.txt`, and
 fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test below skips there.
@@ -123,6 +123,7 @@ fails when any of them reports SKIP (`hack/skipbudget`). Every other tagged test
 | TestMetalNames | test/e2e/metal_model_test.go | one bare-metal machine (test/e2e/METAL.md) | skips |
 | TestMetalIngressUnknownHold | test/e2e/metal_n3_test.go | one bare-metal machine (test/e2e/METAL.md) | skips |
 | TestMetalOpenShell | test/e2e/metal_openshell_test.go | one bare-metal machine (test/e2e/METAL.md) | skips |
+| TestMetalOpenShellPanes | test/e2e/metal_openshell_test.go | one bare-metal machine (test/e2e/METAL.md) | skips |
 | TestMetalFence | test/e2e/metal_ops_test.go | one bare-metal machine (test/e2e/METAL.md) | skips |
 | TestMetalLeases | test/e2e/metal_ops_test.go | one bare-metal machine (test/e2e/METAL.md) | skips |
 | TestMetalPanes | test/e2e/metal_ops_test.go | one bare-metal machine (test/e2e/METAL.md) | skips |

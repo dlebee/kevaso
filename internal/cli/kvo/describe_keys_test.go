@@ -113,6 +113,29 @@ func TestDescribeOpenShellSiloSecrets(t *testing.T) {
 	}
 }
 
+// On OpenShell, describe names the sandbox endpoint for panes; on other runtimes, the local endpoint.
+func TestDescribeSiloPanes(t *testing.T) {
+	s := &v1.Silo{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Silo"}, ObjectMeta: meta.ObjectMeta{Name: "agent", Namespace: "dev"},
+		Spec: v1.SiloSpec{Runtime: "openshell", Panes: &v1.PaneConfig{Allow: []string{"status"}}}}
+	var b bytes.Buffer
+	if err := describeObject(&b, s); err != nil {
+		t.Fatal(err)
+	}
+	want := `the silo pushes them (curl -fsS -H 'Kevaso-Local: 1' -H "Kevaso-Token: $KEVASO_TOKEN" -H 'Content-Type: application/json' --data-binary @FILE https://10.66.0.1:15443/v1/panes)`
+	if !strings.Contains(b.String(), want) {
+		t.Errorf("missing %q in:\n%s", want, b.String())
+	}
+	s.Spec.Runtime = "cloud-hypervisor"
+	b.Reset()
+	if err := describeObject(&b, s); err != nil {
+		t.Fatal(err)
+	}
+	want = `the silo pushes them (curl -fsS -H 'Kevaso-Local: 1' -H 'Content-Type: application/json' --data-binary @FILE http://169.254.42.1/v1/panes)`
+	if !strings.Contains(b.String(), want) {
+		t.Errorf("missing %q in:\n%s", want, b.String())
+	}
+}
+
 // A host's firewall: off as its spec says; on, with what its agent said.
 func TestDescribeHostFirewall(t *testing.T) {
 	h := &v1.Host{}

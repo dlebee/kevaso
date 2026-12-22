@@ -134,7 +134,7 @@ go test -tags metal -run '^TestMetalModel$' -v -count=1 -timeout 90m ./test/e2e/
 ```
 
 The tests are `TestMetalModel`, `TestMetalNames`, `TestMetalImages`, `TestMetalRegistry`,
-`TestMetalSecrets`, `TestMetalSecretKeys`, `TestMetalIngress`, `TestMetalProbes`, `TestMetalLeases`, `TestMetalPanes`,
+`TestMetalSecrets`, `TestMetalSecretKeys`, `TestMetalIngress`, `TestMetalProbes`, `TestMetalLeases`, `TestMetalPanes`, `TestMetalOpenShellPanes`,
 `TestMetalFence`, `TestMetalVolumes`, `TestMetalIPv6`, `TestMetalPublicHost` (with a third machine: see below), `TestMetalPodman` and `TestMetalReboot`. Each one can run
 alone. Files run in name order, so podman and the reboot (in `metal_zlast_test.go`) come last.
 The reboot takes the machine down and waits up to 15 minutes for it to come back with the same
@@ -390,6 +390,7 @@ machine, 6443 (the API, mutual TLS) is open from the first test to the final res
 | TestMetalProbes | 18110 (only while ready), 18111 | echo |
 | TestMetalLeases | 18120 (for its 1-minute lease), 18121 (once approved, until closed) | echo |
 | TestMetalPanes | nothing (silos push to the local endpoint) | |
+| TestMetalOpenShellPanes | nothing (OpenShell silos push to the sandbox endpoint, 10.66.0.1:15443 on a dummy link of the machine) | |
 | TestMetalFence | nothing | |
 | TestMetalVolumes | nothing | |
 | TestMetalPodman | 18130 | echo, in a podman silo |
