@@ -278,3 +278,131 @@ func last(s []string) string {
 	}
 	return s[len(s)-1]
 }
+
+// An OpenShell silo pushes panes to the sandbox endpoint, identified by its token. The host
+// checks and relays as for a microVM or container silo. No token, the placeholder, and a
+// silo without spec.panes are refused. Another silo's token is that other silo.
+func TestOpenShellSiloPushesPanes(t *testing.T) {
+	c := newCluster(t)
+	_ = c.admin.Create(c.ctx, ns("web3"))
+	place := func(name string, cfg *v1.PaneConfig) *v1.Silo {
+		t.Helper()
+		s := containerSilo(name, "web3", "openshell")
+		s.Spec.Panes = cfg
+		if err := c.admin.Create(c.ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		s.Status.Host = "hv1"
+		if err := c.admin.UpdateStatus(c.ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		var got v1.Silo
+		if err := c.admin.Get(c.ctx, "Silo", "web3", name, &got); err != nil {
+			t.Fatal(err)
+		}
+		return &got
+	}
+	shell := place("shell-1", &v1.PaneConfig{Allow: []string{"status", "html"}, MaxPanes: 2})
+	quiet := place("quiet", nil)
+	other := place("other", &v1.PaneConfig{Allow: []string{"status"}})
+	hv1 := c.host(t, "hv1")
+	a := &agent.Agent{IdentityKey: []byte("0123456789abcdef0123456789abcdef")}
+	ep := &agent.Endpoint{
+		Client:   hv1,
+		HostName: "hv1",
+		Hosts:    agent.SandboxHosts(),
+		Panes: &agent.PaneInbox{
+			Client:   hv1,
+			HostName: "hv1",
+			Silo: func(id kri.ID) (*v1.Silo, bool) {
+				var s v1.Silo
+				if err := c.admin.Get(c.ctx, "Silo", id.Namespace, id.Name, &s); err != nil || s.UID != id.UID {
+					return nil, false
+				}
+				return &s, true
+			},
+		},
+	}
+	ep.Identify = ep.ByToken
+	for _, s := range []*v1.Silo{shell, quiet, other} {
+		ep.RegisterToken(a.SiloToken(s.UID), kri.ID{Namespace: s.Namespace, Name: s.Name, UID: s.UID})
+	}
+	srv := httptest.NewUnstartedServer(ep)
+	srv.Config = ep.Server()
+	srv.Start()
+	t.Cleanup(srv.Close)
+	push := func(token, method, path, contentType string, body []byte) (int, string) {
+		t.Helper()
+		req, err := http.NewRequest(method, srv.URL+path, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = "10.66.0.1:15443"
+		req.Header.Set("Kevaso-Local", "1")
+		if token != "" {
+			req.Header.Set(v1.TokenHeader, token)
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode, string(b)
+	}
+	stored := func() int {
+		t.Helper()
+		l, err := c.admin.List(c.ctx, "Pane", "web3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(l.Items)
+	}
+	tok := a.SiloToken(shell.UID)
+	if code, text := push("", http.MethodPost, "/v1/panes", "application/json", []byte(`{"panes":[{"pane":"ghost","kind":"status","state":"running"}]}`)); code != http.StatusNotFound || stored() != 0 {
+		t.Fatalf("no token: %d %s", code, text)
+	}
+	if code, text := push("openshell:resolve:env:v123_KEVASO_TOKEN", http.MethodPost, "/v1/panes", "application/json", []byte(`{"panes":[{"pane":"ghost","kind":"status","state":"running"}]}`)); code != http.StatusNotFound || stored() != 0 {
+		t.Fatalf("placeholder: %d %s", code, text)
+	}
+	if code, text := push(a.SiloToken(quiet.UID), http.MethodPost, "/v1/panes", "application/json", []byte(`{"panes":[{"pane":"sneak","kind":"status","state":"running"}]}`)); code != http.StatusForbidden || stored() != 0 {
+		t.Fatalf("a silo without panes: %d %s", code, text)
+	}
+	if code, text := push(tok, http.MethodPost, "/v1/panes", "application/json", []byte(`{"panes":[{"pane":"overview","kind":"status","state":"running","ttl":"60s"}]}`)); code != http.StatusNoContent {
+		t.Fatalf("push: %d %s", code, text)
+	}
+	var got v1.Pane
+	if err := c.admin.Get(c.ctx, "Pane", "web3", "shell-1.overview", &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Spec.Silo != "shell-1" || got.Spec.SiloUID != shell.UID || got.Spec.State != "running" {
+		t.Fatalf("pane: %+v", got)
+	}
+	bundle := []byte(`<html>preview</html>`)
+	digest := panes.Digest(bundle)
+	if code, text := push(tok, http.MethodPut, "/v1/panes/bundles/"+digest, "", bundle); code != http.StatusNoContent {
+		t.Fatalf("put bundle: %d %s", code, text)
+	}
+	if code, text := push(tok, http.MethodPost, "/v1/panes", "application/json", []byte(`{"panes":[{"pane":"overview","kind":"status","state":"running","ttl":"60s"},{"pane":"preview","kind":"html","bundle":"`+digest+`"}]}`)); code != http.StatusNoContent {
+		t.Fatalf("html report: %d %s", code, text)
+	}
+	if err := c.admin.Get(c.ctx, "Pane", "web3", "shell-1.preview", &got); err != nil || got.Spec.Bundle != digest {
+		t.Fatalf("html pane: %+v %v", got.Spec, err)
+	}
+	if code, text := push(a.SiloToken(other.UID), http.MethodPost, "/v1/panes", "application/json", []byte(`{"panes":[{"pane":"overview","kind":"status","state":"idle","ttl":"60s","silo":"shell-1","siloUID":"`+shell.UID+`"}]}`)); code != http.StatusNoContent {
+		t.Fatalf("the other silo's token: %d %s", code, text)
+	}
+	if err := c.admin.Get(c.ctx, "Pane", "web3", "other.overview", &got); err != nil || got.Spec.Silo != "other" || got.Spec.SiloUID != other.UID {
+		t.Fatalf("the other silo's pane: %+v %v", got.Spec, err)
+	}
+	if err := c.admin.Get(c.ctx, "Pane", "web3", "shell-1.overview", &got); err != nil || got.Spec.State != "running" {
+		t.Fatalf("the other silo's token wrote shell-1's pane: %+v %v", got.Spec, err)
+	}
+	three := []byte(`{"panes":[{"pane":"overview","kind":"status"},{"pane":"preview","kind":"html","bundle":"` + digest + `"},{"pane":"third","kind":"status"}]}`)
+	if code, text := push(tok, http.MethodPost, "/v1/panes", "application/json", three); code != http.StatusRequestEntityTooLarge || !strings.Contains(text, "at most 2") {
+		t.Fatalf("third pane: %d %s", code, text)
+	}
+}

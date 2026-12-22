@@ -188,7 +188,7 @@ type Agent struct {
 	endpoint    *Endpoint
 	delivered   sync.Map   // silo uid → delivered: its file and env secrets as this agent last wrote them
 	leftovers   sync.Map   // silo uid → struct{}: looked at for what an earlier run delivered (deliveries.go)
-	panes       *PaneInbox // takes the panes its silos push to the local endpoint
+	panes       *PaneInbox // takes the panes its silos push to the local or sandbox endpoint
 	runCtx      context.Context
 	kept        sync.Map // silo uid → keptState: its daemons and upkeep as this agent last decided
 	probed      sync.Map // silo uid → probeState: its probes as this agent last decided
@@ -2135,11 +2135,10 @@ func (a *Agent) applyPolicy(ctx context.Context, rt kri.Policied, s *v1.Silo) er
 var _ engine.Controller = (*Agent)(nil)
 
 // newSandboxEndpoint is the endpoint OpenShell silos reach (sandboxendpoint.go), knowing them by
-// their identity token. It takes no panes: a pane pushed there is answered 404, "this host takes
-// no panes".
+// their identity token. Panes go to the same inbox as the local endpoint.
 func (a *Agent) newSandboxEndpoint() *Endpoint {
 	e := &Endpoint{Client: a.Client, HostName: a.HostName, Log: a.Log, Held: a.ControlPlaneHeld,
-		API: a.siloAPI(), APIFor: a.runsAsAccount, Hosts: SandboxHosts()}
+		API: a.siloAPI(), APIFor: a.runsAsAccount, Hosts: SandboxHosts(), Panes: a.panes}
 	e.Identify = e.ByToken
 	return e
 }
@@ -2176,7 +2175,7 @@ func (a *Agent) keepEndpoint(ctx context.Context, rt kri.Runtime, s *v1.Silo, ad
 		return a.setStatus(ctx, s, func(st *v1.SiloStatus) { removeCondition(st, "LocalEndpoint") })
 	case policied && a.sandboxEndpoint == nil:
 		a.endpoint.Unregister(s.UID)
-		status, reason, msg = meta.ConditionFalse, "NotSupported", "this host serves no sandbox endpoint for "+s.Spec.Runtime+" (a Linux worker with a data folder does): broker secrets, signing, port leases and the proxy aren't reachable from this silo"
+		status, reason, msg = meta.ConditionFalse, "NotSupported", "this host serves no sandbox endpoint for "+s.Spec.Runtime+" (a Linux worker with a data folder does): broker secrets, signing, port leases, panes and the proxy aren't reachable from this silo"
 	case policied:
 		a.endpoint.Unregister(s.UID)
 		a.sandboxEndpoint.RegisterToken(a.SiloToken(s.UID), idOf(s))

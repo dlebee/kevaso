@@ -46,3 +46,49 @@ def main():
 if __name__ == "__main__":
     sys.exit(main())
 `
+
+// sandboxPanePushGo is panePush for an OpenShell silo: a static program (OpenShell's image has
+// neither python3 nor curl) that pushes to the sandbox endpoint, through OpenShell's proxy, with
+// the token's placeholder from $KEVASO_TOKEN. Same arguments, output and exit code as panePush.
+const sandboxPanePushGo = `package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"time"
+)
+
+func main() {
+	file, method, path, ctype := os.Args[len(os.Args)-1], "POST", "/v1/panes", "application/json"
+	data, err := os.ReadFile(file)
+	if err != nil {
+		fmt.Println("error:", err)
+		os.Exit(2)
+	}
+	if len(os.Args) == 3 && os.Args[1] == "--bundle" {
+		method, path, ctype = "PUT", fmt.Sprintf("/v1/panes/bundles/sha256:%x", sha256.Sum256(data)), "application/octet-stream"
+	}
+	req, err := http.NewRequest(method, "https://10.66.0.1:15443"+path, bytes.NewReader(data))
+	if err != nil {
+		fmt.Println("error:", err)
+		os.Exit(2)
+	}
+	req.Header.Set("Content-Type", ctype)
+	req.Header.Set("Kevaso-Local", "1")
+	req.Header.Set("Kevaso-Token", os.Getenv("KEVASO_TOKEN"))
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		fmt.Println("refused:", err)
+		os.Exit(1)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	fmt.Println(resp.StatusCode, string(b))
+	if resp.StatusCode/100 != 2 {
+		os.Exit(1)
+	}
+}
+`

@@ -11,9 +11,11 @@ deleted.
 
 ## Decision
 
-Panes go to the local endpoint, `http://169.254.42.1` (ADR 0009 §1). The header rules are the
-same as every other route: `Kevaso-Local: 1`, Host `169.254.42.1` (or `169.254.42.1:80`), no
-`Origin` and no `Sec-Fetch-*`. Errors are `application/json` `{"error": "…"}`.
+Panes go to the local endpoint, `http://169.254.42.1` (ADR 0009 §1), or to the sandbox
+endpoint for an OpenShell silo, `https://10.66.0.1:15443`. The header rules are the
+same as every other route: `Kevaso-Local: 1`, the endpoint's Host, no
+`Origin` and no `Sec-Fetch-*`. An OpenShell silo also sends `Kevaso-Token: $KEVASO_TOKEN`.
+Errors are `application/json` `{"error": "…"}`.
 
 ### Routes
 
@@ -47,8 +49,8 @@ More than 8 requests at once is the endpoint's own `429` (ADR 0009). That is not
 
 ### Identity
 
-Who is pushing is the arrival point: the source address on the bridge, exactly ADR 0009 §1.
-Nothing in the request names the silo.
+Who is pushing is the arrival point: the source address on the bridge, exactly ADR 0009 §1,
+or the identity token on the sandbox endpoint. Nothing in the request body names the silo.
 
 ### Opt-in
 
@@ -78,10 +80,11 @@ An unchanged report is relayed again only once it is halfway to its TTL.
 
 ### Runtimes
 
-This works wherever the local endpoint is reachable: `cloud-hypervisor`, `docker` and `podman`
-today. OpenShell (VM or container) has no ordinary network to it. Until that exists, such a
-silo's `LocalEndpoint` condition says `NotSupported`. Tart gives the silo no cluster address, so
-the condition says `NoAddress`. Reaching the endpoint from OpenShell and Tart is separate work.
+This works wherever the silo can reach its host's endpoint: `cloud-hypervisor`, `docker` and
+`podman` at the local endpoint, and OpenShell (`openshell`, `openshell-container`) at the
+sandbox endpoint (`https://10.66.0.1:15443`, header `Kevaso-Token: $KEVASO_TOKEN`). Tart
+gives the silo no cluster address, so the condition says `NoAddress`. Reaching the endpoint
+from Tart is separate work.
 
 ### Examples
 
@@ -95,7 +98,7 @@ curl -fsS -X PUT -H 'Kevaso-Local: 1' --data-binary @bundle.tar "http://169.254.
 - A program pushes panes with one HTTP call. The image needs no web server and nothing of Kevaso's.
 - A silo that stops pushing goes stale after its TTL. That is one minute when it set none.
 - A bad push cuts the silo off. The control plane being down, or refusing one report, does not.
-- OpenShell and Tart cannot push until the endpoint is reachable there.
+- Tart cannot push until the endpoint is reachable there.
 
 ## Removed
 
