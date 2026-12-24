@@ -62,8 +62,11 @@ type Spec struct {
 	// requests: the runtime makes it CPUMilli rounded up to whole vCPUs, VCPUs) or a container's
 	// cap (its limits: a CPU quota of CPUMilli thousandths, a memory maximum). 0: none (a
 	// container with no limit).
-	CPUMilli  int64
-	Memory    int64 // bytes
+	CPUMilli int64
+	Memory   int64 // bytes
+	// MemoryMax is the most a VM's memory may grow to while it runs (its limits.memory: dynamic
+	// memory, on a MemoryResizer), in bytes. 0, or not above Memory: it stays Memory.
+	MemoryMax int64
 	DiskBytes int64
 	Volumes   []Volume
 	Command   []string // containers: the main process (empty: the image's)
@@ -379,6 +382,20 @@ type Credential struct {
 	Bearer  bool   // the header value is "Bearer <value>"
 	Value   []byte
 	Version int64
+}
+
+// MemoryResizer is a runtime that can change a running VM's memory (dynamic memory, research
+// E071: cloud-hypervisor's virtio-mem). A silo made with Spec.MemoryMax above Spec.Memory boots
+// at Memory and can be given anything up to MemoryMax; every boot starts at Memory again.
+//
+// Taking memory back is safe only down to what the guest uses: below that its guest kernel
+// kills its biggest process (E071). The caller asks for no less than that.
+type MemoryResizer interface {
+	// MemorySize is the memory the silo's guest has now, in bytes. ErrNotRunning when it doesn't run.
+	MemorySize(ctx context.Context, id ID) (int64, error)
+	// ResizeMemory gives the running guest size bytes, between Spec.Memory and Spec.MemoryMax (a
+	// size outside is taken to the nearest end). The guest takes it within a few seconds.
+	ResizeMemory(ctx context.Context, id ID, size int64) error
 }
 
 // Usager is a runtime that can say what a silo uses now (`kvo top`). Every built-in runtime has it,

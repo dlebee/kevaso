@@ -191,6 +191,7 @@ type Agent struct {
 	panes       *PaneInbox // takes the panes its silos push to the local or sandbox endpoint
 	runCtx      context.Context
 	kept        sync.Map // silo uid → keptState: its daemons and upkeep as this agent last decided
+	memory      sync.Map // silo uid → *memState: a dynamic-memory VM's memory as this agent last set it (memory.go)
 	probed      sync.Map // silo uid → probeState: its probes as this agent last decided
 	// nodeMounts: volume path → handle, mounted here by a node side during this agent's run.
 	nodeMounts sync.Map
@@ -776,7 +777,7 @@ func (a *Agent) runHere(ctx context.Context, k engine.Key, s *v1.Silo) (engine.R
 		digest, err := a.pull(ctx, rt, s, image)
 		sub6, gw6 := a.ipv6()
 		if err == nil {
-			err = rt.Create(ctx, kri.Spec{ID: id, Image: image, CPUMilli: size.CPU, Memory: size.Memory, DiskBytes: disk,
+			err = rt.Create(ctx, kri.Spec{ID: id, Image: image, CPUMilli: size.CPU, Memory: size.Memory, MemoryMax: memoryMax(s), DiskBytes: disk,
 				Volumes: vols, Command: s.Spec.Command(), DiskHostPath: diskPath, GuestHostKey: guestHostKeyFor(s),
 				Subnet6: sub6, Gateway6: gw6})
 		}
@@ -1040,6 +1041,9 @@ func (a *Agent) reconcileRunning(ctx, inside context.Context, rt kri.Runtime, s 
 	if s.RestartDue() { // kvo restart: stopped here, started again through the start path
 		return engine.Result{RequeueAfter: time.Millisecond}, a.restartAsked(ctx, rt, s)
 	}
+	if a.memoryRestartDue(s) { // overRequestTTL: over its memory request too long
+		return engine.Result{RequeueAfter: time.Millisecond}, a.restartForMemory(ctx, rt, s)
+	}
 	sctx, claimKept := inside, func() error { return nil }
 	if s.Status.Phase != PhaseRunning && !a.reportedRunning(s) { // (a cache behind our own Running write: not a new start)
 		kp := a.claimKept(s)
@@ -1120,6 +1124,7 @@ func (a *Agent) reconcileRunning(ctx, inside context.Context, rt kri.Runtime, s 
 			st.StartedAt = &startedAt
 		}
 		applyProbes(st, s, po, a.now())
+		a.memoryStatus(s, st)
 		if c := meta.FindCondition(st.Conditions, "Ready"); c != nil && c.Reason == "Running" {
 			c.Message = "running on " + a.HostName
 		}
@@ -1277,7 +1282,7 @@ func (a *Agent) update(ctx context.Context, rt kri.Runtime, s *v1.Silo, image st
 		}
 		return err
 	}
-	spec := kri.Spec{ID: id, Image: image, CPUMilli: size.CPU, Memory: size.Memory, DiskBytes: disk,
+	spec := kri.Spec{ID: id, Image: image, CPUMilli: size.CPU, Memory: size.Memory, MemoryMax: memoryMax(s), DiskBytes: disk,
 		Volumes: vols, Command: s.Spec.Command(), DiskHostPath: diskPath, Reset: s.Spec.Reset}
 	spec.Subnet6, spec.Gateway6 = a.ipv6()
 	if g, ok := rr.(gatedResetter); ok {

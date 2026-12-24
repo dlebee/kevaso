@@ -44,8 +44,9 @@ type Runtime struct {
 }
 
 type silo struct {
-	spec  kri.Spec
-	state kri.State
+	spec   kri.Spec
+	state  kri.State
+	memory int64 // what its guest has now (kri.MemoryResizer): spec.Memory at every start
 }
 
 // New returns an empty fake runtime.
@@ -187,7 +188,44 @@ func (r *Runtime) Start(_ context.Context, id kri.ID) error {
 	if err != nil {
 		return err
 	}
+	if s.state != kri.Running {
+		s.memory = s.spec.Memory
+	}
 	s.state = kri.Running
+	return nil
+}
+
+// MemorySize implements kri.MemoryResizer.
+func (r *Runtime) MemorySize(_ context.Context, id kri.ID) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, err := r.get(id)
+	if err != nil {
+		return 0, err
+	}
+	if s.state != kri.Running {
+		return 0, fmt.Errorf("%s: %w", id, kri.ErrNotRunning)
+	}
+	return s.memory, nil
+}
+
+// ResizeMemory implements kri.MemoryResizer: held between spec.Memory and spec.MemoryMax, and
+// recorded in Calls as "resize-memory ID SIZE".
+func (r *Runtime) ResizeMemory(_ context.Context, id kri.ID, size int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, err := r.get(id)
+	if err != nil {
+		return err
+	}
+	if s.state != kri.Running {
+		return fmt.Errorf("%s: %w", id, kri.ErrNotRunning)
+	}
+	if s.spec.MemoryMax <= s.spec.Memory {
+		return fmt.Errorf("%s: made without room to grow", id)
+	}
+	s.memory = min(max(size, s.spec.Memory), s.spec.MemoryMax)
+	r.Calls = append(r.Calls, fmt.Sprintf("resize-memory %s %d", id, s.memory))
 	return nil
 }
 

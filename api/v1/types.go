@@ -531,12 +531,20 @@ type HostResources struct {
 // nothing capped). A limit is never under its request. openshell-container's sandbox is made the
 // size of its limits, its CPU limit rounded up to whole CPUs (OpenShell takes no fraction).
 //
-// A virtual machine (cloud-hypervisor, openshell, tart) takes requests only: it is made that size
-// (CPU rounded up to whole vCPUs), and it uses what it was given, so there is nothing to cap. A
-// limit is refused, and so is a VM with no CPU or memory request: a VM needs a size.
+// A virtual machine (cloud-hypervisor, openshell, tart) is made the size it requests (CPU rounded
+// up to whole vCPUs), and a VM with no CPU or memory request is refused: a VM needs a size. A CPU
+// limit is refused. A memory limit is taken on cloud-hypervisor only (dynamic memory, research
+// E071): the VM boots at its request, the scheduler reserves the request, and its host grows the
+// guest up to the limit while it needs more and the host has room, and takes back what it doesn't
+// use. OverRequestTTL, if set, restarts a VM that has used more than its request for longer than
+// that, so it comes back at its request: a clean shutdown first, forced if the guest doesn't power
+// off in time. Unset (the default), it is never restarted for its memory.
 type Resources struct {
 	Requests ResourceList `json:"requests,omitempty"`
 	Limits   ResourceList `json:"limits,omitempty"`
+	// OverRequestTTL is how long a VM may use more memory than it requests before it is restarted
+	// (a Go duration: 30m, 2h). Only with limits.memory on cloud-hypervisor. Empty: never.
+	OverRequestTTL string `json:"overRequestTTL,omitempty"`
 }
 
 // ResourceList is an amount of each resource. CPU is in CPUs, as Kubernetes writes it: 500m (half
@@ -641,12 +649,31 @@ type SiloStatus struct {
 	Restarts  *LivenessRestarts `json:"restarts,omitempty"`
 	// Restarted is the spec.restart last applied here: a restart is due while they differ.
 	Restarted string `json:"restarted,omitempty"`
+	// Memory is a dynamic-memory VM's memory (limits.memory above its request), as its host last
+	// set it. Nil for any other silo.
+	Memory *SiloMemory `json:"memory,omitempty"`
 	// Routing is whether its own service gets traffic now (routeWhen), and why not.
 	Routing *Routing `json:"routing,omitempty"`
 	// GuestHostKey is the guest SSH host key (an authorized_keys line) pinned by the host
 	// that runs the silo. A disk that travels keeps that key; the next host trusts this
 	// one instead of a key it saved the last time the silo was there.
 	GuestHostKey string `json:"guestHostKey,omitempty"`
+}
+
+// SiloMemory is a dynamic-memory VM's memory (research E071): what its guest has now, between its
+// request and its limit, and how long it has used more than its request.
+type SiloMemory struct {
+	// Size is the memory its guest has now (FormatBytes): its request at boot, grown while it
+	// needs more and the host has room, taken back when it doesn't use it.
+	Size string `json:"size,omitempty"`
+	// Used is what its guest uses (MemTotal less MemAvailable, read in the guest), as last read.
+	Used string `json:"used,omitempty"`
+	// OverRequestSince is when it started using more than its request; nil while it uses less.
+	// With overRequestTTL it is restarted once that has lasted the TTL.
+	OverRequestSince *time.Time `json:"overRequestSince,omitempty"`
+	// Restarts counts the restarts overRequestTTL made, the last one at LastRestart.
+	Restarts    int        `json:"restarts,omitempty"`
+	LastRestart *time.Time `json:"lastRestart,omitempty"`
 }
 
 // SiloImage is a silo's image: resolved by the control plane (a VMImage's version, an inline

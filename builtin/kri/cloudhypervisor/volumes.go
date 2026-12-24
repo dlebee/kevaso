@@ -161,9 +161,14 @@ func LayoutFor(n Names, vols []kri.Volume, diskHostPath string) Layout {
 }
 
 // VMMArgs are the VMM's disk, share and memory arguments for a layout (E029: virtiofs needs the
-// guest's memory shared with virtiofsd, memory shared=on), with a free-page-reporting balloon.
-func VMMArgs(n Names, l Layout, memMiB int64) []string {
+// guest's memory shared with virtiofsd, memory shared=on), with a free-page-reporting balloon. A
+// VM that may grow (maxMiB above memMiB: dynamic memory, E071) boots at memMiB with a virtio-mem
+// region for the rest: plugged by ResizeMemory, costing the host nothing until the guest uses it.
+func VMMArgs(n Names, l Layout, memMiB, maxMiB int64) []string {
 	mem := "size=" + strconv.FormatInt(memMiB, 10) + "M"
+	if maxMiB > memMiB {
+		mem += ",hotplug_method=virtio-mem,hotplug_size=" + strconv.FormatInt(maxMiB-memMiB, 10) + "M"
+	}
 	if len(l.Shares) > 0 {
 		mem += ",shared=on"
 	}
@@ -565,7 +570,7 @@ func (r *Runtime) applyLayout(ctx context.Context, st State, old, l Layout) erro
 			_ = r.Host.RemoveAll("/etc/systemd/system/" + s.Unit)
 		}
 	}
-	if err := r.Host.WriteFile("/etc/systemd/system/"+n.Unit, []byte(UnitFor(n, st.cpus(), st.memMiB(), r.Firmware(), st.MAC, l)), 0o644); err != nil {
+	if err := r.Host.WriteFile("/etc/systemd/system/"+n.Unit, []byte(UnitFor(n, st.cpus(), st.memMiB(), st.MaxMiB, r.Firmware(), st.MAC, l)), 0o644); err != nil {
 		return err
 	}
 	return r.run(ctx, "systemctl", "daemon-reload")

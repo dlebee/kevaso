@@ -56,7 +56,7 @@ func TestUsageOnCgroupV1(t *testing.T) {
 
 // Every VM gets a balloon that only reports freed pages (E057): it never takes memory.
 func TestEveryVMHasAFreePageReportingBalloon(t *testing.T) {
-	a := strings.Join(VMMArgs(NamesFor(id("x")), Layout{}, 1024), " ")
+	a := strings.Join(VMMArgs(NamesFor(id("x")), Layout{}, 1024, 0), " ")
 	if !strings.Contains(a, "--balloon size=0,deflate_on_oom=on,free_page_reporting=on") {
 		t.Fatal(a)
 	}

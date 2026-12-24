@@ -175,6 +175,9 @@ ssh_pwauth: false
 # anyone in, instead of only in the final stage (write_files below, deferred).
 bootcmd:
   - [sh, -c, ` + yamlQuote(BootKeysScript(execPub)) + `]
+  # Memory a host plugs in later (dynamic memory) goes to ZONE_MOVABLE, so it can be taken back
+  # whole: onlined as the kernel's default, its kernel allocations pin it (E071).
+  - [sh, -c, "echo online_movable > /sys/devices/system/memory/auto_online_blocks || true"]
 write_files:
   # Root logs in with a key only, never a password.
   - path: /etc/ssh/sshd_config.d/10-kevaso.conf
@@ -276,7 +279,7 @@ func vmmStart(n Names, args []string) string {
 
 // Unit is the VMM's systemd unit for a silo with no volumes and its disk on a thin LV.
 func Unit(n Names, cpus int, memMiB int64, firmware, mac string) string {
-	return UnitFor(n, cpus, memMiB, firmware, mac, Layout{})
+	return UnitFor(n, cpus, memMiB, 0, firmware, mac, Layout{})
 }
 
 // UnitFor is the VMM's systemd unit: Cloud Hypervisor as an unprivileged user, with the lockdown
@@ -284,7 +287,9 @@ func Unit(n Names, cpus int, memMiB int64, firmware, mac string) string {
 // /dev/net/tun and its own disks, nothing of the control plane reachable). Its volumes (ADR 0006)
 // add their LVs (and nothing else of the host's devices) and their virtiofsd sockets, which sit in
 // its own directory; a root disk on a mount class's folder adds that one folder.
-func UnitFor(n Names, cpus int, memMiB int64, firmware, mac string, l Layout) string {
+//
+// maxMiB above memMiB is a VM that may grow to it (VMMArgs).
+func UnitFor(n Names, cpus int, memMiB, maxMiB int64, firmware, mac string, l Layout) string {
 	disk := l.RootDisk(n)
 	var b strings.Builder
 	w := func(s string) { b.WriteString(s + "\n") }
@@ -303,7 +308,7 @@ func UnitFor(n Names, cpus int, memMiB int64, firmware, mac string, l Layout) st
 		w(chownPre(d.Device()))
 	}
 	args := []string{"--api-socket", n.Socket, "--firmware", firmware, "--cpus", "boot=" + fmt.Sprint(cpus)}
-	args = append(args, VMMArgs(n, l, memMiB)...)
+	args = append(args, VMMArgs(n, l, memMiB, maxMiB)...)
 	args = append(args, "--net", "tap="+n.Tap+",mac="+mac, "--serial", "file="+n.Dir+"/serial.fifo", "--console", "off")
 	// Under the silo's lock for its whole life (flock --no-fork: the VMM itself holds it): a second
 	// VMM of this silo never starts while one runs, whatever systemd or a probe believes (waiting a

@@ -62,6 +62,9 @@ type State struct {
 	Made   bool  `json:"made,omitempty"`
 	CPUs   int   `json:"cpus,omitempty"`
 	MemMiB int64 `json:"memMiB,omitempty"`
+	// MaxMiB, above MemMiB, is the most its memory may grow to (Spec.MemoryMax: dynamic memory):
+	// it boots at MemMiB with a virtio-mem region for the rest.
+	MaxMiB int64 `json:"maxMiB,omitempty"`
 	// Volumes are what its VMM gets (local disks, shared folders); RootDir, if set, is the mount
 	// class's folder holding its root disk image (spec.disk.class).
 	Volumes []kri.Volume `json:"volumes,omitempty"`
@@ -384,7 +387,7 @@ func (r *Runtime) Create(ctx context.Context, spec kri.Spec) error {
 		}
 	}
 	ip6, gw6, _ := SiloNet6(spec.Subnet6, spec.Gateway6, ip)
-	st := State{ID: spec.ID, IP: ip.String(), IP6: addrString(ip6), Gateway6: addrString(gw6), MAC: MAC(spec.ID), HostKey: hostPub, CPUs: cpus, MemMiB: mem >> 20,
+	st := State{ID: spec.ID, IP: ip.String(), IP6: addrString(ip6), Gateway6: addrString(gw6), MAC: MAC(spec.ID), HostKey: hostPub, CPUs: cpus, MemMiB: mem >> 20, MaxMiB: maxMiB(spec, mem),
 		Volumes: spec.Volumes, RootDir: spec.DiskHostPath, KeyFromDisk: keyFromDisk}
 	layout := st.layout()
 
@@ -1392,7 +1395,7 @@ func (r *Runtime) ResetGated(ctx context.Context, spec kri.Spec, gate func(conte
 		cpus = 1
 	}
 	old := st
-	st.CPUs, st.MemMiB, st.Volumes, st.RootDir = cpus, mem>>20, spec.Volumes, spec.DiskHostPath
+	st.CPUs, st.MemMiB, st.MaxMiB, st.Volumes, st.RootDir = cpus, mem>>20, maxMiB(spec, mem), spec.Volumes, spec.DiskHostPath
 	ip6, gw6, _ := SiloNet6(spec.Subnet6, spec.Gateway6, ip) // the new seed's: the spec's IPv6 now
 	st.IP6, st.Gateway6 = addrString(ip6), addrString(gw6)
 	for _, c := range StopPlan(n, old.layout()) {

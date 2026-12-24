@@ -344,8 +344,10 @@ func TestRenderedFiles(t *testing.T) {
 	var parsed struct {
 		Bootcmd [][]string `yaml:"bootcmd"`
 	}
-	if err := yaml.Unmarshal([]byte(ud), &parsed); err != nil || len(parsed.Bootcmd) != 1 ||
-		!slices.Equal(parsed.Bootcmd[0], []string{"sh", "-c", BootKeysScript("ssh-ed25519 AAAA exec")}) {
+	// Then plugged memory is onlined movable, so dynamic memory can take it back whole (E071).
+	if err := yaml.Unmarshal([]byte(ud), &parsed); err != nil || len(parsed.Bootcmd) != 2 ||
+		!slices.Equal(parsed.Bootcmd[0], []string{"sh", "-c", BootKeysScript("ssh-ed25519 AAAA exec")}) ||
+		!slices.Equal(parsed.Bootcmd[1], []string{"sh", "-c", "echo online_movable > /sys/devices/system/memory/auto_online_blocks || true"}) {
 		t.Errorf("user-data's bootcmd: %v %q", err, parsed.Bootcmd)
 	}
 	if !strings.Contains(BootKeysScript("k"), "mv -f /root/.ssh/authorized_keys.new /root/.ssh/authorized_keys") {

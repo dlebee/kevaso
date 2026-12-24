@@ -66,6 +66,7 @@ func (a *Agent) RunUsage(ctx context.Context) {
 	defer t.Stop()
 	for {
 		a.sampleUsage(ctx, time.Now())
+		a.adjustMemory(ctx)
 		select {
 		case <-ctx.Done():
 			return
