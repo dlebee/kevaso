@@ -97,6 +97,9 @@ func hostRoom(capacity, used, unclaimed int64) int64 {
 	return capacity - used - margin - unclaimed
 }
 
+// mib is n in whole MiB, as status and logs show a guest's use (not 2168460Ki).
+func mib(n int64) string { return v1.FormatBytes(n >> 20 << 20) }
+
 func roundUp(n int64) int64   { return (n + memStep - 1) / memStep * memStep }
 func roundDown(n int64) int64 { return n / memStep * memStep }
 
@@ -180,7 +183,7 @@ func (a *Agent) adjustOne(ctx context.Context, s *v1.Silo, room int64) int64 {
 			target = size
 		} else {
 			a.log("silo %s/%s: memory %s → %s (it uses %s; request %s, limit %s)", s.Namespace, s.Name,
-				v1.FormatBytes(size), v1.FormatBytes(target), v1.FormatBytes(used), v1.FormatBytes(req), v1.FormatBytes(memoryMax(s)))
+				v1.FormatBytes(size), v1.FormatBytes(target), mib(used), v1.FormatBytes(req), v1.FormatBytes(memoryMax(s)))
 		}
 	}
 	if a.noteMemory(s, target, used) && a.engine != nil {
@@ -256,7 +259,7 @@ func (a *Agent) memoryStatus(s *v1.Silo, st *v1.SiloStatus) {
 	}
 	st.Memory.Size = v1.FormatBytes(ms.size)
 	if ms.used > 0 {
-		st.Memory.Used = v1.FormatBytes(ms.used)
+		st.Memory.Used = mib(ms.used)
 	}
 	st.Memory.OverRequestSince = ms.overSince
 }
@@ -272,7 +275,7 @@ func (a *Agent) restartForMemory(ctx context.Context, rt kri.Runtime, s *v1.Silo
 	ms.mu.Unlock()
 	req := s.Spec.Resources.Requested().Memory
 	why := fmt.Sprintf("it used more than its memory request %s for %s (overRequestTTL %s; %s now)", v1.FormatBytes(req),
-		overFor(since, a.now()), s.Spec.Resources.OverRequestTTL, v1.FormatBytes(used))
+		overFor(since, a.now()), s.Spec.Resources.OverRequestTTL, mib(used))
 	a.log("silo %s/%s: %s: restarting it at its request", s.Namespace, s.Name, why)
 	now := a.now()
 	if err := a.setStatus(ctx, s, func(st *v1.SiloStatus) {

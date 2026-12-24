@@ -143,3 +143,11 @@ func TestMemoryStatusOnlyForDynamicMemory(t *testing.T) {
 		t.Fatalf("%+v", st.Memory)
 	}
 }
+
+func TestMiB(t *testing.T) {
+	for n, want := range map[int64]string{2168460 << 10: "2117Mi", 3 << 30: "3Gi", 1<<20 + 5: "1Mi"} {
+		if got := mib(n); got != want {
+			t.Errorf("mib(%d) = %s, want %s", n, got, want)
+		}
+	}
+}
