@@ -36,7 +36,7 @@ func TestLayoutAndVMMArgs(t *testing.T) {
 	if other := LayoutFor(NamesFor(id("db")), vmVolumes(), ""); other.Shares[0].Tag == s.Tag {
 		t.Fatal("two silos' shares share names")
 	}
-	args := strings.Join(VMMArgs(n, l, 4096), " ")
+	args := strings.Join(VMMArgs(n, l, 4096, 0), " ")
 	for _, want := range []string{
 		"--memory size=4096M,shared=on", // virtiofs needs the guest's memory shared (E029)
 		"--disk path=/dev/kevaso/" + n.LV + ",image_type=raw path=" + n.Dir + "/seed.img,readonly=on,image_type=raw path=/dev/kevaso/" + d.LV + ",image_type=raw,serial=" + d.Serial,
@@ -46,7 +46,7 @@ func TestLayoutAndVMMArgs(t *testing.T) {
 			t.Errorf("VMM args lack %q:\n%s", want, args)
 		}
 	}
-	if plain := strings.Join(VMMArgs(n, LayoutFor(n, nil, ""), 1024), " "); strings.Contains(plain, "shared=on") || strings.Contains(plain, "--fs") {
+	if plain := strings.Join(VMMArgs(n, LayoutFor(n, nil, ""), 1024, 0), " "); strings.Contains(plain, "shared=on") || strings.Contains(plain, "--fs") {
 		t.Errorf("no shares, yet: %s", plain)
 	}
 	if root := LayoutFor(n, nil, "/var/lib/kevaso/volumes/uid-web/disk.root"); root.RootDisk(n) != "/var/lib/kevaso/volumes/uid-web/disk.root/root.raw" {
@@ -57,7 +57,7 @@ func TestLayoutAndVMMArgs(t *testing.T) {
 func TestVMMUnitWithVolumes(t *testing.T) {
 	n := NamesFor(id("web"))
 	l := LayoutFor(n, vmVolumes(), "")
-	u := UnitFor(n, 2, 4096, BinDir+"/CLOUDHV_EFI.fd", MAC(id("web")), l)
+	u := UnitFor(n, 2, 4096, 0, BinDir+"/CLOUDHV_EFI.fd", MAC(id("web")), l)
 	for _, want := range []string{
 		"DeviceAllow=/dev/kevaso/" + n.LV + " rw\n", "DeviceAllow=" + l.Disks[0].Device() + " rw\n",
 		"sh " + l.Disks[0].Device() + " " + VMMUser,
@@ -71,10 +71,10 @@ func TestVMMUnitWithVolumes(t *testing.T) {
 	if strings.Contains(u, l.Shares[0].HostPath) {
 		t.Errorf("the VMM's unit reaches the shared folder:\n%s", u)
 	}
-	if Unit(n, 2, 4096, "fw", "m") != UnitFor(n, 2, 4096, "fw", "m", Layout{}) {
+	if Unit(n, 2, 4096, "fw", "m") != UnitFor(n, 2, 4096, 0, "fw", "m", Layout{}) {
 		t.Error("Unit isn't UnitFor with no volumes")
 	}
-	rf := UnitFor(n, 1, 1024, "fw", "m", LayoutFor(n, nil, "/var/lib/kevaso/volumes/uid-web/disk.root"))
+	rf := UnitFor(n, 1, 1024, 0, "fw", "m", LayoutFor(n, nil, "/var/lib/kevaso/volumes/uid-web/disk.root"))
 	for _, want := range []string{
 		"--disk path=/var/lib/kevaso/volumes/uid-web/disk.root/root.raw,image_type=raw",
 		"TemporaryFileSystem=/var/lib/kevaso:ro\n", "BindPaths=/var/lib/kevaso/volumes/uid-web/disk.root\n",

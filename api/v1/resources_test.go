@@ -57,6 +57,9 @@ func TestResourceProblems(t *testing.T) {
 		{"docker", Resources{Requests: ResourceList{CPU: "1", Memory: "1Gi"}, Limits: ResourceList{CPU: "1", Memory: "2Gi"}}},
 		{"cloud-hypervisor", Resources{Requests: ResourceList{CPU: "1.5", Memory: "2Gi"}}},
 		{"tart", Resources{Requests: ResourceList{CPU: "4", Memory: "8Gi"}}},
+		// Dynamic memory (E071): a cloud-hypervisor VM may grow to its memory limit.
+		{"cloud-hypervisor", Resources{Requests: ResourceList{CPU: "2", Memory: "2Gi"}, Limits: ResourceList{Memory: "8Gi"}}},
+		{"cloud-hypervisor", Resources{Requests: ResourceList{CPU: "2", Memory: "2Gi"}, Limits: ResourceList{Memory: "8Gi"}, OverRequestTTL: "1h"}},
 	}
 	for _, c := range ok {
 		if p := c.r.Problems(c.rt, "resources"); len(p) > 0 {
@@ -68,7 +71,15 @@ func TestResourceProblems(t *testing.T) {
 		r    Resources
 		want string
 	}{
-		{"cloud-hypervisor", Resources{Requests: ResourceList{CPU: "2", Memory: "4Gi"}, Limits: ResourceList{CPU: "2"}}, "set resources.requests only (no limits)"},
+		{"cloud-hypervisor", Resources{Requests: ResourceList{CPU: "2", Memory: "4Gi"}, Limits: ResourceList{CPU: "2"}}, "set resources.requests.cpu only"},
+		{"cloud-hypervisor", Resources{Requests: ResourceList{CPU: "2", Memory: "4Gi"}, Limits: ResourceList{Memory: "2Gi"}}, "limits.memory 2Gi is under its request 4Gi"},
+		{"openshell", Resources{Requests: ResourceList{CPU: "2", Memory: "4Gi"}, Limits: ResourceList{Memory: "8Gi"}}, "set resources.requests only (no limits)"},
+		{"tart", Resources{Requests: ResourceList{CPU: "2", Memory: "4Gi"}, Limits: ResourceList{Memory: "8Gi"}}, "set resources.requests only (no limits)"},
+		{"cloud-hypervisor", Resources{Requests: ResourceList{CPU: "2", Memory: "4Gi"}, OverRequestTTL: "1h"}, "set resources.limits.memory above its request too"},
+		{"cloud-hypervisor", Resources{Requests: ResourceList{CPU: "2", Memory: "2Gi"}, Limits: ResourceList{Memory: "8Gi"}, OverRequestTTL: "soon"}, "want a duration"},
+		{"cloud-hypervisor", Resources{Requests: ResourceList{CPU: "2", Memory: "2Gi"}, Limits: ResourceList{Memory: "8Gi"}, OverRequestTTL: "1m"}, "at least 5m0s"},
+		{"tart", Resources{Requests: ResourceList{CPU: "2", Memory: "4Gi"}, OverRequestTTL: "1h"}, "can't grow a VM's memory"},
+		{"docker", Resources{Limits: ResourceList{Memory: "1Gi"}, OverRequestTTL: "1h"}, "it is for a cloud-hypervisor VM"},
 		{"openshell", Resources{}, "needs a size: set both cpu and memory"},
 		{"tart", Resources{Requests: ResourceList{CPU: "4"}}, "needs a size"},
 		{"docker", Resources{Requests: ResourceList{CPU: "2"}, Limits: ResourceList{CPU: "1"}}, "resources.limits.cpu 1 is under its request 2"},
@@ -105,5 +116,31 @@ func TestFormatBytes(t *testing.T) {
 		if got := FormatBytes(n); got != want {
 			t.Errorf("FormatBytes(%d) = %q, want %q", n, got, want)
 		}
+	}
+}
+
+// MemoryMax: a cloud-hypervisor VM grows to its limit; any other VM stays its size; a container has none.
+func TestMemoryMax(t *testing.T) {
+	r := Resources{Requests: ResourceList{CPU: "2", Memory: "2Gi"}, Limits: ResourceList{Memory: "8Gi"}, OverRequestTTL: "90m"}
+	if got := r.MemoryMax("cloud-hypervisor"); got != 8<<30 {
+		t.Errorf("cloud-hypervisor: %d", got)
+	}
+	if got := r.MemoryMax("tart"); got != 2<<30 {
+		t.Errorf("tart: %d", got)
+	}
+	if got := r.MemoryMax("docker"); got != 0 {
+		t.Errorf("docker: %d", got)
+	}
+	if got := (Resources{Requests: ResourceList{CPU: "1", Memory: "1Gi"}}).MemoryMax("cloud-hypervisor"); got != 1<<30 {
+		t.Errorf("no limit: %d", got)
+	}
+	if got := r.OverRequestAfter(); got.Minutes() != 90 {
+		t.Errorf("OverRequestAfter %v", got)
+	}
+	if got := (Resources{}).OverRequestAfter(); got != 0 {
+		t.Errorf("unset: %v", got)
+	}
+	if got := r.Size("cloud-hypervisor"); got.Memory != 2<<30 {
+		t.Errorf("boots at its request: %d", got.Memory)
 	}
 }

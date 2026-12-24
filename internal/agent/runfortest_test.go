@@ -52,3 +52,21 @@ func RunForTest(t testing.TB, ctx context.Context, a *Agent) (stop func()) {
 	t.Cleanup(stop)
 	return stop
 }
+
+// BackdateOverRequest makes a dynamic-memory VM's time over its request start d earlier (its
+// overRequestTTL is minutes at the least, too long to wait for in a test).
+func BackdateOverRequest(a *Agent, uid string, d time.Duration) bool {
+	v, ok := a.memory.Load(uid)
+	if !ok {
+		return false
+	}
+	ms := v.(*memState)
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if ms.overSince == nil {
+		return false
+	}
+	t := ms.overSince.Add(-d)
+	ms.overSince = &t
+	return true
+}

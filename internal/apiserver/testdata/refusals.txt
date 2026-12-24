@@ -11,7 +11,13 @@ SiloSet spec.template.openshellPolicies=["web"]
 Silo spec.resources={"requests":{"cpu":"-1"}}
   Silo s: resources.requests.cpu "-1": want CPUs as Kubernetes writes them: 500m, 1, 2.5 (at most three decimals)
 Silo spec.runtime="cloud-hypervisor" spec.container=null spec.vm={"image":"ubuntu-24.04"} spec.resources={"requests":{"cpu":"2","memory":"4Gi"},"limits":{"cpu":"2"}}
-  Silo s: resources.limits: runtime cloud-hypervisor runs a virtual machine, made the size it requests and using all of it: set resources.requests only (no limits)
+  Silo s: resources.limits.cpu: runtime cloud-hypervisor runs a virtual machine with the vCPUs it requests: set resources.requests.cpu only (a memory limit is taken: the most its memory may grow to)
+Silo spec.runtime="cloud-hypervisor" spec.container=null spec.vm={"image":"ubuntu-24.04"} spec.resources={"requests":{"cpu":"2","memory":"4Gi"},"limits":{"memory":"2Gi"}}
+  Silo s: resources.limits.memory 2Gi is under its request 4Gi
+Silo spec.runtime="cloud-hypervisor" spec.container=null spec.vm={"image":"ubuntu-24.04"} spec.resources={"requests":{"cpu":"2","memory":"2Gi"},"limits":{"memory":"8Gi"},"overRequestTTL":"1m"}
+  Silo s: resources.overRequestTTL 1m: at least 5m0s
+Silo spec.runtime="cloud-hypervisor" spec.container=null spec.vm={"image":"ubuntu-24.04"} spec.resources={"requests":{"cpu":"2","memory":"4Gi"},"overRequestTTL":"1h"}
+  Silo s: resources.overRequestTTL: set resources.limits.memory above its request too: without room to grow it never uses more than its request
 Silo spec.runtime="cloud-hypervisor" spec.container=null spec.vm={"image":"ubuntu-24.04"} spec.resources={}
   Silo s: resources.requests: runtime cloud-hypervisor runs a virtual machine, which needs a size: set both cpu and memory (e.g. requests: { cpu: 2, memory: 4Gi })
 Silo spec.resources={"requests":{"memory":"2Gi"},"limits":{"memory":"1Gi"}}
