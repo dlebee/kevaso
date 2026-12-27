@@ -15,19 +15,23 @@ import (
 	"kevaso.com/core/sdk/kri"
 )
 
-// TestMetalDynamicMemory is dynamic memory on a real VM (research E071): a cloud-hypervisor silo
-// with limits.memory boots at its request with a virtio-mem region for the rest, grows while its
-// guest uses more, is given it back once the guest frees it, and with overRequestTTL is restarted
-// at its request once it has used more than its request for that long.
+// TestMetalDynamicMemory is dynamic memory on real VMs (research E071). Two cloud-hypervisor
+// silos with limits.memory share one host: each boots at its request with a virtio-mem region
+// for the rest and grows while its guest uses more, both at once; one is given memory back once
+// its guest frees it; with overRequestTTL both are restarted at their request once they have used
+// more than it for that long. "stubborn" ignores the power button, so its restart is the forced
+// one (its unit stopped after 30 s); "grow" powers off when asked, the clean one.
 //
-// Listens on nothing outside. Takes about 10 minutes (the TTL is the shortest taken, 5m).
+// Listens on nothing outside. Takes about 12 minutes (the TTL is the shortest taken, 5m).
 func TestMetalDynamicMemory(t *testing.T) {
 	c := metal(t)
 	ns := "dynmem"
 	c.namespace(ns)
-	c.apply(fmt.Sprintf(`apiVersion: kevaso/v1
+	silos := []string{"grow", "stubborn"}
+	for _, name := range silos {
+		c.apply(fmt.Sprintf(`apiVersion: kevaso/v1
 kind: Silo
-metadata: { name: grow, namespace: %s }
+metadata: { name: %s, namespace: %s }
 spec:
   runtime: cloud-hypervisor
   vm: { image: ubuntu-24.04 }
@@ -36,81 +40,148 @@ spec:
     limits: { memory: 4Gi }
     overRequestTTL: 5m
   disk: { size: 5Gi }
-`, ns))
-	c.waitRunning(ns, 15*time.Minute, "grow")
-
-	s := c.silo(ns, "grow")
-	n := cloudhypervisor.NamesFor(kri.ID{Namespace: s.Namespace, Name: s.Name, UID: s.UID})
-	c.expect("it boots at its request with room to grow to its limit", c.mustSh("systemctl cat "+n.Unit),
-		"--memory size=1024M,hotplug_method=virtio-mem,hotplug_size=3072M")
-	online, _ := c.in(ns, "grow", "cat /sys/devices/system/memory/auto_online_blocks")
-	c.expect("plugged memory is onlined movable", online, "online_movable")
-
-	memSize := func() (string, *v1.SiloMemory) {
-		m := c.silo(ns, "grow").Status.Memory
-		if m == nil {
-			return "", nil
-		}
-		return m.Size, m
+`, name, ns))
 	}
-	guestTotal := func() int64 {
-		out, _ := c.in(ns, "grow", "awk '/^MemTotal:/{print $2}' /proc/meminfo")
+	c.waitRunning(ns, 15*time.Minute, silos...)
+
+	units := map[string]string{}
+	for _, name := range silos {
+		s := c.silo(ns, name)
+		units[name] = cloudhypervisor.NamesFor(kri.ID{Namespace: s.Namespace, Name: s.Name, UID: s.UID}).Unit
+		c.expect(name+" boots at its request with room to grow to its limit", c.mustSh("systemctl cat "+units[name]),
+			"--memory size=1024M,hotplug_method=virtio-mem,hotplug_size=3072M")
+		online, _ := c.in(ns, name, "cat /sys/devices/system/memory/auto_online_blocks")
+		c.expect(name+": plugged memory is onlined movable", online, "online_movable")
+	}
+	// stubborn's guest ignores the power button: only the forced stop ends it.
+	if out, code := c.in(ns, "stubborn", `mkdir -p /etc/systemd/logind.conf.d &&
+printf '[Login]\nHandlePowerKey=ignore\n' > /etc/systemd/logind.conf.d/kvt-ignore-power.conf &&
+systemctl restart systemd-logind`); code != 0 {
+		t.Fatalf("making stubborn ignore the power button: exit %d %s", code, out)
+	}
+
+	mem := func(name string) *v1.SiloMemory { return c.silo(ns, name).Status.Memory }
+	size := func(m *v1.SiloMemory) int64 {
+		if m == nil {
+			return 0
+		}
+		b, _ := v1.ParseBytes(m.Size)
+		return b
+	}
+	guestTotal := func(name string) int64 {
+		out, _ := c.in(ns, name, "awk '/^MemTotal:/{print $2}' /proc/meminfo")
 		kb, _ := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
 		return kb << 10
 	}
-	c.eventually("status.memory shows its request", 2*time.Minute, func() (bool, string) {
-		size, m := memSize()
-		return size == "1Gi" && m.OverRequestSince == nil, fmt.Sprintf("%+v", m)
-	})
-
-	// The guest holds 1800 MiB: more than its request. It is grown to its use plus headroom.
-	hold := func() {
-		c.in(ns, "grow", `nohup python3 -c 'import time; b=bytearray(b"\x01")*(1800*2**20); time.sleep(3600)' >/dev/null 2>&1 &`)
+	bootID := func(name string) string {
+		out, _ := c.in(ns, name, "cat /proc/sys/kernel/random/boot_id")
+		return out
 	}
-	hold()
-	c.eventually("grown past its request", 3*time.Minute, func() (bool, string) {
-		_, m := memSize()
-		if m == nil {
-			return false, "no status.memory"
+	for _, name := range silos {
+		c.eventually(name+": status.memory shows its request", 2*time.Minute, func() (bool, string) {
+			m := mem(name)
+			return m != nil && m.Size == "1Gi" && m.OverRequestSince == nil, fmt.Sprintf("%+v", m)
+		})
+	}
+
+	// hold makes the guest hold 1800 MiB, more than its request, 32 MiB every 1.5 s. The agent
+	// looks every 15 s and grows a guest to its use plus 512 MiB of headroom, so a guest at 1Gi
+	// takes about 34 MiB/s; a program that takes memory faster is OOM-killed in its guest before
+	// it has grown (160 MiB/s was). A systemd unit, so it outlives the exec that started it.
+	hold := func(name string) {
+		t.Helper()
+		if out, code := c.in(ns, name, `systemctl stop kvt-hold 2>/dev/null; systemd-run --unit=kvt-hold --collect python3 -c '
+import time
+b = []
+while len(b) < 1800 // 32:
+    try:
+        b.append(bytearray(b"\x01") * (32 << 20))
+    except MemoryError:
+        pass
+    time.sleep(1.5)
+time.sleep(3600)'`); code != 0 {
+			t.Fatalf("starting the holder in %s: exit %d %s", name, code, out)
 		}
-		b, _ := v1.ParseBytes(m.Size)
-		return b >= 2304<<20 && m.OverRequestSince != nil, fmt.Sprintf("%+v", m)
-	})
-	if got := guestTotal(); got < 2<<30 {
-		t.Errorf("the guest has %d MiB after growing", got>>20)
+		time.Sleep(10 * time.Second)
+		if out, _ := c.in(ns, name, "systemctl is-active kvt-hold"); out != "active" {
+			j, _ := c.in(ns, name, "journalctl -u kvt-hold --no-pager -n 30")
+			t.Fatalf("the holder in %s is %q:\n%s", name, out, j)
+		}
+	}
+	release := func(name string) { c.in(ns, name, "systemctl stop kvt-hold || true") }
+
+	// Both hold 1800 MiB at once: both are grown to their use plus headroom.
+	for _, name := range silos {
+		hold(name)
+	}
+	for _, name := range silos {
+		c.eventually(name+" grown past its request", 3*time.Minute, func() (bool, string) {
+			m := mem(name)
+			return size(m) >= 2304<<20 && m.OverRequestSince != nil, fmt.Sprintf("%+v", m)
+		})
+		if got := guestTotal(name); got < 2<<30 {
+			t.Errorf("%s's guest has %d MiB after growing", name, got>>20)
+		}
 	}
 
-	// It frees it: given back down to its request, and no longer over it.
-	c.in(ns, "grow", "pkill -f 'bytea[r]ray' || true")
-	c.eventually("given back to its request", 3*time.Minute, func() (bool, string) {
-		size, m := memSize()
-		return size == "1Gi" && m.OverRequestSince == nil, fmt.Sprintf("%+v", m)
+	// grow frees it: given back down to its request, and no longer over it. stubborn keeps its own.
+	release("grow")
+	c.eventually("grow given back to its request", 3*time.Minute, func() (bool, string) {
+		m := mem("grow")
+		return m != nil && m.Size == "1Gi" && m.OverRequestSince == nil, fmt.Sprintf("%+v", m)
 	})
-	if got := guestTotal(); got > 1100<<20 {
-		t.Errorf("the guest still has %d MiB after giving it back", got>>20)
+	if got := guestTotal("grow"); got > 1100<<20 {
+		t.Errorf("grow's guest still has %d MiB after giving it back", got>>20)
+	}
+	if m := mem("stubborn"); size(m) < 2304<<20 || m.OverRequestSince == nil {
+		t.Errorf("stubborn lost its memory while grow gave its own back: %+v", m)
 	}
 
-	// Over its request for longer than its overRequestTTL: restarted at its request.
-	hold()
-	c.eventually("over its request again", 3*time.Minute, func() (bool, string) {
-		_, m := memSize()
+	// Over their request for longer than their overRequestTTL: both restarted at their request.
+	hold("grow")
+	c.eventually("grow over its request again", 3*time.Minute, func() (bool, string) {
+		m := mem("grow")
 		return m != nil && m.OverRequestSince != nil, fmt.Sprintf("%+v", m)
 	})
-	c.eventually("restarted for its memory", 9*time.Minute, func() (bool, string) {
-		_, m := memSize()
-		return m != nil && m.Restarts == 1 && m.LastRestart != nil, fmt.Sprintf("%+v", m)
-	})
-	c.waitRunning(ns, 10*time.Minute, "grow")
-	c.eventually("running again at its request", 3*time.Minute, func() (bool, string) {
-		cur := c.silo(ns, "grow")
-		m := cur.Status.Memory
-		return m != nil && m.Size == "1Gi" && meta.IsTrue(cur.Status.Conditions, "Ready"), fmt.Sprintf("%+v", m)
-	})
-	if got := guestTotal(); got > 1100<<20 {
-		t.Errorf("after its restart the guest has %d MiB", got>>20)
+	boots := map[string]string{}
+	for _, name := range silos {
+		boots[name] = bootID(name)
 	}
-	if out, _ := c.in(ns, "grow", "pgrep -f 'bytea[r]ray' || echo none"); !strings.Contains(out, "none") {
-		t.Errorf("the holder survived the restart: %s", out)
+	since := time.Now().Add(-time.Minute)
+	for _, name := range []string{"stubborn", "grow"} { // stubborn went over first
+		c.eventually(name+" restarted for its memory", 9*time.Minute, func() (bool, string) {
+			m := mem(name)
+			return m != nil && m.Restarts == 1 && m.LastRestart != nil, fmt.Sprintf("%+v", m)
+		})
+		c.waitRunning(ns, 10*time.Minute, name)
+		c.eventually(name+" running again at its request", 3*time.Minute, func() (bool, string) {
+			cur := c.silo(ns, name)
+			m := cur.Status.Memory
+			return m != nil && m.Size == "1Gi" && meta.IsTrue(cur.Status.Conditions, "Ready"), fmt.Sprintf("%+v", m)
+		})
+		if got := guestTotal(name); got > 1100<<20 {
+			t.Errorf("after its restart %s's guest has %d MiB", name, got>>20)
+		}
+		if b := bootID(name); b == "" || b == boots[name] {
+			t.Errorf("%s's guest did not boot again: boot id %q, before %q", name, b, boots[name])
+		}
+		if out, _ := c.in(ns, name, "systemctl is-active kvt-hold || true"); out == "active" {
+			t.Errorf("the holder in %s survived the restart", name)
+		}
 	}
-	c.expect("the agent said why", c.journal(400), "overRequestTTL 5m")
+	// A guest that powers off ends its VMM itself; only a forced stop has systemd stop the unit
+	// ("Stopping …" in its journal).
+	stopped := func(name string) bool {
+		out := c.mustSh(fmt.Sprintf("journalctl -u %s --since @%d --no-pager -o cat | grep -c '^Stopping ' || true",
+			units[name], since.Unix()))
+		n, _ := strconv.Atoi(strings.TrimSpace(out))
+		return n > 0
+	}
+	if !stopped("stubborn") {
+		t.Errorf("stubborn ignored the power button but its unit was never stopped: no forced stop")
+	}
+	if stopped("grow") {
+		t.Errorf("grow powers off when asked but its unit was stopped: its stop was forced")
+	}
+	c.expect("the agent said why", c.journal(600), "overRequestTTL 5m")
 }
