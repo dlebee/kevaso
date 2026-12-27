@@ -391,7 +391,9 @@ type Credential struct {
 // Taking memory back is safe only down to what the guest uses: below that its guest kernel
 // kills its biggest process (E071). The caller asks for no less than that.
 type MemoryResizer interface {
-	// MemorySize is the memory the silo's guest has now, in bytes. ErrNotRunning when it doesn't run.
+	// MemorySize is the memory the silo's guest was last resized to (or booted with), in bytes,
+	// even while its guest is still plugging or unplugging toward it. ErrNotRunning when it
+	// doesn't run.
 	MemorySize(ctx context.Context, id ID) (int64, error)
 	// ResizeMemory gives the running guest size bytes, between Spec.Memory and Spec.MemoryMax (a
 	// size outside is taken to the nearest end). The guest takes it within a few seconds.

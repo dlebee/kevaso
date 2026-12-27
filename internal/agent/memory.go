@@ -36,6 +36,15 @@ import (
 //     host included: the host only stops growing VMs.
 //
 // A guest that can't be read (it is busy booting, its ssh is down) is left as it is that pass.
+//
+// 15 s is too slow for a program that takes memory quickly: a guest at 1Gi keeps up with about
+// 34 MiB/s, and one taking 160 MiB/s was OOM-killed in its guest before it had grown. So between
+// passes the agent also watches every such VM each MemoryWatchEvery (1 s; watchMemory) from the
+// host side: the VM's working set, a cgroup read. A guest can't use more than the host holds of
+// it (freed pages go back: free page reporting), so while that working set is under the VM's
+// size less memHeadroom the guest can't be near its edge and nothing more is done; once it is
+// over, the guest is read and grown as above. Only grown: giving back and overRequestTTL stay
+// with the pass.
 
 const (
 	// memStep is what sizes are rounded to (virtio-mem plugs in blocks).
@@ -48,10 +57,13 @@ const (
 	memMarginMin = 1 << 30
 	// guestReadTimeout bounds one guest read.
 	guestReadTimeout = 5 * time.Second
+	// memWatchEvery is how often VMs near their edge are looked at between passes (watchMemory).
+	memWatchEvery = time.Second
 )
 
 // memState is what the agent last saw and set of one dynamic-memory VM.
 type memState struct {
+	adjust    sync.Mutex // held while the VM is read and resized (the pass and the watch)
 	mu        sync.Mutex
 	size      int64 // what its guest has now
 	used      int64 // what its guest uses (0: not read yet)
@@ -78,7 +90,7 @@ type memInput struct {
 // limit, grown only as far as the host has room, and taken back only when that frees at least a
 // headroom's worth (no resize for a little).
 func memTarget(in memInput) int64 {
-	head := max(memHeadroomMin, roundUp(in.request/4))
+	head := memHeadroom(in.request)
 	want := min(max(roundUp(in.used+head), in.request), in.max)
 	switch {
 	case want > in.size:
@@ -89,6 +101,9 @@ func memTarget(in memInput) int64 {
 	}
 	return in.size
 }
+
+// memHeadroom is what a VM with this request keeps free over what it uses.
+func memHeadroom(request int64) int64 { return max(memHeadroomMin, roundUp(request/4)) }
 
 // hostRoom is what a host can give a growing VM: its free memory, less its margin, less what its
 // silos may still claim of their requests (reserved by the scheduler, not used yet).
@@ -144,18 +159,122 @@ func (a *Agent) adjustMemory(ctx context.Context) {
 	if len(here) == 0 {
 		return
 	}
+	a.memUnclaimed.Store(unclaimed)
 	room := int64(0)
 	if host.err == nil && host.c.MemoryCapacity > 0 {
 		room = hostRoom(host.c.MemoryCapacity, host.c.Memory, unclaimed)
 	}
 	for _, s := range here {
-		grown := a.adjustOne(ctx, s, room)
+		ms := a.memState(s)
+		ms.adjust.Lock()
+		grown := a.adjustOne(ctx, s, room, false)
+		ms.adjust.Unlock()
 		room -= grown
 	}
 }
 
-// adjustOne decides one VM's memory and says how much it grew.
-func (a *Agent) adjustOne(ctx context.Context, s *v1.Silo, room int64) int64 {
+// RunMemoryWatch watches dynamic-memory VMs between usage passes until ctx ends (Run starts it).
+func (a *Agent) RunMemoryWatch(ctx context.Context) {
+	every := a.MemoryWatchEvery
+	if every == 0 {
+		every = memWatchEvery
+	}
+	if every < 0 {
+		return
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		a.watchMemory(ctx)
+	}
+}
+
+// watchMemory grows the dynamic-memory VMs here that may be near their edge: those whose
+// working set on the host is over their size less their headroom (their guest is read then).
+// Only VMs a usage pass has looked at are watched (their size is known).
+func (a *Agent) watchMemory(ctx context.Context) {
+	if a.silos == nil {
+		return
+	}
+	byUID := map[string]*v1.Silo{}
+	a.memory.Range(func(k, _ any) bool {
+		byUID[k.(string)] = nil
+		return true
+	})
+	if len(byUID) == 0 {
+		return
+	}
+	for _, o := range a.silos.List() {
+		s := o.(*v1.Silo)
+		if _, ok := byUID[s.UID]; ok && s.Status.Host == a.HostName && s.DeletionTimestamp == nil &&
+			s.Status.Phase == PhaseRunning && dynamicMemory(s) {
+			byUID[s.UID] = s
+		}
+	}
+	for _, s := range byUID {
+		if s == nil || !a.nearEdge(ctx, s) {
+			continue
+		}
+		ms := a.memState(s)
+		if !ms.adjust.TryLock() { // the pass is at it now
+			continue
+		}
+		a.adjustOne(ctx, s, a.watchRoom(ctx), true)
+		ms.adjust.Unlock()
+	}
+}
+
+// nearEdge reports whether a VM's guest may be within its headroom of its size: what the host
+// holds of it (its working set) is over its size less its headroom. Not read: no.
+func (a *Agent) nearEdge(ctx context.Context, s *v1.Silo) bool {
+	v, ok := a.memory.Load(s.UID)
+	if !ok {
+		return false
+	}
+	ms := v.(*memState)
+	ms.mu.Lock()
+	size := ms.size
+	ms.mu.Unlock()
+	if size == 0 || size >= memoryMax(s) {
+		return false // not looked at yet, or it can't grow
+	}
+	u, ok := a.Runtimes[s.Spec.Runtime].(kri.Usager)
+	if !ok {
+		return false
+	}
+	rctx, cancel := context.WithTimeout(ctx, usageReadTimeout)
+	defer cancel()
+	use, err := u.Usage(rctx, idOf(s))
+	if err != nil {
+		return false
+	}
+	return use.Memory+memHeadroom(s.Spec.Resources.Requested().Memory) > size
+}
+
+// watchRoom is what the host can give now: its own numbers read again, less what the last pass
+// found its silos may still claim.
+func (a *Agent) watchRoom(ctx context.Context) int64 {
+	var c HostCounters
+	var err error
+	if a.HostUsage != nil {
+		c, err = a.HostUsage(ctx)
+	} else {
+		c, err = readHostCounters(ctx)
+	}
+	if err != nil || c.MemoryCapacity == 0 {
+		return 0
+	}
+	return hostRoom(c.MemoryCapacity, c.Memory, a.memUnclaimed.Load())
+}
+
+// adjustOne decides one VM's memory and says how much it grew; growOnly keeps it from being
+// taken back (the watch). The caller holds its memState's adjust.
+func (a *Agent) adjustOne(ctx context.Context, s *v1.Silo, room int64, growOnly bool) int64 {
 	rt, ok := a.Runtimes[s.Spec.Runtime]
 	if !ok {
 		return 0
@@ -177,6 +296,9 @@ func (a *Agent) adjustOne(ctx context.Context, s *v1.Silo, room int64) int64 {
 	}
 	req := s.Spec.Resources.Requested().Memory
 	target := memTarget(memInput{request: req, max: memoryMax(s), size: size, used: used, room: room})
+	if growOnly && target < size {
+		target = size
+	}
 	if target != size {
 		if err := mr.ResizeMemory(ctx, id, target); err != nil {
 			a.log("silo %s/%s: memory %s → %s: %v", s.Namespace, s.Name, v1.FormatBytes(size), v1.FormatBytes(target), err)

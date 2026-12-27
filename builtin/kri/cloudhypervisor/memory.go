@@ -23,8 +23,11 @@ func maxMiB(spec kri.Spec, mem int64) int64 {
 	return spec.MemoryMax >> 20
 }
 
-// MemorySize implements kri.MemoryResizer: what its VMM says the guest has now
-// (memory_actual_size: its size plus what is plugged).
+// MemorySize implements kri.MemoryResizer: the size the VM was last resized to, its boot size
+// plus what is asked plugged (config.memory size + hotplugged_size). Not memory_actual_size:
+// that is what the guest has finished plugging or unplugging, and lags a shrink by seconds. A
+// guest that takes memory right after it was asked to give some back looked bigger than it was
+// to be, wasn't grown, and was OOM-killed at the size it shrank to.
 func (r *Runtime) MemorySize(ctx context.Context, id kri.ID) (int64, error) {
 	if _, ok := r.state(id); !ok {
 		return 0, fmt.Errorf("%s: %w", id, kri.ErrNotFound)
@@ -37,21 +40,26 @@ func (r *Runtime) MemorySize(ctx context.Context, id kri.ID) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("%s: ch-remote info: %w", id, err)
 	}
-	return actualSize(out)
+	return requestedSize(out)
 }
 
-// actualSize reads memory_actual_size out of ch-remote info.
-func actualSize(info []byte) (int64, error) {
+// requestedSize reads config.memory size plus hotplugged_size out of ch-remote info.
+func requestedSize(info []byte) (int64, error) {
 	var v struct {
-		MemoryActualSize int64 `json:"memory_actual_size"`
+		Config struct {
+			Memory struct {
+				Size           int64 `json:"size"`
+				HotpluggedSize int64 `json:"hotplugged_size"`
+			} `json:"memory"`
+		} `json:"config"`
 	}
 	if err := json.Unmarshal(info, &v); err != nil {
 		return 0, fmt.Errorf("ch-remote info: %w", err)
 	}
-	if v.MemoryActualSize <= 0 {
-		return 0, fmt.Errorf("ch-remote info says no memory_actual_size")
+	if v.Config.Memory.Size <= 0 {
+		return 0, fmt.Errorf("ch-remote info says no config.memory.size")
 	}
-	return v.MemoryActualSize, nil
+	return v.Config.Memory.Size + v.Config.Memory.HotpluggedSize, nil
 }
 
 // ResizeMemory implements kri.MemoryResizer: ch-remote resize --memory, held between its size
