@@ -70,3 +70,12 @@ func BackdateOverRequest(a *Agent, uid string, d time.Duration) bool {
 	ms.overSince = &t
 	return true
 }
+
+// MemoryPass is one usage pass and the dynamic-memory pass after it (RunUsage's work, once).
+func MemoryPass(a *Agent, ctx context.Context) {
+	a.sampleUsage(ctx, time.Now())
+	a.adjustMemory(ctx)
+}
+
+// WatchMemory is one look of the dynamic-memory watch (RunMemoryWatch's work, once).
+func WatchMemory(a *Agent, ctx context.Context) { a.watchMemory(ctx) }

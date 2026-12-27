@@ -78,7 +78,8 @@ func TestResizeMemory(t *testing.T) {
 			}
 			return "inactive", errors.New("exit 3")
 		case strings.HasSuffix(cmd, " info"):
-			return `{"config":{"memory":{"size":2147483648}},"memory_actual_size":6442450944}`, nil
+			// asked 6Gi; the guest is still giving back what it had over that
+			return `{"config":{"memory":{"size":2147483648,"hotplugged_size":4294967296}},"memory_actual_size":8589934592}`, nil
 		}
 		return "", nil
 	}
@@ -113,11 +114,15 @@ func TestResizeMemory(t *testing.T) {
 	}
 }
 
-func TestActualSize(t *testing.T) {
-	if _, err := actualSize([]byte(`{"memory_actual_size":0}`)); err == nil {
+func TestRequestedSize(t *testing.T) {
+	// Never resized: hotplugged_size is null.
+	if got, err := requestedSize([]byte(`{"config":{"memory":{"size":1073741824,"hotplugged_size":null}},"memory_actual_size":1073741824}`)); err != nil || got != 1<<30 {
+		t.Errorf("never resized: %d, %v", got, err)
+	}
+	if _, err := requestedSize([]byte(`{"config":{"memory":{"size":0}}}`)); err == nil {
 		t.Error("0 taken")
 	}
-	if _, err := actualSize([]byte(`not json`)); err == nil {
+	if _, err := requestedSize([]byte(`not json`)); err == nil {
 		t.Error("garbage taken")
 	}
 }

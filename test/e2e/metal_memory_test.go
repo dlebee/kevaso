@@ -84,10 +84,10 @@ systemctl restart systemd-logind`); code != 0 {
 		})
 	}
 
-	// hold makes the guest hold 1800 MiB, more than its request, 32 MiB every 1.5 s. The agent
-	// looks every 15 s and grows a guest to its use plus 512 MiB of headroom, so a guest at 1Gi
-	// takes about 34 MiB/s; a program that takes memory faster is OOM-killed in its guest before
-	// it has grown (160 MiB/s was). A systemd unit, so it outlives the exec that started it.
+	// hold makes the guest hold 1800 MiB, more than its request, 32 MiB every 0.2 s: 160 MiB/s,
+	// the way a program loading data takes it. Usage passes come every 15 s, too late for that
+	// (the guest's OOM killer ended it in 6 s before the agent watched VMs between passes); the
+	// watch looks every second. A systemd unit, so it outlives the exec that started it.
 	hold := func(name string) {
 		t.Helper()
 		if out, code := c.in(ns, name, `systemctl stop kvt-hold 2>/dev/null; systemd-run --unit=kvt-hold --collect python3 -c '
@@ -98,7 +98,7 @@ while len(b) < 1800 // 32:
         b.append(bytearray(b"\x01") * (32 << 20))
     except MemoryError:
         pass
-    time.sleep(1.5)
+    time.sleep(0.2)
 time.sleep(3600)'`); code != 0 {
 			t.Fatalf("starting the holder in %s: exit %d %s", name, code, out)
 		}
