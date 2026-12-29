@@ -52,29 +52,37 @@ contexts:
 
 A program that holds a cluster's admin sign-in says so in a file of its own in
 `~/.kevaso/clusters.d/` (`$KVOADM_HOME/clusters.d/`), never in the cluster's folder, which may be a
-team's repository. Entries are keyed by the `cluster:` of the folder's cluster.yaml:
+team's repository. An entry names the folder it is for:
 
 ```yaml
 clusters:
   home:
-    ca: sha256:…   # the cluster CA's fingerprint
+    dir: /Users/bob/infra/clusters/home   # the cluster folder, a full path
+    ca: sha256:…                          # the cluster CA's fingerprint
     proxy:
       socket: /Users/bob/.some-program/kvoadm.sock
       cluster: home
 ```
 
-- **The CA, not only the name.** Two folders can both call their cluster `home`, so an entry names
-  the cluster CA's fingerprint as well, and kvoadm takes it only for a folder whose cluster.yaml has
-  that CA. The same ownership rules as config.d apply to these files and the socket.
-
+- **The folder, its name and its CA.** cluster.yaml is the team's file, so what it says alone never
+  picks whose admin sign-in is used. An entry counts only for the folder its `dir` names (links
+  followed), and only while that folder's cluster.yaml has the entry's name and CA. Another folder
+  that calls itself the same cluster gets nothing from it; the folder itself, changed to another
+  name or CA, is refused.
+- The same ownership rules as config.d apply to these files and the socket. A file in clusters.d
+  that can't be read (another account's, others can write it, an unknown field, broken YAML) is an
+  error for every folder until it is fixed or removed: no folder falls back to SSH or a credential.
+- `kvoadm init --from` refuses for a cluster whose CA an entry names, in any folder.
 - What kvoadm sends to the control plane goes to the socket, in the form above, with no
-  credential. `kvoadm kvo` writes a kvo-admin.yaml whose context is the same proxy.
+  credential. `kvoadm kvo` writes a kvo-admin.yaml whose context is the same proxy, and which doesn't read a
+  config.d (`ignore-config-d: true`): the folder may be a repository that ships one.
 - **No SSH.** The program holds the admin's SSH key too, and nothing passes SSH through a proxy
-  yet: every command that would log in to a machine is refused, before any key is looked for.
+  yet: every command that would log in to a machine is refused on the folder it acts on, before any
+  key is looked for.
 - kvoadm writes no admin credential beside a proxy, and a local.yaml that names one as well is an
   error: keep one.
-- An entry that can't be used (two files naming the cluster, a socket that isn't a full path) still
-  counts as a proxy, and every use says why: nothing falls back to a credential or to SSH.
+- An entry that can't be used (two entries for one folder, no dir or CA, a socket that isn't a full
+  path) still counts as a proxy, and every use says why: nothing falls back to a credential or to SSH.
 - Otherwise the proxy decides what passes: what it refuses is its `ProxyRefused`.
 
 ## Protocol

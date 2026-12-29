@@ -86,7 +86,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if len(args) == 0 || args[0] != "init" {
 		rest, dir, err := takeClusterDir(args)
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 2
 		}
 		args, ctx = rest, withClusterDir(ctx, dir)
@@ -96,14 +96,14 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if addressCommand(args) {
 		rest, name, err := takeCluster(args)
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 2
 		}
 		args, ctx = rest, withCluster(ctx, name)
 	}
 	if len(args) > 0 && args[0] == "host" {
 		if err := hostCmd(ctx, args[1:], stdin, stdout); err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
@@ -115,28 +115,28 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		case errors.As(err, &code):
 			return int(code)
 		case err != nil:
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
 	}
 	if len(args) > 0 && args[0] == "admins" {
 		if err := adminsCmd(ctx, args[1:], stdin, stdout); err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
 	}
 	if len(args) > 0 && args[0] == "kms" {
 		if err := kmsCmd(ctx, args[1:], stdin, stdout); err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
 	}
 	if len(args) > 0 && args[0] == "backup" {
 		if err := backupCmd(ctx, args[1:], stdin, stdout); err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
@@ -146,7 +146,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			_, _ = fmt.Fprintln(stdout, "Dry run: nothing was changed.")
 			return 0
 		} else if err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
@@ -156,14 +156,14 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			_, _ = fmt.Fprintln(stdout, "Dry run: nothing was changed.")
 			return 0
 		} else if err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
 	}
 	if len(args) > 0 && args[0] == "upgrade" {
 		if err := upgradeCmd(ctx, args[1:], stdin, stdout); err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
@@ -173,21 +173,21 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			_, _ = fmt.Fprintln(stdout, "Dry run: nothing was changed.")
 			return 0
 		} else if err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
 	}
 	if len(args) > 0 && args[0] == "users" {
 		if err := usersCmd(ctx, args[1:], stdin, stdout); err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
 	}
 	if len(args) > 0 && args[0] == "restore" {
 		if err := restoreCmd(ctx, args[1:], stdout); err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
@@ -198,7 +198,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	o, err := parseFolderInit(args[1:])
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+		_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 		return 2
 	}
 	run := initFolder
@@ -206,7 +206,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		run = rebuildFolder
 	}
 	if err := run(ctx, o, stdin, stdout); err != nil {
-		_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+		_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 		return 1
 	}
 	return 0

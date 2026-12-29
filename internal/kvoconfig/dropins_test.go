@@ -152,7 +152,18 @@ func TestDropInsRefuse(t *testing.T) {
 }
 
 func TestPrintable(t *testing.T) {
-	if got := printable("a\x1b[31mb\r\x07\u202ec\x9b\nd\te\xff"); got != "a[31mbc\nd\te" {
+	if got := Printable("a\x1b[31mb\r\x07\u202ec\x9b\nd\te\xff"); got != "a[31mbc\nd\te" {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestIgnoreConfigD(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	write(t, path, "ignore-config-d: true\n")
+	write(t, filepath.Join(dir, DropInDir, "a.yaml"), "contexts:\n  x: { proxy: { socket: '"+filepath.Join(dir, "s")+"', cluster: home } }\n")
+	c, err := Load(path)
+	if err != nil || len(c.Contexts) != 0 {
+		t.Fatalf("%+v %v", c.Contexts, err)
 	}
 }

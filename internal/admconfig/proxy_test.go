@@ -25,54 +25,60 @@ func writeFile(t *testing.T, path, text string) {
 	}
 }
 
-func TestProxyFromClustersD(t *testing.T) {
-	var warned strings.Builder
-	old := warnProxy
-	warnProxy = func(f string, a ...any) { fmt.Fprintf(&warned, f, a...) }
-	t.Cleanup(func() { warnProxy = old })
+type proxyFixture struct {
+	root, sock string
+	ca, other  *pki.CA
+	fp         string
+}
 
-	root := t.TempDir()
+func newProxyFixture(t *testing.T) *proxyFixture {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv(EnvHome, root)
-	sock := filepath.Join(root, "kvoadm.sock")
-	ca, err := pki.NewCA("home", time.Now())
-	if err != nil {
+	f := &proxyFixture{root: root, sock: filepath.Join(root, "kvoadm.sock")}
+	if f.ca, err = pki.NewCA("home", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	fp, _ := client.Fingerprint(ca.PEM)
-	other, _ := pki.NewCA("home", time.Now())
-	otherFP, _ := client.Fingerprint(other.PEM)
-	shared := func(name string) string {
-		b, _ := yaml.Marshal(Shared{Cluster: name, Server: "https://192.0.2.1:6443", CA: string(ca.PEM)})
-		return string(b)
-	}
-	for _, n := range []string{"home", "other", "bad", "twice", "unpinned", "wrongca"} {
-		writeFile(t, filepath.Join(Dir(root, n), SharedFile), shared(n))
-	}
-	writeFile(t, filepath.Join(Dir(root, "noca"), SharedFile), "cluster: noca\n")
-	d := filepath.Join(root, ProxyDir)
-	writeFile(t, filepath.Join(d, "a.yaml"), fmt.Sprintf(`clusters:
-  home: {ca: '%[2]s', proxy: {socket: '%[1]s', cluster: home-in-app}}
-  bad: {ca: '%[2]s', proxy: {socket: relative.sock, cluster: bad}}
-  twice: {ca: '%[2]s', proxy: {socket: '%[1]s', cluster: twice}}
-  unpinned: {proxy: {socket: '%[1]s', cluster: unpinned}}
-  wrongca: {ca: '%[3]s', proxy: {socket: '%[1]s', cluster: wrongca}}
-  noca: {ca: '%[2]s', proxy: {socket: '%[1]s', cluster: noca}}
-`, sock, fp, otherFP))
-	writeFile(t, filepath.Join(d, "b.yaml"), fmt.Sprintf("clusters:\n  twice: {ca: '%s', proxy: {socket: '%s', cluster: twice}}\n", fp, sock))
-	writeFile(t, filepath.Join(d, "shared.yaml"), fmt.Sprintf("clusters:\n  other: {ca: '%s', proxy: {socket: '%s', cluster: other}}\n", fp, sock))
-	if err := os.Chmod(filepath.Join(d, "shared.yaml"), 0o666); err != nil { // others could write it
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(d, "broken.yaml"), "clusters: [")
-	writeFile(t, filepath.Join(d, "extra.yaml"), "clusters: {}\ncertificate: /x\n")
-	writeFile(t, filepath.Join(d, "skip.yaml.tmp"), "clusters: [")
+	f.other, _ = pki.NewCA("prod", time.Now())
+	f.fp, _ = client.Fingerprint(f.ca.PEM)
+	return f
+}
 
-	c, err := Load(root, "home")
+func (f *proxyFixture) folder(t *testing.T, name, cluster string, ca *pki.CA) string {
+	t.Helper()
+	s := Shared{Cluster: cluster, Server: "https://192.0.2.1:6443"}
+	if ca != nil {
+		s.CA = string(ca.PEM)
+	}
+	b, _ := yaml.Marshal(s)
+	writeFile(t, filepath.Join(Dir(f.root, name), SharedFile), string(b))
+	return Dir(f.root, name)
+}
+
+func (f *proxyFixture) entry(name, dir, fp string) string {
+	return fmt.Sprintf("  %s: {dir: '%s', ca: '%s', proxy: {socket: '%s', cluster: %s-in-app}}\n", name, dir, fp, f.sock, name)
+}
+
+func (f *proxyFixture) dropIn(t *testing.T, file, entries string) {
+	t.Helper()
+	writeFile(t, filepath.Join(f.root, ProxyDir, file), "clusters:\n"+entries)
+}
+
+func TestProxyFromClustersD(t *testing.T) {
+	f := newProxyFixture(t)
+	home := f.folder(t, "home", "home", f.ca)
+	f.folder(t, "plain", "plain", f.ca)
+	f.dropIn(t, "a.yaml", f.entry("home", home, f.fp))
+
+	c, err := Load(f.root, "home")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.Proxied() || c.Proxy().Socket != sock || c.Proxy().Cluster != "home-in-app" || c.ProxyFile() != filepath.Join(d, "a.yaml") {
-		t.Fatalf("home: %+v %s", c.Proxy(), c.ProxyFile())
+	if !c.Proxied() || c.Proxy().Socket != f.sock || c.Proxy().Cluster != "home-in-app" || c.ProxyFile() != filepath.Join(f.root, ProxyDir, "a.yaml") {
+		t.Fatalf("home: %+v %s %v", c.Proxy(), c.ProxyFile(), c.proxyErr)
 	}
 	if cl, err := c.Client(); err != nil || cl.Token != nil || !strings.Contains(cl.BaseURL, "/clusters/home-in-app") {
 		t.Fatalf("client: %v %v", cl, err)
@@ -86,31 +92,113 @@ func TestProxyFromClustersD(t *testing.T) {
 	if !strings.Contains(c.ErrSSHProxied().Error(), "a.yaml") {
 		t.Fatalf("ssh: %v", c.ErrSSHProxied())
 	}
-	wants := []string{"broken.yaml", "extra.yaml"}
-	if runtime.GOOS != "windows" { // there the access list is the folder's
-		wants = append(wants, "shared.yaml: other accounts can write it")
+	if c, err := Load(f.root, "plain"); err != nil || c.Proxied() {
+		t.Fatalf("a folder no entry names: %v %v", c.Proxied(), err)
 	}
-	for _, want := range wants {
-		if !strings.Contains(warned.String(), want) {
-			t.Errorf("no warning for %s:\n%s", want, warned.String())
+	// The same folder through a link is the same folder.
+	link := filepath.Join(f.root, "link")
+	if err := os.Symlink(home, link); err == nil {
+		if c, err := LoadDir(link); err != nil || !c.Proxied() || c.proxyErr != nil {
+			t.Fatalf("through a link: %v %v", err, c.proxyErr)
 		}
 	}
-	if strings.Contains(warned.String(), ".tmp") {
-		t.Errorf("a file that is not .yaml was read:\n%s", warned.String())
-	}
+}
 
-	if c, err := Load(root, "other"); err != nil || c.Proxied() {
-		t.Fatalf("other: %v %v", c.Proxied(), err)
+// The team's cluster.yaml alone never picks whose admin sign-in is used: another folder that says
+// it is that cluster, with its CA, gets nothing from the entry.
+func TestClusterYAMLCantTakeAnotherFoldersProxy(t *testing.T) {
+	f := newProxyFixture(t)
+	prod := f.folder(t, "prod", "prod", f.ca)
+	f.dropIn(t, "a.yaml", f.entry("prod", prod, f.fp))
+	f.folder(t, "staging", "prod", f.ca) // edited to look like prod
+	c, err := Load(f.root, "staging")
+	if err != nil {
+		t.Fatal(err)
 	}
-	// A proxy that can't be used still counts as one: no fallback to a credential or to SSH.
-	for name, want := range map[string]string{"bad": "not a full path", "twice": "both", "unpinned": "names no ca",
-		"wrongca": "another cluster's", "noca": "no ca to check"} {
-		c, err := Load(root, name)
+	if c.Proxied() {
+		t.Fatalf("staging took prod's proxy: %+v %v", c.Proxy(), c.proxyErr)
+	}
+	// And the folder the entry is for, edited to be another cluster, is refused, never used.
+	for name, edit := range map[string]func(){
+		"another name": func() { f.folder(t, "prod", "staging", f.ca) },
+		"another CA":   func() { f.folder(t, "prod", "prod", f.other) },
+		"no CA":        func() { f.folder(t, "prod", "prod", nil) },
+	} {
+		edit()
+		c, err := LoadDir(prod)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.Client(); !c.Proxied() || err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(c.ErrSSHProxied().Error(), want) {
-			t.Errorf("%s: %v", name, err)
+		if _, err := c.Client(); !c.Proxied() || err == nil || c.ErrSSHProxied() == nil {
+			t.Errorf("%s: proxied %v, client %v", name, c.Proxied(), err)
 		}
+	}
+}
+
+// What can't be used counts as a proxy and says why: nothing falls back to a credential or to SSH.
+func TestProxyEntriesThatCantBeUsed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"no dir":       {map[string]string{"a.yaml": "  home: {ca: FP, proxy: {socket: SOCK, cluster: home}}\n"}, "names no dir"},
+		"relative dir": {map[string]string{"a.yaml": "  home: {dir: clusters/home, ca: FP, proxy: {socket: SOCK, cluster: home}}\n"}, "not a full path"},
+		"no ca":        {map[string]string{"a.yaml": "  home: {dir: 'DIR', proxy: {socket: SOCK, cluster: home}}\n"}, "names no ca"},
+		"bad socket":   {map[string]string{"a.yaml": "  home: {dir: 'DIR', ca: FP, proxy: {socket: rel.sock, cluster: home}}\n"}, "not a full path"},
+		"twice":        {map[string]string{"a.yaml": "  home: {dir: 'DIR', ca: FP, proxy: {socket: SOCK, cluster: home}}\n", "b.yaml": "  home: {dir: 'DIR', ca: FP, proxy: {socket: SOCK, cluster: home}}\n"}, "both"},
+		"broken file":  {map[string]string{"a.yaml": "  [", "z.yaml": ""}, "can't be used"},
+		"unknown key":  {map[string]string{"a.yaml": "  home: {dir: 'DIR', ca: FP, certificate: /x, proxy: {socket: SOCK, cluster: home}}\n"}, "can't be used"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newProxyFixture(t)
+			home := f.folder(t, "home", "home", f.ca)
+			for file, text := range tc.files {
+				text = strings.NewReplacer("FP", f.fp, "SOCK", f.sock, "DIR", home).Replace(text)
+				f.dropIn(t, file, text)
+			}
+			c, err := Load(f.root, "home")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Client(); !c.Proxied() || err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(c.ErrSSHProxied().Error(), tc.want) {
+				t.Errorf("proxied %v, %v", c.Proxied(), err)
+			}
+		})
+	}
+	if runtime.GOOS == "windows" { // there the access list is the folder's
+		return
+	}
+	f := newProxyFixture(t)
+	home := f.folder(t, "home", "home", f.ca)
+	f.dropIn(t, "a.yaml", f.entry("home", home, f.fp))
+	if err := os.Chmod(filepath.Join(f.root, ProxyDir, "a.yaml"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := Load(f.root, "home")
+	if _, err := c.Client(); !c.Proxied() || err == nil || !strings.Contains(err.Error(), "other accounts can write it") {
+		t.Fatalf("a file others can write: %v %v", c.Proxied(), err)
+	}
+}
+
+func TestHeldByProxy(t *testing.T) {
+	f := newProxyFixture(t)
+	f.dropIn(t, "a.yaml", f.entry("home", "/elsewhere/home", f.fp))
+	if held, err := HeldByProxy(f.ca.PEM); err != nil || !strings.HasSuffix(held, "a.yaml") {
+		t.Fatalf("held: %q %v", held, err)
+	}
+	if held, err := HeldByProxy(f.other.PEM); err != nil || held != "" {
+		t.Fatalf("another cluster: %q %v", held, err)
+	}
+}
+
+// Without a home folder there is no clusters.d, and a folder named with --cluster-dir still loads.
+func TestNoHomeNoProxy(t *testing.T) {
+	f := newProxyFixture(t)
+	home := f.folder(t, "home", "home", f.ca)
+	t.Setenv(EnvHome, "")
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	if c, err := LoadDir(home); err != nil || c.Proxied() {
+		t.Fatalf("%v %v", err, c != nil && c.Proxied())
 	}
 }

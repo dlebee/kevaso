@@ -232,13 +232,12 @@ func LoadDir(dir string) (*Config, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	root, err := Root()
-	if err != nil {
-		return nil, err
-	}
-	// A clusters.d that names this cluster wrongly still counts as a proxy, and every use says why:
+	// A clusters.d that names this folder wrongly still counts as a proxy, and every use says why:
 	// the folder's other commands keep working, and none falls back to SSH or to a credential.
-	c.proxy, c.proxyFrom, c.proxyErr = findProxy(root, c.Shared.Cluster, c.CAPEM())
+	// With no home folder there is no clusters.d to look in.
+	if root, err := Root(); err == nil {
+		c.proxy, c.proxyFrom, c.proxyErr = findProxy(root, dir, c.Shared.Cluster, c.CAPEM())
+	}
 	return c, nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -106,7 +107,7 @@ func TestProxiedAdmin(t *testing.T) {
 	files := map[string]string{
 		filepath.Join(dir, "cluster.yaml"):            string(shared),
 		filepath.Join(dir, "local.yaml"):              "admin: bob\n",
-		filepath.Join(home, "clusters.d", "app.yaml"): "clusters:\n  home:\n    ca: " + fp + "\n    proxy:\n      socket: '" + p.sock + "'\n      cluster: home\n",
+		filepath.Join(home, "clusters.d", "app.yaml"): "clusters:\n  home:\n    dir: '" + dir + "'\n    ca: " + fp + "\n    proxy:\n      socket: '" + p.sock + "'\n      cluster: home\n",
 	}
 	for f, text := range files {
 		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
@@ -138,12 +139,36 @@ func TestProxiedAdmin(t *testing.T) {
 	}
 	p.locked.Store(false)
 
-	// SSH never goes through a proxy: refused before any machine is tried.
-	for _, args := range [][]string{{"reset", "home1", "--yes"}, {"admins", "sync"}, {"users", "resign", "home1", "--name", "bob"}} {
+	// SSH never goes through a proxy: refused before any machine is tried, also when the folder is
+	// picked with --cluster among several, or another is named in the environment.
+	other := filepath.Join(home, "clusters", "other")
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "cluster.yaml"), []byte("cluster: other\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KVOADM_CLUSTER", "other")
+	for _, args := range [][]string{{"reset", "home1", "--yes", "--cluster", "home"}, {"admins", "sync", "--cluster", "home"},
+		{"users", "resign", "home1", "--name", "bob", "--cluster", "home"}, {"host", "reconnect", "home1", "--cluster", "home"}} {
 		code, _, errs := run(args...)
 		if code == 0 || !strings.Contains(errs, "doesn't log in to machines over SSH through one") {
 			t.Errorf("%v: %d %s", args, code, errs)
 		}
+	}
+	// What upgrade and admins sync dial with refuses on the folder it is given, whatever the
+	// environment names.
+	kc, err := admconfig.LoadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := dialHostAt(ctx, kc, &v1.Host{ObjectMeta: meta.ObjectMeta{Name: "home1"}}, InitOptions{}, strings.NewReader(""), io.Discard); err == nil ||
+		!strings.Contains(err.Error(), "over SSH through one") {
+		t.Errorf("dialHostAt: %v", err)
+	}
+	t.Setenv("KVOADM_CLUSTER", "")
+	if raw, _ := os.ReadFile(filepath.Join(dir, "kvo-admin.yaml")); !strings.Contains(string(raw), "ignore-config-d: true") {
+		t.Errorf("kvo-admin.yaml reads the folder's config.d:\n%s", raw)
 	}
 	if p.withAuth.Load() != 0 {
 		t.Errorf("%d requests carried a credential to the proxy", p.withAuth.Load())
@@ -153,7 +178,7 @@ func TestProxiedAdmin(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "local.yaml"), []byte("admin: bob\ncertificate: admin.crt\nkey: admin.key\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, errs := run("host", "list"); code == 0 || !strings.Contains(errs, "keep one") {
+	if code, _, errs := run("host", "list", "--cluster", "home"); code == 0 || !strings.Contains(errs, "keep one") {
 		t.Fatalf("both: %d %s", code, errs)
 	}
 }

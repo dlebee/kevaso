@@ -198,7 +198,7 @@ func TestProxiedContextEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, admconfig.ProxyDir, "admin-program.yaml"),
-		[]byte("clusters:\n  home:\n    ca: "+fp+"\n    proxy:\n      socket: '"+david.sock+"'\n      cluster: home\n"), 0o600); err != nil {
+		[]byte("clusters:\n  home:\n    dir: '"+kc.Folder()+"'\n    ca: "+fp+"\n    proxy:\n      socket: '"+david.sock+"'\n      cluster: home\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if out, errs, code := run(c.ctx, kvoadmCmd, "", "kvo", "get", "namespaces"); code != 0 || !strings.Contains(out, "payments") {

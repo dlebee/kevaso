@@ -30,10 +30,10 @@ import (
 
 // warnFile is where a file in config.d that can't be used is reported, with what could drive a
 // terminal taken out: the names in it are another program's. Tests replace it.
-var warnFile = func(format string, args ...any) { fmt.Fprint(os.Stderr, printable(fmt.Sprintf(format, args...))) }
+var warnFile = func(format string, args ...any) { fmt.Fprint(os.Stderr, Printable(fmt.Sprintf(format, args...))) }
 
-// printable is s without control characters but newline and tab, C1 controls or bidi overrides.
-func printable(s string) string {
+// Printable is s without control characters but newline and tab, C1 controls or bidi overrides.
+func Printable(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
 		case r == '\n' || r == '\t':
@@ -96,6 +96,9 @@ type Config struct {
 	Contexts       map[string]Context `yaml:"contexts"`
 	// Namespaces are the default namespaces (kvo ns) of contexts from config.d, whose files aren't kvo's.
 	Namespaces map[string]string `yaml:"namespaces,omitempty"`
+	// IgnoreConfigD says config.d is not read: for a config kvoadm writes into a cluster folder,
+	// which may be a repository that ships one of its own.
+	IgnoreConfigD bool `yaml:"ignore-config-d,omitempty"`
 }
 
 // Path is $KVO_CONFIG, or ~/.kevaso/config.yaml.
@@ -113,7 +116,7 @@ func Path() (string, error) {
 // Load reads the config and the contexts in config.d next to it. A missing file is an empty config.
 func Load(path string) (Config, error) {
 	c, err := loadFile(path)
-	if err == nil {
+	if err == nil && !c.IgnoreConfigD {
 		c.addDropIns(filepath.Join(filepath.Dir(path), DropInDir))
 	}
 	return c, err

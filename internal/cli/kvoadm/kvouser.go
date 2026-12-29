@@ -63,7 +63,7 @@ func adminKvoConfig(kc *admconfig.Config) (string, error) {
 		if _, err := kc.Client(); err != nil {
 			return "", err
 		}
-		cfg := kvoconfig.Config{CurrentContext: kc.Cluster(), Contexts: map[string]kvoconfig.Context{kc.Cluster(): {Proxy: kc.Proxy()}}}
+		cfg := kvoconfig.Config{CurrentContext: kc.Cluster(), Contexts: map[string]kvoconfig.Context{kc.Cluster(): {Proxy: kc.Proxy()}}, IgnoreConfigD: true}
 		if err := cfg.Save(path); err != nil {
 			return "", err
 		}
@@ -78,7 +78,7 @@ func adminKvoConfig(kc *admconfig.Config) (string, error) {
 	}
 	ctx := kc.Context()
 	ctx.CA = ca
-	cfg := kvoconfig.Config{CurrentContext: kc.Cluster(), Contexts: map[string]kvoconfig.Context{kc.Cluster(): ctx}}
+	cfg := kvoconfig.Config{CurrentContext: kc.Cluster(), Contexts: map[string]kvoconfig.Context{kc.Cluster(): ctx}, IgnoreConfigD: true}
 	if err := cfg.Save(path); err != nil {
 		return "", err
 	}
@@ -142,3 +142,7 @@ func KvoRenewHint(target, user, server string) string {
 	}
 	return "kvoadm users resign " + target + " --name " + user + " --kvo"
 }
+
+// errText is an error as kvoadm prints it, with what could drive the terminal taken out: it can
+// carry a cluster's words, or another program's file names and text (clusters.d).
+func errText(err error) string { return kvoconfig.Printable(err.Error()) }

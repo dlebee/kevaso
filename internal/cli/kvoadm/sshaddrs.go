@@ -70,6 +70,9 @@ func pinnedHostKey(cfg *admconfig.Config, h *v1.Host) string {
 // host key. base carries the SSH key, password choice and the rest; its user, address and port
 // are each target's. It returns the options it connected with.
 func dialHostAt(ctx context.Context, cfg *admconfig.Config, h *v1.Host, base InitOptions, stdin io.Reader, out io.Writer) (*sshboot.Conn, InitOptions, error) {
+	if cfg != nil && cfg.Proxied() { // the folder this command holds, whatever --cluster or the environment say
+		return nil, base, cfg.ErrSSHProxied()
+	}
 	base.direct = true // each address is dialled as given
 	if cfg != nil && base.keys == "" {
 		base.keys = cfg.Folder()
