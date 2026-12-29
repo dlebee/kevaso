@@ -70,8 +70,8 @@ clusters:
   folder however its path is spelled: links, case, Unicode form), and only while that folder's cluster.yaml has the entry's name and CA. Another folder
   that calls itself the same cluster gets nothing from it; the folder itself, changed to another
   name or CA, is refused.
-- Files named `*.yaml` or `*.yml` are read, one YAML document each; names that start with a dot
-  (editor and OS files) are not. A folder that is there but can't be loaded never counts as "no
+- Files named `*.yaml` or `*.yml` are read, one YAML document each; an editor's lock file (`.#…`)
+  and macOS's metadata (`._…`) are not. A `dir` that can't be looked at stops every folder. A folder that is there but can't be loaded never counts as "no
   folder": SSH stays refused.
 - The same ownership rules as config.d apply to these files and the socket. A file in clusters.d
   that can't be read (another account's, others can write it, an unknown field, broken YAML) is an
@@ -82,7 +82,9 @@ clusters:
   config.d (`ignore-config-d: true`): the folder may be a repository that ships one.
 - **No SSH.** The program holds the admin's SSH key too, and nothing passes SSH through a proxy
   yet: every command that would log in to a machine is refused on the folder it acts on, before any
-  key is looked for.
+  key is looked for. A folder that doesn't load (a merge conflict in its cluster.yaml) still counts
+  when an entry names it. `kvoadm init --from` is the exception: which cluster it rebuilds is known
+  only from the machines, so it reads them over SSH first, and refuses before it writes anything.
 - kvoadm writes no admin credential beside a proxy, and a local.yaml that names one as well is an
   error: keep one.
 - An entry that can't be used (two entries for one folder, no dir or CA, a socket that isn't a full

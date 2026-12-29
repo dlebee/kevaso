@@ -196,4 +196,64 @@ func TestProxiedAdmin(t *testing.T) {
 			t.Errorf("%v with a broken cluster.yaml: %d %s", args, code, errs)
 		}
 	}
+
+	// A folder kvoadm finds only from where it runs (a repository's), with a merge conflict in its
+	// cluster.yaml: Locate can't see it, but clusters.d names it, so SSH stays refused.
+	repo := filepath.Join(t.TempDir(), "infra")
+	if err := os.MkdirAll(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "cluster.yaml"), []byte("<<<<<<< HEAD\ncluster: home\n=======\ncluster: prod\n>>>>>>> x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "clusters.d", "app.yaml"), []byte("clusters:\n  home:\n    dir: '"+repo+"'\n    ca: "+fp+"\n    proxy:\n      socket: '"+p.sock+"'\n      cluster: home\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	if code, _, errs := run("reset", "root@192.0.2.9", "--ssh-key", key, "--yes"); code == 0 || !strings.Contains(errs, "names it as a proxied folder") {
+		t.Errorf("a conflicted cluster.yaml found from the current directory: %d %s", code, errs)
+	}
+}
+
+// Run from a proxied folder that doesn't load, with one healthy folder in ~/.kevaso/clusters: that
+// one would load in its place, so SSH is refused; naming a cluster acts on that cluster as asked.
+func TestProxiedFolderThatDoesntLoadIsNotReplaced(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("KVOADM_HOME", home)
+	for _, k := range []string{"KVOADM_CLUSTER", "KVOADM_CLUSTER_DIR"} {
+		t.Setenv(k, "")
+	}
+	ca, err := pki.NewCA("home", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp, _ := client.Fingerprint(ca.PEM)
+	lab, _ := yaml.Marshal(admconfig.Shared{Cluster: "lab", Server: "https://192.0.2.1:6443", CA: string(ca.PEM)})
+	repo := filepath.Join(t.TempDir(), "infra")
+	key := filepath.Join(t.TempDir(), "id")
+	for f, text := range map[string]string{
+		filepath.Join(home, "clusters", "lab", "cluster.yaml"): string(lab),
+		filepath.Join(repo, "cluster.yaml"):                    "<<<<<<< HEAD\ncluster: home\n=======\ncluster: prod\n>>>>>>> x\n",
+		filepath.Join(home, "clusters.d", "app.yaml"):          "clusters:\n  home:\n    dir: '" + repo + "'\n    ca: " + fp + "\n    proxy:\n      socket: /nowhere/s\n      cluster: home\n",
+		key: "not a key",
+	} {
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(repo)
+	run := func(args ...string) (int, string) {
+		var out, errs bytes.Buffer
+		code := Run(context.Background(), args, strings.NewReader(""), &out, &errs)
+		return code, errs.String()
+	}
+	if code, errs := run("reset", "root@192.0.2.9", "--ssh-key", key, "--yes", "--ssh-wait", "0"); code == 0 || !strings.Contains(errs, "kvoadm would act on") {
+		t.Errorf("another folder loaded in its place: %d %s", code, errs)
+	}
+	if _, errs := run("reset", "root@192.0.2.9", "--ssh-key", key, "--yes", "--ssh-wait", "0", "--cluster", "lab"); strings.Contains(errs, "proxied") {
+		t.Errorf("--cluster lab from inside the folder: %s", errs)
+	}
 }

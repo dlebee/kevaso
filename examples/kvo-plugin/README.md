@@ -38,7 +38,9 @@ A plugin can be written in anything. What it has to do is in [`kvoctx.go`](kvoct
    | `KVO_PLUGIN_PROXY_SOCKET`, `KVO_PLUGIN_PROXY_CLUSTER` | a proxied context's Unix socket and cluster (ADR 0016), instead of a server and CA; empty otherwise |
 
    With a proxied context, send plain HTTP over the socket to `/clusters/CLUSTER/…` with no token:
-   the program behind the socket signs in, and `kvo plugin token` is refused.
+   the program behind the socket signs in, and `kvo plugin token` is refused. A plugin in Go should
+   use `api/client.NewProxied(socket, cluster)`: it also checks that the program on the socket runs
+   as the same user, and never follows a redirect. This example sticks to the standard library.
 
 2. **A token when it needs one:** run `"$KVO_PLUGIN_KVO" plugin token`. It prints
    `{"token": "…", "expiresAt": "2026-11-13T10:05:00Z"}`. The token is short-lived: ask again
