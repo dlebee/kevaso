@@ -77,6 +77,9 @@ type Server struct {
 
 	apiNames   []string // this process's API names (cluster DNS, extra names, its own); hosts add theirs
 	internalCA *pki.CA  // signs internal-ca certificates; not the CA clients pin for the API
+
+	ownHost  string              // the host this API server runs on (SetOwnHost)
+	ownUsage func() v1.HostUsage // its numbers, when it runs no worker; nil: none
 }
 
 // SetAPINames records names of this API server (its host name, addresses, cluster DNS, extra

@@ -32,6 +32,7 @@ type authEnv struct {
 	tokens *jointoken.Issuer
 	admin  *client.Client // over the admin socket
 	ctx    context.Context
+	srv    *apiserver.Server
 }
 
 func setupAuth(t *testing.T) *authEnv {
@@ -75,7 +76,7 @@ func setupAuth(t *testing.T) *authEnv {
 	if fi, _ := os.Stat(sock); fi.Mode().Perm() != 0o600 {
 		t.Fatalf("admin socket mode %v, want 0600", fi.Mode().Perm())
 	}
-	return &authEnv{url: ts.URL, ca: ca, tokens: tokens, admin: client.NewUnix(sock), ctx: ctx}
+	return &authEnv{url: ts.URL, ca: ca, tokens: tokens, admin: client.NewUnix(sock), ctx: ctx, srv: srv}
 }
 
 func (e *authEnv) tlsClient(t *testing.T, cred *client.Credentials) *client.Client {
