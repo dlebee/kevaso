@@ -296,11 +296,17 @@ func readPublicKey(arg string) (string, error) {
 	return line, nil
 }
 
-// publicKeyOf is the authorized_keys line for a private key file: its .pub beside it, else the key
-// itself when it has no passphrase. "" when neither works.
+// publicKeyOf is the authorized_keys line for a key file: the file itself when it's a public key
+// (one your ssh-agent holds the private half of), else its .pub beside it, else the key itself
+// when it has no passphrase. "" when none works.
 func publicKeyOf(privPath string) string {
 	if privPath == "" {
 		return ""
+	}
+	if b, err := os.ReadFile(privPath); err == nil {
+		if pk, _, _, _, err := ssh.ParseAuthorizedKey(b); err == nil {
+			return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pk)))
+		}
 	}
 	if b, err := os.ReadFile(privPath + ".pub"); err == nil {
 		if pk, _, _, _, err := ssh.ParseAuthorizedKey(b); err == nil {

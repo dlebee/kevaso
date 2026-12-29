@@ -1261,8 +1261,20 @@ func dialHostUsed(ctx context.Context, o InitOptions, in *bufio.Reader, stdin io
 }
 
 // loadKey reads the SSH key kvoadm logs in with. A key with a passphrase (as it should have) is
-// taken from your ssh-agent when it's loaded there, or its passphrase is asked for once.
+// taken from your ssh-agent when it's loaded there, or its passphrase is asked for once. A public
+// key names a private key only your ssh-agent holds (one kept in a vault, say): the agent signs
+// with that key, and only that one.
 func loadKey(path string, pem []byte, stdin io.Reader, out io.Writer) (ssh.Signer, error) {
+	if pub, _, _, _, err := ssh.ParseAuthorizedKey(pem); err == nil {
+		sock := os.Getenv("SSH_AUTH_SOCK")
+		if sock == "" {
+			return nil, fmt.Errorf("%s is a public key and no ssh-agent is running (SSH_AUTH_SOCK is empty): start the one that holds its private key, or give the private key file", path)
+		}
+		if s := agentSigner(sock, pub); s != nil {
+			return s, nil
+		}
+		return nil, fmt.Errorf("%s is a public key, and the ssh-agent at SSH_AUTH_SOCK doesn't hold its private key: load it there (ssh-add, or your vault), or give the private key file", path)
+	}
 	signer, err := ssh.ParsePrivateKey(pem)
 	if err == nil {
 		return signer, nil
@@ -1272,13 +1284,8 @@ func loadKey(path string, pem []byte, stdin io.Reader, out io.Writer) (ssh.Signe
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if sock := os.Getenv("SSH_AUTH_SOCK"); sock != "" && missing.PublicKey != nil {
-		if c, err := net.Dial("unix", sock); err == nil {
-			signers, _ := agent.NewClient(c).Signers()
-			for _, s := range signers {
-				if bytes.Equal(s.PublicKey().Marshal(), missing.PublicKey.Marshal()) {
-					return s, nil // the agent holds it: no passphrase needed here
-				}
-			}
+		if s := agentSigner(sock, missing.PublicKey); s != nil {
+			return s, nil // the agent holds it: no passphrase needed here
 		}
 	}
 	f, ok := stdin.(*os.File)
@@ -1297,6 +1304,23 @@ func loadKey(path string, pem []byte, stdin io.Reader, out io.Writer) (ssh.Signe
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return signer, nil
+}
+
+// agentSigner is the ssh-agent's signer for pub, nil when the agent at sock can't be reached or
+// doesn't hold it. The connection stays open for the signer's use.
+func agentSigner(sock string, pub ssh.PublicKey) ssh.Signer {
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		return nil
+	}
+	signers, _ := agent.NewClient(c).Signers()
+	for _, s := range signers {
+		if bytes.Equal(s.PublicKey().Marshal(), pub.Marshal()) {
+			return s
+		}
+	}
+	_ = c.Close()
+	return nil
 }
 
 // inClusterFolders reports whether path is inside root/clusters (kvoadm's folders, where kvo's
