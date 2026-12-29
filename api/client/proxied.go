@@ -44,14 +44,18 @@ func ProxyReason(err error) string {
 	return ""
 }
 
-// markProxy marks e as the proxy's own answer when the client is proxied and the answer says so.
+// markProxy marks e as the proxy's own answer when the client is proxied and the header names the
+// same reason as the body (a body with no reason of its own takes the header's). Anything else is
+// the cluster's answer, shown with its code and reason.
 func (c *Client) markProxy(resp *http.Response, e *Error) {
-	if c.proxied && resp.Header.Get(HeaderProxyAnswer) != "" {
-		e.proxy = true
-		if e.Reason == "" || e.Reason == http.StatusText(resp.StatusCode) {
-			e.Reason = resp.Header.Get(HeaderProxyAnswer)
-		}
+	h := resp.Header.Get(HeaderProxyAnswer)
+	if !c.proxied || h == "" {
+		return
 	}
+	if e.Reason == "" || e.Reason == http.StatusText(resp.StatusCode) {
+		e.Reason = h
+	}
+	e.proxy = e.Reason == h
 }
 
 // cleanText is text from another program made safe to print: no control characters (terminal

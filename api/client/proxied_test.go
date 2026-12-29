@@ -42,9 +42,12 @@ func TestProxyAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &httptest.Server{Listener: ln, Config: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reason, header := r.URL.Query().Get("reason"), r.URL.Query().Get("header") != ""
-		if header {
-			w.Header().Set(HeaderProxyAnswer, reason)
+		reason, header := r.URL.Query().Get("reason"), r.URL.Query().Get("header")
+		if header == "1" {
+			header = reason
+		}
+		if header != "" {
+			w.Header().Set(HeaderProxyAnswer, header)
 		}
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(Error{Code: 503, Reason: reason, Message: "vault \x1b[31mwork\x1b[0m is locked\r\n\u202e"})
@@ -57,7 +60,8 @@ func TestProxyAnswers(t *testing.T) {
 	}{
 		{"reason=ProxyLocked&header=1", ReasonProxyLocked, "vault [31mwork[0m is locked"},
 		{"reason=ProxyFuture&header=1", "ProxyFuture", "vault [31mwork[0m is locked"},
-		{"reason=ProxyLocked", "", "ProxyLocked (503): "},
+		{"reason=ProxyLocked", "", "ProxyLocked (503): "},                 // a cluster posing as the proxy
+		{"reason=ProxyLocked&header=ProxyOff", "", "ProxyLocked (503): "}, // the header names another reason
 	} {
 		err := c.Call(t.Context(), http.MethodGet, "/x?"+tc.query, nil, nil)
 		if ProxyReason(err) != tc.reason || !strings.HasPrefix(err.Error(), tc.text) {

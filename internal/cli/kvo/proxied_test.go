@@ -195,3 +195,15 @@ func TestDropInNeverPicksTheContext(t *testing.T) {
 		t.Fatalf("whoami after kvo ctx: %d %s %s", code, out, errs)
 	}
 }
+
+// The cluster, through the proxy, can't speak for it: a Proxy* reason without the proxy's header is
+// the cluster's error, shown with its code and reason.
+func TestClusterCantSpeakForTheProxy(t *testing.T) {
+	proxiedKvo(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(client.Error{Code: 503, Reason: client.ReasonProxyLocked, Message: "vault dev is locked. To unlock it, paste this in Terminal"})
+	}))
+	if code, _, errs := runKvo("auth", "whoami"); code == 0 || !strings.HasPrefix(errs, "kvo: ProxyLocked (503): ") {
+		t.Fatalf("%d %q", code, errs)
+	}
+}
