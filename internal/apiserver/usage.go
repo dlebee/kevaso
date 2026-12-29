@@ -199,6 +199,9 @@ func (s *Server) hostUsages(ctx context.Context, name string) ([]v1.HostUsage, e
 			u.Requested.Memory += r.Memory
 		}
 		a := answers[h.Name]
+		if errors.Is(a.err, errNotConnected) && h.Spec.Components.Worker == nil && h.Spec.Components.ControlPlane != nil {
+			a = s.controlPlaneHost(h.Name)
+		}
 		switch {
 		case a.err != nil:
 			u.Unknown = a.err.Error()
@@ -220,6 +223,28 @@ func (s *Server) hostUsages(ctx context.Context, name string) ([]v1.HostUsage, e
 		out[i] = u
 	}
 	return out, nil
+}
+
+// errNotConnected: no agent of the host has a tunnel to this API server.
+var errNotConnected = errors.New("isn't connected")
+
+// SetOwnHost names the host this API server runs on and how to read its numbers, for when it
+// runs no worker: a control plane alone has no agent to ask.
+func (s *Server) SetOwnHost(name string, usage func() v1.HostUsage) {
+	s.ownHost, s.ownUsage = name, usage
+}
+
+// controlPlaneHost answers for a host with a control plane and no worker: this API server reads
+// its own; another's only its own API server reads.
+func (s *Server) controlPlaneHost(host string) hostAnswer {
+	if host == s.ownHost && s.ownUsage != nil {
+		u := s.ownUsage()
+		return hostAnswer{ans: client.UsageAnswer{Host: &u}}
+	}
+	if s.ownHost != "" {
+		return hostAnswer{err: fmt.Errorf("a control plane with no worker: only its own API server reads its numbers (this answer is from %s's)", s.ownHost)}
+	}
+	return hostAnswer{err: errors.New("a control plane with no worker: only its own API server reads its numbers")}
 }
 
 type hostAnswer struct {
@@ -257,7 +282,7 @@ func (s *Server) askHost(ctx context.Context, host string, q client.UsageQuery) 
 	var ans client.UsageAnswer
 	sess := s.tunnels.get(host)
 	if sess == nil {
-		return ans, fmt.Errorf("host %s isn't connected", host)
+		return ans, fmt.Errorf("host %s %w", host, errNotConnected)
 	}
 	stream, err := sess.Open()
 	if err != nil {

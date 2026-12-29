@@ -126,3 +126,48 @@ func TestUsageOverTheTunnel(t *testing.T) {
 		t.Fatalf("POST: want 405, got %v", err)
 	}
 }
+
+// A control plane with no worker has no agent to ask: its own API server reads its numbers, and
+// another API server says where they are. A worker with no agent connected is still "not
+// connected".
+func TestUsageOfAControlPlaneAlone(t *testing.T) {
+	e := setupAuth(t)
+	cp := func(name string) *v1.Host {
+		return &v1.Host{TypeMeta: meta.TypeMeta{APIVersion: v1.APIVersion, Kind: "Host"}, ObjectMeta: meta.ObjectMeta{Name: name},
+			Spec: v1.HostSpec{ExternalIP: "203.0.113.11", Components: v1.HostComponents{ControlPlane: &v1.ControlPlaneSpec{}}}}
+	}
+	for _, h := range []*v1.Host{cp("cp1"), cp("cp2"), host("w1")} {
+		if err := e.admin.Create(e.ctx, h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reads := 0.0
+	s := &agent.HostSampler{Read: func(context.Context) (agent.HostCounters, error) {
+		reads++
+		return agent.HostCounters{CPUSeconds: 100 + 3*reads, Cores: 4, Memory: 3 << 30, MemoryCapacity: 8 << 30}, nil
+	}}
+	now := time.Now()
+	s.Sample(e.ctx, now)
+	s.Sample(e.ctx, now.Add(time.Second))
+	e.srv.SetOwnHost("cp1", s.Usage)
+
+	hosts, err := e.admin.HostUsages(e.ctx)
+	if err != nil || len(hosts) != 3 {
+		t.Fatalf("hosts: %+v %v", hosts, err)
+	}
+	if h := hosts[0]; h.Name != "cp1" || h.Unknown != "" || h.CPU == nil || *h.CPU != 3 || h.CPUCapacity != 4 ||
+		h.Memory == nil || *h.Memory != 3<<30 || h.MemoryCapacity != 8<<30 {
+		t.Fatalf("cp1, this API server's own host: %+v", h)
+	}
+	if h := hosts[1]; h.Name != "cp2" || h.CPU != nil || !strings.Contains(h.Unknown, "only its own API server reads its numbers") ||
+		strings.Contains(h.Unknown, "connected") {
+		t.Fatalf("cp2, another control plane: %+v", h)
+	}
+	if h := hosts[2]; h.Name != "w1" || h.Unknown != "host w1 isn't connected" {
+		t.Fatalf("w1, a worker with no agent: %+v", h)
+	}
+	prom, err := e.admin.Raw(e.ctx, http.MethodGet, "/apis/kevaso/v1/hosts/-/usage?format=prometheus")
+	if err != nil || !strings.Contains(string(prom), `host="cp1"`) || strings.Contains(string(prom), `host="cp2"`) {
+		t.Fatalf("prometheus:\n%s\n%v", prom, err)
+	}
+}

@@ -205,6 +205,53 @@ func hostUsage(h [2]hostReading, times int) v1.HostUsage {
 	return out
 }
 
+// HostSampler reads a host's own numbers every UsageWindow and keeps the last two, as the agent
+// does for its host: for a control plane with no worker, which has no agent to ask.
+type HostSampler struct {
+	Read func(context.Context) (HostCounters, error) // nil: this machine's
+
+	mu    sync.Mutex
+	h     [2]hostReading // [previous, latest]
+	times int
+}
+
+// Run samples until ctx ends.
+func (s *HostSampler) Run(ctx context.Context) {
+	t := time.NewTicker(v1.UsageWindow)
+	defer t.Stop()
+	for {
+		s.Sample(ctx, time.Now())
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// Sample reads the host once.
+func (s *HostSampler) Sample(ctx context.Context, now time.Time) {
+	var r hostReading
+	if s.Read != nil {
+		r.c, r.err = s.Read(ctx)
+	} else {
+		r.c, r.err = readHostCounters(ctx)
+	}
+	r.at = now
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.h = [2]hostReading{s.h[1], r}
+	s.times++
+}
+
+// Usage is the host's usage from the last two readings.
+func (s *HostSampler) Usage() v1.HostUsage {
+	s.mu.Lock()
+	h, n := s.h, s.times
+	s.mu.Unlock()
+	return hostUsage(h, n)
+}
+
 // unknownWhy is what a usage reading's error says to a person.
 func unknownWhy(err error) string {
 	switch {

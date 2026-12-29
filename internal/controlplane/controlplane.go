@@ -282,6 +282,11 @@ func Start(ctx context.Context, cfg Config) (*Running, error) {
 		return nil, err
 	}
 	srv.SetAPINames(names)
+	var ownHost *agent.HostSampler // with no worker here: this host's numbers for kvo top
+	if cfg.Worker == nil {
+		ownHost = &agent.HostSampler{}
+		srv.SetOwnHost(cfg.HostName, ownHost.Usage)
+	}
 	srv.SetInternalCA(internalCA)
 	srv.SetLog(cfg.Log)
 	srv.SetApprovalLimits(cfg.Approvals)
@@ -349,6 +354,9 @@ func Start(ctx context.Context, cfg Config) (*Running, error) {
 		held = wm.Held
 	}
 	go heartbeat(hbCtx, admin, cfg, cfg.self(r.APIAddr, st), contact, held)
+	if ownHost != nil {
+		go ownHost.Run(hbCtx)
+	}
 	// Every system node serves the API; one at a time runs the controllers (systemnodes.go).
 	go runLeader(hbCtx, st, cfg, func(ctx context.Context) {
 		go expireApprovals(ctx, srv, cfg)
