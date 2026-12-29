@@ -269,6 +269,11 @@ host with its role, its SSH addresses in the order to try and its host key; neve
 local.yaml, this machine's alone, kept out of git (who you are, your SSH key's path, your admin
 credential, addresses only you use). kvo keeps ~/.kevaso/config.yaml.
 
+Another program on this machine can hold a cluster's admin sign-in instead (ADR 0016): a file of
+its own in ~/.kevaso/clusters.d/ names the cluster and the program's socket. kvoadm then talks to the
+control plane through it, with no credential of its own, and refuses every command that logs in to a
+machine over SSH.
+
 system install and system add check the shape first, then look at every machine (a ✗ on any stops
 everything, nothing changed), install the first host, join the others to the store as learners,
 which have no vote, and only then promote them one after the other. Run the same command again

@@ -17,9 +17,10 @@ A context can be **proxied**: it names a Unix socket and the cluster behind it, 
 ```yaml
 contexts:
   work/home:
-    proxy: /Users/bob/.some-program/kvo.sock   # full path
-    cluster: home                              # what the proxy calls the cluster
-    namespace: default                         # optional
+    proxy:
+      socket: /Users/bob/.some-program/kvo.sock  # full path
+      cluster: home                              # what the proxy calls the cluster
+    namespace: default                           # optional
 ```
 
 - **No credential.** kvo sends none, stores none, and never signs in or renews for such a context.
@@ -34,6 +35,38 @@ contexts:
   be used is reported and left out. `kvo ctx` and `kvo ns` choices stay in the config.
 - **A current context that is gone is an error.** kvo doesn't fall back to another one, or to the
   dev server.
+- **Never picked by surprise.** A file in config.d can't set the current context (a
+  `current-context` there is ignored), and kvo never takes a context from there on its own, not
+  even when it is the only one. Only `kvo ctx NAME`, which writes the person's config, picks it.
+- **Everyday contexts only.** An admin's sign-in is kvoadm's, below: kvo never uses one through a
+  proxy of its own accord.
+- **Plugins** get the proxy instead of a server: `KVO_PLUGIN_PROXY_SOCKET` and
+  `KVO_PLUGIN_PROXY_CLUSTER`, with `KVO_PLUGIN_SERVER` and `KVO_PLUGIN_CA_FILE` empty, and connect
+  with `api/client.NewProxied`. `kvo plugin token` is refused: there is no token to hand out.
+
+### kvoadm
+
+A program that holds a cluster's admin sign-in says so in a file of its own in
+`~/.kevaso/clusters.d/` (`$KVOADM_HOME/clusters.d/`), never in the cluster's folder, which may be a
+team's repository. Entries are keyed by the `cluster:` of the folder's cluster.yaml:
+
+```yaml
+clusters:
+  home:
+    proxy:
+      socket: /Users/bob/.some-program/kvoadm.sock
+      cluster: home
+```
+
+- What kvoadm sends to the control plane goes to the socket, in the form above, with no
+  credential. `kvoadm kvo` writes a kvo-admin.yaml whose context is the same proxy.
+- **No SSH.** The program holds the admin's SSH key too, and nothing passes SSH through a proxy
+  yet: every command that would log in to a machine is refused, before any key is looked for.
+- kvoadm writes no admin credential beside a proxy, and a local.yaml that names one as well is an
+  error: keep one.
+- An entry that can't be used (two files naming the cluster, a socket that isn't a full path) still
+  counts as a proxy, and every use says why: nothing falls back to a credential or to SSH.
+- Otherwise the proxy decides what passes: what it refuses is its `ProxyRefused`.
 
 ## Protocol
 
@@ -60,5 +93,4 @@ reasons. kvo prints the message alone, so it is written for the person.
 ## Not in it
 
 - No new kind of sign-in at the cluster: the proxy signs in as any user does.
-- kvo plugins get a server and a CA from kvo, which a proxied context doesn't have: `kvo NAME` is
-  refused with one.
+- No port, and no proxy for SSH.

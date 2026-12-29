@@ -10,15 +10,22 @@ package main
 //     expiresAt (or after a 401). Never store it, and never ask for anything longer-lived.
 //  3. Call the API with "Authorization: Bearer TOKEN". The plugin can do what the person running
 //     it can do (their RBAC), nothing more.
+//
+// A proxied context (ADR 0016) is the exception: kvo sets KVO_PLUGIN_PROXY_SOCKET and
+// KVO_PLUGIN_PROXY_CLUSTER instead of a server and CA. The plugin then sends plain HTTP over that
+// Unix socket to /clusters/CLUSTER/… with no token: the program behind the socket signs in.
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"time"
@@ -27,6 +34,7 @@ import (
 // session is the context kvo started the plugin in.
 type session struct {
 	Context, Server, Namespace, Kvo string
+	proxied                         bool // through a proxy, which signs in: no token
 	http                            *http.Client
 }
 
@@ -37,10 +45,19 @@ func fromKvo() (*session, error) {
 		Namespace: os.Getenv("KVO_PLUGIN_NAMESPACE"),
 		Kvo:       os.Getenv("KVO_PLUGIN_KVO"),
 	}
+	s.http = &http.Client{Timeout: 30 * time.Second}
+	if sock := os.Getenv("KVO_PLUGIN_PROXY_SOCKET"); sock != "" {
+		s.proxied = true
+		s.Server = "http://kevaso-proxy/clusters/" + url.PathEscape(os.Getenv("KVO_PLUGIN_PROXY_CLUSTER"))
+		s.http.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", sock)
+		}}
+		return s, nil
+	}
 	if s.Server == "" || s.Kvo == "" {
 		return nil, errors.New("run me through kvo: kvo whoami")
 	}
-	s.http = &http.Client{Timeout: 30 * time.Second}
 	if caFile := os.Getenv("KVO_PLUGIN_CA_FILE"); caFile != "" {
 		pem, err := os.ReadFile(caFile)
 		if err != nil {
@@ -63,6 +80,9 @@ type token struct {
 }
 
 func (s *session) token() (token, error) {
+	if s.proxied {
+		return token{}, nil
+	}
 	var out, errOut bytes.Buffer
 	cmd := exec.Command(s.Kvo, "plugin", "token")
 	cmd.Stdout, cmd.Stderr = &out, &errOut
