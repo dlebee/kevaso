@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -114,5 +115,44 @@ func TestProxiedContextHasNoCredential(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "*")); len(left) != 0 {
 		t.Fatalf("files were made: %v", left)
+	}
+}
+
+// A context with no name is refused (it would be the default for someone with none), a file other
+// accounts could write is not read, and what is reported has nothing that drives a terminal.
+func TestDropInsRefuse(t *testing.T) {
+	warned := warnings(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	sock := filepath.Join(dir, "kvo.sock")
+	write(t, filepath.Join(dir, DropInDir, "a.yaml"), "contexts:\n  '': { proxy: { socket: '"+sock+"', cluster: home } }\n  \"x\\e[31m\": { server: 'https://192.0.2.2', ca: /x }\n")
+	open := filepath.Join(dir, DropInDir, "open.yaml")
+	write(t, open, "contexts:\n  open: { proxy: { socket: '"+sock+"', cluster: home } }\n")
+	if err := os.Chmod(open, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.Contexts[""]; ok {
+		t.Fatal("a context with no name was taken")
+	}
+	if runtime.GOOS != "windows" {
+		if _, ok := c.Contexts["open"]; ok || !strings.Contains(warned.String(), "other accounts can write it") {
+			t.Fatalf("a file others can write was read:\n%s", warned)
+		}
+	}
+	if !strings.Contains(warned.String(), "has no name") {
+		t.Errorf("no warning about the empty name:\n%s", warned)
+	}
+	if strings.Contains(warned.String(), "\x1b") {
+		t.Errorf("an escape was printed: %q", warned)
+	}
+}
+
+func TestPrintable(t *testing.T) {
+	if got := printable("a\x1b[31mb\r\x07\u202ec\x9b\nd\te\xff"); got != "a[31mbc\nd\te" {
+		t.Fatalf("%q", got)
 	}
 }

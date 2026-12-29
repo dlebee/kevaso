@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	yaml "go.yaml.in/yaml/v3"
 
@@ -27,8 +28,22 @@ import (
 	"kevaso.com/core/internal/tokenstore"
 )
 
-// warnFile is where a file in config.d that can't be used is reported. Tests replace it.
-var warnFile = func(format string, args ...any) { fmt.Fprintf(os.Stderr, format, args...) }
+// warnFile is where a file in config.d that can't be used is reported, with what could drive a
+// terminal taken out: the names in it are another program's. Tests replace it.
+var warnFile = func(format string, args ...any) { fmt.Fprint(os.Stderr, printable(fmt.Sprintf(format, args...))) }
+
+// printable is s without control characters but newline and tab, C1 controls or bidi overrides.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t':
+			return r
+		case unicode.IsControl(r), r >= 0x80 && r <= 0x9f, r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(s, ""))
+}
 
 // warnCert is where a certificate that could not be renewed, and expires within ten days, is
 // reported. Tests replace it.
@@ -221,6 +236,9 @@ func (c Config) Client(path, name string) (*client.Client, string, error) {
 	if ctx.Proxied() { // no login, no renewal, no credential: the proxy has them
 		if err := ctx.ProxyProblem(); err != nil {
 			return nil, name, fmt.Errorf("context %s %w", name, err)
+		}
+		if err := OwnedSocket(ctx.Proxy.Socket); err != nil {
+			return nil, name, fmt.Errorf("context %s: %w", name, err)
 		}
 		return client.NewProxied(ctx.Proxy.Socket, ctx.Proxy.Cluster), name, nil
 	}

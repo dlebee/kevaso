@@ -74,6 +74,7 @@ func newSignInProxy(t *testing.T, c *cluster, user string, asAdmin bool) *signIn
 		}
 		say := func(code int, reason, msg string) {
 			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set(client.HeaderProxyAnswer, reason)
 			w.WriteHeader(code)
 			_ = json.NewEncoder(w).Encode(client.Error{Code: code, Reason: reason, Message: msg})
 		}
@@ -90,6 +91,10 @@ func newSignInProxy(t *testing.T, c *cluster, user string, asAdmin bool) *signIn
 			rp.ServeHTTP(w, r)
 		}
 	})}}
+	rp.ModifyResponse = func(resp *http.Response) error { // the cluster can't speak for the proxy
+		resp.Header.Del(client.HeaderProxyAnswer)
+		return nil
+	}
 	s.Start()
 	t.Cleanup(s.Close)
 	return p
@@ -180,7 +185,11 @@ func TestProxiedContextEndToEnd(t *testing.T) {
 	t.Setenv(admconfig.EnvDir, "")
 	t.Chdir(t.TempDir())
 	kc := admconfig.New(root, "home")
-	kc.Shared.Server = c.url
+	kc.Shared.Server, kc.Shared.CA = c.url, string(c.ca)
+	fp, err := client.Fingerprint(c.ca)
+	if err != nil {
+		t.Fatal(err)
+	}
 	kc.Shared.Hosts = map[string]admconfig.SharedHost{"hv1": {Role: admconfig.RoleWorker, Addresses: []string{"root@192.0.2.9:22"}, HostKey: "SHA256:x"}}
 	if err := kc.Save(); err != nil {
 		t.Fatal(err)
@@ -189,7 +198,7 @@ func TestProxiedContextEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, admconfig.ProxyDir, "admin-program.yaml"),
-		[]byte("clusters:\n  home:\n    proxy:\n      socket: '"+david.sock+"'\n      cluster: home\n"), 0o600); err != nil {
+		[]byte("clusters:\n  home:\n    ca: "+fp+"\n    proxy:\n      socket: '"+david.sock+"'\n      cluster: home\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if out, errs, code := run(c.ctx, kvoadmCmd, "", "kvo", "get", "namespaces"); code != 0 || !strings.Contains(out, "payments") {

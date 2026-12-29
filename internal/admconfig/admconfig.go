@@ -89,7 +89,7 @@ const (
 const gitignoreMark = "# kvoadm: only cluster.yaml is shared. These stay on this machine."
 
 // PrivateFiles are the folder's files that must stay out of git.
-var PrivateFiles = []string{LocalFile, "admin.crt", "admin.key", "ca.crt", "kvo-admin.yaml", "signing.key", "ssh/", ".lock", "*.tmp"}
+var PrivateFiles = []string{LocalFile, "admin.crt", "admin.key", "ca.crt", "kvo-admin.yaml", "config.d/", "signing.key", "ssh/", ".lock", "*.tmp"}
 
 // Shared is cluster.yaml: what a team of admins keeps together. Nothing in it is secret.
 type Shared struct {
@@ -238,7 +238,7 @@ func LoadDir(dir string) (*Config, error) {
 	}
 	// A clusters.d that names this cluster wrongly still counts as a proxy, and every use says why:
 	// the folder's other commands keep working, and none falls back to SSH or to a credential.
-	c.proxy, c.proxyFrom, c.proxyErr = findProxy(root, c.Shared.Cluster)
+	c.proxy, c.proxyFrom, c.proxyErr = findProxy(root, c.Shared.Cluster, c.CAPEM())
 	return c, nil
 }
 

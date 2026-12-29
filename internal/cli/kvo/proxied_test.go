@@ -117,6 +117,7 @@ func TestProxiedContext(t *testing.T) {
 // What the proxy says for itself is shown as it is, for calls and for streams.
 func TestProxySays(t *testing.T) {
 	proxiedKvo(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(client.HeaderProxyAnswer, client.ReasonProxyLocked)
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(client.Error{Code: 503, Reason: client.ReasonProxyLocked, Message: "vault work is locked"})
 	}))

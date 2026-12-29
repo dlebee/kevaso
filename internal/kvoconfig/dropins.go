@@ -37,6 +37,13 @@ func (c *Config) addDropIns(dir string) {
 			continue
 		}
 		file := filepath.Join(dir, e.Name())
+		if fi, err := os.Stat(file); err != nil {
+			warnFile("kvo: skipping %v\n", err)
+			continue
+		} else if err := OwnedFile(fi); err != nil {
+			warnFile("kvo: skipping %s: %v\n", file, err)
+			continue
+		}
 		in, err := loadFile(file)
 		if err != nil {
 			warnFile("kvo: skipping %v\n", err)
@@ -50,7 +57,9 @@ func (c *Config) addDropIns(dir string) {
 		for _, name := range names {
 			ctx := in.Contexts[name]
 			err := errors.New("is not a proxied context")
-			if ctx.Proxied() {
+			if name == "" {
+				err = errors.New("has no name")
+			} else if ctx.Proxied() {
 				err = ctx.ProxyProblem()
 			}
 			if _, taken := c.Contexts[name]; taken && err == nil {

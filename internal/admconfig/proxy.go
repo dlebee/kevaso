@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	yaml "go.yaml.in/yaml/v3"
 
@@ -22,10 +23,13 @@ import (
 //
 //	clusters:
 //	  home:
+//	    ca: sha256:…   # the cluster CA's fingerprint, as kvo login --ca takes it
 //	    proxy:
 //	      socket: /Users/bob/.some-program/kvoadm.sock
 //	      cluster: home
 //
+// A name alone doesn't say which cluster it is (two folders can call theirs home), so the entry
+// names the CA too, and kvoadm takes the proxy only for a folder whose cluster.yaml has that CA.
 // Removing the file removes the proxy. kvoadm then sends what goes to the control plane to the
 // proxy's socket with no credential of its own, and logs in to no machine over SSH.
 const ProxyDir = "clusters.d"
@@ -35,6 +39,7 @@ var warnProxy = func(format string, args ...any) { fmt.Fprintf(os.Stderr, format
 
 type proxyFile struct {
 	Clusters map[string]struct {
+		CA    string           `yaml:"ca"`
 		Proxy *kvoconfig.Proxy `yaml:"proxy"`
 	} `yaml:"clusters"`
 }
@@ -42,7 +47,7 @@ type proxyFile struct {
 // findProxy is the proxy that a file in root's clusters.d names for cluster, and that file. A file
 // that can't be read is reported and left out; two files that name the cluster are an error, as
 // is an entry with no usable proxy: an admin is never taken from a guess.
-func findProxy(root, cluster string) (*kvoconfig.Proxy, string, error) {
+func findProxy(root, cluster string, caPEM []byte) (*kvoconfig.Proxy, string, error) {
 	dir := filepath.Join(root, ProxyDir)
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -62,6 +67,12 @@ func findProxy(root, cluster string) (*kvoconfig.Proxy, string, error) {
 	sort.Strings(names)
 	for _, n := range names {
 		file := filepath.Join(dir, n)
+		if fi, err := os.Stat(file); err == nil {
+			if err := kvoconfig.OwnedFile(fi); err != nil {
+				warnProxy("kvoadm: skipping %s: %v\n", file, err)
+				continue
+			}
+		}
 		b, err := os.ReadFile(file)
 		if err != nil {
 			warnProxy("kvoadm: skipping %v\n", err)
@@ -84,9 +95,30 @@ func findProxy(root, cluster string) (*kvoconfig.Proxy, string, error) {
 		if err := (kvoconfig.Context{Proxy: e.Proxy}).ProxyProblem(); err != nil {
 			return nil, "", fmt.Errorf("cluster %s in %s %w", cluster, file, err)
 		}
+		if err := sameCA(e.CA, caPEM); err != nil {
+			return nil, "", fmt.Errorf("cluster %s in %s: %w", cluster, file, err)
+		}
 		found, from = e.Proxy, file
 	}
 	return found, from, nil
+}
+
+// sameCA is why pin doesn't name the cluster CA in caPEM, or nil.
+func sameCA(pin string, caPEM []byte) error {
+	if pin == "" {
+		return errors.New("names no ca (sha256:…): the proxy is taken only for the cluster with that CA")
+	}
+	if len(caPEM) == 0 {
+		return errors.New("this folder's cluster.yaml has no ca to check the proxy's against")
+	}
+	fp, err := client.Fingerprint(caPEM)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(strings.TrimSpace(pin), fp) {
+		return fmt.Errorf("its ca %s is not this folder's cluster CA (%s): it is another cluster's", pin, fp)
+	}
+	return nil
 }
 
 // Proxied says whether another program on this machine holds this cluster's admin sign-in.
@@ -122,6 +154,9 @@ func (c *Config) proxiedClient() (*client.Client, error) {
 	}
 	if c.Local.Certificate != "" || c.Local.Key != "" {
 		return nil, fmt.Errorf("cluster %s: %s names an admin credential and %s a proxy: keep one", c.Cluster(), c.LocalPath(), c.proxyFrom)
+	}
+	if err := kvoconfig.OwnedSocket(c.proxy.Socket); err != nil {
+		return nil, fmt.Errorf("cluster %s: %w", c.Cluster(), err)
 	}
 	return client.NewProxied(c.proxy.Socket, c.proxy.Cluster), nil
 }

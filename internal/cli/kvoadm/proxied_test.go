@@ -14,12 +14,17 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	yaml "go.yaml.in/yaml/v3"
 
 	"kevaso.com/core/api/client"
 	"kevaso.com/core/api/meta"
 	v1 "kevaso.com/core/api/v1"
+	"kevaso.com/core/internal/admconfig"
 	"kevaso.com/core/internal/apiserver"
 	"kevaso.com/core/internal/clock"
+	"kevaso.com/core/internal/pki"
 	"kevaso.com/core/internal/store"
 )
 
@@ -51,12 +56,14 @@ func newFakeProxy(t *testing.T, upstream string) *fakeProxy {
 		}
 		if p.locked.Load() {
 			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set(client.HeaderProxyAnswer, client.ReasonProxyLocked)
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_ = json.NewEncoder(w).Encode(client.Error{Code: 503, Reason: client.ReasonProxyLocked, Message: "the test vault is locked"})
 			return
 		}
 		rest, ok := strings.CutPrefix(r.URL.Path, "/clusters/home/")
 		if !ok {
+			w.Header().Set(client.HeaderProxyAnswer, client.ReasonProxyUnknownCluster)
 			w.WriteHeader(http.StatusNotFound)
 			_ = json.NewEncoder(w).Encode(client.Error{Code: 404, Reason: client.ReasonProxyUnknownCluster, Message: "no such cluster here"})
 			return
@@ -89,10 +96,17 @@ func TestProxiedAdmin(t *testing.T) {
 	}
 	t.Chdir(t.TempDir()) // no cluster.yaml found from here
 	dir := filepath.Join(home, "clusters", "home")
+	ca, err := pki.NewCA("home", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp, _ := client.Fingerprint(ca.PEM)
+	shared, _ := yaml.Marshal(admconfig.Shared{Cluster: "home", Server: "https://192.0.2.1:6443", CA: string(ca.PEM),
+		Hosts: map[string]admconfig.SharedHost{"home1": {Role: admconfig.RoleWorker, Addresses: []string{"root@192.0.2.9:22"}, HostKey: "SHA256:x"}}})
 	files := map[string]string{
-		filepath.Join(dir, "cluster.yaml"):            "cluster: home\nserver: https://192.0.2.1:6443\nhosts:\n  home1: {role: worker, addresses: ['root@192.0.2.9:22'], hostKey: 'SHA256:x'}\n",
+		filepath.Join(dir, "cluster.yaml"):            string(shared),
 		filepath.Join(dir, "local.yaml"):              "admin: bob\n",
-		filepath.Join(home, "clusters.d", "app.yaml"): "clusters:\n  home:\n    proxy:\n      socket: '" + p.sock + "'\n      cluster: home\n",
+		filepath.Join(home, "clusters.d", "app.yaml"): "clusters:\n  home:\n    ca: " + fp + "\n    proxy:\n      socket: '" + p.sock + "'\n      cluster: home\n",
 	}
 	for f, text := range files {
 		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {

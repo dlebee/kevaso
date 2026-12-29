@@ -58,7 +58,7 @@ func configCommand(ctx context.Context, cmd string, o opts, stdout, stderr io.Wr
 				names = append(names, n)
 			}
 			sort.Strings(names)
-			tw := tabwriter.NewWriter(stdout, 0, 0, 3, ' ', 0)
+			tw := tabwriter.NewWriter(safeTerminal(stdout), 0, 0, 3, ' ', 0) // names and paths may be another program's
 			_, _ = fmt.Fprintln(tw, "CURRENT\tNAME\tSERVER\tNAMESPACE\tAUTH")
 			for _, n := range names {
 				c := cfg.Contexts[n]

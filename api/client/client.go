@@ -23,6 +23,7 @@ import (
 // Client is an API client. The zero HTTP uses http.DefaultClient.
 type Client struct {
 	BaseURL string // e.g. http://127.0.0.1:6443
+	proxied bool   // NewProxied: an error with the HeaderProxyAnswer header is the proxy's own
 	HTTP    *http.Client
 	// Token, if set, gives the bearer token for each request (kvo login's access token, refreshed
 	// as needed).
@@ -110,11 +111,13 @@ type Error struct {
 	Code    int    `json:"code"`
 	Reason  string `json:"reason"`
 	Message string `json:"message"`
+
+	proxy bool // the proxy's own answer, not the cluster's (proxied.go)
 }
 
 func (e *Error) Error() string {
-	if ProxyReason(e) != "" { // written for the person, by the proxy between them and the cluster
-		return e.Message
+	if e.proxy { // written for the person, by the proxy between them and the cluster
+		return cleanText(e.Message)
 	}
 	return fmt.Sprintf("%s (%d): %s", e.Reason, e.Code, e.Message)
 }
@@ -214,6 +217,7 @@ func (c *Client) do(ctx context.Context, method, path string, in any, out any) e
 		if json.Unmarshal(data, e) != nil || e.Reason == "" {
 			e.Reason, e.Message = http.StatusText(resp.StatusCode), strings.TrimSpace(string(data))
 		}
+		c.markProxy(resp, e)
 		return e
 	}
 	if out != nil {
@@ -291,6 +295,7 @@ func (c *Client) Fetch(ctx context.Context, method, path string) ([]byte, http.H
 		if json.Unmarshal(data, e) != nil || e.Reason == "" {
 			e.Reason, e.Message = http.StatusText(resp.StatusCode), strings.TrimSpace(string(data))
 		}
+		c.markProxy(resp, e)
 		return nil, nil, e
 	}
 	return data, resp.Header, nil
@@ -431,6 +436,7 @@ func (c *Client) Watch(ctx context.Context, kind, namespace, resourceVersion str
 		data, _ := io.ReadAll(resp.Body)
 		e := &Error{Code: resp.StatusCode}
 		_ = json.Unmarshal(data, e)
+		c.markProxy(resp, e)
 		return nil, e
 	}
 	ch := make(chan Event)

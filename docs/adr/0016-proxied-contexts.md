@@ -40,6 +40,10 @@ contexts:
   even when it is the only one. Only `kvo ctx NAME`, which writes the person's config, picks it.
 - **Everyday contexts only.** An admin's sign-in is kvoadm's, below: kvo never uses one through a
   proxy of its own accord.
+- **Only the person's own files and sockets.** On Unix, a file in config.d that another account
+  owns, or that other accounts can write, is skipped with a warning, and kvo won't use a socket
+  another account owns. Names, paths and the proxy's messages are printed with control characters
+  taken out. A context with no name is refused.
 - **Plugins** get the proxy instead of a server: `KVO_PLUGIN_PROXY_SOCKET` and
   `KVO_PLUGIN_PROXY_CLUSTER`, with `KVO_PLUGIN_SERVER` and `KVO_PLUGIN_CA_FILE` empty, and connect
   with `api/client.NewProxied`. `kvo plugin token` is refused: there is no token to hand out.
@@ -53,10 +57,15 @@ team's repository. Entries are keyed by the `cluster:` of the folder's cluster.y
 ```yaml
 clusters:
   home:
+    ca: sha256:…   # the cluster CA's fingerprint
     proxy:
       socket: /Users/bob/.some-program/kvoadm.sock
       cluster: home
 ```
+
+- **The CA, not only the name.** Two folders can both call their cluster `home`, so an entry names
+  the cluster CA's fingerprint as well, and kvoadm takes it only for a folder whose cluster.yaml has
+  that CA. The same ownership rules as config.d apply to these files and the socket.
 
 - What kvoadm sends to the control plane goes to the socket, in the form above, with no
   credential. `kvoadm kvo` writes a kvo-admin.yaml whose context is the same proxy.
@@ -76,7 +85,11 @@ HTTP/1.1, no TLS, over the socket. A request is the API's own with `/clusters/NA
 sign-in.
 
 What the proxy says for itself is an API error (`{"code", "reason", "message"}`) with one of these
-reasons. kvo prints the message alone, so it is written for the person.
+reasons, and the header `Kevaso-Proxy-Answer: REASON`. The proxy takes that header off everything
+the cluster answers (early answers and trailers too), so a reason is the proxy's only with the
+header: the cluster can't speak for the proxy, or the other way round. kvo prints the message
+alone, cleaned, so it is written for the person; a reason it doesn't know, with the header, is
+printed the same way.
 
 | reason | code | |
 |---|---|---|
@@ -87,6 +100,9 @@ reasons. kvo prints the message alone, so it is written for the person.
 | `ProxyRefused` | 403 | it doesn't pass this request on |
 | `ProxyUnknownCluster` | 404 | it has no such cluster |
 | `ProxyUnreachable` | 502 | it couldn't reach the cluster, or use its answer |
+
+A proxy ends the watches and streams it passes on when it locks, is switched off, or its sign-in
+ends: what was open stops with the access. A command that then asks again gets the reason.
 
 `api/client` has the reasons and `NewProxied(socket, cluster)`, for other programs too.
 

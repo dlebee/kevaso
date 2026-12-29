@@ -8,7 +8,10 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // A proxied connection (ADR 0016): another program on this machine is signed in to the cluster and
@@ -16,7 +19,11 @@ import (
 // credential, the cluster's name in front of the API's own path: /clusters/NAME/apis/….
 //
 // What the proxy itself has to say is an API error with one of these reasons, and a message for the
-// person. Everything else it answers is the cluster's.
+// person, with the header HeaderProxyAnswer set to the reason. Everything else it answers is the
+// cluster's, and the proxy takes that header off the cluster's answers: a reason counts as the
+// proxy's only with it.
+const HeaderProxyAnswer = "Kevaso-Proxy-Answer"
+
 const (
 	ReasonProxyNotRunning     = "ProxyNotRunning"     // nothing answers on the socket (the client's own), or not for this cluster now
 	ReasonProxyLocked         = "ProxyLocked"         // 503: the proxy's sign-ins are locked: unlock them there
@@ -27,14 +34,36 @@ const (
 	ReasonProxyUnreachable    = "ProxyUnreachable"    // 502: it could not reach the cluster, or use its answer
 )
 
-// ProxyReason is the reason when err is what a proxy said for itself, else "".
+// ProxyReason is the reason when err is what a proxy said for itself, else "". It may be one this
+// client doesn't know: the message is for the person either way.
 func ProxyReason(err error) string {
-	switch r := reasonOf(err); r {
-	case ReasonProxyNotRunning, ReasonProxyLocked, ReasonProxyOff, ReasonProxySignedOut, ReasonProxyRefused,
-		ReasonProxyUnknownCluster, ReasonProxyUnreachable:
-		return r
+	var e *Error
+	if errors.As(err, &e) && e.proxy {
+		return e.Reason
 	}
 	return ""
+}
+
+// markProxy marks e as the proxy's own answer when the client is proxied and the answer says so.
+func (c *Client) markProxy(resp *http.Response, e *Error) {
+	if c.proxied && resp.Header.Get(HeaderProxyAnswer) != "" {
+		e.proxy = true
+		if e.Reason == "" || e.Reason == http.StatusText(resp.StatusCode) {
+			e.Reason = resp.Header.Get(HeaderProxyAnswer)
+		}
+	}
+}
+
+// cleanText is text from another program made safe to print: no control characters (terminal
+// escapes), no invalid UTF-8.
+func cleanText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || unicode.IsControl(r) || r == 0x2028 || r == 0x2029 ||
+			unicode.Is(unicode.Bidi_Control, r) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(s, ""))
 }
 
 // errNoProxy is a socket nothing answers on.
@@ -43,6 +72,7 @@ type errNoProxy struct{ error }
 // NewProxied returns a client for the cluster a local proxy on the Unix socket calls name.
 func NewProxied(socket, name string) *Client {
 	c := New("http://kevaso-proxy/clusters/" + url.PathEscape(name))
+	c.proxied = true
 	c.HTTP = &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			d := net.Dialer{Timeout: DialTimeout}
@@ -63,7 +93,7 @@ func NewProxied(socket, name string) *Client {
 func proxyDown(err error) error {
 	var down errNoProxy
 	if errors.As(err, &down) {
-		return &Error{Code: http.StatusServiceUnavailable, Reason: ReasonProxyNotRunning, Message: down.Error()}
+		return &Error{Code: http.StatusServiceUnavailable, Reason: ReasonProxyNotRunning, Message: down.Error(), proxy: true}
 	}
 	return err
 }

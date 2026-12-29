@@ -4,8 +4,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	yaml "go.yaml.in/yaml/v3"
+
+	"kevaso.com/core/api/client"
+	"kevaso.com/core/internal/pki"
 )
 
 func writeFile(t *testing.T, path, text string) {
@@ -27,17 +34,35 @@ func TestProxyFromClustersD(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv(EnvHome, root)
 	sock := filepath.Join(root, "kvoadm.sock")
-	writeFile(t, filepath.Join(Dir(root, "home"), SharedFile), "cluster: home\nserver: https://192.0.2.1:6443\n")
-	writeFile(t, filepath.Join(Dir(root, "other"), SharedFile), "cluster: other\n")
-	writeFile(t, filepath.Join(Dir(root, "bad"), SharedFile), "cluster: bad\n")
-	writeFile(t, filepath.Join(Dir(root, "twice"), SharedFile), "cluster: twice\n")
+	ca, err := pki.NewCA("home", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp, _ := client.Fingerprint(ca.PEM)
+	other, _ := pki.NewCA("home", time.Now())
+	otherFP, _ := client.Fingerprint(other.PEM)
+	shared := func(name string) string {
+		b, _ := yaml.Marshal(Shared{Cluster: name, Server: "https://192.0.2.1:6443", CA: string(ca.PEM)})
+		return string(b)
+	}
+	for _, n := range []string{"home", "other", "bad", "twice", "unpinned", "wrongca"} {
+		writeFile(t, filepath.Join(Dir(root, n), SharedFile), shared(n))
+	}
+	writeFile(t, filepath.Join(Dir(root, "noca"), SharedFile), "cluster: noca\n")
 	d := filepath.Join(root, ProxyDir)
 	writeFile(t, filepath.Join(d, "a.yaml"), fmt.Sprintf(`clusters:
-  home: {proxy: {socket: '%[1]s', cluster: home-in-app}}
-  bad: {proxy: {socket: relative.sock, cluster: bad}}
-  twice: {proxy: {socket: '%[1]s', cluster: twice}}
-`, sock))
-	writeFile(t, filepath.Join(d, "b.yaml"), fmt.Sprintf("clusters:\n  twice: {proxy: {socket: '%s', cluster: twice}}\n", sock))
+  home: {ca: '%[2]s', proxy: {socket: '%[1]s', cluster: home-in-app}}
+  bad: {ca: '%[2]s', proxy: {socket: relative.sock, cluster: bad}}
+  twice: {ca: '%[2]s', proxy: {socket: '%[1]s', cluster: twice}}
+  unpinned: {proxy: {socket: '%[1]s', cluster: unpinned}}
+  wrongca: {ca: '%[3]s', proxy: {socket: '%[1]s', cluster: wrongca}}
+  noca: {ca: '%[2]s', proxy: {socket: '%[1]s', cluster: noca}}
+`, sock, fp, otherFP))
+	writeFile(t, filepath.Join(d, "b.yaml"), fmt.Sprintf("clusters:\n  twice: {ca: '%s', proxy: {socket: '%s', cluster: twice}}\n", fp, sock))
+	writeFile(t, filepath.Join(d, "shared.yaml"), fmt.Sprintf("clusters:\n  other: {ca: '%s', proxy: {socket: '%s', cluster: other}}\n", fp, sock))
+	if err := os.Chmod(filepath.Join(d, "shared.yaml"), 0o666); err != nil { // others could write it
+		t.Fatal(err)
+	}
 	writeFile(t, filepath.Join(d, "broken.yaml"), "clusters: [")
 	writeFile(t, filepath.Join(d, "extra.yaml"), "clusters: {}\ncertificate: /x\n")
 	writeFile(t, filepath.Join(d, "skip.yaml.tmp"), "clusters: [")
@@ -61,7 +86,11 @@ func TestProxyFromClustersD(t *testing.T) {
 	if !strings.Contains(c.ErrSSHProxied().Error(), "a.yaml") {
 		t.Fatalf("ssh: %v", c.ErrSSHProxied())
 	}
-	for _, want := range []string{"broken.yaml", "extra.yaml"} {
+	wants := []string{"broken.yaml", "extra.yaml"}
+	if runtime.GOOS != "windows" { // there the access list is the folder's
+		wants = append(wants, "shared.yaml: other accounts can write it")
+	}
+	for _, want := range wants {
 		if !strings.Contains(warned.String(), want) {
 			t.Errorf("no warning for %s:\n%s", want, warned.String())
 		}
@@ -74,7 +103,8 @@ func TestProxyFromClustersD(t *testing.T) {
 		t.Fatalf("other: %v %v", c.Proxied(), err)
 	}
 	// A proxy that can't be used still counts as one: no fallback to a credential or to SSH.
-	for name, want := range map[string]string{"bad": "not a full path", "twice": "both"} {
+	for name, want := range map[string]string{"bad": "not a full path", "twice": "both", "unpinned": "names no ca",
+		"wrongca": "another cluster's", "noca": "no ca to check"} {
 		c, err := Load(root, name)
 		if err != nil {
 			t.Fatal(err)
