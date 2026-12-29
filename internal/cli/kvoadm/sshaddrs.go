@@ -277,6 +277,9 @@ func targetCluster(ctx context.Context) *admconfig.Config {
 // prepareTarget fills in what o leaves out from the cluster folder: the SSH key (the folder's
 // sshKey, else kvoadm's own key in it) and the folder for kvoadm's keys.
 func prepareTarget(kc *admconfig.Config, o *InitOptions) {
+	if kc != nil && kc.Proxied() { // the program that holds the admin sign-in holds the SSH key too
+		o.sshRefused = kc.ErrSSHProxied()
+	}
 	if kc != nil {
 		if o.keys == "" {
 			o.keys = kc.Folder()

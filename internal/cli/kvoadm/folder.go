@@ -149,6 +149,8 @@ func initFolder(ctx context.Context, o FolderOptions, stdin io.Reader, out io.Wr
 	switch {
 	case kc.Server() == "":
 		say("next, the first machine: kvoadm system install --host [USER@]ADDRESS --kevasod PATH")
+	case kc.Proxied():
+		say("your admin sign-in is held by a proxy (%s): commands that log in to machines over SSH are refused with it", kc.ProxyFile())
 	case kc.Local.Certificate == "":
 		say("next, your admin certificate: kvoadm users resign HOST --name YOU")
 	}

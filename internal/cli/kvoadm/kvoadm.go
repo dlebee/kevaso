@@ -337,6 +337,7 @@ type InitOptions struct {
 	Firewall       string
 	keys           string // the cluster folder holding kvoadm's signing and SSH keys (admconfig)
 	direct         bool   // dial this address as given (dialHostAt already picked it)
+	sshRefused     error  // why no machine is logged in to (a proxied admin: prepareTarget)
 	nameGiven      bool
 	internalGiven  bool // --internal-ip was on the command line
 	externalGiven  bool // --external-ip was on the command line
@@ -584,6 +585,9 @@ func askHardening(o InitOptions, stdin io.Reader, out io.Writer) (sshboot.Harden
 // only if you say so, with a password once (https://dlebee.github.io/kevaso-docs/setup/prepare/
 // explains both).
 func needCredential(o InitOptions) error {
+	if o.sshRefused != nil {
+		return o.sshRefused
+	}
 	if o.SSHKey == "" && !o.Password {
 		return fmt.Errorf("%w (or --password to type the machine's password once: kvoadm then adds its own key)", errNoSSHKey())
 	}
@@ -1181,10 +1185,13 @@ func dialHost(ctx context.Context, o InitOptions, in *bufio.Reader, stdin io.Rea
 // dialHostUsed is dialHost that also returns the options it connected with: for a host's name,
 // the user, address and port of the address that answered (o has only the name, and user root).
 func dialHostUsed(ctx context.Context, o InitOptions, in *bufio.Reader, stdin io.Reader, out io.Writer) (*sshboot.Conn, InitOptions, bool, error) {
+	kc := targetCluster(ctx)
+	if kc != nil && kc.Proxied() { // the program that holds the admin sign-in holds the SSH key too
+		return nil, o, false, kc.ErrSSHProxied()
+	}
 	if !o.direct {
 		// The cluster folder knows this target: a host's name tries the host's addresses in order;
 		// one of its addresses gets the host key pinned for it.
-		kc := targetCluster(ctx)
 		prepareTarget(kc, &o)
 		if kc != nil {
 			if kc.HasHost(o.Address) && o.SSHPort == 22 {

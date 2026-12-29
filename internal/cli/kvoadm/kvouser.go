@@ -58,6 +58,17 @@ func kvoUser(ctx context.Context, c *client.Client, run runner, name, cluster, s
 // the admin certificate in the folder (with the CA beside it), and returns its path. It is local:
 // the folder's .gitignore keeps it out.
 func adminKvoConfig(kc *admconfig.Config) (string, error) {
+	path := filepath.Join(kc.Folder(), "kvo-admin.yaml")
+	if kc.Proxied() { // kvo goes through the same proxy, with no credential
+		if _, err := kc.Client(); err != nil {
+			return "", err
+		}
+		cfg := kvoconfig.Config{CurrentContext: kc.Cluster(), Contexts: map[string]kvoconfig.Context{kc.Cluster(): {Proxy: kc.Proxy()}}}
+		if err := cfg.Save(path); err != nil {
+			return "", err
+		}
+		return path, nil
+	}
 	if kc.Local.Certificate == "" || kc.Local.Key == "" {
 		return "", fmt.Errorf("cluster %s: no admin credential on this machine (%s)", kc.Cluster(), kc.LocalPath())
 	}
@@ -67,7 +78,6 @@ func adminKvoConfig(kc *admconfig.Config) (string, error) {
 	}
 	ctx := kc.Context()
 	ctx.CA = ca
-	path := filepath.Join(kc.Folder(), "kvo-admin.yaml")
 	cfg := kvoconfig.Config{CurrentContext: kc.Cluster(), Contexts: map[string]kvoconfig.Context{kc.Cluster(): ctx}}
 	if err := cfg.Save(path); err != nil {
 		return "", err
