@@ -36,14 +36,14 @@ func TestDropIns(t *testing.T) {
 	write(t, filepath.Join(dir, DropInDir, "work.yaml"), fmt.Sprintf(`
 current-context: work/home
 contexts:
-  work/home: { proxy: '%[1]s', cluster: home, namespace: a }
-  mine: { proxy: '%[1]s', cluster: home }
-  half: { proxy: '%[1]s' }
-  relative: { proxy: kvo.sock, cluster: home }
-  both: { proxy: '%[1]s', cluster: home, server: 'https://192.0.2.2', ca: /x }
+  work/home: { proxy: { socket: '%[1]s', cluster: home }, namespace: a }
+  mine: { proxy: { socket: '%[1]s', cluster: home } }
+  half: { proxy: { socket: '%[1]s' } }
+  relative: { proxy: { socket: kvo.sock, cluster: home } }
+  both: { proxy: { socket: '%[1]s', cluster: home }, server: 'https://192.0.2.2', ca: /x }
   direct: { server: 'https://192.0.2.2', ca: /x }
 `, sock))
-	write(t, filepath.Join(dir, DropInDir, "zz.yaml"), "contexts:\n  work/home: { proxy: '"+sock+"', cluster: other }\n")
+	write(t, filepath.Join(dir, DropInDir, "zz.yaml"), "contexts:\n  work/home: { proxy: { socket: '"+sock+"', cluster: other } }\n")
 	write(t, filepath.Join(dir, DropInDir, "broken.yaml"), "contexts: [")
 	write(t, filepath.Join(dir, DropInDir, "work.yaml.tmp"), "contexts: [")
 
@@ -54,7 +54,7 @@ contexts:
 	if len(c.Contexts) != 2 || c.CurrentContext != "mine" || c.Contexts["mine"].Proxied() {
 		t.Fatalf("contexts: %+v", c)
 	}
-	if h := c.Contexts["work/home"]; h.Proxy != sock || h.Cluster != "home" || h.Namespace != "a" {
+	if h := c.Contexts["work/home"]; h.Proxy == nil || h.Proxy.Socket != sock || h.Proxy.Cluster != "home" || h.Namespace != "a" {
 		t.Fatalf("work/home: %+v", h)
 	}
 	for _, want := range []string{`"mine" of`, `"half" of`, `"relative" of`, `"both" of`, `"direct" of`, "zz.yaml", "broken.yaml"} {
@@ -96,8 +96,8 @@ func TestProxiedContextHasNoCredential(t *testing.T) {
 	dir := t.TempDir()
 	sock := filepath.Join(dir, "kvo.sock")
 	c := Config{CurrentContext: "a", Contexts: map[string]Context{
-		"a": {Proxy: sock, Cluster: "home"},
-		"b": {Proxy: sock, Cluster: "home", Login: true},
+		"a": {Proxy: &Proxy{Socket: sock, Cluster: "home"}},
+		"b": {Proxy: &Proxy{Socket: sock, Cluster: "home"}, Login: true},
 	}}
 	cl, _, err := c.Client(filepath.Join(dir, "config.yaml"), "")
 	if err != nil || cl.Token != nil {

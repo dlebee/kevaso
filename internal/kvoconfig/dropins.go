@@ -13,8 +13,9 @@ import (
 //
 //	contexts:
 //	  work/home:
-//	    proxy: /Users/bob/.some-program/kvo.sock
-//	    cluster: home
+//	    proxy:
+//	      socket: /Users/bob/.some-program/kvo.sock
+//	      cluster: home
 //
 // Removing the file removes the contexts.
 const DropInDir = "config.d"
@@ -50,7 +51,7 @@ func (c *Config) addDropIns(dir string) {
 			ctx := in.Contexts[name]
 			err := errors.New("is not a proxied context")
 			if ctx.Proxied() {
-				err = ctx.checkProxied()
+				err = ctx.ProxyProblem()
 			}
 			if _, taken := c.Contexts[name]; taken && err == nil {
 				err = errors.New("is already the name of another context")

@@ -70,7 +70,7 @@ func configCommand(ctx context.Context, cmd string, o opts, stdout, stderr io.Wr
 					auth = "login"
 				}
 				if c.Proxied() {
-					auth, server = "proxy", c.Cluster+" at "+c.Proxy
+					auth, server = "proxy", c.Proxy.Cluster+" at "+c.Proxy.Socket
 				}
 				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", cur, n, server, dash(c.Namespace), auth)
 			}

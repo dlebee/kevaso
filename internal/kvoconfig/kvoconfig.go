@@ -43,24 +43,32 @@ type Context struct {
 	Login       bool   `yaml:"login,omitempty"`     // signed in with kvo login: tokens in the token store
 	Namespace   string `yaml:"namespace,omitempty"` // default for -n (kvo ns)
 
-	// Proxy is the Unix socket of a program that answers for the cluster with its own sign-in, and
-	// Cluster what it calls the cluster. A context with these has none of the fields above but Namespace.
-	Proxy   string `yaml:"proxy,omitempty"`
-	Cluster string `yaml:"cluster,omitempty"`
+	// Proxy is a program on this machine that answers for the cluster with its own sign-in. A context
+	// with one has none of the fields above but Namespace.
+	Proxy *Proxy `yaml:"proxy,omitempty"`
 
 	dropIn string // the file in config.d it came from: never saved to the config
 }
 
-// Proxied says whether another program holds the sign-in.
-func (c Context) Proxied() bool { return c.Proxy != "" || c.Cluster != "" }
+// Proxy is where a proxied context's program answers (ADR 0016): its Unix socket, a full path, and
+// what it calls the cluster.
+type Proxy struct {
+	Socket  string `yaml:"socket"`
+	Cluster string `yaml:"cluster"`
+}
 
-// checkProxied is why a proxied context can't be used, or nil.
-func (c Context) checkProxied() error {
+// Proxied says whether another program holds the sign-in.
+func (c Context) Proxied() bool { return c.Proxy != nil }
+
+// ProxyProblem is why a proxied context can't be used, or nil.
+func (c Context) ProxyProblem() error {
 	switch {
-	case c.Proxy == "" || c.Cluster == "":
-		return errors.New("needs both proxy and cluster")
-	case !filepath.IsAbs(c.Proxy):
-		return errors.New("its proxy is not a full path")
+	case c.Proxy == nil:
+		return errors.New("has no proxy")
+	case c.Proxy.Socket == "" || c.Proxy.Cluster == "":
+		return errors.New("needs both proxy.socket and proxy.cluster")
+	case !filepath.IsAbs(c.Proxy.Socket):
+		return errors.New("its proxy.socket is not a full path")
 	case c.Server != "" || c.CA != "" || c.Certificate != "" || c.Key != "" || c.Login:
 		return errors.New("has a server or a credential of its own beside its proxy")
 	}
@@ -211,10 +219,10 @@ func (c Config) Client(path, name string) (*client.Client, string, error) {
 		return nil, name, err
 	}
 	if ctx.Proxied() { // no login, no renewal, no credential: the proxy has them
-		if err := ctx.checkProxied(); err != nil {
+		if err := ctx.ProxyProblem(); err != nil {
 			return nil, name, fmt.Errorf("context %s %w", name, err)
 		}
-		return client.NewProxied(ctx.Proxy, ctx.Cluster), name, nil
+		return client.NewProxied(ctx.Proxy.Socket, ctx.Proxy.Cluster), name, nil
 	}
 	read := os.ReadFile
 	ca, err := read(ctx.CA)

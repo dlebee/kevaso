@@ -17,11 +17,16 @@ const (
 	EnvServer    = "KVO_PLUGIN_SERVER"    // the control plane's URL
 	EnvCAFile    = "KVO_PLUGIN_CA_FILE"   // the cluster CA to pin (PEM); "" for a plain-http dev server
 	EnvNamespace = "KVO_PLUGIN_NAMESPACE" // the context's default namespace
+	// A proxied context (ADR 0016) has no server or CA: the plugin talks to the context's proxy, a
+	// Unix socket, with api/client.NewProxied(socket, cluster). Both are "" for any other context.
+	EnvProxySocket  = "KVO_PLUGIN_PROXY_SOCKET"  // the proxy's Unix socket (a full path)
+	EnvProxyCluster = "KVO_PLUGIN_PROXY_CLUSTER" // what the proxy calls the cluster
 )
 
 // Session is the context a plugin runs in.
 type Session struct {
 	Context, Server, CAFile, Namespace string
+	ProxySocket, ProxyCluster          string // a proxied context's, instead of Server and CAFile
 	Kvo                                string // kvo's own executable
 }
 
@@ -44,6 +49,7 @@ func Env(environ []string, p Manifest, s Session) []string {
 	for _, kv := range [][2]string{
 		{EnvName, p.Ref()}, {EnvVersion, p.Version}, {EnvDir, p.Dir}, {EnvKvo, s.Kvo},
 		{EnvContext, s.Context}, {EnvServer, s.Server}, {EnvCAFile, s.CAFile}, {EnvNamespace, s.Namespace},
+		{EnvProxySocket, s.ProxySocket}, {EnvProxyCluster, s.ProxyCluster},
 	} {
 		out = append(out, kv[0]+"="+kv[1])
 	}

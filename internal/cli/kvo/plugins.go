@@ -127,8 +127,15 @@ func pluginSession() (kvoplugin.Session, error) {
 	if err != nil {
 		return s, err
 	}
-	if kc.Proxied() {
-		return s, fmt.Errorf("context %s is proxied, which plugins can't use: choose another with kvo ctx NAME", name)
+	if kc.Namespace != "" {
+		s.Namespace = kc.Namespace
+	}
+	if kc.Proxied() { // the plugin talks to the proxy, which has the server, the CA and the sign-in
+		if err := kc.ProxyProblem(); err != nil {
+			return s, fmt.Errorf("context %s %w", name, err)
+		}
+		s.Context, s.ProxySocket, s.ProxyCluster = name, kc.Proxy.Socket, kc.Proxy.Cluster
+		return s, nil
 	}
 	s.Context, s.CAFile = name, kc.CA
 	if servers := client.SplitServers(kc.Server); len(servers) > 0 {

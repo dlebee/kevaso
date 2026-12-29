@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -47,7 +48,7 @@ func proxiedKvo(t *testing.T, h http.Handler) (sock string) {
 	}
 	for f, text := range map[string]string{
 		path:                                     "current-context: work/home\n",
-		filepath.Join(dir, "config.d", "p.yaml"): "contexts:\n  work/home: { proxy: '" + sock + "', cluster: home }\n",
+		filepath.Join(dir, "config.d", "p.yaml"): "contexts:\n  work/home: { proxy: { socket: '" + sock + "', cluster: home } }\n",
 	} {
 		if err := os.WriteFile(f, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
@@ -144,5 +145,52 @@ func TestSwitchedOffIsNotTheDevServer(t *testing.T) {
 	code, _, errs := runKvo("get", "silos")
 	if code == 0 || !strings.Contains(errs, `no context "work/home"`) {
 		t.Fatalf("%d %s", code, errs)
+	}
+}
+
+// A plugin on a proxied context is handed the proxy, never a server, a CA or a token.
+func TestPluginThroughProxy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script plugins")
+	}
+	root := usePlugins(t)
+	sock := proxiedKvo(t, nil)
+	fakePlugin(t, root, "hello", "echo \"$KVO_PLUGIN_CONTEXT|$KVO_PLUGIN_PROXY_SOCKET|$KVO_PLUGIN_PROXY_CLUSTER|$KVO_PLUGIN_SERVER|$KVO_PLUGIN_CA_FILE|$KVO_PLUGIN_NAMESPACE\"\n")
+	code, out, errs := runKvo("hello")
+	if want := "work/home|" + sock + "|home|||default\n"; code != 0 || out != want {
+		t.Fatalf("plugin: %d %q (want %q) %s", code, out, want, errs)
+	}
+	if code, _, errs := runKvo("plugin", "token"); code == 0 || !strings.Contains(errs, "proxied") {
+		t.Fatalf("token: %d %s", code, errs)
+	}
+}
+
+// A program's file in config.d never picks the context kvo uses: not by naming one current, and not
+// by being the only context there is. Only kvo ctx, which writes the person's own config, does.
+func TestDropInNeverPicksTheContext(t *testing.T) {
+	proxiedKvo(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(client.WhoAmI{Type: "User", Name: "bob"})
+	}))
+	path := os.Getenv("KVO_CONFIG")
+	dir := filepath.Dir(path)
+	if err := os.WriteFile(path, nil, 0o600); err != nil { // no current context of the person's own
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "config.d", "p.yaml")
+	text, _ := os.ReadFile(p)
+	if err := os.WriteFile(p, append([]byte("current-context: work/home\n"), text...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := runKvo("auth", "whoami"); code == 0 || !strings.Contains(errs, "no current context") {
+		t.Fatalf("a context from config.d was used without kvo ctx: %d %s", code, errs)
+	}
+	if code, _, errs := runKvo("ctx", "work/home"); code != 0 {
+		t.Fatalf("ctx: %d %s", code, errs)
+	}
+	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), "current-context: work/home") || strings.Contains(string(raw), "socket") {
+		t.Fatalf("the person's config after kvo ctx:\n%s", raw)
+	}
+	if code, out, errs := runKvo("auth", "whoami"); code != 0 || !strings.Contains(out, "User bob") {
+		t.Fatalf("whoami after kvo ctx: %d %s %s", code, out, errs)
 	}
 }
