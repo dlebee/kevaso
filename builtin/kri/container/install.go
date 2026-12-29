@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"path"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"kevaso.com/core/builtin/kri/cloudhypervisor"
 	"kevaso.com/core/builtin/kri/container/ocienv"
+	"kevaso.com/core/builtin/kri/hostexec"
 	"kevaso.com/core/builtin/kri/hostpkg"
 )
 
@@ -28,6 +32,19 @@ var Packages = map[string][]string{
 // key, and every other runtime, is kept. changed is false when cur already says all that (however
 // it's laid out): dockerd isn't restarted for nothing. Pure.
 func DockerDaemonConfig(cur []byte, register bool) (next []byte, changed bool) {
+	return dockerDaemonConfig(cur, &register)
+}
+
+// DockerFirewallConfig is DockerDaemonConfig for a runtime that only needs Docker kept out of the
+// host's firewall and networks (openshell-container): every runtime in cur stays as it is,
+// Kevaso's OCI runtime included, so it never undoes what the container runtime registered. Pure.
+func DockerFirewallConfig(cur []byte) (next []byte, changed bool) {
+	return dockerDaemonConfig(cur, nil)
+}
+
+// dockerDaemonConfig registers Kevaso's OCI runtime when *register, removes it when not, and
+// leaves the runtimes alone when register is nil.
+func dockerDaemonConfig(cur []byte, register *bool) (next []byte, changed bool) {
 	m := map[string]any{}
 	dec := json.NewDecoder(bytes.NewReader(cur))
 	dec.UseNumber()
@@ -41,9 +58,11 @@ func DockerDaemonConfig(cur []byte, register bool) (next []byte, changed bool) {
 	if rts == nil {
 		rts = map[string]any{}
 	}
-	if register {
+	switch {
+	case register == nil:
+	case *register:
 		rts[ocienv.RuntimeName] = map[string]any{"path": ocienv.ShimPath}
-	} else {
+	default:
 		delete(rts, ocienv.RuntimeName)
 	}
 	if len(rts) > 0 {
@@ -137,42 +156,70 @@ func (r *Runtime) installDocker(ctx context.Context) error {
 			real, why = "", "Kevaso's OCI runtime couldn't be set up: "+err.Error()
 		}
 	}
-	// Kevaso owns the host's firewall and networks its containers itself (the silo bridge), so
-	// Docker mustn't: left alone it sets the FORWARD policy to DROP, which no rule of ours can
-	// undo, and every silo's forwarded traffic (VMs too) would stop.
-	// Install runs at every kevasod start: dockerd restarts only when its configuration changed,
-	// never just because the agent did, so silos keep running.
-	// A start stopped between the write and the restart: the file says what's wanted and dockerd
-	// still runs the old one. The marker, written first and removed once dockerd restarted, says so.
-	_, pendErr := r.Host.ReadFile(dockerRestartPending)
-	next, changed := DockerDaemonConfig(cur, real != "")
-	if changed || pendErr == nil {
-		if changed {
-			if err := r.Host.WriteFile(dockerRestartPending, nil, 0o600); err != nil {
-				return err
-			}
-			if err := r.Host.WriteFile(daemonJSON, next, 0o644); err != nil {
-				return err
-			}
-		}
-		if _, err := r.cmd(ctx, nil, "systemctl", "enable", "docker"); err != nil {
-			return err
-		}
-		if _, err := r.cmd(ctx, nil, "systemctl", "restart", "docker"); err != nil {
-			return err
-		}
-		if err := r.Host.RemoveAll(dockerRestartPending); err != nil {
-			return err
-		}
-	}
-	if _, err := r.cmd(ctx, nil, "systemctl", "enable", "--now", "docker"); err != nil { // running, whatever happened since
+	if err := ConfigureDocker(ctx, r.Host, func(cur []byte) ([]byte, bool) { return DockerDaemonConfig(cur, real != "") }); err != nil {
 		return err
 	}
-	_, _ = r.cmd(ctx, nil, "sh", "-c", "iptables -P FORWARD ACCEPT 2>/dev/null; ip link del docker0 2>/dev/null; true")
 	if real != "" {
 		why = r.dockerTakesShim(ctx)
 	}
 	r.setEnvPath(why == "", why)
+	return nil
+}
+
+// dockerConfMu is held while one runtime reads, rewrites and applies daemon.json: the container
+// runtime and openshell-container install side by side in the same kevasod, and neither may write
+// over what the other just wrote (the container runtime's kevaso-oci entry).
+var dockerConfMu sync.Mutex
+
+// ConfigureDocker keeps Docker out of the host's firewall, for every runtime that installs or uses
+// Docker (docker, openshell-container): want is what daemon.json should be, from what's there
+// (DockerDaemonConfig, DockerFirewallConfig). Kevaso owns the host's firewall and networks its
+// silos itself (the silo bridge), so Docker mustn't: left alone it sets the FORWARD policy to DROP,
+// which no rule of ours can undo, and every silo's forwarded traffic (VMs too) would stop.
+// It runs at every kevasod start, so a host left that way is repaired then: dockerd restarts only
+// when its configuration changed, never just because the agent did, so silos keep running.
+// A start stopped between the write and the restart: the file says what's wanted and dockerd
+// still runs the old one. The marker, written first and removed once dockerd restarted, says so.
+func ConfigureDocker(ctx context.Context, h hostexec.Runner, want func(cur []byte) ([]byte, bool)) error {
+	dockerConfMu.Lock()
+	defer dockerConfMu.Unlock()
+	run := func(args ...string) error {
+		var errb bytes.Buffer
+		code, err := h.Run(ctx, hostexec.Cmd{Name: args[0], Args: args[1:], Stdout: io.Discard, Stderr: &errb})
+		if err == nil && code != 0 {
+			err = fmt.Errorf("exit %d", code)
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(errb.String()))
+		}
+		return nil
+	}
+	cur, _ := h.ReadFile(daemonJSON)
+	_, pendErr := h.ReadFile(dockerRestartPending)
+	next, changed := want(cur)
+	if changed || pendErr == nil {
+		if changed {
+			if err := h.WriteFile(dockerRestartPending, nil, 0o600); err != nil {
+				return err
+			}
+			if err := h.WriteFile(daemonJSON, next, 0o644); err != nil {
+				return err
+			}
+		}
+		if err := run("systemctl", "enable", "docker"); err != nil {
+			return err
+		}
+		if err := run("systemctl", "restart", "docker"); err != nil {
+			return err
+		}
+		if err := h.RemoveAll(dockerRestartPending); err != nil {
+			return err
+		}
+	}
+	if err := run("systemctl", "enable", "--now", "docker"); err != nil { // running, whatever happened since
+		return err
+	}
+	_ = run("sh", "-c", "iptables -P FORWARD ACCEPT 2>/dev/null; ip link del docker0 2>/dev/null; true")
 	return nil
 }
 

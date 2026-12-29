@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"kevaso.com/core/builtin/kri/container"
 	"kevaso.com/core/builtin/kri/hostpkg"
 )
 
@@ -83,7 +84,11 @@ const MinDockerMajor = 28
 // ensureDocker makes sure Docker Engine MinDockerMajor or later runs: docker.io where the
 // distribution's is new enough (Ubuntu 24.04's updates: 29). An older one is refused here, with
 // the way out, and not installed: a runtime that is Failed says why, where a silo stuck in
-// Starting didn't.
+// Starting didn't. Docker is kept out of the host's firewall, as for the container runtime
+// (container.ConfigureDocker): left alone it set FORWARD to DROP, and every VM silo on the host
+// lost its IPv4 traffic out. OpenShell's sandboxes don't need Docker's own bridge or NAT: their
+// traffic leaves through the gateway's proxy, a process on the host. This runs at every kevasod
+// start, so a host already in that state is repaired then.
 func (r *Runtime) ensureDocker(ctx context.Context, progress func(string)) error {
 	if err := r.run(ctx, "sh", "-c", "command -v docker"); err != nil {
 		unlock := hostpkg.Lock()
@@ -93,7 +98,7 @@ func (r *Runtime) ensureDocker(ctx context.Context, progress func(string)) error
 			return err
 		}
 	}
-	if err := r.run(ctx, "systemctl", "enable", "--now", "docker"); err != nil {
+	if err := container.ConfigureDocker(ctx, r.Host, container.DockerFirewallConfig); err != nil {
 		return err
 	}
 	var out, errb bytes.Buffer

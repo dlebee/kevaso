@@ -2,6 +2,7 @@ package openshell
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -47,6 +48,7 @@ type dockerHost struct {
 	candidate string
 	server    string
 	cmds      []string
+	files     map[string][]byte
 }
 
 func (h *dockerHost) Run(_ context.Context, c Cmd) (int, error) {
@@ -73,10 +75,21 @@ func (h *dockerHost) Run(_ context.Context, c Cmd) (int, error) {
 	}
 	return 0, nil
 }
-func (h *dockerHost) WriteFile(string, []byte, os.FileMode) error { return nil }
-func (h *dockerHost) ReadFile(string) ([]byte, error)             { return nil, os.ErrNotExist }
-func (h *dockerHost) RemoveAll(string) error                      { return nil }
-func (h *dockerHost) Glob(string) ([]string, error)               { return nil, nil }
+func (h *dockerHost) WriteFile(p string, b []byte, _ os.FileMode) error {
+	if h.files == nil {
+		h.files = map[string][]byte{}
+	}
+	h.files[p] = append([]byte(nil), b...)
+	return nil
+}
+func (h *dockerHost) ReadFile(p string) ([]byte, error) {
+	if b, ok := h.files[p]; ok {
+		return b, nil
+	}
+	return nil, os.ErrNotExist
+}
+func (h *dockerHost) RemoveAll(p string) error      { delete(h.files, p); return nil }
+func (h *dockerHost) Glob(string) ([]string, error) { return nil, nil }
 
 func (h *dockerHost) ran(s string) bool {
 	for _, c := range h.cmds {
@@ -142,5 +155,59 @@ func TestContainerDriverRefusesAKernelWithoutLandlockV3(t *testing.T) {
 	_ = (&Runtime{Host: h, Driver: DriverVM, Landlock: func() (int, string, error) { called = true; return 0, "", nil }}).Install(context.Background(), nil)
 	if called {
 		t.Error("the VM driver checked the host's Landlock")
+	}
+}
+
+// Docker installed for openshell-container set the FORWARD policy to DROP, and every VM silo on the
+// host lost its IPv4 traffic out. The runtime keeps Docker out of the host's firewall, like the
+// container runtime does; a host already in that state (installed by an older kevasod) is repaired
+// at the next start; the container runtime's kevaso-oci entry and the owner's keys stay; and a
+// start with nothing to change restarts nothing.
+func TestContainerDriverKeepsDockerOutOfTheFirewall(t *testing.T) {
+	install := func(h *dockerHost) {
+		t.Helper()
+		if err := (&Runtime{Host: h, Driver: DriverDocker, Arch: "x86_64", Landlock: landlock(6, "6.8.0")}).Install(context.Background(), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	off := func(h *dockerHost) map[string]any {
+		t.Helper()
+		var m map[string]any
+		if err := json.Unmarshal(h.files["/etc/docker/daemon.json"], &m); err != nil {
+			t.Fatalf("daemon.json: %v (%q)", err, h.files["/etc/docker/daemon.json"])
+		}
+		if m["iptables"] != false || m["ip6tables"] != false || m["bridge"] != "none" || m["live-restore"] != true {
+			t.Fatalf("daemon.json leaves Docker in the firewall: %s", h.files["/etc/docker/daemon.json"])
+		}
+		return m
+	}
+	// A new host.
+	h := &dockerHost{candidate: "29.1.3-0ubuntu3~24.04.2", server: "29.1.3"}
+	install(h)
+	off(h)
+	if !h.ran("systemctl restart docker") || !h.ran("iptables -P FORWARD ACCEPT") {
+		t.Fatalf("dockerd's firewall wasn't turned off: %v", h.cmds)
+	}
+	// Started again: nothing changed, dockerd keeps running (and the sandboxes in it).
+	h.cmds = nil
+	install(h)
+	if h.ran("systemctl restart docker") {
+		t.Fatalf("dockerd restarted with nothing changed: %v", h.cmds)
+	}
+	// A host an older kevasod left with Docker in the firewall, the container runtime's kevaso-oci
+	// registered and a key of the owner's: repaired, and the rest kept.
+	h = &dockerHost{has: true, server: "29.1.3", files: map[string][]byte{
+		"/etc/docker/daemon.json": []byte(`{"log-driver": "journald", "runtimes": {"kevaso-oci": {"path": "/usr/local/libexec/kevaso/kevaso-oci"}}}`),
+	}}
+	install(h)
+	m := off(h)
+	if m["log-driver"] != "journald" {
+		t.Errorf("the owner's key went: %s", h.files["/etc/docker/daemon.json"])
+	}
+	if rts, _ := m["runtimes"].(map[string]any); rts["kevaso-oci"] == nil {
+		t.Errorf("the container runtime's kevaso-oci went: %s", h.files["/etc/docker/daemon.json"])
+	}
+	if !h.ran("systemctl restart docker") {
+		t.Fatalf("the repaired configuration wasn't applied: %v", h.cmds)
 	}
 }
