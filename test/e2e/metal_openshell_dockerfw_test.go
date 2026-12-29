@@ -48,8 +48,9 @@ func TestMetalOpenShellDockerFirewall(t *testing.T) {
 		t.Fatal("no IPv4 out to begin with: " + c.mustSh("iptables -S FORWARD | head -3; cat /etc/docker/daemon.json 2>&1"))
 	}
 
-	// The state an older kevasod left: Docker with its own firewall on.
-	c.mustSh("rm -f /etc/docker/daemon.json && systemctl restart docker")
+	// The state an older kevasod left: Docker with its own firewall on, started while IPv4
+	// forwarding was off (as at boot), so it turned forwarding on and FORWARD to DROP.
+	c.mustSh("rm -f /etc/docker/daemon.json && sysctl -qw net.ipv4.ip_forward=0 && systemctl restart docker")
 	c.expect("Docker set FORWARD to DROP", c.mustSh("iptables -S FORWARD | head -1"), "-P FORWARD DROP")
 	if ok, got := reaches(); ok {
 		t.Fatalf("with Docker's firewall on, the microVM still reached 1.1.1.1 (%s): the test proves nothing", got)
