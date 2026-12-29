@@ -119,13 +119,16 @@ func pluginSession() (kvoplugin.Session, error) {
 	if err != nil {
 		return s, err
 	}
-	if len(cfg.Contexts) == 0 {
+	if len(cfg.Contexts) == 0 && cfg.CurrentContext == "" {
 		s.Server = DefaultServer
 		return s, nil
 	}
 	name, kc, err := cfg.Resolve("")
 	if err != nil {
 		return s, err
+	}
+	if kc.Proxied() {
+		return s, fmt.Errorf("context %s is proxied, which plugins can't use: choose another with kvo ctx NAME", name)
 	}
 	s.Context, s.CAFile = name, kc.CA
 	if servers := client.SplitServers(kc.Server); len(servers) > 0 {

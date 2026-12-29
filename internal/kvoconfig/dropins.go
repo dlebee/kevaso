@@ -1,0 +1,82 @@
+package kvoconfig
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+)
+
+// DropInDir is the folder next to the config where other programs put their proxied contexts, one
+// file per program (or more), so that none edits the person's config. A file is a config with only
+// contexts in it:
+//
+//	contexts:
+//	  work/home:
+//	    proxy: /Users/bob/.some-program/kvo.sock
+//	    cluster: home
+//
+// Removing the file removes the contexts.
+const DropInDir = "config.d"
+
+// addDropIns adds the contexts of dir's *.yaml files. Only proxied contexts are taken: these files
+// say where a proxy is, never which credential to use. The config's own context wins over one of
+// the same name. A file or context that can't be used is reported and left out: another program's
+// mistake doesn't stop kvo.
+func (c *Config) addDropIns(dir string) {
+	entries, err := os.ReadDir(dir) // sorted by name
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			warnFile("kvo: skipping %v\n", err)
+		}
+		return
+	}
+	for _, e := range entries {
+		if filepath.Ext(e.Name()) != ".yaml" {
+			continue
+		}
+		file := filepath.Join(dir, e.Name())
+		in, err := loadFile(file)
+		if err != nil {
+			warnFile("kvo: skipping %v\n", err)
+			continue
+		}
+		names := make([]string, 0, len(in.Contexts))
+		for name := range in.Contexts {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			ctx := in.Contexts[name]
+			err := errors.New("is not a proxied context")
+			if ctx.Proxied() {
+				err = ctx.checkProxied()
+			}
+			if _, taken := c.Contexts[name]; taken && err == nil {
+				err = errors.New("is already the name of another context")
+			}
+			if err != nil {
+				warnFile("kvo: skipping context %q of %s: it %v\n", name, file, err)
+				continue
+			}
+			ctx.dropIn = file
+			if ns := c.Namespaces[name]; ns != "" {
+				ctx.Namespace = ns
+			}
+			c.Contexts[name] = ctx
+		}
+	}
+}
+
+// SetNamespace sets a context's default namespace (kvo ns).
+func (c *Config) SetNamespace(name, namespace string) {
+	ctx := c.Contexts[name]
+	ctx.Namespace = namespace
+	c.Contexts[name] = ctx
+	if ctx.dropIn != "" {
+		if c.Namespaces == nil {
+			c.Namespaces = map[string]string{}
+		}
+		c.Namespaces[name] = namespace
+	}
+}

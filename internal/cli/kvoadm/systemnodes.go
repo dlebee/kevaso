@@ -260,7 +260,7 @@ func addServer(kc *admconfig.Config, url string, say func(string, ...any)) {
 		return
 	}
 	ctx, ok := cfg.Contexts[kc.Cluster()]
-	if !ok {
+	if !ok || ctx.Proxied() {
 		return
 	}
 	servers := client.SplitServers(ctx.Server)

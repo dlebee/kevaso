@@ -59,8 +59,11 @@ func (c *Client) send(hc *http.Client, req *http.Request) (*http.Response, error
 			sent = c.ControlPlane.Sending()
 		}
 		resp, err := hc.Do(req)
-		if err != nil || c.ControlPlane == nil {
-			return resp, err
+		if err != nil {
+			return resp, proxyDown(err)
+		}
+		if c.ControlPlane == nil {
+			return resp, nil
 		}
 		s, stamped := ParseControlPlane(resp.Header)
 		if resp.StatusCode == http.StatusSwitchingProtocols {
@@ -109,7 +112,12 @@ type Error struct {
 	Message string `json:"message"`
 }
 
-func (e *Error) Error() string { return fmt.Sprintf("%s (%d): %s", e.Reason, e.Code, e.Message) }
+func (e *Error) Error() string {
+	if ProxyReason(e) != "" { // written for the person, by the proxy between them and the cluster
+		return e.Message
+	}
+	return fmt.Sprintf("%s (%d): %s", e.Reason, e.Code, e.Message)
+}
 
 func reasonOf(err error) string {
 	var e *Error

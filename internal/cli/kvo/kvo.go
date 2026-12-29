@@ -385,7 +385,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 //
 // For CI and scripts, $KVO_TOKEN (a service account token, from kvo create token) is sent as the
 // bearer token: with --server https://… it needs $KVO_CA_FILE (the cluster CA); with a context it
-// uses that context's server and CA and nothing else from it.
+// uses that context's server and CA and nothing else from it. A proxied context takes no token.
 func clientFor(o *opts) (*client.Client, error) {
 	token := os.Getenv("KVO_TOKEN")
 	o.ctxServer = o.server
@@ -412,13 +412,17 @@ func clientFor(o *opts) (*client.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(cfg.Contexts) == 0 && o.context == "" {
+	// With a current context that is gone (a proxied one switched off), never the dev server instead.
+	if len(cfg.Contexts) == 0 && o.context == "" && cfg.CurrentContext == "" {
 		return client.New(DefaultServer), nil
 	}
 	if token != "" {
 		name, kc, err := cfg.Resolve(o.context)
 		if err != nil {
 			return nil, err
+		}
+		if kc.Proxied() {
+			return nil, fmt.Errorf("KVO_TOKEN can't be used with context %s: it is proxied, and its proxy has a sign-in of its own", name)
 		}
 		ca, err := os.ReadFile(kc.CA)
 		if err != nil {
