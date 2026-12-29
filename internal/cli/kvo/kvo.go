@@ -279,13 +279,13 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	o, err := parse(args[1:], os.Getenv)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "kvo:", err)
+		_, _ = fmt.Fprintln(safeTerminal(stderr), "kvo:", err)
 		return 2
 	}
 	switch args[0] { // commands about the config itself
 	case "login", "logout", "ctx", "ns":
 		if err := configCommand(ctx, args[0], o, stdout, stderr); err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvo:", err)
+			_, _ = fmt.Fprintln(safeTerminal(stderr), "kvo:", err)
 			return 1
 		}
 		return 0
@@ -293,7 +293,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	registryServer(args[0], &o)
 	c, err := clientFor(&o)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "kvo:", err)
+		_, _ = fmt.Fprintln(safeTerminal(stderr), "kvo:", err)
 		return 1
 	}
 	c.Warnings = func(text string) { _, _ = fmt.Fprintln(stderr, "Warning:", text) }
@@ -375,7 +375,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		err = fmt.Errorf("unknown command %q", args[0])
 	}
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "kvo:", err)
+		_, _ = fmt.Fprintln(safeTerminal(stderr), "kvo:", err) // a cluster's or a proxy's words: nothing that drives the terminal
 		return 1
 	}
 	return 0

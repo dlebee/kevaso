@@ -207,3 +207,14 @@ func TestClusterCantSpeakForTheProxy(t *testing.T) {
 		t.Fatalf("%d %q", code, errs)
 	}
 }
+
+// A cluster's error message is printed with what could drive the terminal taken out.
+func TestClusterErrorIsCleaned(t *testing.T) {
+	proxiedKvo(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(client.Error{Code: 403, Reason: "Forbidden", Message: "no \x1b[31mred\x1b[0m\r\u202e"})
+	}))
+	if code, _, errs := runKvo("auth", "whoami"); code == 0 || errs != "kvo: Forbidden (403): no [31mred[0m\n" {
+		t.Fatalf("%d %q", code, errs)
+	}
+}
