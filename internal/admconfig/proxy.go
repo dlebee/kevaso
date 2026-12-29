@@ -278,13 +278,16 @@ func sameFolder(a, b string) bool {
 	if strings.EqualFold(aa, ab) {
 		return true
 	}
-	// One not made yet: the same name in the same parent, however the parent is spelled.
+	// One not made yet: the same name in the same parent, however the parent is spelled, going up
+	// until something is there (a link to a folder whose own folders aren't made yet).
 	if !strings.EqualFold(norm.NFC.String(filepath.Base(aa)), norm.NFC.String(filepath.Base(ab))) {
 		return false
 	}
-	pa, ea := os.Stat(filepath.Dir(aa))
-	pb, eb := os.Stat(filepath.Dir(ab))
-	return ea == nil && eb == nil && os.SameFile(pa, pb)
+	pa, pb := filepath.Dir(aa), filepath.Dir(ab)
+	if pa == aa || pb == ab {
+		return false
+	}
+	return sameFolder(pa, pb)
 }
 
 // NamesFolder names the file in clusters.d with an entry whose dir is one of dirs, and that dir, or
@@ -329,3 +332,6 @@ func NamesFolder(dirs ...string) (file, dir string, err error) {
 func Unusable(dir string, err error) *Config {
 	return &Config{dir: dir, proxyErr: fmt.Errorf("cluster folder %s can't be read (%w): fix it first", dir, err)}
 }
+
+// SameFolder says whether a and b are one folder (sameFolder).
+func SameFolder(a, b string) bool { return sameFolder(a, b) }

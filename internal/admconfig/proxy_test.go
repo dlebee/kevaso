@@ -306,3 +306,20 @@ func TestSameFolderNotMadeYet(t *testing.T) {
 		t.Fatal("two names taken for one folder")
 	}
 }
+
+// Through a link whose own folders aren't made yet (a new machine's ~/.kevaso/clusters).
+func TestSameFolderThroughALinkNothingMadeYet(t *testing.T) {
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	if err := os.Mkdir(filepath.Join(root, ".kevaso"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, ".kevaso"), filepath.Join(root, "k")); err != nil {
+		t.Skip(err)
+	}
+	if !sameFolder(filepath.Join(root, "k", "clusters", "home"), filepath.Join(root, ".kevaso", "clusters", "home")) {
+		t.Fatal("a folder to be made two levels under a link")
+	}
+	if sameFolder(filepath.Join(root, "k", "clusters", "home"), filepath.Join(root, ".kevaso", "other", "home")) {
+		t.Fatal("two folders taken for one")
+	}
+}

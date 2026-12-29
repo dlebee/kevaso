@@ -278,6 +278,16 @@ func takeCluster(args []string) ([]string, string, error) {
 func targetCluster(ctx context.Context) *admconfig.Config {
 	kc, err := loadCluster(ctx, clusterName(ctx))
 	if err == nil {
+		// A folder loaded, but the one this command runs in may be a proxied one that doesn't load:
+		// then another folder (the only one in ~/.kevaso/clusters) loaded in its place. Unless a
+		// cluster was named, refuse rather than log in as the wrong folder's admin.
+		if clusterName(ctx) == "" && os.Getenv(admconfig.EnvCluster) == "" {
+			if file, dir, nerr := admconfig.NamesFolder(meantFolders(ctx)...); nerr != nil {
+				return admconfig.Unusable(file, nerr)
+			} else if file != "" && !admconfig.SameFolder(dir, kc.Folder()) {
+				return admconfig.Unusable(dir, fmt.Errorf("%s names it as a proxied folder, and kvoadm would act on %s instead", file, kc.Folder()))
+			}
+		}
 		return kc
 	}
 	if file, dir, nerr := admconfig.NamesFolder(meantFolders(ctx)...); nerr != nil {
