@@ -301,3 +301,23 @@ func TestEnvThroughTheRuntimeRefusesNonUTF8(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// openshell-container keeps Docker out of the firewall too (DockerFirewallConfig) and must never
+// undo the container runtime's kevaso-oci entry; on a fresh host it writes exactly what the
+// container runtime writes without the shim, so kvoadm reset still knows the file as Kevaso's.
+func TestDockerFirewallConfigKeepsTheRuntimes(t *testing.T) {
+	withShim, _ := DockerDaemonConfig([]byte(`{"runtimes": {"nvidia": {"path": "nvidia-container-runtime"}}}`), true)
+	next, changed := DockerFirewallConfig(withShim)
+	if changed || string(next) != string(withShim) {
+		t.Fatalf("rewrote the container runtime's file: %s", next)
+	}
+	fresh, changed := DockerFirewallConfig(nil)
+	bare, _ := DockerDaemonConfig(nil, false)
+	if !changed || string(fresh) != string(bare) {
+		t.Fatalf("fresh host: %s, want %s", fresh, bare)
+	}
+	on, changed := DockerFirewallConfig([]byte(`{"iptables": true, "runtimes": {"` + ocienv.RuntimeName + `": {"path": "x"}}}`))
+	if !changed || !strings.Contains(string(on), `"iptables": false`) || !strings.Contains(string(on), ocienv.RuntimeName) {
+		t.Fatalf("firewall on: %s", on)
+	}
+}
