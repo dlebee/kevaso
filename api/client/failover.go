@@ -242,8 +242,8 @@ func (c *Client) Anonymous() *Client {
 		f := &failover{base: strip(t.base), hosts: append([]string(nil), t.hosts...), cur: t.cur}
 		t.mu.Unlock()
 		return &Client{BaseURL: c.BaseURL, HTTP: &http.Client{Transport: f}}
-	case *http.Transport:
-		return &Client{BaseURL: c.BaseURL, HTTP: &http.Client{Transport: strip(t)}}
+	case *http.Transport: // a proxied client stays one: its redirect refusal and its answers' mark go along
+		return &Client{BaseURL: c.BaseURL, proxied: c.proxied, HTTP: &http.Client{Transport: strip(t), CheckRedirect: c.http().CheckRedirect}}
 	case nil: // the default transport: no certificate to strip
 		return &Client{BaseURL: c.BaseURL, HTTP: &http.Client{}}
 	}

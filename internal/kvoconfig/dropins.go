@@ -63,6 +63,9 @@ func (c *Config) addDropIns(dir string) {
 				err = errors.New("has no name")
 			} else if ctx.Proxied() {
 				err = ctx.ProxyProblem()
+				if err == nil && !printsAsIs(name, ctx.Namespace, ctx.Proxy.Socket, ctx.Proxy.Cluster) {
+					err = errors.New("has a name, namespace, socket or cluster with control characters, line breaks or tabs")
+				}
 			}
 			if _, taken := c.Contexts[name]; taken && err == nil {
 				err = errors.New("is already the name of another context")
@@ -91,4 +94,15 @@ func (c *Config) SetNamespace(name, namespace string) {
 		}
 		c.Namespaces[name] = namespace
 	}
+}
+
+// printsAsIs says whether each of ss is one plain line already: another program's names are shown
+// by many commands, so a context with one that isn't is not taken at all.
+func printsAsIs(ss ...string) bool {
+	for _, s := range ss {
+		if OneLine(s) != s {
+			return false
+		}
+	}
+	return true
 }

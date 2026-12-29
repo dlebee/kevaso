@@ -127,6 +127,7 @@ func TestDropInsRefuse(t *testing.T) {
 	path := filepath.Join(dir, "config.yaml")
 	sock := filepath.Join(dir, "kvo.sock")
 	write(t, filepath.Join(dir, DropInDir, "a.yaml"), "contexts:\n  '': { proxy: { socket: '"+sock+"', cluster: home } }\n  \"x\\e[31m\": { server: 'https://192.0.2.2', ca: /x }\n")
+	write(t, filepath.Join(dir, DropInDir, "b.yaml"), "contexts:\n  ns: { proxy: { socket: '"+sock+"', cluster: home }, namespace: \"a\\nkvo: fake\" }\n  cl: { proxy: { socket: '"+sock+"', cluster: \"h\\e[2J\" } }\n")
 	open := filepath.Join(dir, DropInDir, "open.yaml")
 	write(t, open, "contexts:\n  open: { proxy: { socket: '"+sock+"', cluster: home } }\n")
 	if err := os.Chmod(open, 0o666); err != nil {
@@ -138,6 +139,11 @@ func TestDropInsRefuse(t *testing.T) {
 	}
 	if _, ok := c.Contexts[""]; ok {
 		t.Fatal("a context with no name was taken")
+	}
+	for _, n := range []string{"ns", "cl"} {
+		if _, ok := c.Contexts[n]; ok {
+			t.Errorf("context %s, with a line break or an escape in it, was taken", n)
+		}
 	}
 	if runtime.GOOS != "windows" {
 		if _, ok := c.Contexts["open"]; ok || !strings.Contains(warned.String(), "other accounts can write it") {

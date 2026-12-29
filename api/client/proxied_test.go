@@ -119,3 +119,11 @@ func TestProxiedNeverFollowsRedirects(t *testing.T) {
 		t.Fatalf("%d requests followed the redirect to another cluster", n)
 	}
 }
+
+// Anonymous keeps a proxied client proxied: no redirects, and the proxy's answers marked.
+func TestAnonymousStaysProxied(t *testing.T) {
+	c := NewProxied("/nowhere", "home").Anonymous()
+	if !c.proxied || c.HTTP.CheckRedirect == nil {
+		t.Fatalf("proxied %v, redirects refused %v", c.proxied, c.HTTP.CheckRedirect != nil)
+	}
+}
