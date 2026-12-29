@@ -19,6 +19,9 @@ func (c Config) AccessToken(ctx context.Context, path, name string) (string, tim
 	if err != nil {
 		return "", time.Time{}, err
 	}
+	if kc.Proxied() {
+		return "", time.Time{}, fmt.Errorf("context %s is proxied: another program holds its sign-in, and kvo has no token to hand to a plugin", name)
+	}
 	if !kc.Login {
 		return "", time.Time{}, fmt.Errorf("context %s signs in with a client certificate, which kvo never hands to a plugin: use a kvo login context", name)
 	}

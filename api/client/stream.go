@@ -144,7 +144,7 @@ func (c *Client) upgradeClient() *http.Client {
 	if !ok || t == nil {
 		t = http.DefaultTransport.(*http.Transport)
 	}
-	return &http.Client{Transport: http1Only(t)}
+	return &http.Client{Transport: http1Only(t), CheckRedirect: base.CheckRedirect} // a proxied client's refusal of redirects goes along
 }
 
 // http1Only is a copy of t that speaks HTTP/1.1 only.
@@ -186,6 +186,7 @@ func (c *Client) Upgrade(ctx context.Context, method, path, proto string, body a
 		if json.Unmarshal(data, e) != nil || e.Reason == "" {
 			e.Reason, e.Message = http.StatusText(resp.StatusCode), string(data)
 		}
+		c.markProxy(resp, e)
 		return nil, e
 	}
 	rw, ok := resp.Body.(io.ReadWriteCloser)

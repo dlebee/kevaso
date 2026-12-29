@@ -3,6 +3,10 @@
 // client certificate and key (under ~/.kevaso/contexts/<name>/, key 0600; kvoadm keeps its own,
 // per cluster, in ~/.kevaso/clusters/<name>/: package admconfig)
 // or a `kvo login` session, whose tokens live in the token store, never in this file.
+//
+// A context can also be a proxied one (ADR 0016): a Unix socket where a program on this machine
+// answers for the cluster with its own sign-in. It has no credential here at all. Such a program
+// puts its contexts in a file of its own in config.d, next to the config (dropins.go).
 package kvoconfig
 
 import (
@@ -14,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	yaml "go.yaml.in/yaml/v3"
 
@@ -23,24 +28,90 @@ import (
 	"kevaso.com/core/internal/tokenstore"
 )
 
+// warnFile is where a file in config.d that can't be used is reported, with what could drive a
+// terminal taken out: the names in it are another program's. Tests replace it.
+var warnFile = func(format string, args ...any) {
+	fmt.Fprintln(os.Stderr, OneLine(strings.TrimSuffix(fmt.Sprintf(format, args...), "\n")))
+}
+
+// OneLine is s as one line of a terminal: Printable, with newlines and tabs taken out too, so
+// another program's text can't add a line or a row that isn't real.
+func OneLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return ' '
+		}
+		return r
+	}, Printable(s))
+}
+
+// Printable is s without control characters but newline and tab, C1 controls or bidi overrides.
+func Printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t':
+			return r
+		case unicode.IsControl(r), r >= 0x80 && r <= 0x9f, r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(s, ""))
+}
+
 // warnCert is where a certificate that could not be renewed, and expires within ten days, is
 // reported. Tests replace it.
 var warnCert = func(format string, args ...any) { fmt.Fprintf(os.Stderr, format, args...) }
 
 // Context is one cluster to talk to.
 type Context struct {
-	Server      string `yaml:"server"`
-	CA          string `yaml:"ca"`
+	Server      string `yaml:"server,omitempty"`
+	CA          string `yaml:"ca,omitempty"`
 	Certificate string `yaml:"certificate,omitempty"`
 	Key         string `yaml:"key,omitempty"`
 	Login       bool   `yaml:"login,omitempty"`     // signed in with kvo login: tokens in the token store
 	Namespace   string `yaml:"namespace,omitempty"` // default for -n (kvo ns)
+
+	// Proxy is a program on this machine that answers for the cluster with its own sign-in. A context
+	// with one has none of the fields above but Namespace.
+	Proxy *Proxy `yaml:"proxy,omitempty"`
+
+	dropIn string // the file in config.d it came from: never saved to the config
+}
+
+// Proxy is where a proxied context's program answers (ADR 0016): its Unix socket, a full path, and
+// what it calls the cluster.
+type Proxy struct {
+	Socket  string `yaml:"socket"`
+	Cluster string `yaml:"cluster"`
+}
+
+// Proxied says whether another program holds the sign-in.
+func (c Context) Proxied() bool { return c.Proxy != nil }
+
+// ProxyProblem is why a proxied context can't be used, or nil.
+func (c Context) ProxyProblem() error {
+	switch {
+	case c.Proxy == nil:
+		return errors.New("has no proxy")
+	case c.Proxy.Socket == "" || c.Proxy.Cluster == "":
+		return errors.New("needs both proxy.socket and proxy.cluster")
+	case !filepath.IsAbs(c.Proxy.Socket):
+		return errors.New("its proxy.socket is not a full path")
+	case c.Server != "" || c.CA != "" || c.Certificate != "" || c.Key != "" || c.Login:
+		return errors.New("has a server or a credential of its own beside its proxy")
+	}
+	return nil
 }
 
 // Config is the whole file.
 type Config struct {
 	CurrentContext string             `yaml:"current-context"`
 	Contexts       map[string]Context `yaml:"contexts"`
+	// Namespaces are the default namespaces (kvo ns) of contexts from config.d, whose files aren't kvo's.
+	Namespaces map[string]string `yaml:"namespaces,omitempty"`
+	// IgnoreConfigD says config.d is not read: for a config kvoadm writes into a cluster folder,
+	// which may be a repository that ships one of its own.
+	IgnoreConfigD bool `yaml:"ignore-config-d,omitempty"`
 }
 
 // Path is $KVO_CONFIG, or ~/.kevaso/config.yaml.
@@ -55,8 +126,16 @@ func Path() (string, error) {
 	return filepath.Join(home, ".kevaso", "config.yaml"), nil
 }
 
-// Load reads the config; a missing file is an empty config.
+// Load reads the config and the contexts in config.d next to it. A missing file is an empty config.
 func Load(path string) (Config, error) {
+	c, err := loadFile(path)
+	if err == nil && !c.IgnoreConfigD {
+		c.addDropIns(filepath.Join(filepath.Dir(path), DropInDir))
+	}
+	return c, err
+}
+
+func loadFile(path string) (Config, error) {
 	var c Config
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -65,6 +144,11 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return c, err
 	}
+	return parseConfig(b, path)
+}
+
+func parseConfig(b []byte, path string) (Config, error) {
+	var c Config
 	if err := yaml.Unmarshal(b, &c); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
@@ -74,8 +158,15 @@ func Load(path string) (Config, error) {
 	return c, nil
 }
 
-// Save writes the config (0600).
+// Save writes the config (0600), without the contexts that came from config.d.
 func (c Config) Save(path string) error {
+	own := make(map[string]Context, len(c.Contexts))
+	for name, ctx := range c.Contexts {
+		if ctx.dropIn == "" {
+			own[name] = ctx
+		}
+	}
+	c.Contexts = own
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -147,6 +238,9 @@ func (c Config) Resolve(name string) (string, Context, error) {
 		name = c.CurrentContext
 	}
 	ctx, ok := c.Contexts[name]
+	if !ok && name == "" {
+		return name, ctx, errors.New("the kvo config has no current context: choose one with kvo ctx NAME (kvo ctx lists them)")
+	}
 	if !ok {
 		return name, ctx, fmt.Errorf("no context %q in the kvo config (kvo login or kvoadm system install writes one)", name)
 	}
@@ -159,6 +253,15 @@ func (c Config) Client(path, name string) (*client.Client, string, error) {
 	name, ctx, err := c.Resolve(name)
 	if err != nil {
 		return nil, name, err
+	}
+	if ctx.Proxied() { // no login, no renewal, no credential: the proxy has them
+		if err := ctx.ProxyProblem(); err != nil {
+			return nil, name, fmt.Errorf("context %s %w", name, err)
+		}
+		if err := OwnedSocket(ctx.Proxy.Socket); err != nil {
+			return nil, name, fmt.Errorf("context %s: %w", name, err)
+		}
+		return client.NewProxied(ctx.Proxy.Socket, ctx.Proxy.Cluster), name, nil
 	}
 	read := os.ReadFile
 	ca, err := read(ctx.CA)

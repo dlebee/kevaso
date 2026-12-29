@@ -89,7 +89,7 @@ const (
 const gitignoreMark = "# kvoadm: only cluster.yaml is shared. These stay on this machine."
 
 // PrivateFiles are the folder's files that must stay out of git.
-var PrivateFiles = []string{LocalFile, "admin.crt", "admin.key", "ca.crt", "kvo-admin.yaml", "signing.key", "ssh/", ".lock", "*.tmp"}
+var PrivateFiles = []string{LocalFile, "admin.crt", "admin.key", "ca.crt", "kvo-admin.yaml", "config.d/", "signing.key", "ssh/", ".lock", "*.tmp"}
 
 // Shared is cluster.yaml: what a team of admins keeps together. Nothing in it is secret.
 type Shared struct {
@@ -135,6 +135,10 @@ type Config struct {
 	Shared Shared
 	Local  Local
 	dir    string
+
+	proxy     *kvoconfig.Proxy // from clusters.d (proxy.go): another program holds the admin sign-in
+	proxyFrom string           // the file there that names it
+	proxyErr  error            // why what clusters.d says about this cluster can't be used
 }
 
 // Root is the folder that holds clusters/: $KVOADM_HOME, else ~/.kevaso.
@@ -227,6 +231,12 @@ func LoadDir(dir string) (*Config, error) {
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
+	}
+	// A clusters.d that names this folder wrongly still counts as a proxy, and every use says why:
+	// the folder's other commands keep working, and none falls back to SSH or to a credential.
+	// With no home folder there is no clusters.d to look in.
+	if root, err := Root(); err == nil {
+		c.proxy, c.proxyFrom, c.proxyErr = findProxy(root, dir, c.Shared.Cluster, c.CAPEM())
 	}
 	return c, nil
 }
@@ -392,6 +402,9 @@ func lockDir(dir string) (func(), error) {
 // WriteCredentials stores the cluster CA (shared: it's public) and this admin's certificate and
 // key (local) and points local.yaml at them.
 func (c *Config) WriteCredentials(caPEM, certPEM, keyPEM []byte) error {
+	if c.Proxied() {
+		return c.errCredentialProxied()
+	}
 	if err := os.MkdirAll(c.dir, 0o700); err != nil {
 		return err
 	}
@@ -410,7 +423,11 @@ func (c *Config) Context() kvoconfig.Context {
 }
 
 // Client is an API client as this admin. The certificate is renewed in the folder when it's due.
+// With a proxy in clusters.d (proxy.go) it is the proxy's, with no credential of kvoadm's own.
 func (c *Config) Client() (*client.Client, error) {
+	if c.Proxied() {
+		return c.proxiedClient()
+	}
 	if c.Shared.Server == "" {
 		return nil, fmt.Errorf("cluster %s has no machine yet (%s names no server): kvoadm system install --host ADDRESS installs the first one",
 			c.Cluster(), c.SharedPath())

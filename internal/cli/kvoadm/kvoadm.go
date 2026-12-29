@@ -86,7 +86,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if len(args) == 0 || args[0] != "init" {
 		rest, dir, err := takeClusterDir(args)
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 2
 		}
 		args, ctx = rest, withClusterDir(ctx, dir)
@@ -96,14 +96,14 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if addressCommand(args) {
 		rest, name, err := takeCluster(args)
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 2
 		}
 		args, ctx = rest, withCluster(ctx, name)
 	}
 	if len(args) > 0 && args[0] == "host" {
 		if err := hostCmd(ctx, args[1:], stdin, stdout); err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
@@ -115,28 +115,28 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		case errors.As(err, &code):
 			return int(code)
 		case err != nil:
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
 	}
 	if len(args) > 0 && args[0] == "admins" {
 		if err := adminsCmd(ctx, args[1:], stdin, stdout); err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
 	}
 	if len(args) > 0 && args[0] == "kms" {
 		if err := kmsCmd(ctx, args[1:], stdin, stdout); err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
 	}
 	if len(args) > 0 && args[0] == "backup" {
 		if err := backupCmd(ctx, args[1:], stdin, stdout); err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
@@ -146,7 +146,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			_, _ = fmt.Fprintln(stdout, "Dry run: nothing was changed.")
 			return 0
 		} else if err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
@@ -156,14 +156,14 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			_, _ = fmt.Fprintln(stdout, "Dry run: nothing was changed.")
 			return 0
 		} else if err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
 	}
 	if len(args) > 0 && args[0] == "upgrade" {
 		if err := upgradeCmd(ctx, args[1:], stdin, stdout); err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
@@ -173,21 +173,21 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			_, _ = fmt.Fprintln(stdout, "Dry run: nothing was changed.")
 			return 0
 		} else if err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
 	}
 	if len(args) > 0 && args[0] == "users" {
 		if err := usersCmd(ctx, args[1:], stdin, stdout); err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
 	}
 	if len(args) > 0 && args[0] == "restore" {
 		if err := restoreCmd(ctx, args[1:], stdout); err != nil {
-			_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+			_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 			return 1
 		}
 		return 0
@@ -198,7 +198,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	o, err := parseFolderInit(args[1:])
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+		_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 		return 2
 	}
 	run := initFolder
@@ -206,7 +206,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		run = rebuildFolder
 	}
 	if err := run(ctx, o, stdin, stdout); err != nil {
-		_, _ = fmt.Fprintln(stderr, "kvoadm:", err)
+		_, _ = fmt.Fprintln(stderr, "kvoadm:", errText(err))
 		return 1
 	}
 	return 0
@@ -268,6 +268,11 @@ cluster.yaml, the team's, to commit (the API and CA, the admins and their public
 host with its role, its SSH addresses in the order to try and its host key; never a secret), and
 local.yaml, this machine's alone, kept out of git (who you are, your SSH key's path, your admin
 credential, addresses only you use). kvo keeps ~/.kevaso/config.yaml.
+
+Another program on this machine can hold a cluster's admin sign-in instead (ADR 0016): a file of
+its own in ~/.kevaso/clusters.d/ names the cluster and the program's socket. kvoadm then talks to the
+control plane through it, with no credential of its own, and refuses every command that logs in to a
+machine over SSH.
 
 system install and system add check the shape first, then look at every machine (a ✗ on any stops
 everything, nothing changed), install the first host, join the others to the store as learners,
@@ -337,6 +342,7 @@ type InitOptions struct {
 	Firewall       string
 	keys           string // the cluster folder holding kvoadm's signing and SSH keys (admconfig)
 	direct         bool   // dial this address as given (dialHostAt already picked it)
+	sshRefused     error  // why no machine is logged in to (a proxied admin: prepareTarget)
 	nameGiven      bool
 	internalGiven  bool // --internal-ip was on the command line
 	externalGiven  bool // --external-ip was on the command line
@@ -584,6 +590,9 @@ func askHardening(o InitOptions, stdin io.Reader, out io.Writer) (sshboot.Harden
 // only if you say so, with a password once (https://dlebee.github.io/kevaso-docs/setup/prepare/
 // explains both).
 func needCredential(o InitOptions) error {
+	if o.sshRefused != nil {
+		return o.sshRefused
+	}
 	if o.SSHKey == "" && !o.Password {
 		return fmt.Errorf("%w (or --password to type the machine's password once: kvoadm then adds its own key)", errNoSSHKey())
 	}
@@ -1181,10 +1190,13 @@ func dialHost(ctx context.Context, o InitOptions, in *bufio.Reader, stdin io.Rea
 // dialHostUsed is dialHost that also returns the options it connected with: for a host's name,
 // the user, address and port of the address that answered (o has only the name, and user root).
 func dialHostUsed(ctx context.Context, o InitOptions, in *bufio.Reader, stdin io.Reader, out io.Writer) (*sshboot.Conn, InitOptions, bool, error) {
+	kc := targetCluster(ctx)
+	if kc != nil && kc.Proxied() { // the program that holds the admin sign-in holds the SSH key too
+		return nil, o, false, kc.ErrSSHProxied()
+	}
 	if !o.direct {
 		// The cluster folder knows this target: a host's name tries the host's addresses in order;
 		// one of its addresses gets the host key pinned for it.
-		kc := targetCluster(ctx)
 		prepareTarget(kc, &o)
 		if kc != nil {
 			if kc.HasHost(o.Address) && o.SSHPort == 22 {

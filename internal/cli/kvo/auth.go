@@ -40,6 +40,9 @@ func configCommand(ctx context.Context, cmd string, o opts, stdout, stderr io.Wr
 		if err != nil {
 			return err
 		}
+		if c.Proxied() {
+			return errProxied(name)
+		}
 		if !c.Login {
 			return fmt.Errorf("context %q uses a client certificate, not a kvo login session", name)
 		}
@@ -55,18 +58,22 @@ func configCommand(ctx context.Context, cmd string, o opts, stdout, stderr io.Wr
 				names = append(names, n)
 			}
 			sort.Strings(names)
-			tw := tabwriter.NewWriter(stdout, 0, 0, 3, ' ', 0)
+			tw := tabwriter.NewWriter(safeTerminal(stdout), 0, 0, 3, ' ', 0) // names and paths may be another program's
 			_, _ = fmt.Fprintln(tw, "CURRENT\tNAME\tSERVER\tNAMESPACE\tAUTH")
 			for _, n := range names {
 				c := cfg.Contexts[n]
-				cur, auth := "", "certificate"
+				cur, auth, server := "", "certificate", c.Server
 				if n == cfg.CurrentContext {
 					cur = "*"
 				}
 				if c.Login {
 					auth = "login"
 				}
-				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", cur, n, c.Server, dash(c.Namespace), auth)
+				if c.Proxied() {
+					auth, server = "proxy", c.Proxy.Cluster+" at "+c.Proxy.Socket
+				}
+				one := kvoconfig.OneLine // a row each: names and paths may be another program's
+				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", cur, one(n), one(server), one(dash(c.Namespace)), auth)
 			}
 			return tw.Flush()
 		}
@@ -85,11 +92,10 @@ func configCommand(ctx context.Context, cmd string, o opts, stdout, stderr io.Wr
 			return err
 		}
 		if len(o.args) == 0 {
-			_, _ = fmt.Fprintln(stdout, defaultNS(opts{ctxNamespace: c.Namespace}))
+			_, _ = fmt.Fprintln(stdout, kvoconfig.OneLine(defaultNS(opts{ctxNamespace: c.Namespace}))) // may be another program's
 			return nil
 		}
-		c.Namespace = o.args[0]
-		cfg.Contexts[name] = c
+		cfg.SetNamespace(name, o.args[0])
 		if err := cfg.Save(path); err != nil {
 			return err
 		}
@@ -97,6 +103,11 @@ func configCommand(ctx context.Context, cmd string, o opts, stdout, stderr io.Wr
 		return nil
 	}
 	return fmt.Errorf("unknown command %q", cmd)
+}
+
+// errProxied is for the commands that sign in or out.
+func errProxied(name string) error {
+	return fmt.Errorf("context %q is proxied: sign in and out in the program that runs its proxy", name)
 }
 
 func loginCmd(ctx context.Context, path string, cfg kvoconfig.Config, o opts, stdout, stderr io.Writer) error {
@@ -113,12 +124,6 @@ func loginCmd(ctx context.Context, path string, cfg kvoconfig.Config, o opts, st
 		if o.ca == "" {
 			return errors.New("kvo login SERVER needs --ca sha256:… (your admin has it, from kvoadm users invite)")
 		}
-		var err error
-		caPEM, server, err = fetchPinnedCA(ctx, servers, o.ca, login.FetchCA)
-		if err != nil {
-			return err
-		}
-		kept = strings.Join(servers, ",")
 		name = o.context
 		if name == "" {
 			u, _ := url.Parse(servers[0])
@@ -127,11 +132,23 @@ func loginCmd(ctx context.Context, path string, cfg kvoconfig.Config, o opts, st
 				name += "-" + port
 			}
 		}
+		if cfg.Contexts[name].Proxied() {
+			return fmt.Errorf("there is a proxied context %q: choose another name with --context", name)
+		}
+		var err error
+		caPEM, server, err = fetchPinnedCA(ctx, servers, o.ca, login.FetchCA)
+		if err != nil {
+			return err
+		}
+		kept = strings.Join(servers, ",")
 	} else { // sign in again to an existing context
 		var c kvoconfig.Context
 		var err error
 		if name, c, err = cfg.Resolve(o.context); err != nil {
 			return err
+		}
+		if c.Proxied() {
+			return errProxied(name)
 		}
 		kept = c.Server
 		parts := client.SplitServers(c.Server)

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -316,5 +317,14 @@ func TestEnvCarriesNoCredentials(t *testing.T) {
 	}
 	if _, ok := got["KVO_PLUGIN_EXTRA"]; ok {
 		t.Error("a parent's KVO_PLUGIN_* passed through")
+	}
+	if v, ok := got["KVO_PLUGIN_PROXY_SOCKET"]; !ok || v != "" {
+		t.Errorf("a context with a server: KVO_PLUGIN_PROXY_SOCKET %q %v", v, ok)
+	}
+	env = kvoplugin.Env([]string{"KVO_PLUGIN_PROXY_SOCKET=/spoofed"}, p,
+		kvoplugin.Session{Context: "work/home", ProxySocket: "/s/kvo.sock", ProxyCluster: "home", Namespace: "default"})
+	if !slices.Contains(env, "KVO_PLUGIN_PROXY_SOCKET=/s/kvo.sock") || !slices.Contains(env, "KVO_PLUGIN_PROXY_CLUSTER=home") ||
+		!slices.Contains(env, "KVO_PLUGIN_SERVER=") || slices.Contains(env, "KVO_PLUGIN_PROXY_SOCKET=/spoofed") {
+		t.Fatalf("proxied env: %v", env)
 	}
 }

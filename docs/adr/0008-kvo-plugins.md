@@ -91,7 +91,8 @@ neither: a kvo plugin runs on the person's own machine, as the person.
    a running plugin to another cluster. A context with a client certificate (what `kvoadm init`
    writes) is refused: kvo never hands a plugin a key. With `$KVO_TOKEN` (CI) the helper returns
    that token, which the caller already put in the environment; a plain-http dev server gets an
-   empty token.
+   empty token. A proxied context (ADR 0016) gets `KVO_PLUGIN_PROXY_SOCKET` and
+   `KVO_PLUGIN_PROXY_CLUSTER` instead of a server and CA, and no token: the plugin talks to the proxy.
    **A helper command, not a local socket**, because:
    - it is the same on every OS: no Unix socket, no named pipe, nothing listening;
    - kvo needn't keep running beside the plugin, and the refresh logic stays in one place with its

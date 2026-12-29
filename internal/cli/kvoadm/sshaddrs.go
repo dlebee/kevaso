@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -70,6 +72,9 @@ func pinnedHostKey(cfg *admconfig.Config, h *v1.Host) string {
 // host key. base carries the SSH key, password choice and the rest; its user, address and port
 // are each target's. It returns the options it connected with.
 func dialHostAt(ctx context.Context, cfg *admconfig.Config, h *v1.Host, base InitOptions, stdin io.Reader, out io.Writer) (*sshboot.Conn, InitOptions, error) {
+	if cfg != nil && cfg.Proxied() { // the folder this command holds, whatever --cluster or the environment say
+		return nil, base, cfg.ErrSSHProxied()
+	}
 	base.direct = true // each address is dialled as given
 	if cfg != nil && base.keys == "" {
 		base.keys = cfg.Folder()
@@ -266,17 +271,29 @@ func takeCluster(args []string) ([]string, string, error) {
 
 // targetCluster is the cluster folder for a command given an address: --cluster, else
 // $KVOADM_CLUSTER, else the only one. nil when there is none (a machine before any init).
+// A folder that is found but can't be loaded (a broken cluster.yaml) is not "none": it comes back
+// unusable, which every SSH login refuses.
 func targetCluster(ctx context.Context) *admconfig.Config {
 	kc, err := loadCluster(ctx, clusterName(ctx))
-	if err != nil {
+	if err == nil {
+		return kc
+	}
+	dir, lerr := admconfig.Locate(admconfig.Where{Dir: clusterDir(ctx), Cluster: clusterName(ctx)})
+	if lerr != nil {
 		return nil
 	}
-	return kc
+	if _, serr := os.Stat(filepath.Join(dir, admconfig.SharedFile)); serr != nil {
+		return nil // no folder there yet
+	}
+	return admconfig.Unusable(dir, err)
 }
 
 // prepareTarget fills in what o leaves out from the cluster folder: the SSH key (the folder's
 // sshKey, else kvoadm's own key in it) and the folder for kvoadm's keys.
 func prepareTarget(kc *admconfig.Config, o *InitOptions) {
+	if kc != nil && kc.Proxied() { // the program that holds the admin sign-in holds the SSH key too
+		o.sshRefused = kc.ErrSSHProxied()
+	}
 	if kc != nil {
 		if o.keys == "" {
 			o.keys = kc.Folder()

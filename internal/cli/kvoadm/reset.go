@@ -58,6 +58,9 @@ func resetCmd(ctx context.Context, args []string, stdin io.Reader, out io.Writer
 		return err
 	}
 	prepareTarget(targetCluster(ctx), &o.InitOptions) // the cluster folder's key, when none is given
+	if o.sshRefused != nil {
+		return o.sshRefused
+	}
 	if o.SSHKey == "" {
 		return fmt.Errorf("%w (reset logs in with a key: no password logins)", errNoSSHKey())
 	}

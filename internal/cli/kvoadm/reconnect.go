@@ -174,6 +174,9 @@ func hostReconnect(ctx context.Context, args []string, stdin io.Reader, out io.W
 	if err != nil {
 		return err
 	}
+	if kc.Proxied() {
+		return kc.ErrSSHProxied()
+	}
 	o.keys = kc.Folder()
 	if o.SSHKey == "" && kc.SSHKey() != "" && !o.Password {
 		o.SSHKey = kc.SSHKey()

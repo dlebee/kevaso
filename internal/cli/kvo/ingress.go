@@ -220,7 +220,7 @@ func ingressCommand(ctx context.Context, args []string, stdout, stderr io.Writer
 		}
 	}
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "kvo:", err)
+		_, _ = fmt.Fprintln(safeTerminal(stderr), "kvo:", err)
 		return 1
 	}
 	return 0
