@@ -66,10 +66,13 @@ clusters:
 ```
 
 - **The folder, its name and its CA.** cluster.yaml is the team's file, so what it says alone never
-  picks whose admin sign-in is used. An entry counts only for the folder its `dir` names (links
-  followed), and only while that folder's cluster.yaml has the entry's name and CA. Another folder
+  picks whose admin sign-in is used. An entry counts only for the folder its `dir` names (the same
+  folder however its path is spelled: links, case, Unicode form), and only while that folder's cluster.yaml has the entry's name and CA. Another folder
   that calls itself the same cluster gets nothing from it; the folder itself, changed to another
   name or CA, is refused.
+- Files named `*.yaml` or `*.yml` are read, one YAML document each; names that start with a dot
+  (editor and OS files) are not. A folder that is there but can't be loaded never counts as "no
+  folder": SSH stays refused.
 - The same ownership rules as config.d apply to these files and the socket. A file in clusters.d
   that can't be read (another account's, others can write it, an unknown field, broken YAML) is an
   error for every folder until it is fixed or removed: no folder falls back to SSH or a credential.

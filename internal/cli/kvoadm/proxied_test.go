@@ -181,4 +181,19 @@ func TestProxiedAdmin(t *testing.T) {
 	if code, _, errs := run("host", "list", "--cluster", "home"); code == 0 || !strings.Contains(errs, "keep one") {
 		t.Fatalf("both: %d %s", code, errs)
 	}
+
+	// A folder that is found but can't be loaded never counts as "no folder" for SSH.
+	if err := os.WriteFile(filepath.Join(dir, "cluster.yaml"), []byte("cluster: [\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(t.TempDir(), "id")
+	if err := os.WriteFile(key, []byte("not a key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"reset", "root@192.0.2.9", "--ssh-key", key, "--yes", "--cluster", "home"},
+		{"host", "trust-control-plane", "root@192.0.2.9", "--ssh-key", key, "--cluster", "home"}} {
+		if code, _, errs := run(args...); code == 0 || !strings.Contains(errs, "can't be read") {
+			t.Errorf("%v with a broken cluster.yaml: %d %s", args, code, errs)
+		}
+	}
 }

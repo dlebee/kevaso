@@ -54,34 +54,32 @@ type proxyEntry struct {
 // is an error, and the folder counts as proxied (no credential of its own, no SSH) until it's fixed.
 func findProxy(root, folder, cluster string, caPEM []byte) (*kvoconfig.Proxy, string, error) {
 	dir := filepath.Join(root, ProxyDir)
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, "", nil
+	stopped := func(what string, err error) error {
+		return fmt.Errorf("%s can't be used (%v): fix or remove it. Until then every cluster folder on this machine is stopped "+
+			"from using SSH or an admin credential of its own", what, err)
 	}
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		return nil, "", nil // no clusters.d (a link to a folder that's gone is not "none": ReadDir says so)
+	}
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, "", err
+		return nil, "", stopped(dir, err)
 	}
 	if err := kvoconfig.OwnedDir(dir); err != nil {
-		return nil, "", fmt.Errorf("%s can't be used (%v): fix it; until then no cluster folder here uses SSH or a credential of its own", dir, err)
+		return nil, "", stopped(dir, err)
 	}
-	here, err := realDir(folder)
+	here, err := os.Stat(folder)
 	if err != nil {
 		return nil, "", err
 	}
 	var found *proxyEntry
 	var from, name string
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if filepath.Ext(e.Name()) == ".yaml" {
-			names = append(names, e.Name())
-		}
-	}
-	sort.Strings(names)
-	for _, n := range names {
+	files := proxyFiles(entries)
+	for _, n := range files {
 		file := filepath.Join(dir, n)
 		f, err := readProxyFile(file)
 		if err != nil {
-			return nil, "", fmt.Errorf("%s can't be used (%v): fix or remove it; until then no cluster folder here uses SSH or a credential of its own", file, err)
+			return nil, "", stopped(file, err)
 		}
 		keys := make([]string, 0, len(f.Clusters))
 		for k := range f.Clusters {
@@ -91,13 +89,14 @@ func findProxy(root, folder, cluster string, caPEM []byte) (*kvoconfig.Proxy, st
 		for _, k := range keys {
 			e := f.Clusters[k]
 			if e.Dir == "" {
-				return nil, "", fmt.Errorf("cluster %s in %s names no dir (the cluster folder's full path): it is taken for no folder", k, file)
+				return nil, "", stopped(file, fmt.Errorf("cluster %q names no dir, the cluster folder's full path", k))
 			}
 			if !filepath.IsAbs(e.Dir) {
-				return nil, "", fmt.Errorf("cluster %s in %s: its dir %q is not a full path", k, file, e.Dir)
+				return nil, "", stopped(file, fmt.Errorf("cluster %q: its dir %q is not a full path", k, e.Dir))
 			}
-			if d, err := realDir(e.Dir); err != nil || d != here {
-				continue // another folder's
+			// The same folder however its path is spelled (case, Unicode form, links, firmlinks).
+			if fi, err := os.Stat(e.Dir); err != nil || !os.SameFile(fi, here) {
+				continue // another folder's, or one that isn't there
 			}
 			if found != nil {
 				return nil, "", fmt.Errorf("folder %s: both %s and %s name a proxy for it: remove one", folder, from, file)
@@ -109,18 +108,36 @@ func findProxy(root, folder, cluster string, caPEM []byte) (*kvoconfig.Proxy, st
 		return nil, "", nil
 	}
 	if name != cluster {
-		return nil, "", fmt.Errorf("folder %s: %s names it cluster %s, but its cluster.yaml says %s", folder, from, name, cluster)
+		return nil, "", fmt.Errorf("folder %s: %s names it cluster %q, but its cluster.yaml says %q", folder, from, name, cluster)
 	}
 	if err := (kvoconfig.Context{Proxy: found.Proxy}).ProxyProblem(); err != nil {
-		return nil, "", fmt.Errorf("cluster %s in %s %w", name, from, err)
+		return nil, "", fmt.Errorf("cluster %q in %s %w", name, from, err)
 	}
 	if err := sameCA(found.CA, caPEM); err != nil {
-		return nil, "", fmt.Errorf("cluster %s in %s: %w", name, from, err)
+		return nil, "", fmt.Errorf("cluster %q in %s: %w", name, from, err)
 	}
 	return found.Proxy, from, nil
 }
 
-// readProxyFile reads one file of clusters.d strictly: the person's own, and nothing unknown in it.
+// proxyFiles are the names in clusters.d that are read, sorted: .yaml or .yml in any case, and not
+// one that starts with a dot (an editor's lock file, macOS's ._ files).
+func proxyFiles(entries []os.DirEntry) []string {
+	var names []string
+	for _, e := range entries {
+		n := e.Name()
+		switch strings.ToLower(filepath.Ext(n)) {
+		case ".yaml", ".yml":
+			if !strings.HasPrefix(n, ".") {
+				names = append(names, n)
+			}
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// readProxyFile reads one file of clusters.d strictly: the person's own, one YAML document, and
+// nothing unknown in it.
 func readProxyFile(file string) (proxyFile, error) {
 	var f proxyFile
 	b, err := kvoconfig.ReadOwnFile(file)
@@ -132,16 +149,11 @@ func readProxyFile(file string) (proxyFile, error) {
 	if err := d.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
 		return f, err
 	}
-	return f, nil
-}
-
-// realDir is dir as a full path with its links followed, to compare two folders.
-func realDir(dir string) (string, error) {
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return "", err
+	var more any
+	if err := d.Decode(&more); !errors.Is(err, io.EOF) {
+		return f, errors.New("more than one YAML document")
 	}
-	return filepath.EvalSymlinks(abs)
+	return f, nil
 }
 
 // sameCA is why pin doesn't name the cluster CA in caPEM, or nil.
@@ -202,11 +214,11 @@ func (c *Config) proxiedClient() (*client.Client, error) {
 	return client.NewProxied(c.proxy.Socket, c.proxy.Cluster), nil
 }
 
-// HeldByProxy names the file in clusters.d with an entry for the cluster whose CA is caPEM, in any
-// folder, or "": kvoadm init --from would otherwise write an admin credential of its own beside the
-// program's (and --replace could revoke the program's certificate). A clusters.d that can't be read
-// is an error: nothing here is a guess.
-func HeldByProxy(caPEM []byte) (string, error) {
+// HeldByProxy names the file in clusters.d with an entry for the cluster whose CA is caPEM (in any
+// folder), or for the folder folder (with any CA), or "": kvoadm init --from would otherwise write
+// an admin credential of its own beside the program's (and --replace could revoke the program's
+// certificate). A clusters.d that can't be read is an error: nothing here is a guess.
+func HeldByProxy(folder string, caPEM []byte) (string, error) {
 	root, err := Root()
 	if err != nil {
 		return "", nil
@@ -216,27 +228,50 @@ func HeldByProxy(caPEM []byte) (string, error) {
 		return "", err
 	}
 	dir := filepath.Join(root, ProxyDir)
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return "", err
 	}
-	for _, e := range entries {
-		if filepath.Ext(e.Name()) != ".yaml" {
-			continue
-		}
-		file := filepath.Join(dir, e.Name())
+	if err := kvoconfig.OwnedDir(dir); err != nil {
+		return "", fmt.Errorf("%s can't be used (%v): fix it", dir, err)
+	}
+	for _, n := range proxyFiles(entries) {
+		file := filepath.Join(dir, n)
 		f, err := readProxyFile(file)
 		if err != nil {
 			return "", fmt.Errorf("%s can't be used (%v): fix or remove it", file, err)
 		}
 		for _, c := range f.Clusters {
-			if strings.EqualFold(strings.TrimSpace(c.CA), fp) {
+			if strings.EqualFold(strings.TrimSpace(c.CA), fp) || sameFolder(c.Dir, folder) {
 				return file, nil
 			}
 		}
 	}
 	return "", nil
+}
+
+// sameFolder says whether a and b are one folder: the same file once both are there, else the same
+// cleaned full path (case aside, for a folder that is yet to be made on a case-blind disk).
+func sameFolder(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	fa, ea := os.Stat(a)
+	fb, eb := os.Stat(b)
+	if ea == nil && eb == nil {
+		return os.SameFile(fa, fb)
+	}
+	aa, _ := filepath.Abs(a)
+	ab, _ := filepath.Abs(b)
+	return strings.EqualFold(filepath.Clean(aa), filepath.Clean(ab))
+}
+
+// Unusable stands for a cluster folder that is there but can't be loaded: it counts as proxied with
+// err as the reason, so no command logs in over SSH or uses a credential on a guess that there is
+// no proxy.
+func Unusable(dir string, err error) *Config {
+	return &Config{dir: dir, proxyErr: fmt.Errorf("cluster folder %s can't be read (%w): fix it first", dir, err)}
 }

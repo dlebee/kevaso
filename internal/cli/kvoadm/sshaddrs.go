@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -269,12 +271,21 @@ func takeCluster(args []string) ([]string, string, error) {
 
 // targetCluster is the cluster folder for a command given an address: --cluster, else
 // $KVOADM_CLUSTER, else the only one. nil when there is none (a machine before any init).
+// A folder that is found but can't be loaded (a broken cluster.yaml) is not "none": it comes back
+// unusable, which every SSH login refuses.
 func targetCluster(ctx context.Context) *admconfig.Config {
 	kc, err := loadCluster(ctx, clusterName(ctx))
-	if err != nil {
+	if err == nil {
+		return kc
+	}
+	dir, lerr := admconfig.Locate(admconfig.Where{Dir: clusterDir(ctx), Cluster: clusterName(ctx)})
+	if lerr != nil {
 		return nil
 	}
-	return kc
+	if _, serr := os.Stat(filepath.Join(dir, admconfig.SharedFile)); serr != nil {
+		return nil // no folder there yet
+	}
+	return admconfig.Unusable(dir, err)
 }
 
 // prepareTarget fills in what o leaves out from the cluster folder: the SSH key (the folder's

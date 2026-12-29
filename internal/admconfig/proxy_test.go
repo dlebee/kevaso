@@ -183,11 +183,15 @@ func TestProxyEntriesThatCantBeUsed(t *testing.T) {
 func TestHeldByProxy(t *testing.T) {
 	f := newProxyFixture(t)
 	f.dropIn(t, "a.yaml", f.entry("home", "/elsewhere/home", f.fp))
-	if held, err := HeldByProxy(f.ca.PEM); err != nil || !strings.HasSuffix(held, "a.yaml") {
+	if held, err := HeldByProxy(filepath.Join(f.root, "new"), f.ca.PEM); err != nil || !strings.HasSuffix(held, "a.yaml") {
 		t.Fatalf("held: %q %v", held, err)
 	}
-	if held, err := HeldByProxy(f.other.PEM); err != nil || held != "" {
+	if held, err := HeldByProxy(filepath.Join(f.root, "new"), f.other.PEM); err != nil || held != "" {
 		t.Fatalf("another cluster: %q %v", held, err)
+	}
+	// An entry for that very folder counts whatever its CA.
+	if held, err := HeldByProxy("/elsewhere/home", f.other.PEM); err != nil || held == "" {
+		t.Fatalf("the folder itself: %q %v", held, err)
 	}
 }
 
@@ -200,5 +204,60 @@ func TestNoHomeNoProxy(t *testing.T) {
 	t.Setenv("USERPROFILE", "")
 	if c, err := LoadDir(home); err != nil || c.Proxied() {
 		t.Fatalf("%v %v", err, c != nil && c.Proxied())
+	}
+}
+
+// The folder is the folder however its path is spelled; files that are an editor's or the OS's are
+// left alone; what is ambiguous stops every folder, and says which file to fix.
+func TestProxyFolderAndFiles(t *testing.T) {
+	f := newProxyFixture(t)
+	home := f.folder(t, "home", "home", f.ca)
+	upper := filepath.Join(f.root, "clusters", "HOME")
+	caseBlind := false
+	if fi, err := os.Stat(upper); err == nil {
+		hi, _ := os.Stat(home)
+		caseBlind = os.SameFile(fi, hi)
+	}
+	f.dropIn(t, "a.yml", f.entry("home", upper, f.fp)) // .yml, and the path in another case
+	for _, junk := range []string{".#a.yaml", "._a.yaml"} {
+		writeFile(t, filepath.Join(f.root, ProxyDir, junk), "not yaml [")
+	}
+	c, err := Load(f.root, "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if caseBlind && (!c.Proxied() || c.proxyErr != nil) {
+		t.Fatalf("the folder under another spelling: proxied %v, %v", c.Proxied(), c.proxyErr)
+	}
+	if !caseBlind && c.Proxied() {
+		t.Fatalf("a case-sensitive disk: another folder's entry was taken: %v", c.proxyErr)
+	}
+
+	writeFile(t, filepath.Join(f.root, ProxyDir, "b.YAML"), "clusters: {}\n---\nclusters: {}\n")
+	c, _ = Load(f.root, "home")
+	if _, err := c.Client(); !c.Proxied() || err == nil || !strings.Contains(err.Error(), "b.YAML") ||
+		!strings.Contains(err.Error(), "more than one YAML document") || !strings.Contains(err.Error(), "every cluster folder") {
+		t.Fatalf("a second document: %v", err)
+	}
+	if err := os.Remove(filepath.Join(f.root, ProxyDir, "b.YAML")); err != nil {
+		t.Fatal(err)
+	}
+	// clusters.d as a link to a folder that is gone is not "no clusters.d".
+	if err := os.RemoveAll(filepath.Join(f.root, ProxyDir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(f.root, "gone"), filepath.Join(f.root, ProxyDir)); err == nil {
+		c, _ = Load(f.root, "home")
+		if _, err := c.Client(); !c.Proxied() || err == nil {
+			t.Fatalf("a dangling clusters.d: %v %v", c.Proxied(), err)
+		}
+	}
+}
+
+// A folder that is there but can't be loaded counts as proxied, with why.
+func TestUnusable(t *testing.T) {
+	c := Unusable("/x", fmt.Errorf("broken"))
+	if !c.Proxied() || !strings.Contains(c.ErrSSHProxied().Error(), "can't be read (broken)") {
+		t.Fatalf("%v %v", c.Proxied(), c.ErrSSHProxied())
 	}
 }

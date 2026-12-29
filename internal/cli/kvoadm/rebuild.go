@@ -386,14 +386,14 @@ func rebuildFolder(ctx context.Context, o FolderOptions, stdin io.Reader, out io
 	if err != nil {
 		return err
 	}
-	if held, err := admconfig.HeldByProxy([]byte(ca)); err != nil {
-		return err
-	} else if held != "" {
-		return fmt.Errorf("a program on this machine holds an admin sign-in for this cluster (%s): kvoadm init --from writes no admin credential of its own beside it. Remove that file first to rebuild the folder with one", held)
-	}
 	dir, exists, err := admconfig.ForInit(admconfig.Where{Dir: o.Dir, Cluster: cluster})
 	if err != nil {
 		return err
+	}
+	if held, err := admconfig.HeldByProxy(dir, []byte(ca)); err != nil {
+		return err
+	} else if held != "" {
+		return fmt.Errorf("a program on this machine holds an admin sign-in for this cluster or folder (%s): kvoadm init --from writes no admin credential of its own beside it. Remove that file first to rebuild the folder with one", held)
 	}
 	if exists {
 		return fmt.Errorf("a cluster folder is already at %s (%s): kvoadm init --from makes a new one. Move that one away, or rebuild elsewhere with --cluster-dir PATH",
