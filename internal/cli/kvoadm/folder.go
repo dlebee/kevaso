@@ -29,7 +29,7 @@ import (
 
 // FolderOptions are kvoadm init's flags.
 type FolderOptions struct {
-	SSHKey  string // --ssh-key: your private key
+	SSHKey  string // --ssh-key: your private key, or its .pub when only your ssh-agent holds it
 	Cluster string // --cluster: the cluster's name
 	Dir     string // --cluster-dir: where the folder is
 	// Rebuilding a lost folder from the machines (rebuild.go).
@@ -172,7 +172,7 @@ func sshKeysIn(dir string) []string {
 }
 
 // errInitNoTerminal is init without --ssh-key where it can't ask.
-var errInitNoTerminal = errors.New("which SSH key? kvoadm init can't ask without a terminal: pass --ssh-key PATH (your private key, the one whose .pub is on the machines)")
+var errInitNoTerminal = errors.New("which SSH key? kvoadm init can't ask without a terminal: pass --ssh-key PATH (your private key, the one whose .pub is on the machines, or that .pub when only your ssh-agent holds the key)")
 
 // chooseSSHKey is the key kvoadm init records: --ssh-key, else the one the folder already has
 // (kept), else, in a terminal, one of the keys found in ~/.ssh (asked: the only one is proposed).
@@ -220,7 +220,7 @@ func chooseSSHKey(flag, have string, found []string, stdin io.Reader, out io.Wri
 }
 
 // checkSSHKey returns path made absolute, once it reads as an SSH private key (one with a
-// passphrase included).
+// passphrase included) or as a public key, whose private half your ssh-agent holds.
 func checkSSHKey(path string) (string, error) {
 	if strings.HasPrefix(path, "~/") {
 		if home, err := os.UserHomeDir(); err == nil {
@@ -236,11 +236,11 @@ func checkSSHKey(path string) (string, error) {
 		return "", fmt.Errorf("--ssh-key %s: %w", path, err)
 	}
 	if _, _, _, _, err := ssh.ParseAuthorizedKey(b); err == nil {
-		return "", fmt.Errorf("--ssh-key %s is a public key: give the private one (the same path without .pub)", path)
+		return abs, nil // kvoadm asks your ssh-agent for its private half when it logs in
 	}
 	var missing *ssh.PassphraseMissingError
 	if _, err := ssh.ParsePrivateKey(b); err != nil && !errors.As(err, &missing) {
-		return "", fmt.Errorf("--ssh-key %s is not an SSH private key (%v): make one with ssh-keygen -t ed25519", path, err)
+		return "", fmt.Errorf("--ssh-key %s is not an SSH key (%v): make one with ssh-keygen -t ed25519", path, err)
 	}
 	return abs, nil
 }

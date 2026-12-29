@@ -203,10 +203,10 @@ func TestSSHKeysInAndCheck(t *testing.T) {
 	if got, err := checkSSHKey(a); err != nil || got != a {
 		t.Fatalf("%q %v", got, err)
 	}
-	if _, err := checkSSHKey(a + ".pub"); err == nil || !strings.Contains(err.Error(), "is a public key: give the private one") {
-		t.Fatalf("the public half: %v", err)
+	if got, err := checkSSHKey(a + ".pub"); err != nil || got != a+".pub" {
+		t.Fatalf("the public half (its private one in your ssh-agent): %q %v", got, err)
 	}
-	if _, err := checkSSHKey(filepath.Join(dir, "known_hosts")); err == nil || !strings.Contains(err.Error(), "is not an SSH private key") {
+	if _, err := checkSSHKey(filepath.Join(dir, "known_hosts")); err == nil || !strings.Contains(err.Error(), "is not an SSH key") {
 		t.Fatalf("not a key: %v", err)
 	}
 	if _, err := checkSSHKey(filepath.Join(dir, "missing")); err == nil {
