@@ -61,6 +61,9 @@ func findProxy(root, folder, cluster string, caPEM []byte) (*kvoconfig.Proxy, st
 	if err != nil {
 		return nil, "", err
 	}
+	if err := kvoconfig.OwnedDir(dir); err != nil {
+		return nil, "", fmt.Errorf("%s can't be used (%v): fix it; until then no cluster folder here uses SSH or a credential of its own", dir, err)
+	}
 	here, err := realDir(folder)
 	if err != nil {
 		return nil, "", err
@@ -120,14 +123,7 @@ func findProxy(root, folder, cluster string, caPEM []byte) (*kvoconfig.Proxy, st
 // readProxyFile reads one file of clusters.d strictly: the person's own, and nothing unknown in it.
 func readProxyFile(file string) (proxyFile, error) {
 	var f proxyFile
-	fi, err := os.Stat(file)
-	if err != nil {
-		return f, err
-	}
-	if err := kvoconfig.OwnedFile(fi); err != nil {
-		return f, err
-	}
-	b, err := os.ReadFile(file)
+	b, err := kvoconfig.ReadOwnFile(file)
 	if err != nil {
 		return f, err
 	}

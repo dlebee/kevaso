@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, path, text string) {
@@ -165,5 +166,41 @@ func TestIgnoreConfigD(t *testing.T) {
 	c, err := Load(path)
 	if err != nil || len(c.Contexts) != 0 {
 		t.Fatalf("%+v %v", c.Contexts, err)
+	}
+}
+
+// A FIFO in config.d never blocks kvo; a file too large is refused; a file name with a newline
+// can't add a line to what kvo says.
+func TestDropInFilesAreReadSafely(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("FIFOs")
+	}
+	warned := warnings(t)
+	dir := t.TempDir()
+	d := filepath.Join(dir, DropInDir)
+	write(t, filepath.Join(d, "big.yaml"), "contexts: {}\n"+strings.Repeat("#", maxOwnFile))
+	write(t, filepath.Join(d, "x\nkvo: fake line.yaml"), "contexts: [")
+	if err := mkfifo(filepath.Join(d, "pipe.yaml")); err != nil {
+		t.Skip(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if _, err := Load(filepath.Join(dir, "config.yaml")); err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a FIFO in config.d blocked kvo")
+	}
+	for _, want := range []string{"pipe.yaml: not a regular file", "big.yaml: larger than"} {
+		if !strings.Contains(warned.String(), want) {
+			t.Errorf("no %q in:\n%s", want, warned)
+		}
+	}
+	if got := OneLine("a\nkvo: fake\tline"); got != "a kvo: fake line" {
+		t.Errorf("OneLine: %q", got)
 	}
 }

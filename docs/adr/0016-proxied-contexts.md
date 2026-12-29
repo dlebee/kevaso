@@ -40,10 +40,11 @@ contexts:
   even when it is the only one. Only `kvo ctx NAME`, which writes the person's config, picks it.
 - **Everyday contexts only.** An admin's sign-in is kvoadm's, below: kvo never uses one through a
   proxy of its own accord.
-- **Only the person's own files and sockets.** On Unix, a file in config.d that another account
-  owns, or that other accounts can write, is skipped with a warning, and kvo won't use a socket
+- **Only the person's own files and sockets.** On Unix, a file in config.d (or config.d itself)
+  that another account owns, or that other accounts can write, is skipped with a warning, as is
+  anything but a regular file of at most 1 MiB (a FIFO never blocks kvo), and kvo won't use a socket
   another account owns. Names, paths and the proxy's messages are printed with control characters
-  taken out. A context with no name is refused.
+  taken out, and as one line each. A context with no name is refused.
 - **Plugins** get the proxy instead of a server: `KVO_PLUGIN_PROXY_SOCKET` and
   `KVO_PLUGIN_PROXY_CLUSTER`, with `KVO_PLUGIN_SERVER` and `KVO_PLUGIN_CA_FILE` empty, and connect
   with `api/client.NewProxied`. `kvo plugin token` is refused: there is no token to hand out.
@@ -108,6 +109,14 @@ printed the same way.
 | `ProxyRefused` | 403 | it doesn't pass this request on |
 | `ProxyUnknownCluster` | 404 | it has no such cluster |
 | `ProxyUnreachable` | 502 | it couldn't reach the cluster, or use its answer |
+
+**No redirects.** A proxy answers a redirect from the cluster with an error of its own, never
+passes one on, and kvo (and `api/client.NewProxied`) never follows one on the socket: on the same
+socket it could name another cluster, which the proxy would sign in to.
+
+**This user's program only.** On macOS and Linux, `NewProxied` asks the connected socket who is at
+the other end and refuses a program of another account; kvo also refuses a socket file another
+account owns. On Windows the socket's folder access list is the check.
 
 A proxy ends the watches and streams it passes on when it locks, is switched off, or its sign-in
 ends: what was open stops with the access. A command that then asks again gets the reason.

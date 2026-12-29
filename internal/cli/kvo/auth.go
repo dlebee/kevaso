@@ -72,7 +72,8 @@ func configCommand(ctx context.Context, cmd string, o opts, stdout, stderr io.Wr
 				if c.Proxied() {
 					auth, server = "proxy", c.Proxy.Cluster+" at "+c.Proxy.Socket
 				}
-				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", cur, n, server, dash(c.Namespace), auth)
+				one := kvoconfig.OneLine // a row each: names and paths may be another program's
+				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", cur, one(n), one(server), one(dash(c.Namespace)), auth)
 			}
 			return tw.Flush()
 		}
@@ -91,7 +92,7 @@ func configCommand(ctx context.Context, cmd string, o opts, stdout, stderr io.Wr
 			return err
 		}
 		if len(o.args) == 0 {
-			_, _ = fmt.Fprintln(stdout, defaultNS(opts{ctxNamespace: c.Namespace}))
+			_, _ = fmt.Fprintln(stdout, kvoconfig.OneLine(defaultNS(opts{ctxNamespace: c.Namespace}))) // may be another program's
 			return nil
 		}
 		cfg.SetNamespace(name, o.args[0])

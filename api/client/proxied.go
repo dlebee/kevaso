@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"runtime"
 	"strings"
 	"time"
@@ -84,14 +85,29 @@ func NewProxied(socket, name string) *Client {
 			if err != nil {
 				return nil, errNoProxy{fmt.Errorf("the proxy for this context does not answer (%w): is the program that runs it open?", err)}
 			}
+			if uc, ok := conn.(*net.UnixConn); ok { // only this user's own program may answer for the cluster
+				uid, known, err := peerUID(uc)
+				if err == nil && known && uid != os.Getuid() {
+					err = fmt.Errorf("the program on %s runs as another account (uid %d): not a proxy of this user's", socket, uid)
+				}
+				if err != nil {
+					_ = conn.Close()
+					return nil, err
+				}
+			}
 			if runtime.GOOS == "windows" {
 				conn = wakingConn{conn}
 			}
 			return conn, nil
 		},
 	}}
+	// A redirect from the proxy is never followed: on the same socket it could name another
+	// cluster, which the proxy would sign in to. It is the error it says.
+	c.HTTP.CheckRedirect = noRedirects
 	return c
 }
+
+func noRedirects(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // proxyDown makes a socket nothing answers on an API error like the proxy's own.
 func proxyDown(err error) error {

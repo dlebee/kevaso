@@ -53,6 +53,9 @@ func fromKvo() (*session, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "unix", sock)
 		}}
+		// Never follow a redirect on the proxy's socket: it could name another cluster, which the
+		// proxy would sign in to.
+		s.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		return s, nil
 	}
 	if s.Server == "" || s.Kvo == "" {

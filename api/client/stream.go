@@ -144,7 +144,7 @@ func (c *Client) upgradeClient() *http.Client {
 	if !ok || t == nil {
 		t = http.DefaultTransport.(*http.Transport)
 	}
-	return &http.Client{Transport: http1Only(t)}
+	return &http.Client{Transport: http1Only(t), CheckRedirect: base.CheckRedirect} // a proxied client's refusal of redirects goes along
 }
 
 // http1Only is a copy of t that speaks HTTP/1.1 only.

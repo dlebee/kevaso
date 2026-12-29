@@ -8,7 +8,7 @@ import (
 	"syscall"
 )
 
-// OwnedFile is why a file in config.d (or kvoadm's clusters.d) isn't taken: another account owns it, or could write it.
+// OwnedFile is why a file (or folder) in config.d (or kvoadm's clusters.d) isn't taken: another account owns it, or could write it.
 // A context there says where kvo talks to a cluster, so only the person may have put it there.
 func OwnedFile(fi os.FileInfo) error {
 	st, ok := fi.Sys().(*syscall.Stat_t)
@@ -33,3 +33,6 @@ func OwnedSocket(path string) error {
 	}
 	return nil
 }
+
+// openNoWait opens a FIFO without waiting for a writer.
+const openNoWait = syscall.O_NONBLOCK

@@ -134,6 +134,9 @@ func pluginSession() (kvoplugin.Session, error) {
 		if err := kc.ProxyProblem(); err != nil {
 			return s, fmt.Errorf("context %s %w", name, err)
 		}
+		if err := kvoconfig.OwnedSocket(kc.Proxy.Socket); err != nil {
+			return s, fmt.Errorf("context %s: %w", name, err)
+		}
 		s.Context, s.ProxySocket, s.ProxyCluster = name, kc.Proxy.Socket, kc.Proxy.Cluster
 		return s, nil
 	}
@@ -367,6 +370,16 @@ func pluginToken(ctx context.Context, args []string, stdout io.Writer) error {
 	name, set := flags["context"], true
 	if name == "" {
 		name, set = os.LookupEnv(kvoplugin.EnvContext)
+	}
+	if os.Getenv("KVO_TOKEN") != "" && (!set || name != "") && os.Getenv("KVO_SERVER") == "" {
+		// A proxied context takes no token, $KVO_TOKEN included: the plugin talks to its proxy.
+		if path, err := kvoconfig.Path(); err == nil {
+			if cfg, err := kvoconfig.Load(path); err == nil {
+				if n, kc, err := cfg.Resolve(name); err == nil && kc.Proxied() {
+					return fmt.Errorf("context %s is proxied: its proxy has a sign-in of its own, and no token is handed out for it, $KVO_TOKEN included", n)
+				}
+			}
+		}
 	}
 	switch {
 	case os.Getenv("KVO_TOKEN") != "":

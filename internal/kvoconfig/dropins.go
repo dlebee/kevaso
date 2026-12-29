@@ -32,19 +32,21 @@ func (c *Config) addDropIns(dir string) {
 		}
 		return
 	}
+	if err := OwnedDir(dir); err != nil {
+		warnFile("kvo: skipping %s: %v\n", dir, err)
+		return
+	}
 	for _, e := range entries {
 		if filepath.Ext(e.Name()) != ".yaml" {
 			continue
 		}
 		file := filepath.Join(dir, e.Name())
-		if fi, err := os.Stat(file); err != nil {
-			warnFile("kvo: skipping %v\n", err)
-			continue
-		} else if err := OwnedFile(fi); err != nil {
+		b, err := ReadOwnFile(file)
+		if err != nil {
 			warnFile("kvo: skipping %s: %v\n", file, err)
 			continue
 		}
-		in, err := loadFile(file)
+		in, err := parseConfig(b, file)
 		if err != nil {
 			warnFile("kvo: skipping %v\n", err)
 			continue

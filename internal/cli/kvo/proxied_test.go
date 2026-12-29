@@ -164,6 +164,10 @@ func TestPluginThroughProxy(t *testing.T) {
 	if code, _, errs := runKvo("plugin", "token"); code == 0 || !strings.Contains(errs, "proxied") {
 		t.Fatalf("token: %d %s", code, errs)
 	}
+	t.Setenv("KVO_TOKEN", "ci-token")
+	if code, out, errs := runKvo("plugin", "token"); code == 0 || strings.Contains(out, "ci-token") || !strings.Contains(errs, "proxied") {
+		t.Fatalf("KVO_TOKEN handed out for a proxied context: %d %s %s", code, out, errs)
+	}
 }
 
 // A program's file in config.d never picks the context kvo uses: not by naming one current, and not

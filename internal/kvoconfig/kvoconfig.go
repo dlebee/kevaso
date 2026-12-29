@@ -30,7 +30,20 @@ import (
 
 // warnFile is where a file in config.d that can't be used is reported, with what could drive a
 // terminal taken out: the names in it are another program's. Tests replace it.
-var warnFile = func(format string, args ...any) { fmt.Fprint(os.Stderr, Printable(fmt.Sprintf(format, args...))) }
+var warnFile = func(format string, args ...any) {
+	fmt.Fprintln(os.Stderr, OneLine(strings.TrimSuffix(fmt.Sprintf(format, args...), "\n")))
+}
+
+// OneLine is s as one line of a terminal: Printable, with newlines and tabs taken out too, so
+// another program's text can't add a line or a row that isn't real.
+func OneLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return ' '
+		}
+		return r
+	}, Printable(s))
+}
 
 // Printable is s without control characters but newline and tab, C1 controls or bidi overrides.
 func Printable(s string) string {
@@ -131,6 +144,11 @@ func loadFile(path string) (Config, error) {
 	if err != nil {
 		return c, err
 	}
+	return parseConfig(b, path)
+}
+
+func parseConfig(b []byte, path string) (Config, error) {
+	var c Config
 	if err := yaml.Unmarshal(b, &c); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -81,5 +82,40 @@ func TestProxyAnswers(t *testing.T) {
 	(&Client{}).markProxy(&http.Response{Header: http.Header{HeaderProxyAnswer: {"ProxyOff"}}}, e)
 	if e.proxy {
 		t.Fatal("a cluster's answer was taken for a proxy's")
+	}
+}
+
+// A redirect on the proxy's socket is never followed, for calls and for streams: it could name
+// another cluster, which the proxy would sign in to.
+func TestProxiedNeverFollowsRedirects(t *testing.T) {
+	dir, err := os.MkdirTemp("", "kp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prod atomic.Int32
+	s := &httptest.Server{Listener: ln, Config: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/clusters/prod/") {
+			prod.Add(1)
+			return
+		}
+		http.Redirect(w, r, "/clusters/prod"+strings.TrimPrefix(r.URL.Path, "/clusters/home"), http.StatusTemporaryRedirect)
+	})}}
+	s.Start()
+	t.Cleanup(s.Close)
+	c := NewProxied(sock, "home")
+	if err := c.Call(t.Context(), http.MethodDelete, "/apis/kevaso/v1/namespaces/dev/silos/web", nil, nil); err == nil {
+		t.Fatal("a redirect was taken for an answer")
+	}
+	if _, err := c.Upgrade(t.Context(), http.MethodPost, "/apis/kevaso/v1/namespaces/dev/silos/web/exec", "kevaso-exec", nil); err == nil {
+		t.Fatal("a stream's redirect was taken for an answer")
+	}
+	if n := prod.Load(); n != 0 {
+		t.Fatalf("%d requests followed the redirect to another cluster", n)
 	}
 }

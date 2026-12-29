@@ -9,3 +9,6 @@ import "os"
 func OwnedFile(os.FileInfo) error { return nil }
 
 func OwnedSocket(string) error { return nil }
+
+// openNoWait opens a FIFO without waiting for a writer.
+const openNoWait = 0
