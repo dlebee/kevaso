@@ -58,7 +58,7 @@ var sites = map[string]string{
 	// On phase/metal and phase/env-shim, listed ahead so the merge keeps this passing.
 	"builtin/kri/cloudhypervisor/install.go installPackages": "apt through hostpkg (phase/metal)",
 	"builtin/kri/container/install.go installPackages":       "apt through hostpkg (phase/metal)",
-	"builtin/kri/container/install.go installDocker":         "docker's own install (phase/metal, phase/env-shim)",
+	"builtin/kri/container/install.go ConfigureDocker":       "docker kept out of the firewall, for docker and openshell-container (phase/metal)",
 	"builtin/kri/container/install.go realDockerRuntime":     "the engine's runtime path (phase/metal, phase/env-shim)",
 }
 
