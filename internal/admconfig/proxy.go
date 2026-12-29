@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	yaml "go.yaml.in/yaml/v3"
+	"golang.org/x/text/unicode/norm"
 
 	"kevaso.com/core/api/client"
 	"kevaso.com/core/internal/kvoconfig"
@@ -55,8 +56,8 @@ type proxyEntry struct {
 func findProxy(root, folder, cluster string, caPEM []byte) (*kvoconfig.Proxy, string, error) {
 	dir := filepath.Join(root, ProxyDir)
 	stopped := func(what string, err error) error {
-		return fmt.Errorf("%s can't be used (%v): fix or remove it. Until then every cluster folder on this machine is stopped "+
-			"from using SSH or an admin credential of its own", what, err)
+		return fmt.Errorf("%q can't be used (%s): fix or remove it. Until then every cluster folder on this machine is stopped "+
+			"from using SSH or an admin credential of its own", what, kvoconfig.OneLine(err.Error()))
 	}
 	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
 		return nil, "", nil // no clusters.d (a link to a folder that's gone is not "none": ReadDir says so)
@@ -95,11 +96,18 @@ func findProxy(root, folder, cluster string, caPEM []byte) (*kvoconfig.Proxy, st
 				return nil, "", stopped(file, fmt.Errorf("cluster %q: its dir %q is not a full path", k, e.Dir))
 			}
 			// The same folder however its path is spelled (case, Unicode form, links, firmlinks).
-			if fi, err := os.Stat(e.Dir); err != nil || !os.SameFile(fi, here) {
-				continue // another folder's, or one that isn't there
+			fi, err := os.Stat(e.Dir)
+			if errors.Is(err, os.ErrNotExist) {
+				continue // a folder that isn't there is not this one
+			}
+			if err != nil { // can't tell whether it is this folder
+				return nil, "", stopped(file, fmt.Errorf("cluster %q: its dir can't be looked at: %v", k, err))
+			}
+			if !os.SameFile(fi, here) {
+				continue // another folder's
 			}
 			if found != nil {
-				return nil, "", fmt.Errorf("folder %s: both %s and %s name a proxy for it: remove one", folder, from, file)
+				return nil, "", fmt.Errorf("folder %q: both %q and %q name a proxy for it: remove one", folder, from, file)
 			}
 			found, from, name = &e, file, k
 		}
@@ -108,26 +116,26 @@ func findProxy(root, folder, cluster string, caPEM []byte) (*kvoconfig.Proxy, st
 		return nil, "", nil
 	}
 	if name != cluster {
-		return nil, "", fmt.Errorf("folder %s: %s names it cluster %q, but its cluster.yaml says %q", folder, from, name, cluster)
+		return nil, "", fmt.Errorf("folder %q: %q names it cluster %q, but its cluster.yaml says %q", folder, from, name, cluster)
 	}
 	if err := (kvoconfig.Context{Proxy: found.Proxy}).ProxyProblem(); err != nil {
-		return nil, "", fmt.Errorf("cluster %q in %s %w", name, from, err)
+		return nil, "", fmt.Errorf("cluster %q in %q %w", name, from, err)
 	}
 	if err := sameCA(found.CA, caPEM); err != nil {
-		return nil, "", fmt.Errorf("cluster %q in %s: %w", name, from, err)
+		return nil, "", fmt.Errorf("cluster %q in %q: %w", name, from, err)
 	}
 	return found.Proxy, from, nil
 }
 
-// proxyFiles are the names in clusters.d that are read, sorted: .yaml or .yml in any case, and not
-// one that starts with a dot (an editor's lock file, macOS's ._ files).
+// proxyFiles are the names in clusters.d that are read, sorted: .yaml or .yml in any case, but not
+// an editor's lock file (.#…) or macOS's metadata (._…).
 func proxyFiles(entries []os.DirEntry) []string {
 	var names []string
 	for _, e := range entries {
 		n := e.Name()
 		switch strings.ToLower(filepath.Ext(n)) {
 		case ".yaml", ".yml":
-			if !strings.HasPrefix(n, ".") {
+			if !strings.HasPrefix(n, ".#") && !strings.HasPrefix(n, "._") { // an editor's lock file, macOS's metadata
 				names = append(names, n)
 			}
 		}
@@ -169,7 +177,7 @@ func sameCA(pin string, caPEM []byte) error {
 		return err
 	}
 	if !strings.EqualFold(strings.TrimSpace(pin), fp) {
-		return fmt.Errorf("its ca %s is not this folder's cluster CA (%s): it is another cluster's", pin, fp)
+		return fmt.Errorf("its ca %q is not this folder's cluster CA (%s): it is another cluster's", pin, fp)
 	}
 	return nil
 }
@@ -189,7 +197,7 @@ func (c *Config) ErrSSHProxied() error {
 	if c.proxyErr != nil {
 		return c.proxyErr
 	}
-	return fmt.Errorf("cluster %s: its admin sign-in is held by a proxy (%s), and kvoadm doesn't log in to machines over SSH through one yet. "+
+	return fmt.Errorf("cluster %q: its admin sign-in is held by a proxy (%q), and kvoadm doesn't log in to machines over SSH through one yet. "+
 		"Use a cluster folder with an admin credential and SSH key of its own on this machine for this", c.Cluster(), c.proxyFrom)
 }
 
@@ -197,7 +205,7 @@ func (c *Config) errCredentialProxied() error {
 	if c.proxyErr != nil {
 		return c.proxyErr
 	}
-	return fmt.Errorf("cluster %s: its admin sign-in is held by a proxy (%s): kvoadm writes no admin credential beside it. "+
+	return fmt.Errorf("cluster %q: its admin sign-in is held by a proxy (%q): kvoadm writes no admin credential beside it. "+
 		"Remove that file first to keep a credential in the folder", c.Cluster(), c.proxyFrom)
 }
 
@@ -206,7 +214,7 @@ func (c *Config) proxiedClient() (*client.Client, error) {
 		return nil, c.proxyErr
 	}
 	if c.Local.Certificate != "" || c.Local.Key != "" {
-		return nil, fmt.Errorf("cluster %s: %s names an admin credential and %s a proxy: keep one", c.Cluster(), c.LocalPath(), c.proxyFrom)
+		return nil, fmt.Errorf("cluster %q: %s names an admin credential and %q a proxy: keep one", c.Cluster(), c.LocalPath(), c.proxyFrom)
 	}
 	if err := kvoconfig.OwnedSocket(c.proxy.Socket); err != nil {
 		return nil, fmt.Errorf("cluster %s: %w", c.Cluster(), err)
@@ -236,13 +244,13 @@ func HeldByProxy(folder string, caPEM []byte) (string, error) {
 		return "", err
 	}
 	if err := kvoconfig.OwnedDir(dir); err != nil {
-		return "", fmt.Errorf("%s can't be used (%v): fix it", dir, err)
+		return "", fmt.Errorf("%q can't be used (%s): fix it", dir, kvoconfig.OneLine(err.Error()))
 	}
 	for _, n := range proxyFiles(entries) {
 		file := filepath.Join(dir, n)
 		f, err := readProxyFile(file)
 		if err != nil {
-			return "", fmt.Errorf("%s can't be used (%v): fix or remove it", file, err)
+			return "", fmt.Errorf("%q can't be used (%s): fix or remove it", file, kvoconfig.OneLine(err.Error()))
 		}
 		for _, c := range f.Clusters {
 			if strings.EqualFold(strings.TrimSpace(c.CA), fp) || sameFolder(c.Dir, folder) {
@@ -266,7 +274,53 @@ func sameFolder(a, b string) bool {
 	}
 	aa, _ := filepath.Abs(a)
 	ab, _ := filepath.Abs(b)
-	return strings.EqualFold(filepath.Clean(aa), filepath.Clean(ab))
+	aa, ab = filepath.Clean(aa), filepath.Clean(ab)
+	if strings.EqualFold(aa, ab) {
+		return true
+	}
+	// One not made yet: the same name in the same parent, however the parent is spelled.
+	if !strings.EqualFold(norm.NFC.String(filepath.Base(aa)), norm.NFC.String(filepath.Base(ab))) {
+		return false
+	}
+	pa, ea := os.Stat(filepath.Dir(aa))
+	pb, eb := os.Stat(filepath.Dir(ab))
+	return ea == nil && eb == nil && os.SameFile(pa, pb)
+}
+
+// NamesFolder names the file in clusters.d with an entry whose dir is one of dirs, and that dir, or
+// "": a folder kvoadm can't load (a merge conflict in cluster.yaml) is still a proxied one when an
+// entry names it. A clusters.d that can't be read is an error.
+func NamesFolder(dirs ...string) (file, dir string, err error) {
+	root, err := Root()
+	if err != nil {
+		return "", "", nil
+	}
+	cd := filepath.Join(root, ProxyDir)
+	if _, err := os.Lstat(cd); errors.Is(err, os.ErrNotExist) {
+		return "", "", nil
+	}
+	entries, err := os.ReadDir(cd)
+	if err != nil {
+		return cd, "", err
+	}
+	if err := kvoconfig.OwnedDir(cd); err != nil {
+		return cd, "", err
+	}
+	for _, n := range proxyFiles(entries) {
+		f := filepath.Join(cd, n)
+		pf, err := readProxyFile(f)
+		if err != nil {
+			return f, "", err
+		}
+		for _, e := range pf.Clusters {
+			for _, d := range dirs {
+				if sameFolder(e.Dir, d) {
+					return f, d, nil
+				}
+			}
+		}
+	}
+	return "", "", nil
 }
 
 // Unusable stands for a cluster folder that is there but can't be loaded: it counts as proxied with

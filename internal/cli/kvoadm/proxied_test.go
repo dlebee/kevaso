@@ -196,4 +196,21 @@ func TestProxiedAdmin(t *testing.T) {
 			t.Errorf("%v with a broken cluster.yaml: %d %s", args, code, errs)
 		}
 	}
+
+	// A folder kvoadm finds only from where it runs (a repository's), with a merge conflict in its
+	// cluster.yaml: Locate can't see it, but clusters.d names it, so SSH stays refused.
+	repo := filepath.Join(t.TempDir(), "infra")
+	if err := os.MkdirAll(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "cluster.yaml"), []byte("<<<<<<< HEAD\ncluster: home\n=======\ncluster: prod\n>>>>>>> x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "clusters.d", "app.yaml"), []byte("clusters:\n  home:\n    dir: '"+repo+"'\n    ca: "+fp+"\n    proxy:\n      socket: '"+p.sock+"'\n      cluster: home\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	if code, _, errs := run("reset", "root@192.0.2.9", "--ssh-key", key, "--yes"); code == 0 || !strings.Contains(errs, "names it as a proxied folder") {
+		t.Errorf("a conflicted cluster.yaml found from the current directory: %d %s", code, errs)
+	}
 }

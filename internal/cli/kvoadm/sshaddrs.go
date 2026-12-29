@@ -271,21 +271,48 @@ func takeCluster(args []string) ([]string, string, error) {
 
 // targetCluster is the cluster folder for a command given an address: --cluster, else
 // $KVOADM_CLUSTER, else the only one. nil when there is none (a machine before any init).
-// A folder that is found but can't be loaded (a broken cluster.yaml) is not "none": it comes back
-// unusable, which every SSH login refuses.
+// A folder that is found but can't be loaded (a broken cluster.yaml, a merge conflict in it) is not
+// "none": it comes back unusable, which every SSH login refuses. So is any folder this command could
+// mean (--cluster-dir, $KVOADM_CLUSTER_DIR, the current directory or a parent) that a clusters.d
+// entry names: Locate can't see a folder whose cluster.yaml doesn't parse.
 func targetCluster(ctx context.Context) *admconfig.Config {
 	kc, err := loadCluster(ctx, clusterName(ctx))
 	if err == nil {
 		return kc
 	}
+	if file, dir, nerr := admconfig.NamesFolder(meantFolders(ctx)...); nerr != nil {
+		return admconfig.Unusable(file, nerr)
+	} else if file != "" {
+		return admconfig.Unusable(dir, fmt.Errorf("%v; %s names it as a proxied folder", err, file))
+	}
 	dir, lerr := admconfig.Locate(admconfig.Where{Dir: clusterDir(ctx), Cluster: clusterName(ctx)})
 	if lerr != nil {
 		return nil
 	}
-	if _, serr := os.Stat(filepath.Join(dir, admconfig.SharedFile)); serr != nil {
+	if _, serr := os.Lstat(filepath.Join(dir, admconfig.SharedFile)); serr != nil {
 		return nil // no folder there yet
 	}
 	return admconfig.Unusable(dir, err)
+}
+
+// meantFolders are the folders a command could be acting on, as Locate looks for them.
+func meantFolders(ctx context.Context) []string {
+	var dirs []string
+	if d := clusterDir(ctx); d != "" {
+		dirs = append(dirs, d)
+	}
+	if d := os.Getenv(admconfig.EnvDir); d != "" {
+		dirs = append(dirs, d)
+	}
+	if wd, err := os.Getwd(); err == nil {
+		for d := wd; ; d = filepath.Dir(d) {
+			dirs = append(dirs, d)
+			if filepath.Dir(d) == d {
+				break
+			}
+		}
+	}
+	return dirs
 }
 
 // prepareTarget fills in what o leaves out from the cluster folder: the SSH key (the folder's

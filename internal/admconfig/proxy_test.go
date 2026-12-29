@@ -261,3 +261,48 @@ func TestUnusable(t *testing.T) {
 		t.Fatalf("%v %v", c.Proxied(), c.ErrSSHProxied())
 	}
 }
+
+// A program's file may start with a dot; only an editor's lock file and macOS's ._ files are left
+// alone. A dir that can't be looked at stops every folder: it might be this one.
+func TestProxyFilesDotsAndUnreadableDirs(t *testing.T) {
+	f := newProxyFixture(t)
+	home := f.folder(t, "home", "home", f.ca)
+	f.dropIn(t, ".vault.yaml", f.entry("home", home, f.fp))
+	c, err := Load(f.root, "home")
+	if err != nil || !c.Proxied() || c.proxyErr != nil {
+		t.Fatalf(".vault.yaml: %v %v", err, c.proxyErr)
+	}
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		return
+	}
+	shut := filepath.Join(f.root, "shut")
+	if err := os.MkdirAll(filepath.Join(shut, "inside"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.dropIn(t, "b.yaml", f.entry("other", filepath.Join(shut, "inside"), f.fp))
+	if err := os.Chmod(shut, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shut, 0o700) })
+	c, _ = Load(f.root, "home")
+	if _, err := c.Client(); err == nil || !strings.Contains(err.Error(), "can't be looked at") {
+		t.Fatalf("a dir that can't be looked at: %v", err)
+	}
+}
+
+// A folder that isn't made yet is the same folder through a link to its parent.
+func TestSameFolderNotMadeYet(t *testing.T) {
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	if err := os.Mkdir(filepath.Join(root, "real"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "link")); err != nil {
+		t.Skip(err)
+	}
+	if !sameFolder(filepath.Join(root, "link", "home"), filepath.Join(root, "real", "home")) {
+		t.Fatal("a folder to be made, through a link to its parent")
+	}
+	if sameFolder(filepath.Join(root, "link", "home"), filepath.Join(root, "real", "other")) {
+		t.Fatal("two names taken for one folder")
+	}
+}
