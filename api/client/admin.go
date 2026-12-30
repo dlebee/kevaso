@@ -9,6 +9,9 @@ type InviteRequest struct {
 	User   string   `json:"user"`
 	Groups []string `json:"groups,omitempty"`
 	TTL    string   `json:"ttl,omitempty"` // default 15m
+	// Replace ends the user's sessions and drops their other invites first: the new code is
+	// then their only way in (a new laptop, a lost one).
+	Replace bool `json:"replace,omitempty"`
 }
 
 // InviteResponse carries the code (shown once), and what the person needs to pin the cluster.
@@ -25,6 +28,7 @@ type User struct {
 	Groups   []string  `json:"groups,omitempty"`
 	Disabled bool      `json:"disabled,omitempty"`
 	Created  time.Time `json:"created"`
+	LastSeen time.Time `json:"lastSeen,omitempty"` // last sign-in or session refresh, to the hour (zero: never)
 }
 
 // WhoAmI answers GET /auth/whoami.

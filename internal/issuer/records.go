@@ -32,6 +32,7 @@ type User struct {
 	Groups   []string  `json:"groups,omitempty"`
 	Disabled bool      `json:"disabled,omitempty"`
 	Created  time.Time `json:"created"`
+	LastSeen time.Time `json:"lastSeen,omitempty"` // last sign-in or session refresh, to the hour (zero: never)
 }
 
 type invite struct {
