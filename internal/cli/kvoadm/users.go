@@ -16,23 +16,25 @@ import (
 	"kevaso.com/core/internal/users"
 )
 
-// usersCmd runs kvoadm users invite|list|disable, as the cluster-admin of a cluster folder (--cluster).
+// usersCmd runs kvoadm users invite|list|disable|delete, as the cluster-admin of a cluster folder (--cluster).
 //
-//	kvoadm users invite NAME [--group G]… [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--ttl 15m] [--cluster NAME]
-//	kvoadm users list
+//	kvoadm users invite NAME [--group G]… [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--ttl 15m] [--replace] [--cluster NAME]
+//	kvoadm users list                 last seen, oldest first
 //	kvoadm users disable NAME
+//	kvoadm users delete NAME
 //	kvoadm users resign [USER@]ADDRESS --name USER [--kvo | --revoke-older] [--cluster NAME]
 //	  (the admin certificate in the cluster folder; --kvo: kvo's plain user certificate;
 //	  --revoke-older: every older certificate of USER, admin or kvo's, is refused from then on)
 func usersCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("users needs invite, list, disable or resign")
+		return errors.New("users needs invite, list, disable, delete or resign")
 	}
 	if args[0] == "resign" {
 		return usersResign(ctx, args[1:], stdin, stdout)
 	}
 	var groups, rest []string
 	var namespace, role, clusterRole, ttl, kctx string
+	var replace bool
 	for i := 1; i < len(args); i++ {
 		a := args[i]
 		val := func() (string, error) {
@@ -58,6 +60,8 @@ func usersCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Wri
 			ttl, err = val()
 		case "--cluster":
 			kctx, err = val()
+		case "--replace":
+			replace = true
 		default:
 			if strings.HasPrefix(a, "-") {
 				return fmt.Errorf("unknown flag %s", a)
@@ -78,7 +82,7 @@ func usersCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Wri
 		if len(rest) != 1 {
 			return errors.New("users invite needs NAME")
 		}
-		return invite.Create(ctx, c, kc.Server(), invite.Request{User: rest[0], Groups: groups, Namespace: namespace, Role: role, ClusterRole: clusterRole, TTL: ttl}, stdout)
+		return invite.Create(ctx, c, kc.Server(), invite.Request{User: rest[0], Groups: groups, Namespace: namespace, Role: role, ClusterRole: clusterRole, TTL: ttl, Replace: replace}, stdout)
 	case "list":
 		return users.List(ctx, c, stdout)
 	case "disable":
@@ -86,6 +90,11 @@ func usersCmd(ctx context.Context, args []string, stdin io.Reader, stdout io.Wri
 			return errors.New("users disable needs NAME")
 		}
 		return users.Disable(ctx, c, rest[0], stdout)
+	case "delete":
+		if len(rest) != 1 {
+			return errors.New("users delete needs NAME")
+		}
+		return users.Delete(ctx, c, rest[0], stdout)
 	}
 	return fmt.Errorf("unknown users command %q", args[0])
 }

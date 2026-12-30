@@ -255,17 +255,39 @@ func (i *Issuer) upsertUser(ctx context.Context, name string, groups []string) e
 	return errors.New("user kept changing")
 }
 
-// Users lists everyone who can (or could) sign in.
+// Users lists everyone who can (or could) sign in. A user whose LastSeen was never written (they
+// signed in before it was kept) gets the latest use of a session they still have.
 func (i *Issuer) Users(ctx context.Context) ([]User, error) {
 	objs, _, err := i.Store.List(ctx, store.Selector{Kind: KindUser})
 	if err != nil {
 		return nil, err
+	}
+	sessions, _, err := i.Store.List(ctx, store.Selector{Kind: KindSession})
+	if err != nil {
+		return nil, err
+	}
+	used := map[string]time.Time{}
+	for _, o := range sessions {
+		var s session
+		if json.Unmarshal(o.Data, &s) != nil {
+			continue
+		}
+		at := s.Created
+		if s.RotatedAt.After(at) {
+			at = s.RotatedAt
+		}
+		if at.After(used[s.User]) {
+			used[s.User] = at
+		}
 	}
 	out := make([]User, 0, len(objs))
 	for _, o := range objs {
 		var u User
 		if err := json.Unmarshal(o.Data, &u); err != nil {
 			return nil, err
+		}
+		if at := used[u.Name]; at.After(u.LastSeen) {
+			u.LastSeen = at
 		}
 		out = append(out, u)
 	}
@@ -286,6 +308,40 @@ func (i *Issuer) Disable(ctx context.Context, name string) error {
 		return err
 	}
 	i.record(nil, "disable", name, true, "user disabled; sessions ended")
+	return i.endSessions(ctx, name)
+}
+
+// EndSignIns ends every session of name and drops their invites, used or not: what they had
+// stops working now. Invite with replace calls it before making the new code.
+func (i *Issuer) EndSignIns(ctx context.Context, name string) error {
+	if err := i.endSessions(ctx, name); err != nil {
+		return err
+	}
+	if err := i.dropInvites(ctx, name); err != nil {
+		return err
+	}
+	i.record(nil, "replace", name, true, "sessions ended and older invites dropped")
+	return nil
+}
+
+// Delete removes a user: their record, sessions and invites. Role bindings that name them are
+// left alone (they are cluster objects; whoever deletes says which). ErrNotFound when unknown.
+func (i *Issuer) Delete(ctx context.Context, name string) error {
+	key := store.Key{Kind: KindUser, Name: name}
+	if _, err := i.Store.Delete(ctx, key, 0); err != nil {
+		return err
+	}
+	if err := i.endSessions(ctx, name); err != nil {
+		return err
+	}
+	if err := i.dropInvites(ctx, name); err != nil {
+		return err
+	}
+	i.record(nil, "delete", name, true, "user deleted; sessions ended")
+	return nil
+}
+
+func (i *Issuer) endSessions(ctx context.Context, name string) error {
 	sessions, _, err := i.Store.List(ctx, store.Selector{Kind: KindSession})
 	if err != nil {
 		return err
@@ -297,6 +353,39 @@ func (i *Issuer) Disable(ctx context.Context, name string) error {
 		}
 	}
 	return nil
+}
+
+func (i *Issuer) dropInvites(ctx context.Context, name string) error {
+	invites, _, err := i.Store.List(ctx, store.Selector{Kind: KindInvite})
+	if err != nil {
+		return err
+	}
+	for _, o := range invites {
+		var inv invite
+		if json.Unmarshal(o.Data, &inv) == nil && inv.User == name {
+			_, _ = i.Store.Delete(ctx, o.Key, 0)
+		}
+	}
+	return nil
+}
+
+// seenEvery is how stale a user's LastSeen may get before a sign-in or refresh writes it again:
+// a refresh every few minutes needn't write the user every time.
+const seenEvery = time.Hour
+
+// seen records that name signed in or refreshed now. Best effort: a lost race or a failed write
+// only leaves LastSeen older, and never fails the sign-in.
+func (i *Issuer) seen(ctx context.Context, name string) {
+	key := store.Key{Kind: KindUser, Name: name}
+	var u User
+	rev, err := getJSON(ctx, i.Store, key, &u)
+	now := i.Clock.Now()
+	if err != nil || now.Sub(u.LastSeen) < seenEvery {
+		return
+	}
+	u.LastSeen = now
+	data, _ := json.Marshal(u)
+	_, _ = i.Store.Update(ctx, key, data, rev)
 }
 
 // redeemInvite uses an invite once and returns its user.
@@ -649,6 +738,7 @@ func (i *Issuer) exchange(w http.ResponseWriter, ctx context.Context, f url.Valu
 		tokenErr(w, http.StatusInternalServerError, "server_error", err.Error())
 		return
 	}
+	i.seen(ctx, u.Name)
 	resp, err := i.tokens(u, sid, "kvr_"+sid+"."+secret, ac.nonce)
 	if err != nil {
 		tokenErr(w, http.StatusInternalServerError, "server_error", err.Error())
@@ -700,6 +790,7 @@ func (i *Issuer) refresh(w http.ResponseWriter, r *http.Request, tok string) {
 		bad("refresh raced with another; try again") // two refreshes at once: one wins
 		return
 	}
+	i.seen(ctx, u.Name)
 	resp, err := i.tokens(u, sid, "kvr_"+sid+"."+next, "")
 	if err != nil {
 		tokenErr(w, http.StatusInternalServerError, "server_error", err.Error())

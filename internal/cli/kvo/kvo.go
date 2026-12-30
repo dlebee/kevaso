@@ -20,10 +20,11 @@
 //	kvo auth whoami
 //	kvo create token NAME [-n NS] [--duration 1h]   a service account token, for CI ($KVO_TOKEN)
 //	kvo label KIND NAME KEY=VALUE … [KEY- …] [-n NS]   set or remove labels on any object (kevaso.com/ ones are Kevaso's)
-//	kvo users invite NAME [--group G]… [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--ttl 30m]   a one-time sign-in code for a person
+//	kvo users invite NAME [--group G]… [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--ttl 30m] [--replace]   a one-time sign-in code for a person
 //	        and, if given, a role: a Role in NS, a ClusterRole in NS only, or a ClusterRole everywhere
-//	        (cluster-admin only; prints the kvo login line and the code to send them)
-//	kvo users list | kvo users disable NAME      people (by role: list and update on users)
+//	        (cluster-admin only; prints the kvo login line and the code to send them). A name that
+//	        exists gets a new code; --replace also ends their sessions and older invites
+//	kvo users list | disable NAME | delete NAME   people, last seen oldest first (by role: list, update, delete on users)
 //	kvo host list | drain NAME | uncordon NAME   hosts (by role: a cluster-admin)
 //	kvo ingress install [--class public] [--driver nginx|caddy|kong] [--public] [--host-port internal|external | --provider P]
 //	        [--host NAME=NAMESPACE[,NAMESPACE]]… [--image REF] [--runtime NAME] [--option K=V]…   an ingress class and its proxy silo
@@ -103,6 +104,7 @@ type opts struct {
 	groups                                   []string // kvo users invite --group
 	role, clusterRole, ttl                   string   // kvo users invite --role, --cluster-role, --ttl
 	topWatch                                 bool     // kvo top --watch
+	replace                                  bool     // kvo users invite --replace
 }
 
 func parse(args []string, env func(string) string) (opts, error) {
@@ -174,6 +176,8 @@ func parse(args []string, env func(string) string) (opts, error) {
 			o.lease.noWait = true
 		case "--recreate":
 			o.recreate = true
+		case "--replace":
+			o.replace = true
 		case "--confirm-fenced":
 			o.confirmFenced = true
 		case "--confirm-off":

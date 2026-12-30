@@ -12,15 +12,19 @@ import (
 	"kevaso.com/core/internal/users"
 )
 
-// usersCommand is kvo users invite|list|disable, the same commands as kvoadm's. The control plane
+// usersCommand is kvo users invite|list|disable|delete, the same commands as kvoadm's. The control plane
 // allows them by role (create invites, list users, update users: a cluster admin has them all),
 // however the caller signed in: no kvoadm or SSH needed.
 //
-//	kvo users invite NAME [--group G]… [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--ttl D]
-//	kvo users list
+//	kvo users invite NAME [--group G]… [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--ttl D] [--replace]
+//	kvo users list                 last seen, oldest first
 //	kvo users disable NAME
+//	kvo users delete NAME
+//
+// Inviting a name that exists gives that person a new code (and turns them back on); --replace
+// also ends their sessions and drops their older invites, so only the new code works.
 func usersCommand(ctx context.Context, c *client.Client, o opts, stdout io.Writer) error {
-	const usage = "users invite NAME [--group G]… [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--ttl D] | users list | users disable NAME"
+	const usage = "users invite NAME [--group G]… [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME] [--ttl D] [--replace] | users list | users disable NAME | users delete NAME"
 	if len(o.args) == 0 {
 		return errors.New(usage)
 	}
@@ -29,7 +33,7 @@ func usersCommand(ctx context.Context, c *client.Client, o opts, stdout io.Write
 		if len(o.args) != 2 {
 			return errors.New("users invite needs NAME (kvo users invite NAME [-n NS --role role/NAME|clusterrole/NAME | --cluster-role NAME])")
 		}
-		return invite.Create(ctx, c, o.ctxServer, invite.Request{User: o.args[1], Groups: o.groups, Namespace: o.namespace, Role: o.role, ClusterRole: o.clusterRole, TTL: o.ttl}, stdout)
+		return invite.Create(ctx, c, o.ctxServer, invite.Request{User: o.args[1], Groups: o.groups, Namespace: o.namespace, Role: o.role, ClusterRole: o.clusterRole, TTL: o.ttl, Replace: o.replace}, stdout)
 	case "list":
 		return users.List(ctx, c, stdout)
 	case "disable":
@@ -37,6 +41,11 @@ func usersCommand(ctx context.Context, c *client.Client, o opts, stdout io.Write
 			return errors.New("users disable needs NAME")
 		}
 		return users.Disable(ctx, c, o.args[1], stdout)
+	case "delete":
+		if len(o.args) != 2 {
+			return errors.New("users delete needs NAME")
+		}
+		return users.Delete(ctx, c, o.args[1], stdout)
 	case "resign":
 		return errors.New("users resign signs a certificate over SSH: it is kvoadm users resign HOST --name USER, from the cluster folder")
 	}

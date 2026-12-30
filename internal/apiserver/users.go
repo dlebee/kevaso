@@ -38,8 +38,9 @@ func (s *Server) can(ctx context.Context, id pki.Identity, groups []string, a rb
 	return p.Authorize(a), nil
 }
 
-// users serves /admin/invites, GET /admin/users and POST /admin/users/NAME/disable. RBAC: create
-// invites, list users, update users (cluster-admin has them all).
+// users serves /admin/invites, GET /admin/users, POST /admin/users/NAME/disable and DELETE
+// /admin/users/NAME. RBAC: create invites, list users, update users, delete users (cluster-admin
+// has them all). An invite with replace also needs update on that user: it ends their sessions.
 func (s *Server) users(w http.ResponseWriter, r *http.Request, id pki.Identity, groups []string) {
 	iss := s.auth.Issuer
 	if iss == nil && r.URL.Path != "/admin/join-tokens" {
@@ -58,6 +59,13 @@ func (s *Server) users(w http.ResponseWriter, r *http.Request, id pki.Identity, 
 	case strings.HasSuffix(r.URL.Path, "/disable") && r.Method == http.MethodPost:
 		name = strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/admin/users/"), "/disable")
 		a = rbac.Attributes{Verb: "update", Resource: "users", Name: name}
+	case strings.HasPrefix(r.URL.Path, "/admin/users/") && r.Method == http.MethodDelete:
+		name = strings.TrimPrefix(r.URL.Path, "/admin/users/")
+		if name == "" || strings.Contains(name, "/") {
+			writeErr(w, errf(http.StatusNotFound, "NotFound", "%s %s", r.Method, r.URL.Path))
+			return
+		}
+		a = rbac.Attributes{Verb: "delete", Resource: "users", Name: name}
 	default:
 		writeErr(w, errf(http.StatusNotFound, "NotFound", "%s %s", r.Method, r.URL.Path))
 		return
@@ -121,6 +129,23 @@ func (s *Server) users(w http.ResponseWriter, r *http.Request, id pki.Identity, 
 				return
 			}
 		}
+		if req.Replace {
+			ua := rbac.Attributes{Verb: "update", Resource: "users", Name: req.User}
+			d, err := s.can(r.Context(), id, groups, ua)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			s.record(r, id, groups, ua, d.Allowed, d.Reason)
+			if !d.Allowed {
+				writeErr(w, errf(http.StatusForbidden, "Forbidden", "%s: %s", id, d.Reason))
+				return
+			}
+			if err := iss.EndSignIns(r.Context(), req.User); err != nil {
+				writeErr(w, err)
+				return
+			}
+		}
 		code, exp, err := iss.Invite(r.Context(), req.User, req.Groups, ttl)
 		if err != nil {
 			writeErr(w, errf(http.StatusBadRequest, "BadRequest", "%s", err))
@@ -145,6 +170,12 @@ func (s *Server) users(w http.ResponseWriter, r *http.Request, id pki.Identity, 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"user": name, "status": "disabled"})
+	case "users/delete":
+		if err := iss.Delete(r.Context(), name); err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"user": name, "status": "deleted"})
 	}
 }
 

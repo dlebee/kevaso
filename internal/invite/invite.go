@@ -39,6 +39,7 @@ type Request struct {
 	Role        string // role/NAME or clusterrole/NAME, with Namespace
 	ClusterRole string // NAME, with no Namespace: every namespace
 	TTL         string
+	Replace     bool // end their sessions and drop their other invites: this code is their only way in
 }
 
 // Binding is the role binding an invite makes (pure: what Plan decides).
@@ -126,8 +127,11 @@ func Create(ctx context.Context, c *client.Client, server string, r Request, out
 		}
 	}
 	var inv client.InviteResponse
-	if err := c.Call(ctx, http.MethodPost, "/admin/invites", client.InviteRequest{User: r.User, Groups: r.Groups, TTL: r.TTL}, &inv); err != nil {
+	if err := c.Call(ctx, http.MethodPost, "/admin/invites", client.InviteRequest{User: r.User, Groups: r.Groups, TTL: r.TTL, Replace: r.Replace}, &inv); err != nil {
 		return err
+	}
+	if r.Replace {
+		_, _ = fmt.Fprintf(out, "→ %s's sessions ended and older invites dropped: this code is their only way in\n", r.User)
 	}
 	if b != nil {
 		_, _ = fmt.Fprintf(out, "→ %s has %s\n", r.User, b.Describe())
